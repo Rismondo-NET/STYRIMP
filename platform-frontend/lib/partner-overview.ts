@@ -23,7 +23,16 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
   return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""))
 }
 
-export function deviceIssue(customer: CustomerListItem, scope: NavigationInput): AttentionItem[] {
+type OverviewCustomer = Pick<CustomerListItem, "id" | "name" | "status" | "allowedModules" | "autopilotPartnerCenterLastFailedAt" | "autopilotPartnerCenterLastSyncedAt">
+export type CustomerFigures = {
+  groups: { ids: string[]; status: string; devices: boolean; licenses: boolean }[]
+  active: number
+  single: Pick<CustomerListItem, "id" | "name" | "status"> | null
+  registered: number | null
+  failures: Pick<CustomerListItem, "id" | "name" | "status" | "autopilotPartnerCenterLastFailedAt">[]
+}
+
+export function deviceIssue(customer: OverviewCustomer, scope: NavigationInput): AttentionItem[] {
   if (!customer.allowedModules.includes("autopilot") || !deviceSyncFailed(customer)) return []
   const links = buildLinks({ ...scope, customerId: customer.id })
   const admin = scope.roles.includes("Partner.Admin")
@@ -32,15 +41,24 @@ export function deviceIssue(customer: CustomerListItem, scope: NavigationInput):
     href: admin ? links.customer + "#sync" : links.devices, action: admin ? "Review device sync" : "Open devices" }]
 }
 
-export function partnerSummary(customers: CustomerListItem[], data: StoredOverview | null, scope: NavigationInput, accessPaused: boolean | null = false): { active: number; registered: number | null; outdated: number; orders: number | null; snapshot: AttentionSnapshot } {
+export function partnerSummary(source: CustomerListItem[] | CustomerFigures, data: StoredOverview | null, scope: NavigationInput, accessPaused: boolean | null = false): { active: number; registered: number | null; outdated: number; orders: number | null; snapshot: AttentionSnapshot } {
+  const names = new Map(Array.isArray(data?.customers) ? data.customers.map(c => [c.id, c.name]) : [])
+  const customers: OverviewCustomer[] = Array.isArray(source) ? source : source.groups.flatMap(group => group.ids.map(id => ({
+    id, status: group.status, name: names.get(id) ?? "",
+    allowedModules: [...(group.devices ? ["autopilot"] : []), ...(group.licenses ? ["licenses"] : [])],
+  })))
   const active = customers.filter(c => c.status === "active")
-  const devices = active.filter(c => c.allowedModules.includes("autopilot"))
+  const devices = Array.isArray(source) ? source.filter(c => c.status === "active" && c.allowedModules.includes("autopilot")) : []
   const registered = devices.length && devices.every(c => c.autopilotPartnerCenterLastSyncedAt && Number.isInteger(c.autopilotPartnerCenterDeviceCount))
     ? devices.reduce((sum, c) => sum + c.autopilotPartnerCenterDeviceCount, 0) : null
   // The pause has its own read, so it stays on top even when the other alerts are unavailable.
   const paused = accessPaused === false ? [] : [recoveryAttention(buildLinks(scope), accessPaused)]
-  const issues = customers.flatMap(c => deviceIssue(c, scope))
-  const figures = { active: active.length, registered, outdated: devices.filter(deviceSyncFailed).length }
+  const failures = Array.isArray(source) ? source.filter(c => c.allowedModules.includes("autopilot") && deviceSyncFailed(c))
+    : source.failures.map(c => ({ ...c, allowedModules: ["autopilot"] }))
+  const issues = failures.flatMap(c => deviceIssue(c, scope))
+  const failed = new Set(failures.map(c => c.id))
+  const figures = { active: active.length, registered: Array.isArray(source) ? registered : source.registered,
+    outdated: failures.filter(c => c.status === "active").length }
   try {
     if (!data) throw new Error("Missing alerts")
     const rows = new Map(data.customers.map(c => [c.id, c]))
@@ -55,7 +73,7 @@ export function partnerSummary(customers: CustomerListItem[], data: StoredOvervi
     const missing = active.flatMap(c => {
       const row = rows.get(c.id)!
       const areas = [
-        c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !deviceSyncFailed(c) && "Devices",
+        c.allowedModules.includes("autopilot") && !row.devices?.syncedAt && !failed.has(c.id) && "Devices",
         (c.allowedModules.includes("licenses") || c.allowedModules.includes("azure")) && !row.licenses?.licensesLastSyncSuccessAt && "Licenses",
       ].filter(Boolean)
       return areas.length ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,

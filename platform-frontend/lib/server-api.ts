@@ -53,6 +53,8 @@ function buildForwardHeaders(
 
 function buildResponseHeaders(response: Response) {
   const headers = new Headers()
+  if (response.headers.get("cache-control")?.split(",").some(value => value.trim().toLowerCase() === "no-store"))
+    headers.set("Cache-Control", "no-store")
 
   for (const name of ["content-type", "content-disposition", "retry-after"]) {
     const value = response.headers.get(name)
@@ -79,7 +81,7 @@ export async function proxyToPlatformApi(
   if (session?.kind === "customer" && /^\/api\/(?:v1\/)?admin(?:\/|$)/i.test(pathname))
     return new NextResponse(null, { status: 403 })
   const url = `${getPlatformApiUrl()}${options?.path ?? path}`
-  const discovery = /^\/api\/v1\/admin\/customers\/partner-center\/?$/i.test(new URL(url).pathname)
+  const discovery = /^\/api\/v1\/admin\/customers\/partner-center(?:\/page)?\/?$/i.test(new URL(url).pathname)
   const notifications = notificationLimit(url)
   const silenced = isSilencedPath(url)
   const modules = isCustomerModulesPath(options?.path ?? path)

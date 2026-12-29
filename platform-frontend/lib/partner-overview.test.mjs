@@ -56,3 +56,14 @@ test("failures precede approvals and deadlines, with links scoped to each custom
   assert.match(renewal.text, /01\.05\.2026 \(in 11 days\)/)
   assert.match(renewal.href, /customerId=a&tab=subscriptions&renewal=renewing$/)
 })
+
+test("server figures match device failures to the alert scope and reject a changed membership", () => {
+  const figures = { groups: [{ ids: ["a", "b"], status: "active", devices: true, licenses: false }], active: 2,
+    registered: 4, single: null, failures: [{ id: "b", name: "Customer b", status: "active", autopilotPartnerCenterLastFailedAt: readAt }] }
+  const summary = partnerSummary(figures, { readAt, customers: rows }, scope)
+  assert.equal(summary.registered, 4)
+  assert.equal(summary.outdated, 1)
+  assert.equal(summary.orders, 0)
+  assert.equal(summary.snapshot.items[0].customer, "Customer b")
+  assert.equal(partnerSummary(figures, { readAt, customers: [rows[0], { ...rows[1], id: "c" }] }, scope).orders, null)
+})

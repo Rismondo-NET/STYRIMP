@@ -29,6 +29,8 @@ type Props<T> = {
   server?: {
     loading: boolean
     failure: string
+    /** What the server said about the failure. */
+    message?: string
     nextCursor: string | null
     more: () => void
     retry: () => void
@@ -45,6 +47,8 @@ type Props<T> = {
   clear: () => void
   empty: ReactNode
   detailRows?: T[]
+  /** Keep an open drawer when a server refresh moves its row outside the loaded range. */
+  retainDetail?: boolean
   details: (row: T, close: () => void) => ReactNode
   detailBusy?: boolean
   selectable?: boolean
@@ -213,7 +217,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const inView = rows.filter(row => selected.has(row.id))
   const selectedRows = selection?.rows ?? inView
   const outside = selectedRows.length - inView.length
-  const item = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
+  const [snapshot, setSnapshot] = useState<T>()
+  const current = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
+  const item = current ?? (props.retainDetail && active && snapshot?.id === active ? snapshot : undefined)
+  if (props.retainDetail && current && current !== snapshot) setSnapshot(current)
+  if (!active && snapshot) setSnapshot(undefined)
   if (query !== previous) {
     setPrevious(query)
     setLimit(pageSize)
@@ -375,7 +383,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">Could not load {noun}. <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
     <div ref={end} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}

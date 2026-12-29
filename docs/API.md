@@ -236,7 +236,15 @@ Customer route rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
+| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Optional `search` (literal name or tenant ID, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/selection` | Partner administrators and device operators. Returns `{ hasCustomers, customer }`. Omit `customerId` for the first customer by name then ID, use `none` for existence only, or a GUID to select that exact customer. Missing customers return null. Device operators receive only the device view. |
+| GET | `/api/v1/admin/customers/picker` | Same roles. Up to 50 choices (`id`, `name`, `tenantId`, `status`) ordered by name then ID in `{ items, total, counts, nextCursor }`. Optional literal `search` by name or tenant ID (256 characters), `mode` (picker, or commands for words in the name), `cursor`. Invalid or repeated parameters and mismatched cursors return 400. |
+| GET | `/api/v1/admin/customers/directory` | Exact `Partner.Admin`. All compact choices for certificate scopes and customer sign-in settings. |
+| GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
+| GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name and oldest pending access request time, or 404. |
+| GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
+| GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
 | POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
@@ -249,6 +257,11 @@ Customer route rules:
 | POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/moves` | Start a background move of up to 100 devices |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations` | List recent moves and Partner Center uploads |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations/{operationId}` | Read progress and individual device results |
+
+Discovery pages accept `search` (name, domain or tenant ID, up to 256 characters), `status` (active or suspended),
+`relationship` (one returned option), `view` (local, other, duplicates or empty for all), `sort` (customer, status,
+relationship, duplicate, tenant or domain), `direction` (asc or desc), `readAt` and `cursor`. Counts include all
+views after search and filters. Unknown, repeated or invalid parameters return 400.
 
 Partner route rules:
 - `Partner.Admin` or `Partner.DeviceOperator`
@@ -1850,6 +1863,15 @@ The list and partner status may also include `portalVisible`. This indicates whe
 is available to signed-in customer users. It requires `showToCustomer`, active customer status
 and no installation or customer access hold. Software has no separate portal module switch.
 A failed refresh does not withdraw access to a saved report.
+
+`GET /api/v1/admin/flytimp/page` uses the same permissions and stored data. It returns up to 50
+`items` (same fields plus `id` equal to `customerId`), `total`, `counts`, `nextCursor`, the ten most
+frequent `addresses` and `linked` (the row for optional `customerId`, independent of filters, or null).
+`search` matches name, tenant ID, address or FLYTIMP customer name literally, ignoring case (256 characters maximum).
+`counts` includes the matching total under the empty key and counts by state before applying `view`
+(one state or empty for all). Use `sort` (customer, state, workspace, address, expiry, report or visible),
+`direction` (asc or desc) and `cursor` for subsequent pages. Invalid marks, unknown, repeated or invalid
+parameters return 400.
 
 The list and partner status share the same readiness rules. A successful report is required.
 A rejected or unreadable credential, a customer mismatch or an expiry date before today in

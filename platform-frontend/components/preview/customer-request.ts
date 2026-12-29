@@ -1,3 +1,5 @@
+import { customerPage } from "./customer-page.ts"
+import type { Customer } from "../../lib/billing"
 import { softwareFixture } from "./software.ts"
 import { CUSTOMER_ROLES } from "../../lib/roles.ts"
 import type { CustomerListItem, CustomerProvisionedUser } from "../../types/customers"
@@ -6,6 +8,7 @@ import type { CustomerListItem, CustomerProvisionedUser } from "../../types/cust
 export function createCustomerFixtureRequest(
   initialCustomers: CustomerListItem[],
   initialUsers: Record<string, CustomerProvisionedUser[]>,
+  pricing?: Customer[],
 ): typeof fetch {
   const customers = structuredClone(initialCustomers)
   for (const customer of customers) Object.assign(customer, { disabledModules: ["licenses"] })
@@ -35,6 +38,39 @@ export function createCustomerFixtureRequest(
     const withVisibility = (link: ReturnType<typeof connection>) => ({
       ...link, portalVisible: link.showToCustomer && customers.some(item => item.id === link.customerId && item.status === "active"),
     })
+    if (path === "/api/v1/admin/customers/page" && pricing) {
+      performance.mark(String(input))
+      return customerPage(customers, pricing, new URL(String(input), "http://preview.invalid").searchParams)
+    }
+    if (path.startsWith("/api/v1/admin/flytimp")) performance.mark(String(input))
+    if (path === "/api/v1/admin/flytimp/page") {
+      const params = new URL(String(input), "http://preview.invalid").searchParams
+      const search = params.get("search")?.trim().toLowerCase() ?? ""
+      const view = params.get("view")
+      const all = [...software.values()].map(withVisibility).map(row => ({ ...row, id: row.customerId }))
+      const counts: Record<string, number> = { "": 0 }
+      const usage = new Map<string, number>()
+      const rows = all.filter(row => {
+        counts[row.state] ??= 0
+        if (row.baseUrl) usage.set(row.baseUrl, (usage.get(row.baseUrl) ?? 0) + 1)
+        if (![row.name, row.tenantId, row.baseUrl, row.flytimpCustomerName].some(value => value?.toLowerCase().includes(search))) return false
+        counts[""]++
+        counts[row.state]++
+        return !view || row.state === view
+      })
+      const addresses = [...usage.keys()].sort((a, b) => usage.get(b)! - usage.get(a)! || a.localeCompare(b)).slice(0, 10)
+      const sort = params.get("sort") || "customer"
+      const value = (row: typeof rows[number]) => ({
+        customer: row.name, workspace: row.flytimpCustomerName, address: row.baseUrl, expiry: row.credentialExpiresAt,
+        report: row.summaryAt, visible: row.portalVisible ? "Visible" : row.showToCustomer ? "Hidden while suspended" : "Hidden",
+        state: row.state === "ready" ? "Connected" : row.state,
+      } as Record<string, string | null>)[sort]
+      const direction = params.get("direction") === "desc" ? -1 : 1
+      rows.sort((a, b) => Number(!value(a)) - Number(!value(b)) || direction * (value(a) ?? "").localeCompare(value(b) ?? "") || a.id.localeCompare(b.id))
+      const start = Number(params.get("cursor"))
+      return Response.json({ items: rows.slice(start, start + 50), total: rows.length, counts, addresses,
+        linked: all.find(row => row.id === params.get("customerId")) ?? null, nextCursor: start + 50 < rows.length ? String(start + 50) : null })
+    }
     if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()].map(withVisibility))
     if (path === "/api/v1/admin/customers/verify" && method === "POST") {
       const name = body.tenantId?.endsWith("000005") ? "Cedar Logistics" : body.tenantId?.endsWith("000004") ? "Fabrikam Services" : "Preview customer"

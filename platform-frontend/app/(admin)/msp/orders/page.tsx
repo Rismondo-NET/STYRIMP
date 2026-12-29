@@ -17,9 +17,9 @@ export default async function AdminOrdersRoute(props: {
   const shell = await loadPartnerShell(props, { allCustomers: true })
   const { customerId, customers, me, unavailableId, customersUnavailable } = shell
   const customer = customers.find(item => item.id === customerId)
-  if (customersUnavailable || unavailableId || !customers.length || (customerId && !customer)) {
+  if (customersUnavailable || unavailableId || !shell.hasCustomers || (customerId && !customer)) {
     return <PortalShell variant="admin" active="orders" allCustomers {...shell} title="Orders">
-      <CustomerUnavailable problem={customersUnavailable ? "failed" : customers.length ? "unknown" : "empty"} canAdd />
+      <CustomerUnavailable problem={customersUnavailable ? "failed" : shell.hasCustomers ? "unknown" : "empty"} canAdd />
     </PortalShell>
   }
 

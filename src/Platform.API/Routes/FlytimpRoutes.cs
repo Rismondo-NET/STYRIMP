@@ -29,30 +29,77 @@ public static class FlytimpRoutes
             catch (DbUpdateConcurrencyException) { return jsonMessage(409, "The connection changed. Reload the page."); }
         });
 
-        app.MapGet("/api/v1/admin/flytimp", async (HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        const string listPath = "/api/v1/admin/flytimp";
+        app.MapGet(listPath, async (HttpContext http, PlatformDbContext db, CancellationToken token) =>
         {
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
                 return jsonMessage(403, "You do not have permission to manage this connection.");
-            var rows = await (from customer in db.Customers
-                              join link in db.FlytimpLinks on customer.Id equals link.CustomerId into links
-                              from link in links.DefaultIfEmpty()
-                              orderby customer.Name, customer.Id
-                              select new
-                              {
-                                  customerId = customer.Id, customer.Name, customer.TenantId, customer.Status, customer.AccessHold,
-                                  linked = link != null, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
-                                  showToCustomer = link != null && link.ShowToCustomer,
-                                  link.SummaryAt, link.LastAttemptAt, link.UserErrorReason
-                              }).ToListAsync(token);
-            var paused = await db.Access.IsHeldAsync(token);
-            return Results.Ok(rows.Select(row =>
+            return Results.Ok(await Connections(db, token));
+        }).RequireAuthorization().WithMetadata(new NoStore());
+
+        app.MapGet(listPath + "/page", async (HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return jsonMessage(403, "You do not have permission to manage this connection.");
+            var query = http.Request.Query;
+            var search = query["search"].ToString().Trim();
+            var view = query["view"].ToString();
+            var sort = query["sort"].ToString();
+            var direction = query["direction"].ToString();
+            var scope = new { search, view, sort, direction };
+            Guid customerId = default;
+            if (query.Any(pair => pair.Key is not ("search" or "view" or "sort" or "direction" or "cursor" or "customerId")
+                    || pair.Value.Count != 1 || pair.Value.ToString().Any(char.IsControl))
+                || query["search"].ToString().Length > 256
+                || view is not ("" or "ready" or "needs_attention" or "not_configured" or "unavailable")
+                || sort is not ("" or "customer" or "state" or "workspace" or "address" or "expiry" or "report" or "visible")
+                || direction is not ("" or "asc" or "desc")
+                || query.ContainsKey("customerId") && !Guid.TryParseExact(query["customerId"], "D", out customerId))
+                return jsonMessage(400, "Check the customer, search, connection status and sort order.");
+            ConnectionMark? mark = null;
+            if (query.ContainsKey("cursor") && !PageCursor.TryRead(listPath, scope, query["cursor"].ToString(), out mark))
+                return jsonMessage(400, "The connection list has expired. Reload the page.");
+
+            var all = await Connections(db, token);
+            var counts = all.Select(row => row.State).Distinct().ToDictionary(state => state, _ => 0);
+            counts[""] = 0;
+            bool Matches(string? value) => value?.Contains(search, StringComparison.OrdinalIgnoreCase) == true;
+            var matching = new List<Connection>();
+            foreach (var row in all)
             {
-                var health = FlytimpHealth.Check(row.linked, row.SummaryAt, row.CredentialExpiresAt, row.UserErrorReason);
-                return new { row.customerId, row.Name, row.TenantId, row.Status, row.linked, row.BaseUrl,
-                    row.FlytimpCustomerName, row.CredentialExpiresAt, row.showToCustomer, row.SummaryAt,
-                    portalVisible = row.showToCustomer && row.Status == "active" && !row.AccessHold && !paused,
-                    row.LastAttemptAt, row.UserErrorReason, health.State, health.Ready, health.ReadyReason };
-            }));
+                if (!Matches(row.Name) && !Matches(row.TenantId) && !Matches(row.BaseUrl) && !Matches(row.FlytimpCustomerName)) continue;
+                counts[""]++;
+                counts[row.State]++;
+                if (view == "" || view == row.State) matching.Add(row);
+            }
+            string? Value(Connection row) => sort switch
+            {
+                "state" => row.State switch { "ready" => "Connected", "needs_attention" => "Needs attention",
+                    "not_configured" => "Not set up", _ => "Unavailable" },
+                "workspace" => row.FlytimpCustomerName, "address" => row.BaseUrl,
+                "expiry" => row.CredentialExpiresAt?.ToString("O"), "report" => row.SummaryAt?.ToString("O"),
+                "visible" => !row.ShowToCustomer ? "Hidden" : row.Status != "active" ? "Hidden while suspended"
+                    : row.PortalVisible ? "Visible" : "Access paused",
+                _ => row.Name
+            };
+            var comparer = PageCursor.Order(direction == "desc");
+            var page = matching.OrderBy(Value, comparer).ThenBy(row => row.CustomerId).SkipWhile(row =>
+            {
+                if (mark == null) return false;
+                var diff = comparer.Compare(Value(row), mark.Value);
+                return diff < 0 || diff == 0 && row.CustomerId.CompareTo(mark.CustomerId) <= 0;
+            }).Take(51).ToArray();
+            var nextCursor = page.Length <= 50 ? null : PageCursor.Write(listPath, scope,
+                new ConnectionMark(Value(page[49]), page[49].CustomerId));
+            var addresses = all.Where(row => row.BaseUrl != null).CountBy(row => row.BaseUrl!)
+                .OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal).Take(10).Select(pair => pair.Key);
+            var linked = query.ContainsKey("customerId") ? all.Find(row => row.CustomerId == customerId) : null;
+            return Results.Ok(new { items = page.Take(50).Select(row => new
+            {
+                id = row.CustomerId, row.CustomerId, row.Name, row.TenantId, row.Status, row.Linked, row.BaseUrl,
+                row.FlytimpCustomerName, row.CredentialExpiresAt, row.ShowToCustomer, row.SummaryAt, row.PortalVisible,
+                row.LastAttemptAt, row.UserErrorReason, row.State, row.Ready, row.ReadyReason
+            }), counts, total = matching.Count, nextCursor, addresses, linked });
         }).RequireAuthorization().WithMetadata(new NoStore());
 
         admin.MapGet("/flytimp", (Guid customerId, bool? storedOnly, PlatformDbContext db, FlytimpRefresh refresh, CancellationToken token) =>
@@ -170,6 +217,37 @@ public static class FlytimpRoutes
             await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
                 "flytimp.unlinked", "customer", customerId, "success", Detail(link), token);
             return Results.Ok(new { message = "Revoke the credential in FLYTIMP too." });
+        });
+    }
+
+    private sealed record ConnectionMark(string? Value, Guid CustomerId);
+    private sealed record Connection(Guid CustomerId, string Name, string TenantId, string Status, bool Linked,
+        string? BaseUrl, string? FlytimpCustomerName, DateOnly? CredentialExpiresAt, bool ShowToCustomer,
+        DateTimeOffset? SummaryAt, bool PortalVisible, DateTimeOffset? LastAttemptAt, string? UserErrorReason,
+        string State, bool Ready, string? ReadyReason);
+
+    // All status counts and the state order use Check. Keep credentials and report JSON out of this projection.
+    private static async Task<List<Connection>> Connections(PlatformDbContext db, CancellationToken token)
+    {
+        var rows = await (from customer in db.Customers
+                          join link in db.FlytimpLinks on customer.Id equals link.CustomerId into links
+                          from link in links.DefaultIfEmpty()
+                          orderby customer.Name, customer.Id
+                          select new
+                          {
+                              customer.Id, customer.Name, customer.TenantId, customer.Status, customer.AccessHold,
+                              Linked = link != null, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
+                              Show = link != null && link.ShowToCustomer,
+                              link.SummaryAt, link.LastAttemptAt, link.UserErrorReason
+                          }).ToListAsync(token);
+        var paused = await db.Access.IsHeldAsync(token);
+        return rows.ConvertAll(row =>
+        {
+            var health = FlytimpHealth.Check(row.Linked, row.SummaryAt, row.CredentialExpiresAt, row.UserErrorReason);
+            return new Connection(row.Id, row.Name, row.TenantId, row.Status, row.Linked, row.BaseUrl,
+                row.FlytimpCustomerName, row.CredentialExpiresAt, row.Show, row.SummaryAt,
+                row.Show && row.Status == "active" && !row.AccessHold && !paused,
+                row.LastAttemptAt, row.UserErrorReason, health.State, health.Ready, health.ReadyReason);
         });
     }
 

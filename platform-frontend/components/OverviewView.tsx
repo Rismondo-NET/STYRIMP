@@ -28,7 +28,7 @@ type Props = Omit<OverviewInput, "audience" | "links" | "canRequest" | "canOrder
   setup?: Setup | null
   partnerCustomer?: CustomerListItem
   updatesUnavailable?: boolean
-  access?: SignInCustomer | null
+  access?: Pick<SignInCustomer, "id" | "name" | "oldestPendingAt"> | null
   softwareFixture?: SoftwareStatus
 }
 

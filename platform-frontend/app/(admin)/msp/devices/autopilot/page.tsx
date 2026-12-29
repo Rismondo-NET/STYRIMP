@@ -14,11 +14,11 @@ export default async function AdminAutopilotDevicesPage({ searchParams }: PagePr
   const roles = session.user?.roles ?? []
   if (!roles.includes("Partner.Admin") && !roles.includes("Partner.DeviceOperator")) redirect("/dashboard")
 
-  const { me, customers, customer, problem, unavailableId } = await loadPartnerScope((await searchParams).customerId)
+  const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope((await searchParams).customerId)
 
-  return <PortalShell variant="admin" active="devices" me={me} customerId={customer?.id} customers={customers} unavailableId={unavailableId} title={customer ? undefined : "Autopilot devices"}>
+  return <PortalShell variant="admin" active="devices" me={me} customerId={customer?.id} customers={customers} hasCustomers={hasCustomers} unavailableId={unavailableId} title={customer ? undefined : "Autopilot devices"}>
     {/* The key drops every selection, open form and running request of the previous customer. */}
-    {customer ? <AutopilotDevicesPage key={customer.id} mode="admin" me={me} customers={customers} customerId={customer.id} />
+    {customer ? <AutopilotDevicesPage key={customer.id} mode="admin" me={me} customerId={customer.id} />
       : <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />}
   </PortalShell>
 }

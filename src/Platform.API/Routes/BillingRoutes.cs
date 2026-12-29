@@ -69,15 +69,14 @@ public static class BillingRoutes
         {
             var defaults = await db.BillingSettings.AsNoTracking().SingleAsync(token);
             var customers = await db.Customers.AsNoTracking().OrderBy(c => c.Name).ToListAsync(token);
-            return Results.Ok(customers.Select(c => new
-            {
-                c.Id, c.Name, market = c.BillingMarket, markupPercent = c.BillingMarkupPercent,
-                effectiveMarket = c.BillingMarket ?? defaults.Market, effectiveCurrency = defaults.Currency,
-                effectiveMarkup = c.BillingMarkupPercent ?? defaults.MarkupPercent,
-                c.AzureMarkupPercent, effectiveAzureMarkup = Pricing.AzureMarkup(c, defaults),
-                azureEnabled = HasModule(c, "azure-costs"),
-                enabled = HasModule(c, "costs"), showPrices = HasModule(c, "prices"), c.LicensesCommerceMode
-            }));
+            return Results.Ok(customers.Select(c => CustomerPrice(c, defaults)));
+        });
+        admin.MapGet("/customers/{customerId:guid}", async (Guid customerId, HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            if (http.Request.Query.Count != 0) return Error(400, "Use the customer link without extra parameters.");
+            var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == customerId, token);
+            if (customer == null) return Error(404, "This customer is unavailable. Choose another customer.");
+            return Results.Ok(CustomerPrice(customer, await db.BillingSettings.AsNoTracking().SingleAsync(token)));
         });
         admin.MapGet("/customers/{customerId:guid}/estimate", async (Guid customerId, EstimateService estimates, CancellationToken token) =>
             Results.Ok(await estimates.EstimateAsync(customerId, token)));
@@ -166,6 +165,16 @@ public static class BillingRoutes
             return Error(503, "Billing data is unavailable. Try again in a few minutes.");
         }
     }
+
+    private static object CustomerPrice(Customer c, BillingSettings defaults) => new
+    {
+        c.Id, c.Name, market = c.BillingMarket, markupPercent = c.BillingMarkupPercent,
+        effectiveMarket = c.BillingMarket ?? defaults.Market, effectiveCurrency = defaults.Currency,
+        effectiveMarkup = c.BillingMarkupPercent ?? defaults.MarkupPercent,
+        c.AzureMarkupPercent, effectiveAzureMarkup = Pricing.AzureMarkup(c, defaults),
+        azureEnabled = HasModule(c, "azure-costs"),
+        enabled = HasModule(c, "costs"), showPrices = HasModule(c, "prices"), c.LicensesCommerceMode
+    };
 
     private static bool HasModule(Customer customer, string key) => customer.AllowedModules.Contains(key, StringComparer.OrdinalIgnoreCase);
 
