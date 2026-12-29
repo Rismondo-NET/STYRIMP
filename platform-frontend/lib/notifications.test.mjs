@@ -20,7 +20,7 @@ test("only partner administrators see the notification command, activity link or
 })
 
 test("the proxy covers the settings and test URLs and requires an exact origin for both writes", () => {
-  for (const path of [notificationPath, notificationPath + "/test", notificationPath + "/preview", notificationPath + "/branding", "/api/v1/admin/NOTIFICATIONS/test?x=1", "/api/v1/admin/%6eotifications"]) {
+  for (const path of ["/api/v1/admin/webhooks", "/api/v1/admin/webhooks/id/rotate", notificationPath, notificationPath + "/test", notificationPath + "/preview", notificationPath + "/branding", "/api/v1/admin/NOTIFICATIONS/test?x=1", "/api/v1/admin/%6eotifications"]) {
     const url = origin + path
     assert.ok(isNotificationPath(url))
     assert.ok(canProxyNotifications({ ...request, url }, "POST", admin.roles))

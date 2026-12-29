@@ -1583,3 +1583,85 @@ A failed deployment, missing installation or open update issue needs attention. 
 a fresh, complete report with confirmed installations, no outstanding outcomes and no stale,
 undated or unidentified device results. Names that contain a directory or app ID become `Unknown`.
 Apps removed from Intune are left out once FLYTIMP confirms the removal.
+
+## Webhooks
+
+In **Settings > Notifications**, a partner administrator can register an HTTPS
+receiver. All routes below require the exact `Partner.Admin` role and return
+`Cache-Control: no-store`. Use same-origin JSON POSTs for changes, including
+an empty object where there are no fields. The base is `/api/v1/admin/webhooks`.
+
+| Method and suffix | Behaviour |
+| --- | --- |
+| GET base | Returns `jobsEnabled`, `customers` (ID, name and tenant ID) and `receivers` with ID, name, host, customerId, areas, enabled, expiresAt, updatedAt, lastDelivery (last acceptance) and failingSince (first unresolved event time). |
+| POST base | Create with `name` (1–100 characters), `address`, `customerId` (null for all), nonempty `areas`, optional UTC `expiresAt`. Always starts off. Returns `id`, `updatedAt` and the one-time `secret`. |
+| POST /{id}/update | Replace settings including `enabled`. Omit or send null for `address` to keep it. Send the listed `updatedAt`. Another value is a stale edit and returns 409. |
+| POST /{id}/rotate | Needs `updatedAt` like an update. Immediately replace the signing key and return `id`, `updatedAt` and `secret` once. |
+| POST /{id}/test | Send a signed `test` immediately, even when off or jobs are stopped. No customer data, no retries. An expired receiver or suspended customer prevents the test. Returns `id` and `error` (null on success). |
+| POST /{id}/delete | Needs `updatedAt` like an update. Remove the receiver and its history. |
+| GET /{id}/deliveries | Newest 20 events with id, type, createdAt, attempts, nextAttemptAt, deliveredAt, failedAt and a safe lastError. |
+
+Addresses may contain a path and query, up to 2,048 characters in total.
+Credentials in the authority, fragments, redirects, proxies, loopback, link-local
+and unspecified addresses are disallowed. Private network receivers are supported.
+Only the host is displayed. The full address and signing key are encrypted separately
+with the installation encryption key. Keep the signing key safe. Rotate it if lost.
+
+### Event body and delivery
+
+The body is UTF-8 JSON. For example,
+
+```json
+{"schemaVersion":1,"id":"0111463d-1844-4137-9b53-e8bd9577d98f","type":"autopilot.batch.created","occurredAt":"2026-12-29T08:30:00+00:00","customerId":"72a8fd18-334d-4ed1-95f2-d473a1196d04","area":"devices","result":"success","message":"Created a device upload."}
+```
+
+Only listed customer or partner Activity actions are eligible. Select `requests`
+(license requests), `azure` (Azure requests), `licenses` (other license activity),
+`devices` or `customers`. User and administrator events are excluded.
+The type is the action, the message is fixed, and the result is `success`, `requested`, `unknown` or
+`failure` (including partial failures). `requested` means the change was
+started and a later event carries its outcome. `unknown` means STYRIMP could not confirm the outcome. The customer ID is null for unscoped
+events. Tests use type and area `test`. Use the read-only integration API with
+its own credential for details. Names, actors, audit details and provider text
+are never sent.
+
+Delivery is retried for a limited time, can repeat and has no guaranteed order.
+Deduplicate by event ID. An event that cannot be delivered within 24 hours is given
+up, even without an attempt when background jobs were off that long. Use the
+integration API to fill such a gap.
+Only events recorded while enabled are queued. Each minute workers take up to
+100 events, with a ten-second timeout per attempt. After a failure
+a receiver rests until the next run, and a run starts no attempt after 40 seconds. Any 2xx succeeds. HTTP 410
+turns the receiver off. Other failures retry after 1, 5, 15, 60 and 180 minutes,
+then every six hours until 24 hours after the event. A longer Retry-After delays
+the attempt up to six hours. Delivery stops while background jobs are off.
+Turning off, replacing the address, changing customer or removing an area clears
+all waiting events of the receiver.
+Workers recheck expiry, scope, areas and customer status before each attempt and drop
+what no longer matches. Suspending a customer drops all its earlier events for good.
+The suspension itself is not sent. Completed and failed records expire
+after 30 days.
+
+### Verify before processing
+
+STYRIMP sends `webhook-id`, `webhook-timestamp` (Unix seconds) and
+`webhook-signature` (`v1,` followed by standard base64). Decode the 32 random
+key bytes after `whsec_`. Sign the ID, a dot, timestamp, a dot and the exact
+request body with HMAC-SHA256. This Python example takes case-insensitive
+HTTP headers and the original bytes. Reject errors and false results.
+
+```python
+import base64, hashlib, hmac, json, time
+
+def verify(headers, body, secret):
+    event_id = headers["webhook-id"]
+    stamp = headers["webhook-timestamp"]
+    if not secret.startswith("whsec_") or abs(time.time() - int(stamp)) > 300:
+        return False
+    key = base64.b64decode(secret[6:], validate=True)
+    signed = (event_id + "." + stamp + ".").encode("ascii") + body
+    digest = hmac.new(key, signed, hashlib.sha256).digest()
+    expected = "v1," + base64.b64encode(digest).decode("ascii")
+    return (len(key) == 32 and hmac.compare_digest(expected, headers["webhook-signature"])
+            and json.loads(body)["id"] == event_id)
+```

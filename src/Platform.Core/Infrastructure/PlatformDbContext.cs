@@ -5,6 +5,8 @@ namespace Platform.Core.Infrastructure;
 
 public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
 {
+    public DbSet<Webhook> Webhooks => Set<Webhook>();
+    public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
@@ -29,6 +31,25 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<Webhook>(entity =>
+        {
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.Enabled).HasDefaultValue(false);
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_webhook_areas",
+                "cardinality(areas) > 0 AND areas <@ ARRAY['requests','licenses','azure','devices','customers']::text[]"));
+        });
+
+        modelBuilder.Entity<WebhookDelivery>(entity =>
+        {
+            entity.HasOne<Webhook>().WithMany().HasForeignKey(e => e.WebhookId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<AuditEvent>().WithMany().HasForeignKey(e => e.AuditEventId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => new { e.WebhookId, e.AuditEventId }).IsUnique();
+            entity.HasIndex(e => e.NextAttemptAt).HasFilter("next_attempt_at IS NOT NULL");
+        });
+
+        modelBuilder.Entity<AuditEvent>().HasIndex(e => e.CustomerId).HasFilter("action = 'customer.suspended'")
+            .HasDatabaseName("ix_audit_events_suspensions");
 
         modelBuilder.Entity<FlytimpLink>(entity =>
         {
