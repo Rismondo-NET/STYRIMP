@@ -22,6 +22,9 @@ const toggles = [
   ["backgroundJobs", "Background jobs", "Turning this off pauses scheduled device sync, upload validation and result checks, device moves and email notifications."],
 ] as const
 
+// Read only when a save starts, never while rendering.
+const startedAt = () => Date.now()
+
 export default function GeneralSettings({ initial, preview = false }: { initial: GeneralStatus | null; preview?: boolean }) {
   const router = useRouter()
   const [status, setStatus] = useState(initial)
@@ -111,7 +114,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
       return
     }
     setSaving(true)
-    const since = Date.now()
+    const since = startedAt()
     try {
       const response = await fetch(generalPath, {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
