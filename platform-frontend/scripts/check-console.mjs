@@ -123,8 +123,14 @@ async function drawer(tab) {
     await open()
     await evaluate(`{ const button = document.querySelector("${trigger}"); button.focus(); button.click() }`)
     await wait(`document.querySelector("${overlay}")`)
+    // The search returns focus in its close event, which arrives after the dialog has closed.
+    await evaluate(`{
+      const dialog = document.querySelector("dialog[open]")
+      window.overlayDone = !dialog
+      dialog?.addEventListener("close", () => { window.overlayDone = true }, { once: true })
+    }`)
     await escape(tab)
-    await wait(`!document.querySelector("${overlay}")`)
+    await wait(`window.overlayDone && !document.querySelector("${overlay}")`)
     assert.ok(await evaluate('document.querySelector(".portal-menu").offsetWidth'), trigger + " Escape keeps the menu open")
     assert.ok(await evaluate(`document.activeElement === document.querySelector("${trigger}")`), trigger + " focus return")
     await escape(tab)

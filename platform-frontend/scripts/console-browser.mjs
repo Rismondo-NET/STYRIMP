@@ -67,7 +67,12 @@ async function newTab(browser, http, origin) {
     await evaluate("document.fonts.ready.then(() => true)")
     // A working React handler shows that the shell is hydrated.
     await wait('document.querySelector(".command-dialog").open || (document.querySelector(".command-trigger").click(), false)')
-    await evaluate('document.querySelector(".command-dialog").close()')
+    // The close event returns focus. It arrives after the dialog has closed.
+    await evaluate(`new Promise(done => {
+      const dialog = document.querySelector(".command-dialog")
+      dialog.addEventListener("close", () => done(true), { once: true })
+      dialog.close()
+    })`)
   }
   const resize = (width, height = 900) => send("Emulation.setDeviceMetricsOverride", { width, height, mobile: false, deviceScaleFactor: 1 })
   const scheme = value => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] })
