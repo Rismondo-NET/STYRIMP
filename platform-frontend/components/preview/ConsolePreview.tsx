@@ -10,6 +10,7 @@ import OrdersPage from "@/components/licenses/OrdersPage"
 import { buildLinks, canOrderLicenses } from "@/lib/navigation"
 import { everyCustomer, selectCustomer } from "@/lib/customer-selection"
 import OverviewView from "@/components/OverviewView"
+import { softwareFixture } from "./software"
 import AutopilotDevicesPage from "@/components/AutopilotDevicesPage"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import LicenseWorkbench, { type LicenseBasketDraft } from "@/components/licenses/LicenseWorkbench"
@@ -81,7 +82,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   if (page === "dashboard" || page === "admin-overview") {
     const failed = { data: null, error: "Unavailable in this preview state" }
     const uploads = devices.map((device, index) => ({ ...device, uploadedDate: new Date(Date.UTC(2026, 3, index < 12 ? 18 : 20, 12, index < 12 ? 0 : index)).toISOString() }))
-    return <OverviewView preview readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
+    return <OverviewView preview softwareFixture={softwareFixture(state)} readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
       canRegisterDevices={capabilities.canUploadToExistingDeviceGroup} licensesEnabled={searchParams.get("licenses") !== "disabled"} azureEnabled customerStatus={customer.status}
       autopilotEnabled={searchParams.get("autopilot") !== "disabled"}
       licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}

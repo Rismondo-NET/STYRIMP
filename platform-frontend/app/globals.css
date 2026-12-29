@@ -1168,6 +1168,8 @@ button, input, select, textarea { font-family: inherit; }
 :where(.customer-back) > svg { width: 16px; height: 16px; margin-left: -4px; }
 .customer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; }
 .customer-column { display: grid; gap: 20px; min-width: 0; }
+#software { overflow-wrap: anywhere; }
+#software .overview-row { flex-wrap: wrap; }
 .customer-panel-wide { grid-column: 1 / -1; }
 .customer-panel { display: grid; gap: 16px; padding: 16px; border-top: 1px solid var(--border); }
 .customer-panel:has(> .customers-toggle-list) { padding-block: 4px; }
@@ -1491,6 +1493,7 @@ button, input, select, textarea { font-family: inherit; }
 .overview { display: grid; gap: 24px; min-width: 0; container-type: inline-size; }
 .overview-standing, .overview-panel { overflow: hidden; margin: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--panel-shadow); }
 .overview-standing { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; list-style: none; }
+.overview-standing:where(:has(> li:nth-child(5))) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 :where(.overview-standing) > li { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-content: start; gap: 2px 12px; padding: 16px 20px; box-shadow: -1px 0 0 var(--border), 0 -1px 0 var(--border); }
 :where(.overview-standing > li:has(a):hover) { background: var(--table-row-hover); }
 :where(.overview-standing > li) > .state-icon { grid-row: 1 / span 3; margin-top: 1px; }
@@ -1520,6 +1523,7 @@ a.overview-row-link:hover { background: var(--table-row-hover); }
 :where(.overview-columns) > :only-child { grid-column: 1 / -1; }
 @container (max-width: 63.99rem) {
   .overview-standing { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-standing > li:nth-child(5):last-child { grid-column: 1 / -1; }
   .overview-columns { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 32rem) {

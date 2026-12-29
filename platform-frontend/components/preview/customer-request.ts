@@ -1,3 +1,4 @@
+import { softwareFixture } from "./software.ts"
 import { CUSTOMER_ROLES } from "../../lib/roles.ts"
 import type { CustomerListItem, CustomerProvisionedUser } from "../../types/customers"
 
@@ -7,6 +8,7 @@ export function createCustomerFixtureRequest(
   initialUsers: Record<string, CustomerProvisionedUser[]>,
 ): typeof fetch {
   const customers = structuredClone(initialCustomers)
+  const software = new Map(customers.map((item, index) => [item.id, { ...softwareFixture(), linked: index === 0 }]))
   const users = structuredClone(initialUsers)
   const error = (message: string, status = 400) => Response.json({ message }, { status })
 
@@ -38,6 +40,14 @@ export function createCustomerFixtureRequest(
     const customer = customers.find(entry => entry.id === match?.[1])
     if (!customer || !match) return error("No customer is available for this preview action.", 404)
     const suffix = match[2]
+    if (suffix.startsWith("/flytimp")) {
+      const link = software.get(customer.id) ?? softwareFixture()
+      if (method === "DELETE") link.linked = false
+      if (suffix === "/flytimp/visibility") link.showToCustomer = body.showToCustomer
+      else if (method === "PUT") Object.assign(link, { linked: true, credentialExpiresAt: body.credentialExpiresAt })
+      software.set(customer.id, link)
+      return Response.json(link)
+    }
     if (!suffix && method === "GET") return Response.json({ customer, users: users[customer.id] || [] })
     if (!suffix && method === "PATCH" && typeof body.enabled === "boolean") {
       customer.autopilotPartnerCenterSyncEnabled = body.enabled

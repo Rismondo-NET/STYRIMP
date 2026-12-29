@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Mail, Plus, Trash2 } from "lucide-react"
 import NotificationBranding from "@/components/NotificationBranding"
+import Webhooks from "@/components/Webhooks"
 import SettingsNav from "@/components/SettingsNav"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,6 +18,7 @@ export default function Notifications({ initial, preview = false }: { initial: N
     <SettingsNav active="notifications" preview={preview} />
     {initial ? <Editor initial={initial} preview={preview} />
       : <p className="empty-panel" role="alert">Notification settings are unavailable. Reload the page to try again.</p>}
+    <Webhooks preview={preview} jobsEnabled={initial?.jobsEnabled ?? false} />
   </section>
 }
 

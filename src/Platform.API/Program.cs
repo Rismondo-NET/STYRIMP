@@ -59,6 +59,14 @@ if (azureAdOverrides.Count > 0)
     builder.Configuration.AddInMemoryCollection(azureAdOverrides);
 }
 
+builder.Services.AddSingleton(new FlytimpCredentialStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
+builder.Services.AddSingleton<FlytimpClient>();
+builder.Services.AddSingleton<FlytimpRefresh>();
+builder.Services.AddHttpClient("Flytimp", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+    client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+}).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(FlytimpClient.Handler);
 builder.Services.AddHttpClient("ClientSecretValidation").RemoveAllLoggers();
 builder.Services.AddSingleton<EncryptedClientSecretStore>();
 builder.Services.AddSingleton<IRuntimeClientSecrets>(sp => sp.GetRequiredService<EncryptedClientSecretStore>());
@@ -132,6 +140,11 @@ builder.Services.AddSingleton(new NotificationMail(new SmtpPasswordStore(builder
     Environment.GetEnvironmentVariable("STYRIMP_PUBLIC_URL"), hangfireServerEnabled));
 builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddScoped<NotificationJob>();
+builder.Services.AddSingleton(new WebhookStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
+builder.Services.AddHttpClient("Webhooks", client => client.Timeout = TimeSpan.FromSeconds(10))
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(FlytimpClient.Handler);
+builder.Services.AddSingleton<WebhookSender>();
+builder.Services.AddScoped<WebhookJob>();
 builder.Services.AddSingleton<LicenseCatalog>();
 builder.Services.AddScoped<PriceListImport>();
 builder.Services.AddScoped<EstimateService>();
@@ -189,6 +202,7 @@ if (hangfireServerEnabled)
 {
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+    recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
         job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<SyncScheduledAutopilotPartnerCenterDevicesJob>(
@@ -204,6 +218,13 @@ if (hangfireServerEnabled)
         "*/10 * * * *");
 }
 
+// Include binding, authentication and scope failures in the connection's no-store policy.
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<FlytimpRoutes.NoStore>() != null)
+        context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.Use(UpdateGuard.ProtectWrites);
@@ -764,12 +785,14 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 
 app.MapLicenseRoutes();
 app.MapInventoryRoutes(HasPartnerRole);
+app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
+app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();

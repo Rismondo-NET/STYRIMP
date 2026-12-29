@@ -1,18 +1,22 @@
-namespace Platform.API.Routes;
+namespace Platform.Core.Services;
 
-internal enum ActivityAudience { Customer, Partner, Administrator }
+public enum ActivityAudience { Customer, Partner, Administrator }
 
-internal sealed record ActivityAction(string Area, ActivityAudience Audience, string Message, string? Destination = null);
+public sealed record ActivityAction(string Area, ActivityAudience Audience, string Message, string? Destination = null);
 
-internal static class ActivityActions
+public static class ActivityActions
 {
     // What the partner does to the customer's account and settings stays with the partner.
     // Only explicitly customer-visible actions can appear in the portal. Never use stored
     // action names, target types or detail JSON as a fallback for display text.
-    internal static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
+    public static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
 
-    internal static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
+    public static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
     {
+        ["flytimp.linked"] = new("customers", ActivityAudience.Partner, "Linked FLYTIMP."),
+        ["flytimp.credential.replaced"] = new("customers", ActivityAudience.Partner, "Replaced the FLYTIMP credential."),
+        ["flytimp.visibility"] = new("customers", ActivityAudience.Partner, "Changed software reporting visibility."),
+        ["flytimp.unlinked"] = new("customers", ActivityAudience.Partner, "Unlinked FLYTIMP."),
         ["customer.created"] = new("customers", ActivityAudience.Partner, "Added the customer account.", "overview"),
         ["customer.verified"] = new("customers", ActivityAudience.Partner, "Verified the customer relationship.", "overview"),
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),
@@ -77,6 +81,10 @@ internal static class ActivityActions
         ["client_secret.interrupted"] = new("settings", ActivityAudience.Administrator, "A credential change was interrupted.", "settings"),
         ["client_secret.validation_failed"] = new("settings", ActivityAudience.Administrator, "Could not validate a replacement credential.", "settings"),
         ["client_secret.recovery_from_unreadable_store"] = new("settings", ActivityAudience.Administrator, "Started recovery after the credential store could not be read.", "settings"),
+        ["webhook.cleanup"] = new("settings", ActivityAudience.Administrator, "Removed old webhook delivery records.", "notifications"),
+        ["webhook.changed"] = new("settings", ActivityAudience.Administrator, "Changed a webhook receiver.", "notifications"),
+        ["webhook.test"] = new("settings", ActivityAudience.Administrator, "Tested a webhook receiver.", "notifications"),
+        ["webhook.failed"] = new("settings", ActivityAudience.Administrator, "Stopped sending an event to a webhook receiver.", "notifications"),
         ["notifications.changed"] = new("settings", ActivityAudience.Administrator, "Changed request notifications.", "notifications"),
         ["notifications.test"] = new("settings", ActivityAudience.Administrator, "Queued a notification test.", "notifications"),
         ["notifications.claimed"] = new("settings", ActivityAudience.Administrator, "Started sending a notification.", "notifications"),
