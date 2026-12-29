@@ -536,6 +536,33 @@ test("optional organisation login, portal access withdrawal and console separati
   const login = await (await page("/login")).text()
   for (const text of ["Sign in with your organisation", "Guest account", "Partner staff"]) assert.ok(login.includes(text))
   assert.equal((await page("/api/customer-auth/csrf")).status, 200)
+  const portal = (path, cookie = "") => fetch(web + path, { redirect: "manual", headers: {
+    cookie, "x-forwarded-host": "portal.example.test", "x-forwarded-proto": "https", "x-styrimp-portal": "customer",
+  } })
+  const guest = await (await portal("/login")).text()
+  assert.match(guest, /Guest account/)
+  assert.match(guest, /Sign in with your organisation/)
+  assert.doesNotMatch(guest, /Partner staff/)
+  const csrf = await portal("/api/auth/csrf")
+  assert.ok(csrf.headers.getSetCookie().some(line => line.startsWith("__Host-authjs.csrf=")))
+  for (const line of csrf.headers.getSetCookie()) assert.doesNotMatch(line, /domain=/i)
+  const staffCsrf = await fetch(web + "/api/auth/csrf", { headers: {
+    "x-forwarded-host": "admin.example.test", "x-forwarded-proto": "https", "x-styrimp-portal": "admin",
+  } })
+  assert.ok(staffCsrf.headers.getSetCookie().some(line => line.startsWith("__Host-authjs.csrf=")))
+  for (const line of staffCsrf.headers.getSetCookie()) assert.doesNotMatch(line, /domain=/i)
+  const salt = "__Host-authjs.session-token"
+  const partner = salt + "=" + await encode({ salt, secret, token: {
+    roles: ["Partner.Admin"], accessToken: "staff", accessTokenExpiresAt: Date.now() + 3600000,
+  } })
+  assert.equal((await portal("/signed-in", partner)).headers.get("location"), "/login")
+  assert.equal((await portal("/login", partner)).status, 200)
+  state = { roles: ["Customer.Viewer"], modules: [], syncReady: true }
+  const guestCookie = salt + "=" + await encode({ salt, secret, token: {
+    roles: state.roles, accessToken: "guest", accessTokenExpiresAt: Date.now() + 3600000,
+  } })
+  assert.equal((await portal("/signed-in", guestCookie)).headers.get("location"), "/dashboard")
+  assert.equal((await portal("/dashboard", guestCookie)).status, 200)
   const consent = await page("/api/customer-auth/callback/customer?error=consent_required")
   assert.equal(new URL(consent.headers.get("location")).search, "?error=consent")
   assert.match(await (await page("/customer-access?error=consent")).text(), /Microsoft administrator/)

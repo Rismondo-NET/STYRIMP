@@ -12,6 +12,7 @@ export type CertificateCredential = {
 }
 
 export type CertificateSettings = {
+  customerCertificate?: { dnsNames: string[]; notAfter: string } | null
   certificate: { dnsNames: string[]; fingerprint: string; notAfter: string } | null
   issuer: string | null
   /** Caddy issues and renews this certificate by itself. */

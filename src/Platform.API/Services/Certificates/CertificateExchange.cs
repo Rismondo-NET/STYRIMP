@@ -8,7 +8,7 @@ using Platform.Core.Entities;
 namespace Platform.API.Services.Certificates;
 
 internal sealed record CertificateHost(Guid InstanceId, string Hostname, string ExternalHostname, int Port,
-    string? SavedFingerprint);
+    string? SavedFingerprint, string CustomerHostname = "");
 internal sealed record CertificateResult(Guid RequestId, string State, string Code, string? Fingerprint = null);
 internal sealed record ServedCertificate(string Fingerprint, DateTimeOffset NotBefore, DateTimeOffset NotAfter,
     string[] DnsNames, string Chain, [property: JsonIgnore] string Issuer);
@@ -75,6 +75,18 @@ internal class CertificateExchange(string root, string? version)
             return result ?? throw CertificateRefusal.Listener();
         }
         catch when (!token.IsCancellationRequested) { throw CertificateRefusal.Listener(); }
+    }
+
+    internal async Task<ServedCertificate?> CustomerCertificateAsync(CertificateHost host, CancellationToken token)
+    {
+        if (string.IsNullOrEmpty(host.CustomerHostname)) return null;
+        var served = await ServedAsync(host with { Hostname = host.CustomerHostname }, token);
+        using var leaf = X509Certificate2.CreateFromPem(served.Chain);
+        if (!leaf.MatchesHostname(host.CustomerHostname, allowCommonName: false) ||
+            host.SavedFingerprint != null && host.SavedFingerprint != served.Fingerprint)
+            throw new CertificateRefusal(409, "HOSTNAME_MISMATCH",
+                $"Check the certificate served for {host.CustomerHostname}.");
+        return served;
     }
 
     // The host and the API share the maintenance lock. Only the API has

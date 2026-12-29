@@ -118,6 +118,21 @@ esac
         self.assertIn("/api/customer-auth/callback/customer", out.split("Installed. Local API")[-1])
         self.assertIn(f"CUSTOMER_PORTAL_CLIENT_SECRET='{SECRET}'", self.env.read_text())
 
+    def test_customer_host_answers_and_redirects(self):
+        self.stub("getent", '[[ "$*" == "ahosts customers.example.test" ]]')
+        answers = self.base / "answers"
+        base = answers.read_text() + "STYRIMP_CUSTOMER_HOSTNAME="
+        for name, message in (("CONSOLE.example.test", "Use different names"),
+                              ("missing.example.test", "does not resolve")):
+            answers.write_text(base + name + "\n")
+            self.assertIn(message, self.invoke(args=AUTO, ok=False))
+        answers.write_text(base + "customers.example.test\nCUSTOMER_PORTAL_CLIENT_ID=10000000-0000-0000-0000-000000000004\n"
+                           + f"CUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
+        result = self.invoke(args=AUTO)
+        self.assertIn("STYRIMP_CUSTOMER_HOSTNAME='customers.example.test'", self.env.read_text())
+        for path in ("auth/callback/azure-ad", "customer-auth/callback/customer"):
+            self.assertIn("https://customers.example.test/api/" + path, result)
+
     def test_customer_secret_cannot_be_spaces(self):
         with (self.base / "answers").open("a") as file:
             file.write("CUSTOMER_PORTAL_CLIENT_SECRET='   '\n")

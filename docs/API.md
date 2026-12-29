@@ -1242,7 +1242,8 @@ delivery separately. Temporary failures get up to three attempts. Unconfirmed
 acceptance ends in failure with no automatic resend.
 Azure messages name the requested subscription where applicable. Request links
 open the corresponding Orders row using the configured external HTTPS host
-when available, otherwise `STYRIMP_PUBLIC_URL`.
+when available, otherwise `STYRIMP_PUBLIC_URL`. Customer messages use the
+customer HTTPS host instead when configured.
 
 ## Partner administrator general settings
 
@@ -1250,21 +1251,25 @@ when available, otherwise `STYRIMP_PUBLIC_URL`.
 `Partner.Admin` role. Responses use `Cache-Control: no-store`. The console proxy
 checks the origin before forwarding a POST.
 
-GET returns `values` (the host's confirmed external DNS name and the API's
+GET returns `values` (the confirmed external and customer DNS names and the API's
 effective device and worker flags), `consoleAddress`, `version`, `dnsNames` from
-the listener, `revision`, `pending`, `recovering` and `lastResult`. The address,
+the listener, `automatic` for internal TLS, `revision`, `pending`, `recovering` and `lastResult`. The address,
 version, DNS list and last result can be null. A null revision means the host
 service is unavailable. During a restart, wait for `pending` to clear before
 relying on the new values. The last result contains `requestId` and `state`
-(`applied`, `restored`, `busy` or `changed`).
+(`applied`, `restored`, `busy`, `changed`, `customerDns` or `certificate`).
+The last two report that a new customer name does not resolve or that the
+certificate does not cover the console and customer names. The host then
+changes nothing.
 
-POST sends all three settings as JSON, with a 4 KiB limit. For example,
+POST sends settings as JSON, with a 4 KiB limit. For example,
 
 ```json
 {
   "revision": "00000000-0000-0000-0000-000000000001",
   "values": {
     "externalHostname": "access.example.test",
+    "customerHostname": "customers.example.test",
     "deviceChanges": false,
     "backgroundJobs": true
   },
@@ -1274,7 +1279,10 @@ POST sends all three settings as JSON, with a 4 KiB limit. For example,
 
 Use the revision returned by GET. Set `confirmDeviceChanges` to true only
 when switching device changes from off to on. Use a lowercase DNS name
-different from the console host or an empty string to remove it. Unknown or
+for each optional host, distinct from each other and the console. An empty
+string removes the name. Omitting `customerHostname` keeps its previous value.
+On the customer host Caddy returns 404 for `/msp`, `/admin`, both admin API
+prefixes, integration and platform certificate endpoints. Unknown or
 duplicate fields are refused. There is no license purchase setting.
 A 202 response contains the new `requestId` (UUID). Poll GET through temporary
 connection failures and match the result by ID. The host checks for unfinished
@@ -1636,7 +1644,11 @@ for the FLYTIMP console certificate contract.
 | `GET /api/v1/platform-certificate/deployments/{deploymentId}` | `platform-certificate:read` | Deployment, HTTP 200 |
 
 Status contains a stable installation UUID in `instanceId`, `platformVersion`,
-`hostname`, `externalHostname` (empty when not configured), numeric `port`,
+`hostname`, `externalHostname` and `customerHostname` (empty when not configured),
+numeric `port`, `customerCertificate` (the additional listener certificate or
+null, also available in the administrator certificate settings),
+`customerCertificateCode` (null, or why the customer listener could not be
+verified, for example `HOSTNAME_MISMATCH`. The console certificate is still returned),
 `certificate`, the latest `deployment` or null and `credential` with
 `expiresAt` (null when the credential does not expire) and an array of the granted `actions`. The UUID survives updates and
 restores on the same host. An installation rebuilt on a new host gets a new one. A fresh
@@ -1655,7 +1667,7 @@ POST exactly these five JSON fields with Content-Type application/json.
 | `pfx` | Standard base64, at most 1 MiB decoded, one private key and its ordered chain |
 | `password` | PFX password, up to 4,000 characters, possibly empty |
 
-Include all console DNS names, including the external name if configured. Use
+Include all console DNS names, including any external and customer names. Use
 RSA of at least 2048 bits or P-256/P-384. The certificate must permit Server
 Authentication and Digital Signature and be valid now and for more than one day.
 Include issuing certificates. A lone leaf is accepted only if self-signed or

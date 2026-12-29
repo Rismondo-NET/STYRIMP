@@ -1,6 +1,6 @@
 import { customerApp } from "@/lib/customer-auth"
 import LoginView from "@/components/LoginView"
-import { safeAuth } from "@/lib/auth"
+import { portalMode, safeAuth } from "@/lib/auth"
 import { loginErrorMessage } from "@/lib/login-errors"
 import { redirect } from "next/navigation"
 
@@ -20,5 +20,5 @@ export default async function LoginPage({ searchParams }: PageProps) {
   const errorCode = resolvedSearchParams?.error || ""
   const errorMessage = loginErrorMessage(errorCode)
 
-  return <LoginView organisation={!!customerApp()} errorMessage={errorMessage} />
+  return <LoginView guestOnly={await portalMode() === "customer"} organisation={!!customerApp()} errorMessage={errorMessage} />
 }

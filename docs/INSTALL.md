@@ -182,7 +182,7 @@ Set `STYRIMP_TLS_MODE` explicitly. For compatibility, unattended setup warns
 and uses the lab certificate if this setting is missing or empty.
 A shared client ID for both apps raises a warning in unattended mode for
 compatibility with 0.1.1. Guided setup requires separate IDs. Replace expired
-certificates and include both configured DNS names before retrying. At a
+certificates and include all configured DNS names before retrying. At a
 certificate prompt type **review** to edit the name or certificate mode.
 When editing a review item, Enter keeps the current value, including secrets.
 Type **none** to clear the external DNS name or update token, or to replace a
@@ -379,7 +379,7 @@ The installer accepts a PEM certificate chain and key, a PFX file, or `internal`
 1. In **Settings > Certificate**, select **Replace certificate**. Choose a PFX
    and enter its password, or choose a leaf-first PEM chain and a separate
    unencrypted PEM key. The certificate file can be up to 1 MiB and the
-   PEM key up to 32 KiB. Include both console names and the issuing certificates.
+   PEM key up to 32 KiB. Include all configured host names and the issuing certificates.
 2. Select **Check certificate**. Review the DNS names, issuer, expiry and
    fingerprint. This check makes no changes.
 3. Select **Install certificate** and check **Latest deployment**. The host
@@ -418,7 +418,7 @@ Use a certificate issued by your internal CA or a public CA for the console host
 3. In VERNIMP, add this console as a system with that token. VERNIMP reads the
    current fingerprint and instance ID, submits the PFX and polls the same UUID
    until the listener confirms installation. See [the certificate API](API.md#console-certificate).
-   Issue for both the internal and configured external DNS names.
+   Include the console name and any external and customer DNS names.
 
 ### Host activation and recovery
 
@@ -469,7 +469,7 @@ Internal users keep the console host name (for example `https://styrimp.corp.con
 
 1. In **Settings > General**, set **External host name** to the external DNS
    name without a protocol or path. Check certificate coverage before saving.
-   The page shows the application proxy URLs and redirect URI. Use the internal
+   The page shows the external URL and redirect URIs. Use the internal
    console address while changing or removing an existing external name.
 
 2. Publish an application proxy app:
@@ -487,6 +487,40 @@ Internal and remote sessions are separate: a user who switches between the two U
 
 Microsoft's preferred setup ([application proxy FAQ](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-faq)) uses one host name everywhere, in a domain verified in your Entra tenant: internal DNS points to the host, public DNS has a CNAME to the application proxy address (split-brain DNS), the app uses a custom domain with its PFX, and only one redirect URI is needed. Leave **External host name** empty.
 
+### Optional customer host name
+
+By default customers use the console address and staff use its `/msp` path.
+To offer a separate customer address, open **Settings > General** as a partner
+administrator. You can also set `STYRIMP_CUSTOMER_HOSTNAME` in the installer
+answers file. Existing environment files need no changes.
+
+1. Choose a full DNS name such as `customers.example.org`, different from the
+   console and external names. Make it resolve from the installation and from
+   customer devices. Both optional names use public HTTPS port 443. If Caddy
+   uses a custom port, forward public 443 to that port and preserve the Host header.
+2. Before adding the name, replace a PEM or PFX certificate in **Settings >
+   Certificate** with one covering all names, including the new name. With
+   internal TLS, Caddy issues a separate certificate automatically. The host
+   checks the listener for each name and rolls back if verification fails.
+3. Enter **Customer host name** without a scheme, port or path. Register the
+   Web redirect URIs shown for each name. Use `/api/auth/callback/azure-ad`
+   on the existing sign-in app for guests and `/api/customer-auth/callback/customer`
+   on the customer app if enabled. Keep the existing registrations.
+4. Save and apply the settings. The host checks that the new name resolves and that
+   the certificate covers it and the console name before changing anything. Confirm the customer login page
+   and guest sign-in from a customer device. DNS resolution alone cannot verify
+   proxy routing. Clear the field and apply again to remove this address.
+
+Caddy uses the incoming Host to restrict the customer address. Staff pages,
+administrative APIs and machine APIs return 404 there. Guests can still use the
+existing sign-in app. Partner sessions are refused. Only Caddy should be exposed.
+The internal and external administration names retain both portals so existing
+bookmarks, guest callbacks and recovery access keep working. Cookies stay on
+the name used to sign in. Adding the first customer address or removing it
+switches the staff and guest cookie names. Sign in again when prompted.
+Restrict access to administration names separately
+if they should be reachable only from a private network.
+
 ## General settings and recovery
 
 Fresh installs and manual upgrades install `styrimp-settings.path` and
@@ -497,8 +531,8 @@ and cannot register the new units. If it already installed the release, use
 the current release's `deploy/update.sh --force` once. The existing settings
 and defaults are retained.
 
-In **Settings > General**, a partner administrator can change the external
-host name, device changes and background jobs. Check **Autopilot devices >
+In **Settings > General**, a partner administrator can change the external and customer
+host names, device changes and background jobs. Check **Autopilot devices >
 Operations** before saving. Finish device work and wait for maintenance to
 end. Review the proposed changes, then select **Apply settings**. Keep the
 page open while it reconnects. If you remove the name you are using, sign in
@@ -900,8 +934,9 @@ later data and needs a separately verified backup and operator decision.
 Notifications start off. Existing installations need no new environment variables.
 Allow the API to reach the intended mail server and keep background jobs enabled.
 The installer already sets `STYRIMP_PUBLIC_URL` to the console HTTPS origin, including
-any custom port. Orders links use the external HTTPS host when configured
-and fall back to this address.
+any custom port. Partner links use the external HTTPS host when configured
+and fall back to the console address. Customer decisions link to the customer
+host when configured, otherwise to the same host as partner links.
 
 1. As a partner administrator open **Settings > Notifications**. Enter the SMTP
    host, port (default 587), security and sender address. STARTTLS verifies the

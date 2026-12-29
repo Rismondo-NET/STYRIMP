@@ -162,7 +162,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             customerFacts.Add(("Decided at", $"{decided:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
             if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add(("Partner note", OneLine(details.Note)));
             return new NotificationMessage(title, new NotificationContent(kind, title, intro, customerFacts, "Open request",
-                new Uri(ConsoleAddress(), $"/orders?requestId={id}"),
+                new Uri(ConsoleAddress(customer: true), $"/orders?requestId={id}"),
                 "Sent by STYRIMP because you submitted this request."));
         }
 
@@ -192,12 +192,15 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         [], "Open notification settings", new Uri(console, $"{ConsolePrefix}/settings/notifications"),
         "Sent by STYRIMP because a partner administrator sent a test email."));
 
-    private Uri ConsoleAddress()
+    private Uri ConsoleAddress(bool customer = false)
     {
         try
         {
-            var external = general.Read()?.ExternalHostname
-                ?? (certificates.Enabled ? certificates.Host().ExternalHostname : configuration["STYRIMP_EXTERNAL_HOSTNAME"]);
+            var settings = general.Read();
+            var host = settings == null && certificates.Enabled ? certificates.Host() : null;
+            var portal = settings?.CustomerHostname ?? host?.CustomerHostname ?? configuration["STYRIMP_CUSTOMER_HOSTNAME"];
+            var external = customer && !string.IsNullOrEmpty(portal) ? portal :
+                settings?.ExternalHostname ?? host?.ExternalHostname ?? configuration["STYRIMP_EXTERNAL_HOSTNAME"];
             if (external is { Length: > 0 and <= 253 } && external.Contains('.') &&
                 Uri.CheckHostName(external) == UriHostNameType.Dns && external.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))
                 return new UriBuilder(Uri.UriSchemeHttps, external).Uri;

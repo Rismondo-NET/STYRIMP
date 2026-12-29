@@ -13,12 +13,13 @@ import warnings
 from urllib.parse import urlencode
 
 import guest
-from certificate import openssl
+from certificate import missing_name, openssl, resolves
 from updater import REPOSITORY, TOKEN, canonical
 
 HOST = "STYRIMP_HOSTNAME"
 HTTPS = "STYRIMP_HTTPS_PORT"
 HTTP = "STYRIMP_HTTP_PORT"
+CUSTOMER = "STYRIMP_CUSTOMER_HOSTNAME"
 EXTERNAL = "STYRIMP_EXTERNAL_HOSTNAME"
 MODE = "STYRIMP_TLS_MODE"
 KEY = "CLIENT_SECRETS_ENCRYPTION_KEY"
@@ -36,6 +37,7 @@ FIELDS = {
     HTTPS: ("HTTPS port", "The browser connects here. Use 443 unless already taken.", "443"),
     HTTP: ("HTTP port", "Caddy redirects this port to HTTPS. Usually 80.", "80"),
     EXTERNAL: ("External DNS name", "Only for a different Entra application proxy URL, e.g. app.example.org.", ""),
+    CUSTOMER: ("Customer DNS name", "Optional customer-only portal address.", ""),
     MODE: ("Certificate mode", "Use pem or pfx from your CA. Choose internal only for labs. Browsers will warn."),
     CERT: ("PEM chain", "Full chain from your CA, leaf first, e.g. /root/fullchain.pem."),
     PRIVATE: ("PEM key", "Matching unencrypted key from your CA export, e.g. /root/tls.key."),
@@ -97,13 +99,19 @@ def redirects(a):
     print(address(a) + "/api/auth/callback/azure-ad")
     if a.get(EXTERNAL):
         print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
+    if a.get(CUSTOMER):
+        print("https://" + a[CUSTOMER] + "/api/auth/callback/azure-ad")
     if a.get(PORTAL) and a.get(PORTAL_SECRET):
         print("Customer portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
         if a.get(EXTERNAL):
             print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
+        if a.get(CUSTOMER):
+            print("https://" + a[CUSTOMER] + "/api/customer-auth/callback/customer")
 
 
 def relevant(key, a):
+    if key == CUSTOMER:
+        return key in a  # Optional answers file entry. Guided installs can add it in General.
     if key in (CERT, PRIVATE):
         return a[MODE] == "pem"
     if key in (PFX, PASS):
@@ -135,6 +143,11 @@ def certificate(a):
 
 def check_names(chain, a):
     openssl("x509", "-noout", "-checkend", "0", data=chain)
+    if a.get(CUSTOMER):
+        missing = missing_name(chain, [a[k] for k in (HOST, EXTERNAL, CUSTOMER) if a.get(k)])
+        if missing:
+            raise Problem(f"Certificate does not cover {missing}. Edit the DNS name or certificate.")
+        return
     for name in (a[HOST], a.get(EXTERNAL)):
         if name:
             check = subprocess.run(["openssl", "x509", "-noout", "-checkhost", name],
@@ -148,11 +161,15 @@ def validate(key, value, a):
         return "Remove single quotes and control characters."
     if key == PORTAL_SECRET and value and not value.strip():
         return "Enter the customer app secret or leave it empty."
-    if key in (HOST, EXTERNAL):
-        if len(value) > 253 or "." not in value or not all(
+    if key in (HOST, EXTERNAL, CUSTOMER):
+        if value.lower() in [a.get(k, "").lower() for k in (HOST, EXTERNAL, CUSTOMER) if k != key]:
+            return "Use different names for the console, external address and customer portal."
+        if len(value) > 253 or re.fullmatch(r"[0-9.]+", value) or "." not in value or not all(
                 re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
                 for label in value.split(".")):
             return "Enter a full DNS name without protocol, path or port."
+        if key == CUSTOMER and not resolves(value):
+            return "The customer name does not resolve. Check DNS and try again."
     elif key in (HTTPS, HTTP):
         if not re.fullmatch("[1-9][0-9]{0,4}", value) or int(value) > 65535:
             return "Choose a port from 1 to 65535."
@@ -198,7 +215,7 @@ def ask(key, a, unattended, edit=False, correcting=False):
     while True:
         if value is None and not unattended:
             print(reason)
-            clearable = key in (PORTAL, PORTAL_SECRET, EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
+            clearable = key in (PORTAL, PORTAL_SECRET, EXTERNAL, CUSTOMER, "UPDATE_GITHUB_TOKEN", KEY)
             if correcting:
                 prompt = label + " (enter a replacement or type cancel): "
             elif edit and clearable:

@@ -100,9 +100,9 @@ internal static class CertificateMaterial
             var fingerprint = Fingerprint(leaf);
             if (input.Fingerprint != null && fingerprint != input.Fingerprint)
                 throw new CertificateRefusal(422, "FINGERPRINT_MISMATCH", "Check the fingerprint of the new certificate.");
-            if (!leaf.MatchesHostname(host.Hostname, allowCommonName: false) ||
-                host.ExternalHostname is { Length: > 0 } other && !leaf.MatchesHostname(other, allowCommonName: false))
-                throw new CertificateRefusal(422, "HOSTNAME_MISMATCH", "Include every configured console host name in the certificate's DNS names.");
+            foreach (var name in new[] { host.Hostname, host.ExternalHostname, host.CustomerHostname })
+                if (!string.IsNullOrEmpty(name) && !leaf.MatchesHostname(name, allowCommonName: false))
+                    throw new CertificateRefusal(422, "HOSTNAME_MISMATCH", $"Include {name} in the certificate's DNS names.");
             var now = DateTime.UtcNow;
             if (leaf.NotBefore.ToUniversalTime() > now || leaf.NotAfter.ToUniversalTime() <= now.AddDays(1))
                 throw CertificateRefusal.Invalid("Use a certificate valid now and for more than one day.");

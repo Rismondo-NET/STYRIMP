@@ -26,6 +26,10 @@ STYRIMP_EXTERNAL_HOSTNAME=""
 if [ "$1" != "--clear" ]; then
   STYRIMP_EXTERNAL_HOSTNAME="$1"
   require_hostname STYRIMP_EXTERNAL_HOSTNAME
+  customer="$(env_value STYRIMP_CUSTOMER_HOSTNAME)"
+  console="$(env_value STYRIMP_HOSTNAME)"
+  [[ "${STYRIMP_EXTERNAL_HOSTNAME,,}" != "${customer,,}" && "${STYRIMP_EXTERNAL_HOSTNAME,,}" != "${console,,}" ]] \
+    || die "Use a different external name from the console and customer portal."
 fi
 set_env_value STYRIMP_EXTERNAL_HOSTNAME "$STYRIMP_EXTERNAL_HOSTNAME"
 

@@ -3,6 +3,9 @@
 # STYRIMP_TLS still applies, including on an upgrade from an older release.
 set -eu
 : "${STYRIMP_HOSTNAME:?Set the console host name}"
+STYRIMP_PORTAL_MODE=shared
+if [ -n "${STYRIMP_CUSTOMER_HOSTNAME:-}" ]; then STYRIMP_PORTAL_MODE="admin"; fi
+export STYRIMP_PORTAL_MODE
 if [ -f /certs/active ]; then
   case "$(cat /certs/active)" in
     internal) STYRIMP_TLS=internal ;;

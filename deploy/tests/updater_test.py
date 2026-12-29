@@ -764,6 +764,15 @@ UPDATE_GITHUB_TOKEN={TOKEN}
                 self.assertFalse(self.journal.exists())
                 self.assertEqual(self.env.read_text(), f"SKYE_VERSION='{installed}'\n")
 
+    def test_external_host_cannot_take_the_customer_name(self):
+        with self.env.open("a") as stream:
+            stream.write("STYRIMP_CUSTOMER_HOSTNAME='portal.example.test'\n")
+        before = self.env.read_bytes()
+        result = subprocess.run(["bash", self.source / "deploy/external-host.sh", "PORTAL.example.test"],
+                                env=self.environment, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.env.read_bytes(), before)
+
     def test_external_customer_callback(self):
         for key in ("CUSTOMER_PORTAL_CLIENT_ID", "CUSTOMER_PORTAL_CLIENT_SECRET"):
             with self.env.open("a") as stream:
