@@ -28,6 +28,7 @@ export async function fetchInternalJson<T>(path: string): Promise<T> {
     headers: {
       cookie: headerList.get("cookie") ?? "",
       "x-forwarded-host": host,
+      "x-styrimp-portal": headerList.get("x-styrimp-portal") ?? "",
       "x-forwarded-proto": protocol,
     },
     cache: "no-store",

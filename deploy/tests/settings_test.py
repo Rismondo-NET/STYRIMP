@@ -20,8 +20,8 @@ sys.path.insert(0, str(DEPLOY))
 import settings
 import backups
 
-ORIGINAL = dict(externalHostname="", deviceChanges=False, backgroundJobs=True)
-TARGET = dict(externalHostname="proxy.example.test", deviceChanges=True, backgroundJobs=False)
+ORIGINAL = dict(customerHostname="", externalHostname="", deviceChanges=False, backgroundJobs=True)
+TARGET = dict(customerHostname="", externalHostname="proxy.example.test", deviceChanges=True, backgroundJobs=False)
 
 
 class PowerLoss(BaseException):
@@ -59,6 +59,7 @@ class Tests(unittest.TestCase):
         self.failure = []
         self.prepare(TARGET)
         self.addCleanup(patch.stopall)
+        self.resolve = patch.object(settings, "resolves", return_value=True).start()
         patch.object(settings.time, "sleep", return_value=None).start()
 
     def status(self):
@@ -101,6 +102,54 @@ class Tests(unittest.TestCase):
         self.assertIn("UPDATE_GITHUB_TOKEN='protected-fixture'", self.env.read_text())
         self.assertNotIn("protected-fixture", self.host.result.read_text())
         self.assertEqual(stat.S_IMODE(self.host.result.stat().st_mode), 0o640)
+
+    def test_customer_name_checks_and_recovery(self):
+        target = dict(ORIGINAL, customerHostname="portal.example.test")
+        for name in ("console.example.test", TARGET["externalHostname"]):
+            self.prepare(dict(TARGET, customerHostname=name))
+            self.process()
+            self.check("changed", ORIGINAL)
+        self.prepare(target)
+        self.resolve.return_value = False
+        self.process()
+        self.check("customerDns", ORIGINAL)
+        self.assertEqual(self.calls, [])
+        self.resolve.return_value = True
+        self.prepare(target)
+        with patch.object(settings.Installer, "active", return_value="legacy"):
+            self.process()
+        self.check("certificate", ORIGINAL)
+        self.assertEqual(self.calls, [])
+        self.prepare(target)
+        with patch.object(settings.Installer, "internal_digest", side_effect=OSError()):
+            self.process()
+        self.check("restored", ORIGINAL)
+        self.prepare(target)
+        with patch.object(settings.Installer, "internal_digest", return_value="verified"):
+            self.process()
+        self.check("applied", target)
+        self.assertEqual(self.calls[-2:], ["drain", "caddy"])
+        self.assertEqual(self.status()["customerHostname"], target["customerHostname"])
+        host = json.loads((self.exchange / "certificate-host.json").read_bytes())
+        self.assertEqual(host["customerHostname"], target["customerHostname"])
+        self.assertEqual(host["externalHostname"], "")
+        self.prepare(ORIGINAL)
+        self.process()
+        self.check("applied", ORIGINAL)
+        self.assertEqual(self.status()["customerHostname"], "")
+
+    def test_customer_proxy_paths(self):
+        import re
+        from urllib.parse import unquote
+        config = (DEPLOY / "Caddyfile").read_text()
+        pattern = re.search(r"path_regexp restricted `([^`]+)`", config)[1]
+        for path in ["/msp", "/msp.rsc", "/MSP/", "//mSp//settings", "/ad%6din", "/api//admin/customers",
+                     "/api/v1/%41dmin/", "/api/v1/%2561dmin", "/api%2fv1%2Fadmin", "/api/v1/platform-certificate",
+                     "/api/v1/integration", "/api/v1/admin/general", "/api/v1/ADMIN", "/%6dsp%2f"]:
+            self.assertRegex(unquote(path), pattern)
+        for path in ["/", "/login", "/legal", "/third-party-licenses.txt", "/_next/static/file.js",
+                     "/api/auth/callback/azure-ad", "/api/customer-auth/callback/customer", "/api/v1/customers/id/modules"]:
+            self.assertNotRegex(path, pattern)
 
     def test_exact_schema_and_limits(self):
         base = json.dumps(self.item).encode()
@@ -294,14 +343,15 @@ install_updater
         for name in ("settings-apply.sh", "lib.sh"):
             shutil.copyfile(DEPLOY / name, self.private / name)
         for command, script in (("id", "echo 0"), ("docker", """
-test -z "${SKYE_EXTERNAL_HOSTNAME+x}${DEVICES_PROVIDER_WRITES_ENABLED+x}${BACKGROUND_JOBS_ENABLED+x}"
+test -z "${STYRIMP_CUSTOMER_HOSTNAME+x}${SKYE_EXTERNAL_HOSTNAME+x}${DEVICES_PROVIDER_WRITES_ENABLED+x}${BACKGROUND_JOBS_ENABLED+x}"
 echo "$*" >> "$SKYE_INSTALL_ROOT/calls"
 """)):
             binary = self.root / command
             binary.write_text("#!/bin/sh\nset -e\n" + script)
             binary.chmod(0o700)
         with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", SKYE_INSTALL_ROOT=str(self.root),
-                        SKYE_EXTERNAL_HOSTNAME="wrong.example.test", DEVICES_PROVIDER_WRITES_ENABLED="false",
+                        SKYE_EXTERNAL_HOSTNAME="wrong.example.test", STYRIMP_CUSTOMER_HOSTNAME="wrong.example.test",
+                        DEVICES_PROVIDER_WRITES_ENABLED="false",
                         BACKGROUND_JOBS_ENABLED="true"):
             self.host.run(self.lock.fileno(), os.getuid())
         self.check("applied", TARGET)

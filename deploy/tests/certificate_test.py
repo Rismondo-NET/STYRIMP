@@ -143,6 +143,16 @@ class CertificateTests(unittest.TestCase):
             with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                 check(invalid)
 
+    def test_customer_name_requires_a_matching_san(self):
+        with self.env.open("a") as stream:
+            stream.write("STYRIMP_CUSTOMER_HOSTNAME='customers.example.test'\n")
+        host = Console(self.root)
+        self.assertEqual(host.names, [NAME, EXTERNAL, "customers.example.test"])
+        self.assertEqual(cert.missing_name(self.item["chain"].encode(), host.names), host.customer)
+        wildcard = material(self.root, names="DNS:*.example.test")
+        self.assertIsNone(cert.missing_name(wildcard["chain"].encode(), host.names))
+        self.assertEqual(cert.missing_name(wildcard["chain"].encode(), ["x.y.example.test"]), "x.y.example.test")
+
     def test_tls_probe_connects_with_sni(self):
         chain = self.root / "leaf.pem"
         chain.write_text(self.item["chain"])

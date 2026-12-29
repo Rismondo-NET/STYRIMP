@@ -1,5 +1,5 @@
 export const generalPath = "/api/v1/admin/general"
-export type GeneralValues = { externalHostname: string; deviceChanges: boolean; backgroundJobs: boolean }
+export type GeneralValues = { externalHostname: string; customerHostname: string; deviceChanges: boolean; backgroundJobs: boolean }
 export type GeneralStatus = {
   values: GeneralValues
   revision: string | null
@@ -7,8 +7,9 @@ export type GeneralStatus = {
   recovering: boolean
   consoleAddress: string | null
   version: string | null
+  automatic?: boolean
   dnsNames: string[] | null
-  lastResult: { requestId: string; state: "applied" | "restored" | "busy" | "changed" } | null
+  lastResult: { requestId: string; state: "applied" | "restored" | "busy" | "changed" | "customerDns" | "externalDns" | "certificate" } | null
 }
 
 export function hostError(host: string, address: string | null) {

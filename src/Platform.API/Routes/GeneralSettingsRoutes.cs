@@ -38,11 +38,11 @@ public static class GeneralSettingsRoutes
     private static IResult Error(int status, string code, string message) => Results.Json(new { code, message }, statusCode: status);
     private static IResult Forbidden() => Error(403, "PARTNER_ADMIN_REQUIRED", "Only partner administrators can manage general settings.");
     private static IResult Busy() => Error(409, "PLATFORM_BUSY", "Wait for maintenance, device operations and background work to finish, then try again.");
-    private static IResult Invalid() => Error(400, "SETTINGS_INVALID", "Check the external host name and confirm any change to device permissions.");
+    private static IResult Invalid() => Error(400, "SETTINGS_INVALID", "Check the host names and confirm any change to device permissions.");
     private static IResult Unavailable() => Error(503, "SETTINGS_UNAVAILABLE", "Could not confirm settings. Check the host service and try again.");
 
-    private static GeneralValues Current(string external, IConfiguration configuration, DeviceOperationQueue jobs) =>
-        new(external, DeviceProviderWrites.AreEnabled(configuration), jobs.Enabled);
+    private static GeneralValues Current(string external, string customer, IConfiguration configuration, DeviceOperationQueue jobs) =>
+        new(external, DeviceProviderWrites.AreEnabled(configuration), jobs.Enabled, customer);
 
     private static async Task<IResult> ReadAsync(HttpContext context, GeneralSettingsExchange exchange,
         CertificateExchange certificates, IConfiguration configuration, DeviceOperationQueue jobs,
@@ -62,9 +62,10 @@ public static class GeneralSettingsRoutes
             }
             return Results.Ok(new
             {
-                values = Current(status?.ExternalHostname ?? host?.ExternalHostname ?? "", configuration, jobs),
+                values = Current(status?.ExternalHostname ?? host?.ExternalHostname ?? "",
+                    status?.CustomerHostname ?? host?.CustomerHostname ?? "", configuration, jobs),
                 consoleAddress = configuration["STYRIMP_PUBLIC_URL"], version = configuration["STYRIMP_VERSION"],
-                dnsNames, revision = status?.Revision, lastResult = status?.LastResult,
+                dnsNames, automatic = host != null && host.SavedFingerprint == null, revision = status?.Revision, lastResult = status?.LastResult,
                 pending = exchange.Pending, recovering = exchange.Recovering
             });
         }
@@ -83,10 +84,11 @@ public static class GeneralSettingsRoutes
         Change? change;
         try { change = JsonSerializer.Deserialize<Change>(buffer.AsSpan(0, n), Strict); }
         catch (JsonException) { return Invalid(); }
-        if (change?.Values?.ExternalHostname is not { Length: <= 253 } name ||
-            (name.Length > 0 && (IPAddress.TryParse(name, out _) || name.All(c => c == '.' || char.IsAsciiDigit(c)) ||
-            !Regex.IsMatch(name, @"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z"))))
-            return Invalid();
+        static bool InvalidHost(string name) => name.Length > 253 || (name.Length > 0 &&
+            (IPAddress.TryParse(name, out _) || name.All(c => c == '.' || char.IsAsciiDigit(c)) ||
+             !Regex.IsMatch(name, @"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z")));
+        if (change?.Values?.ExternalHostname is not { } name || InvalidHost(name) ||
+            InvalidHost(change.Values.CustomerHostname ?? "")) return Invalid();
 
         if (!await updates.Writer.WaitAsync(0, token)) return Busy();
         try
@@ -102,12 +104,17 @@ public static class GeneralSettingsRoutes
             await GeneralSettingsExchange.ObserveAsync(status.LastResult, db, audit, token);
             if (status.Revision != change.Revision)
                 return Error(409, "SETTINGS_CHANGED", "Settings changed. Reload the page and review the current values.");
-            var current = Current(status.ExternalHostname, configuration, jobs);
+            var current = Current(status.ExternalHostname, status.CustomerHostname, configuration, jobs);
+            // Older clients omit the customer name. Only an explicit empty string removes it.
+            var customer = change.Values.CustomerHostname ?? status.CustomerHostname;
+            change = change with { Values = change.Values with { CustomerHostname = customer } };
             if (current == change.Values || change.ConfirmDeviceChanges != (!current.DeviceChanges && change.Values.DeviceChanges))
                 return Invalid();
-            if (name.Length > 0 && Uri.TryCreate(configuration["STYRIMP_PUBLIC_URL"], UriKind.Absolute, out var address)
-                && name.Equals(address.Host, StringComparison.OrdinalIgnoreCase))
-                return Error(400, "HOSTNAME_DUPLICATE", "Leave the external name empty when it matches the console host.");
+            if ((customer.Length > 0 && customer == name) ||
+                Uri.TryCreate(configuration["STYRIMP_PUBLIC_URL"], UriKind.Absolute, out var address) &&
+                (name.Equals(address.Host, StringComparison.OrdinalIgnoreCase) ||
+                 customer.Equals(address.Host, StringComparison.OrdinalIgnoreCase)))
+                return Error(400, "HOSTNAME_DUPLICATE", "Use different names for the console, external address and customer portal.");
 
             var actor = context.GetRequiredResolvedRequestContext().UserId;
             var id = Guid.NewGuid();

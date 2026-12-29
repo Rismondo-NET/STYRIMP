@@ -18,6 +18,15 @@ public sealed class CertificateTests
     internal const string Name = "console.example.test";
     internal static readonly CertificateHost Host = new(Guid.NewGuid(), Name, "access.example.test", 443, null);
 
+    [Fact]
+    public void Missing_customer_name_is_identified_before_installation()
+    {
+        var host = Host with { CustomerHostname = "portal.example.test" };
+        var error = Assert.Throws<CertificateRefusal>(() => CertificateMaterial.Open(Material(), host));
+        Assert.Equal("HOSTNAME_MISMATCH", error.Code);
+        Assert.Contains(host.CustomerHostname, error.Message);
+    }
+
     internal static DeploymentInput Material(string variant = "")
     {
         using AsymmetricAlgorithm key = variant switch

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import SettingsNav from "@/components/SettingsNav"
@@ -8,6 +9,9 @@ import { generalChange, generalPath, hostError, hostWarning, type GeneralStatus,
 import styles from "./GeneralSettings.module.css"
 
 const outcomes = {
+  customerDns: "The customer host name did not resolve. Check its DNS record and try again.",
+  externalDns: "The external host name did not resolve. Check its DNS record and try again.",
+  certificate: "The certificate could not be verified for all names. Check Settings > Certificate and try again.",
   applied: "General settings saved.",
   restored: "The console did not become ready. The host restored the previous settings. Check the services before trying again.",
   busy: "The host was busy. Wait for maintenance and device work to finish, then try again.",
@@ -19,6 +23,7 @@ const toggles = [
 ] as const
 
 export default function GeneralSettings({ initial, preview = false }: { initial: GeneralStatus | null; preview?: boolean }) {
+  const router = useRouter()
   const [status, setStatus] = useState(initial)
   const [edits, setEdits] = useState<GeneralValues | null>(null)
   const [confirm, setConfirm] = useState(false)
@@ -38,6 +43,10 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
       try {
         const response = await fetch(generalPath, { cache: "no-store",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
+        if (response.status === 401 && waiting) {
+          router.replace("/login")
+          return
+        }
         if (!response.ok) throw new Error()
         const next: GeneralStatus = await response.json()
         if (controller.signal.aborted) return
@@ -59,7 +68,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     }
     timer = setTimeout(poll, busy || offline ? 1500 : 30000)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [busy, editing, offline, preview, saving, waiting])
+  }, [busy, editing, offline, preview, router, saving, waiting])
 
   const header = <><header className="portal-page-title"><div>
     <h1>General</h1>
@@ -73,12 +82,17 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
 
   const values = edits ?? status.values
   const host = values.externalHostname.trim().toLowerCase()
+  const customer = (values.customerHostname ?? "").trim().toLowerCase()
   const changedHost = host !== status.values.externalHostname
-  const dirty = changedHost || toggles.some(([key]) => values[key] !== status.values[key])
-  const invalid = hostError(host, status.consoleAddress)
-  const warning = invalid ? "" : hostWarning(host, status.dnsNames)
-  const redirectOrigin = host && !invalid ? "https://" + host : status.consoleAddress
-  const change = generalChange(status, { ...values, externalHostname: host })
+  const changedCustomer = customer !== (status.values.customerHostname ?? "")
+  const dirty = changedHost || changedCustomer || toggles.some(([key]) => values[key] !== status.values[key])
+  const externalError = hostError(host, status.consoleAddress)
+  const customerError = hostError(customer, status.consoleAddress) ||
+    (customer && customer === host ? "Choose a name different from the external host." : "")
+  const invalid = externalError || customerError
+  const origins = [status.consoleAddress, !externalError && host && "https://" + host,
+    !customerError && customer && "https://" + customer].filter(Boolean)
+  const change = generalChange(status, { ...values, externalHostname: host, customerHostname: customer })
   const result = status.lastResult?.state
   const notice = status.recovering ? "The host is restoring the previous settings. If this continues, ask the host administrator to check recovery."
     : offline ? "The console is temporarily unavailable. This page will reconnect automatically."
@@ -122,23 +136,33 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     {notice && <p className={`notice-banner notice-banner-${failure ? "error" : busy || offline ? "info" : "success"}`} role="status">{notice}</p>}
     <div className={styles.columns}>
       <section className={styles.panel}>
-        <h2>Microsoft Entra application proxy</h2>
+        <h2>Portal addresses</h2>
         <div className={styles.section}>
           <label>External host name
             <input className="ui-input" value={values.externalHostname} disabled={disabled} maxLength={253} autoCapitalize="none"
-              spellCheck={false} placeholder="access.example.test" aria-invalid={Boolean(invalid)} aria-describedby="host-hint"
+              spellCheck={false} placeholder="access.example.test" aria-invalid={Boolean(externalError)} aria-describedby="host-hint"
               onChange={event => { setError(""); setEdits({ ...values, externalHostname: event.target.value }) }} />
           </label>
-          <p id="host-hint" className={invalid ? "field-error-text" : styles.hint}>
-            {invalid || "Leave this empty to use only the console address."}
+          <p id="host-hint" className={externalError ? "field-error-text" : styles.hint}>
+            {externalError || "Optional administration address for Microsoft Entra application proxy."}
           </p>
-          {warning && <p role="status" className="notice-banner notice-banner-warning">{warning}</p>}
+          <label>Customer host name
+            <input className="ui-input" value={values.customerHostname ?? ""} disabled={disabled} maxLength={253} autoCapitalize="none"
+              spellCheck={false} placeholder="customers.example.test" aria-invalid={Boolean(customerError)} aria-describedby="customer-hint"
+              onChange={event => { setError(""); setEdits({ ...values, customerHostname: event.target.value }) }} />
+          </label>
+          <p id="customer-hint" className={customerError ? "field-error-text" : styles.hint}>
+            {customerError || "Optional address for customers and guests only. Clear it to use the shared address."}
+          </p>
+          {!invalid && !status.automatic && [host, customer].map(name => name && hostWarning(name, status.dnsNames) &&
+            <p key={name} role="status" className="notice-banner notice-banner-warning">{name} · {hostWarning(name, status.dnsNames)}</p>)}
           <dl>
-            <dt>Internal URL</dt><dd>{status.consoleAddress ? status.consoleAddress + "/" : "Unavailable"}</dd>
-            {host && !invalid && <><dt>External URL</dt><dd>https://{host}/</dd></>}
-            <dt>Translate URLs in headers</dt><dd>No. Pass the external host name through to the console.</dd>
-            <dt>Web redirect URI for the Entra sign-in app</dt>
-            <dd>{redirectOrigin ? redirectOrigin + "/api/auth/callback/azure-ad" : "Unavailable"}</dd>
+            {host && !externalError && <><dt>External URL</dt><dd>https://{host}/</dd>
+              <dt>Translate URLs in headers</dt><dd>No. Pass the external host name through to the console.</dd></>}
+            <dt>Web redirect URIs for staff and guests</dt>
+            {origins.map(origin => <dd key={String(origin)}>{origin}/api/auth/callback/azure-ad</dd>)}
+            <dt>Web redirect URIs for the customer app, if enabled</dt>
+            {origins.map(origin => <dd key={String(origin)}>{origin}/api/customer-auth/callback/customer</dd>)}
           </dl>
         </div>
       </section>
@@ -162,6 +186,9 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
         <Button onClick={() => void save()} disabled={disabled}>Apply settings</Button>
       </>}>
       <div className={styles.changes}>
+        {Boolean(customer) !== Boolean(status.values.customerHostname) && <p>Sign in again after the host switches session cookies.</p>}
+        {changedCustomer && <p>{customer ? "Use " + customer + " for customer access and email links." : "Remove the customer address and use the shared address for customer links."}</p>}
+        {changedCustomer && status.values.customerHostname && <p>Access through {status.values.customerHostname} will stop.</p>}
         {changedHost && <p>{host ? "Set the external host name to " + host + "." : "Remove the external host name."}</p>}
         {changedHost && status.values.externalHostname && <p>Access through {status.values.externalHostname} will stop. Reopen the console at {status.consoleAddress} if you use that address now.</p>}
         {toggles.filter(([key]) => values[key] !== status.values[key]).map(([key, title]) =>

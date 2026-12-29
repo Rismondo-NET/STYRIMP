@@ -1,6 +1,6 @@
 import { headers } from "next/headers"
-import { customerApp, customerConfig } from "./customer-auth"
-import NextAuth from "next-auth"
+import { customerApp, customerConfig, customerCookies } from "./customer-auth"
+import NextAuth, { type NextAuthConfig } from "next-auth"
 import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
@@ -135,7 +135,10 @@ export async function safeAuth() {
       const cookies = incoming.get("cookie") ?? ""
       // A single, deterministic choice across the page, loopback and API.
       // Never combine claims from one session with the token from another.
-      if (!/(?:^|;\s*)(?:__Secure-)?authjs\.session-token(?:\.\d+)?=/.test(cookies) &&
+      const staffCookie = splitHost(incoming.get("x-styrimp-portal"))
+        ? /(?:^|;\s*)__Host-authjs\.session-token(?:\.\d+)?=/
+        : /(?:^|;\s*)(?:__Secure-)?authjs\.session-token(?:\.\d+)?=/
+      if (!staffCookie.test(cookies) &&
           /(?:^|;\s*)(?:__Host-)?customer\.session(?:\.\d+)?=/.test(cookies))
         return await NextAuth(customerConfig(app, secure)).auth()
     }
@@ -151,7 +154,17 @@ export async function safeAuth() {
   }
 }
 
-export const { handlers, auth, signIn, signOut } = NextAuth(async () => ({
+// Only Caddy sets this header. Loopback calls carry it through to the same cookie jar.
+export async function portalMode() {
+  return (await headers()).get("x-styrimp-portal")
+}
+
+const splitHost = (mode: string | null) => mode === "customer" || mode === "admin"
+
+export const { handlers, auth, signIn, signOut } = NextAuth(async () => signInConfig(await portalMode()))
+
+const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
+  ...(splitHost(mode) && { cookies: customerCookies(true, "authjs") }),
   trustHost: true,
   providers: [
     {
@@ -180,6 +193,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => ({
     },
   ],
   callbacks: {
+    ...(splitHost(mode) && {
+      redirect({ baseUrl, url }: { baseUrl: string; url: string }) {
+        return baseUrl + (url === "/login" || url === baseUrl + "/login" ? "/login" : "/signed-in")
+      },
+    }),
     async jwt({ token, account, profile }: any) {
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
@@ -213,11 +231,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => ({
         return token
       }
 
-      if (typeof token.accessTokenExpiresAt === "number" && Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs) {
-        return token
-      }
-
-      return refreshAccessToken(token)
+      const current = typeof token.accessTokenExpiresAt === "number" &&
+        Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)
+      if (mode === "customer" && current && normalizeRoles(current.accessTokenClaims?.roles ?? current.roles)
+        .some(role => role.startsWith("Partner."))) return null
+      return current
     },
     async session({ session, token }: any) {
       if (session.user) {
@@ -240,4 +258,4 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => ({
   pages: {
     signIn: "/login",
   },
-}))
+})

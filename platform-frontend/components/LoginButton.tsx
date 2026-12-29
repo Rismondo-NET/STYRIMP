@@ -19,14 +19,14 @@ function MicrosoftIcon({ className }: MicrosoftIconProps) {
   )
 }
 
-export default function LoginButton({ preview = false, organisation = false }: { preview?: boolean; organisation?: boolean }) {
+export default function LoginButton({ preview = false, guestOnly = false, organisation = false }: { preview?: boolean; guestOnly?: boolean; organisation?: boolean }) {
   const { submit, problem } = useCustomerAction()
   if (organisation) {
     const staff = () => { if (!preview) void signIn("azure-ad", { callbackUrl: "/signed-in" }) }
     return <div className="login-choices">
       <Button size="lg" onClick={() => { if (!preview) void submit("signin/customer") }}>Sign in with your organisation</Button>
       <Button variant="outline" onClick={staff}>Guest account</Button>
-      <Button variant="outline" onClick={staff}>Partner staff</Button>
+      {!guestOnly && <Button variant="outline" onClick={staff}>Partner staff</Button>}
       {problem && <p role="alert">{problem}</p>}
     </div>
   }

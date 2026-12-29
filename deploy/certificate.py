@@ -164,6 +164,23 @@ def check_self_signature(leaf, public, folder):
             data=der[start:start + header + length])
 
 
+def resolves(name):
+    try:
+        return subprocess.run(["getent", "ahosts", name], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def missing_name(leaf, names):
+    sans = openssl("x509", "-noout", "-ext", "subjectAltName", data=leaf)
+    dns = {n.decode("ascii").lower() for n in re.findall(rb"DNS:([*a-zA-Z0-9.-]+)(?=,|\s|$)", sans)}
+    for name in names:
+        name = name.lower()
+        if name not in dns and "*." + name.partition(".")[2] not in dns:
+            return name
+    return None
+
+
 def validate(chain, key, names, expected):
     require(len(chain) <= 1_500_000 and len(key) <= 32768 and KEY.fullmatch(key))
     parts = list(CERT.finditer(chain))
@@ -188,11 +205,7 @@ def validate(chain, key, names, expected):
     extended = openssl("x509", "-noout", "-ext", "extendedKeyUsage", data=leaf)
     require(b"Extended Key Usage" not in extended or b"TLS Web Server Authentication" in extended
             or b"Any Extended Key Usage" in extended)
-    sans = openssl("x509", "-noout", "-ext", "subjectAltName", data=leaf)
-    dns = {n.decode("ascii").lower() for n in re.findall(rb"DNS:([*a-zA-Z0-9.-]+)(?=,|\s|$)", sans)}
-    for name in names:
-        name = name.lower()
-        require(name in dns or "*." + name.partition(".")[2] in dns)
+    require(missing_name(leaf, names) is None)
     # Public certificates only. Verify each adjacent signature as well as the
     # whole path (including constraints). Never follow AIA links.
     with tempfile.TemporaryDirectory() as folder:
@@ -250,8 +263,9 @@ class Installer:
                 settings[key] = value.strip("'")
         settings = normalized(settings)
         self.names = [settings.get("STYRIMP_HOSTNAME", "")]
-        if settings.get("STYRIMP_EXTERNAL_HOSTNAME"):
-            self.names.append(settings["STYRIMP_EXTERNAL_HOSTNAME"])
+        self.external = settings.get("STYRIMP_EXTERNAL_HOSTNAME", "")
+        self.customer = settings.get("STYRIMP_CUSTOMER_HOSTNAME", "")
+        self.names.extend(name for name in (self.external, self.customer) if name)
         self.port = int(settings.get("STYRIMP_HTTPS_PORT", 443))
         self.initial = {v: k for k, v in DIRECTIVES.items()}[settings.get("STYRIMP_TLS", "internal")]
         require(Path(settings.get("STYRIMP_CERT_DIR", self.certs)) == self.certs)
@@ -285,7 +299,7 @@ class Installer:
             saved = ""
         save(self.exchange / "certificate-host.json",
              dict(instanceId=str(uuid.UUID(instance.read_text())), hostname=self.names[0],
-                  externalHostname=self.names[1] if len(self.names) > 1 else "",
+                  externalHostname=self.external, customerHostname=self.customer,
                   port=self.port, savedFingerprint=saved), 0o640)
         return saved
 
@@ -481,6 +495,10 @@ class Installer:
             folder = self.private / "manual-certificate"
             chain = (folder / "tls.crt").read_text()
             key = (folder / "tls.key").read_text()
+            if self.customer:
+                missing = missing_name(chain.encode(), self.names)
+                if missing:
+                    sys.exit(f"Certificate does not cover {missing}. Include it in the DNS names.")
             digest = fingerprint(chain.encode())
         require(self.install(dict(requestId=None, chain=chain, key=key, expectedFingerprint=current,
                                   fingerprint=digest), manual=True) == "installed")

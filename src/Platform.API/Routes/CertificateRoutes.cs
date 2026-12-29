@@ -48,7 +48,8 @@ public static class CertificateRoutes
             var actions = new List<string>();
             if (row.CanRead) actions.Add("platform-certificate:read");
             if (row.CanWrite) actions.Add("platform-certificate:write");
-            return Results.Ok(new { host.InstanceId, platformVersion = exchange.Version, host.Hostname, host.ExternalHostname, host.Port,
+            return Results.Ok(new { host.InstanceId, platformVersion = exchange.Version, host.Hostname, host.ExternalHostname, host.CustomerHostname, host.Port,
+                customerCertificate = await exchange.CustomerCertificateAsync(host, token),
                 certificate, deployment, credential = new { ExpiresAt = Expiry(row), actions } });
         }
         catch (CertificateRefusal e) { return e.Result(); }
@@ -103,18 +104,20 @@ public static class CertificateRoutes
     {
         if (!IsAdmin(context)) return Forbidden();
         ServedCertificate? certificate = null;
+        ServedCertificate? customerCertificate = null;
         string? message = null;
         var automatic = false;
         try
         {
             var host = exchange.Host();
             certificate = await exchange.ServedAsync(host, token);
+            customerCertificate = await exchange.CustomerCertificateAsync(host, token);
             automatic = host.SavedFingerprint is null; // Caddy issues and renews its internal certificate.
         }
         catch (CertificateRefusal e) { message = e.Message; }
         var rows = await db.CertificateCredentials.AsNoTracking().OrderByDescending(c => c.CreatedAt).ToListAsync(token);
         var deployment = await operations.ReadAsync(null, token);
-        return Results.Ok(new { certificate, issuer = certificate?.Issuer, automatic, message,
+        return Results.Ok(new { certificate, customerCertificate, issuer = certificate?.Issuer, automatic, message,
             deployment, internalDeployment = deployment?.Automatic == true, credentials = rows.Select(Public) });
     }
 
