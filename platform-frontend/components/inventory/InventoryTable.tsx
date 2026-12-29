@@ -88,9 +88,9 @@ export function Drawer({ title, children, footer, close, busy }: { busy?: boolea
     return () => dialog.close()
   }, [])
   return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
-    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
+    <header role="none"><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <article>{children}</article>
-    <footer>{footer}</footer>
+    <footer role="none">{footer}</footer>
   </dialog>
 }
 
