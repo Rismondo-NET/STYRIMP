@@ -375,7 +375,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
             JsonSerializer.Serialize(await db.FlytimpLinks.AsNoTracking().SingleAsync(l => l.CustomerId == id, Token)));
         var before = await Saved();
         fake.CustomerId = "changed";
-        (await admin.PostAsJsonAsync(path + "/test", new { baseUrl = "https://new.example.test", credential = "another-secret" }, Token)).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync(path + "/test", new { baseUrl = "https://new.example.test", credential = Credential }, Token)).EnsureSuccessStatusCode();
         Assert.Equal(before, await Saved());
     }
 
