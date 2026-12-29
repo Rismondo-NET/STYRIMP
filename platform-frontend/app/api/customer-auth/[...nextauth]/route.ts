@@ -13,6 +13,9 @@ async function handle(request: NextRequest) {
     : !["/api/customer-auth/signin/customer", "/api/customer-auth/signout"].includes(path)))
     return new Response(null, { status: 404 })
   const forwarded = withForwardedOrigin(request)
+  // Microsoft returns here after an administrator approved the app for an organisation. Nobody is signed in by that.
+  if (callback && request.nextUrl.searchParams.get("admin_consent")?.toLowerCase() === "true" && !request.nextUrl.searchParams.has("code"))
+    return new Response(null, { status: 303, headers: { Location: new URL("/login", forwarded.url).href } })
   const secure = forwarded.nextUrl.protocol === "https:"
   let problem: string | undefined
   // Each request needs its own NextAuth instance because discovery metadata changes with the tenant.

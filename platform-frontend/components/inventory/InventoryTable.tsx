@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ChevronRight, Columns3, Copy, Filter, GripVertical,
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { fitColumns, moveColumn, pageSize, parseLayout, rowHeights, sortRows, type ColumnSize, type Layout, type SortValue } from "@/lib/inventory-table"
+import { InventoryBody } from "./InventoryBody"
 import styles from "./inventory.module.css"
 
 export type Column<T> = ColumnSize & {
@@ -276,8 +277,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       <Button variant="outline" onClick={() => setOnly(!only)}>{only ? "Show all results" : "Show selected"}</Button>
       <Button variant="ghost" onClick={() => selection ? selection.change([]) : select(selectedRows, false)}>Clear selection</Button>
     </div>}
-    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} data-height={layout.height}>
-      <thead><tr>
+    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} aria-rowcount={(only ? results.length : props.total ?? results.length) + 1} data-height={layout.height}>
+      <thead><tr aria-rowindex={1}>
         {selectable && <th data-selection><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
           ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
           onChange={() => select(shown, !all)} /></label></th>}
@@ -317,10 +318,10 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
         })}
         <th aria-label="Details" />
       </tr></thead>
-      <tbody>{shown.map(row => {
+      <InventoryBody bounded={results.length > 3 * pageSize} rows={shown} height={layout.height} span={visible.length + (selectable ? 2 : 1)}>{(row, index) => {
         const name = columns[0].text(row) || "—"
         const identity = props.identity(row)
-        return <tr key={row.id} data-selected={selected.has(row.id)} onClick={event => {
+        return <tr key={row.id} aria-rowindex={index + 2} data-selected={selected.has(row.id)} onClick={event => {
           if ((event.target as Element).closest("a,button,input,label,select,textarea,td[data-selection]") || window.getSelection()?.toString()) return
           event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
           setActive(row.id)
@@ -329,7 +330,16 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           <td>
             <div className={styles.identity}>
               {identity.icon}
-              <button type="button" aria-haspopup="dialog" onClick={event => { if (!event.detail || !window.getSelection()?.toString()) setActive(row.id) }}>
+              <button type="button" aria-haspopup="dialog" onKeyDown={event => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+                const next = index + (event.key === "ArrowDown" ? 1 : -1)
+                const target = surface.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${next + 2}"] [aria-haspopup=dialog]`)
+                if (target) {
+                  event.preventDefault()
+                  target.focus()
+                  target.scrollIntoView({ block: "nearest" })
+                }
+              }} onClick={event => { if (!event.detail || !window.getSelection()?.toString()) setActive(row.id) }}>
                 <Match text={name} query={search} /><small>{identity.secondary}</small>
               </button>
               {identity.copy && <CopyValue label={identity.copy} value={identity.copy} />}
@@ -339,7 +349,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           {visible.slice(1).map(({ column }) => <td key={column.key}>{cell(column, row)}</td>)}
           <td><ChevronRight size={16} /></td>
         </tr>
-      })}</tbody>
+      }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && props.empty}
     <div ref={end} role="status" hidden={!space}>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</div>

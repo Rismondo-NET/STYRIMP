@@ -38,7 +38,7 @@ Press Enter for every other question to keep its default. STYRIMP then creates t
 
 ## 2. Register two apps
 
-Follow [Register the two apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`.
+Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`.
 
 ## 3. Install
 
@@ -84,7 +84,7 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
 | Microsoft asks for admin approval or shows a consent message | Grant admin consent in the sign-in app ([step 8](APP-REGISTRATION.md#part-1-sign-in-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
-| "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the two apps](APP-REGISTRATION.md#errors-in-part-1) |
+| "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the apps](APP-REGISTRATION.md#errors-in-part-1) |
 
 On **Overview**, partner administrators see **Finish setup**. Open **Customers > Add customer** to read the Partner Center list. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
 
@@ -127,7 +127,7 @@ Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goe
 
 Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer, where you review the permissions and start the first sync.
 
-If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
+If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects the integration app, the page says so. See [Register the apps](APP-REGISTRATION.md#errors-in-part-2).
 
 ### Find a customer's tenant ID
 
@@ -173,7 +173,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ## 8. Let customer staff in
 
-Customer access is optional. If you have configured a separate customer app, open **Settings > Customer sign-in** and enable sign-in for the intended customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
+Customer access is optional. If you have configured the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional), open **Settings > Customer sign-in** and enable sign-in for the intended customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
 
 For existing guest access, customer staff sign in to the staff app as guests of your partner directory. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
 

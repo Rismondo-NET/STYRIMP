@@ -1,6 +1,8 @@
-# Register the two apps
+# Register the apps
 
 STYRIMP needs two app registrations in your partner directory: a sign-in app that people use and carries the roles, and a Partner Center app that STYRIMP uses to read customers, subscriptions and devices. Do both before you install. The two must have different client IDs. Create both in the same partner directory, so both tenant IDs are the same. STYRIMP compares them to recognize your staff.
+
+A third app is optional. With it, customers sign in with their own organization instead of a guest account. See [Part 3](#part-3-customer-portal-app-optional). You can add it at any time.
 
 Each step says what you should see. **Microsoft documents** marks what Microsoft's pages state. **The code implies** marks what STYRIMP's source shows but Microsoft does not say for this case. Nothing here was tried against a live tenant. See [What only a live tenant can confirm](#what-only-a-live-tenant-can-confirm).
 
@@ -19,7 +21,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and select
 
 1. **Register the app.** Choose **New registration**.
    - **Name:** `STYRIMP`.
-   - **Supported account types:** **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**). STYRIMP signs in only against your partner directory. Customer staff come in as guests (see [Customer staff](GETTING-STARTED.md#8-let-customer-staff-in)). A multitenant or personal-account choice is not used.
+   - **Supported account types:** **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**). STYRIMP signs in only against your partner directory. Customers use the separate app from part 3, or come in as guests (see [Customer staff](GETTING-STARTED.md#8-let-customer-staff-in)). A multitenant or personal-account choice is not used.
    - **Redirect URI:** leave it empty. You add it in step 6.
    - Choose **Register**.
 
@@ -162,10 +164,97 @@ STYRIMP does not promise that app-only access works for every call. When Partner
 | "Partner Center has no customer with this tenant ID" | The ID is not a customer of your account, or has no reseller relationship | Check the ID against [Find a customer's tenant ID](GETTING-STARTED.md#find-a-customers-tenant-id) |
 | "Partner Center could not confirm this tenant right now" | Partner Center was busy or not reachable | Try again after a few minutes |
 
+## Part 3: Customer portal app (optional)
+
+With this app a person signs in with the account of their own organization. That alone opens nothing. STYRIMP records a request, and a partner administrator approves it and chooses the role. Roles and consent of the first two apps stay as they are.
+
+You need a third registration in your partner directory with its own client ID. Do not change the sign-in app from part 1 to multitenant.
+
+1. **Register the app.** Choose **New registration**.
+   - **Name:** the name your customers will recognize, for example `Contoso customer portal`. Their administrator sees it in the consent request.
+   - **Supported account types:** **Multiple Entra ID tenants** (older portals: **Accounts in any organizational directory**), without personal Microsoft accounts. Microsoft documents that apps with personal accounts cannot use optional claims, which step 4 needs.
+   - Leave **Redirect URI** empty and choose **Register**. Copy the **Application (client) ID**.
+
+2. **Expose the scope.** Repeat steps 2 and 3 of part 1 for this app: the URI `api://<client ID>` and the scope `access_as_user`. Set **Who can consent** to **Admins only**.
+
+3. **Request version 2 tokens.** Open **Manifest** and set `requestedAccessTokenVersion` to `2` (`accessTokenAcceptedVersion` in the older format). Save. STYRIMP refuses version 1 tokens of this app.
+
+   If Microsoft offers the OAuth 2.1 profile for new apps, you do not need it. STYRIMP uses the v2.0 addresses. Microsoft documents that both issue the same access tokens. Source: [Protocol versions](https://learn.microsoft.com/entra/identity-platform/oauth-oidc-protocol-versions).
+
+4. **Add the optional claims.** In the **Manifest**, add these entries to `optionalClaims.accessToken` and keep entries that are already there:
+
+   ```json
+   "optionalClaims": {
+       "accessToken": [
+           { "name": "acct", "essential": false },
+           { "name": "amr", "essential": false },
+           { "name": "email", "essential": false }
+       ]
+   }
+   ```
+
+   | Claim | Why |
+   | --- | --- |
+   | `acct` | Tells members (0) from guests (1) of the customer's directory. Guests are refused |
+   | `amr` | Contains `mfa` after multifactor authentication. Without it STYRIMP asks the person to sign in again with it |
+   | `email` | Shown in the access request. It never identifies anyone |
+
+   `acct` and `amr` are required. When one is missing, nobody gets in. Do not add `idtyp`: STYRIMP then refuses every person. Source: [Optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims).
+
+5. **Add the redirect address.** Under **Authentication**, add a **Web** redirect URI for each name of the console:
+
+   `https://<name>/api/customer-auth/callback/customer`
+
+6. **Add the permission.** Under **API permissions > My APIs**, choose this app and its delegated permission `access_as_user`, as in step 7 of part 1. Then grant consent for your own directory.
+
+7. **Create the secret** as in step 9 of part 1. Copy the **Value** and note the expiry date. STYRIMP does not warn before this secret expires.
+
+8. **Enter both values on the server.** Set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` as described in [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in).
+
+   You should see **Sign in with your organisation** on the sign-in page. **Settings > Customer sign-in** no longer says that the app is missing.
+
+9. **Ask the customer's administrator for consent.** Send the administrator of the customer this address with your client ID and the tenant ID of the customer:
+
+   `https://login.microsoftonline.com/<customer tenant ID>/adminconsent?client_id=<client ID>`
+
+   They sign in, check the name and the permission and accept. Then the sign-in page of the portal opens. Until this is done, people of this customer see **Administrator approval needed**. Source: [Grant tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent#construct-the-url-for-granting-tenant-wide-admin-consent).
+
+   Microsoft shows an app without a verified publisher as unverified. Tell the administrator to compare the client ID.
+
+10. **Let the customer in.** In STYRIMP, turn on **Settings > Customer sign-in** for this customer. Ask one person to sign in. Then open **Access requests**, check the person and the organization, choose a role and approve.
+
+### Errors in part 3
+
+| What you see | Cause | Solution |
+| --- | --- | --- |
+| No **Sign in with your organisation** button | Only one of the two values is set, or the client ID is the one of the sign-in app | Check both values, then recreate the containers |
+| Microsoft shows `AADSTS50011` | The redirect address of this name is missing | Do step 5 for this name |
+| **Administrator approval needed** | The customer's administrator has not given consent | Do step 9 |
+| **Multifactor authentication needed**, also after a second sign-in | The customer does not ask for multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |
+| **Access refused** | The token does not show a member of a customer's directory, sign-in is off for this customer, the person was refused, or access is paused after a restore. The page does not say which | Check step 4, then **Settings > Customer sign-in** and **Access requests**. Your own staff use **Partner staff** |
+
+### With Entra application proxy
+
+The console works through one application proxy app as before. If customers without a guest account are to reach the portal through application proxy, Microsoft must not ask for a sign-in to your directory first. Use two proxy apps with the same host name:
+
+| App | Internal and external path | Pre-authentication |
+| --- | --- | --- |
+| Customer portal | `/` | Passthrough |
+| Administration | `/msp/` | Microsoft Entra ID |
+
+- With passthrough anyone on the internet reaches the sign-in page of STYRIMP. Sign-in to STYRIMP is then the only protection of `/`.
+- The other way round does not work: the pages under `/msp` need files under `/_next`, which belong to `/`.
+- Microsoft documents that application proxy uses the app with the most specific path, in its page about [header-based sign-on](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-configure-single-sign-on-with-headers). This combination was not tried. Test it before you invite customers.
+- Set **Translate URLs in headers** to **No** in both apps.
+
+Application proxy is optional. A normal HTTPS address needs none of this.
+
 ## What only a live tenant can confirm
 
 - That a registration created as above receives and accepts an access token (step 4 of part 1).
 - The exact wording and error codes Microsoft shows.
 - That guest users arrive with the claims STYRIMP reads. See [Customer staff](GETTING-STARTED.md#8-let-customer-staff-in).
 - That the Partner Center app can make every call app-only.
+- That tokens of the customer portal app carry `acct` and `amr` for real customers, and how the consent request looks to their administrators.
+- That two application proxy apps can share one host name with different pre-authentication.
 - The exact labels in Partner Center and Entra, which Microsoft changes from time to time.

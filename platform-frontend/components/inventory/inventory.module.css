@@ -65,7 +65,7 @@
 .root table input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 .root small { display: block; line-height: 1.4; }
 .root small:empty { display: none; }
-.identity button:first-of-type { font-weight: 600; min-width: 0; flex: 1; user-select: text; }
+.identity button:first-of-type { scroll-margin-top: var(--header); font-weight: 600; min-width: 0; flex: 1; user-select: text; }
 .identity button:first-of-type:hover { text-decoration: underline; }
 .root [data-active]::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted-foreground); }
 .root [data-active=true]::before { background: var(--success-foreground); }
