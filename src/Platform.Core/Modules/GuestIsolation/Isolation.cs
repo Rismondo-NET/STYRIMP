@@ -100,7 +100,7 @@ public static partial class Isolation
             ["Hidden group memberships", "Possible group membership through PIM", "Group ownership",
              "Azure roles", "SharePoint and Teams sharing", "Apps with their own accounts",
              "Home tenant ID at sign-in", "Customer MFA trust", "What If", "Onboarding and recovery exclusion",
-             "Group names", "Conditional Access licence"], membership is null ? groups.Except([e.BlockGroupId]).ToArray() : []);
+             "Group names", "Conditional Access licence"], !invalid && membership is null ? groups.Except([e.BlockGroupId]).ToArray() : []);
     }
 
     private static Result Apps(Application[] apps, Guid portalId, Guid guestId, HashSet<Guid> principals,

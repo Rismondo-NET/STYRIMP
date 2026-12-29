@@ -227,6 +227,7 @@ public sealed class GuestIsolationTests
             Policies = Good<Policy[]>([Block with { Exclude = None with { Roles = [Other] } }, Mfa, Legacy]) };
         Assert.Equal(NotVerifiable, Run(hiddenRole).Controls[Control.Block].Status);
         Assert.Empty(Run(Valid with { TransitiveGroups = Good<Guid[]>([Guid.Empty, Group]) }).OtherGroups);
+        Assert.Empty(Run(Valid with { PortalAppId = Group }).OtherGroups);
         var open = new Application(App, false, false, Good<Assignment[]>([Customer with { Principal = Nested }]));
         Assert.Equal("portal.assignment", Run(Valid with { Applications = Good<Application[]>([open, Second]) }).Controls[Control.Portal].Reason);
     }

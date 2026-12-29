@@ -154,12 +154,15 @@ Follow the [legacy authentication guide](https://learn.microsoft.com/en-us/entra
      Trust changes [where MFA is completed](https://learn.microsoft.com/en-us/entra/external-id/authentication-conditional-access).
    - **In the partner directory.** Use a guest who has already registered MFA there.
      A new guest must first exist and accept the invitation, and registers under
-     `https://mysignins.microsoft.com/security-info`. The block policy can stop
+     `https://mysignins.microsoft.com/security-info`. This page opens in the
+     guest's **own** directory. The guest must switch to the partner directory
+     with the organization menu before adding a method. The block policy can stop
      that registration. Until the guest joins the group, **no guest policy
      applies** and the guest can open every app that does not require assignment.
      Accept this only in a supervised session: create the guest as in step 2 but
      without the group, assign no app, complete invitation and registration,
-     then add the group at once. If you cannot supervise this, stop. Never remove
+     check that the method appears under the guest's **Authentication methods** in
+     the partner directory, then add the group at once. If you cannot supervise this, stop. Never remove
      a guest from the group later to repair MFA.
 2. Under **Users > New user > Invite external user**, [create the guest object](https://learn.microsoft.com/en-us/entra/external-id/add-users-administrator)
    if needed. Clear **Send invite message**. Check the identity, group memberships
