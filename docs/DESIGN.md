@@ -18,6 +18,20 @@ table pattern.
 4. **Flat and bordered.** Separate surfaces with hairlines. Avoid nested panels; reserve shadows for floating layers.
 5. **Plain words.** Write as an experienced colleague would. No slogans or selling.
 
+## Shared console 0.1.0
+
+The accepted values live in `tools/console-reference.json`. STYRIMP uses Azure blue with white labels and
+Services as the first group after Overview. Other products keep their own colours and section names.
+Map values locally in `platform-frontend/app/globals.css`. The app never loads the reference.
+Canvas, surface, text and secondary text map to `--background`, `--card`, `--foreground` and
+`--muted-foreground`. Accent and its label use `--primary` and `--primary-foreground`.
+
+For a new revision, review the value changes and replace the entire reference in a dedicated pull request.
+Update the SHA-256 in `scripts/check-console.mjs`, local mappings and this guide together. Run
+`npm test` and `npm run check:console` in the frontend with Google Chrome installed. Compare Overview, a list,
+the account menu and a dialog in both themes at the breakpoints below. Record the owner, reason and
+comparison images for any exception before accepting it. The browser check uses fictional previews only.
+
 ## Tokens
 
 `platform-frontend/app/globals.css` is the source of truth. Use variables, never colour literals in components.
@@ -116,8 +130,10 @@ in the dark theme, a faint light on their top edge (`--panel-shadow`).
 
 ## Type, spacing and shape
 
-The family font is Segoe UI, from the operating system. Where it is missing, IBM Plex Sans is used; it loads through
-`next/font/local` in `app/layout.tsx` from the files in `app/fonts` at 400, 500 and 600. IBM Plex Mono loads at 400 and 500 for serials, IDs and GUIDs,
+The interface uses `--font-ui` (Segoe UI Variable, Segoe UI, system-ui, sans-serif).
+The wordmark retains its brand lettering. The regular, medium and semibold weight tokens are 400, 500 and 600.
+The `--font-size-*` tokens use rem units relative to a 14px body at default browser settings.
+IBM Plex Mono loads locally at 400 and 500 for serials, IDs and GUIDs,
 with system monospace fallbacks. The files are unchanged from IBM (SIL Open Font License),
 so neither a build nor a browser contacts a font service.
 Use at most two weights per surface; current operational surfaces use 400 and 600.
@@ -125,6 +141,7 @@ Use at most two weights per surface; current operational surfaces use 400 and 60
 | Role | Size | Weight |
 | --- | --- | --- |
 | Page title, `.page-heading` | 26px, line height 1.3 | 600 |
+| Dialog title | 20px | 600 |
 | Section title | 16px | 600 |
 | Body, controls | 14px, line height 1.5 | 400 |
 | Table cells | 14px | 400 |
@@ -132,8 +149,8 @@ Use at most two weights per surface; current operational surfaces use 400 and 60
 | Secondary text, identifiers | 13px | 400 |
 | Captions, tags, area label | 12px | 400 |
 
-Use 4px spacing steps. The variables `--space-2/3/4/5/6/8/12` are
-8/12/16/20/24/32/48px. Controls and panels have a 6px radius (`--radius`), dialogs 8px. Default controls are 36–40px high; compact buttons are 32px.
+Use 4px spacing steps. The variables `--space-1/2/3/4/5/6/8/12` are
+4/8/12/16/20/24/32/48px. Controls and panels have a 6px radius (`--radius`), dialogs 8px. Default controls are 36–40px high; compact buttons are 32px.
 Desktop content has 32px side padding and uses the full width beside the sidebar, without a
 content maximum-width. Table rows are about 48px high; multiple lines can expand a row.
 
@@ -149,14 +166,23 @@ says which entry is active.
   “Partner console” on other partner pages.
 - **Top bar, right:** the bell opens a right-hand panel with the same attention rules as Overview. It counts
   current issues and groups them by urgency. Show the scope, read time, recovery links and any unavailable data.
-  Partner admins reach Settings beside the bell. The account menu holds the name, role, Microsoft Entra,
+  Partner admins reach Settings under Administration. The account menu holds the name, role, Microsoft Entra,
   appearance control and Sign out.
 - **Partner console and customer portal** differ in the sidebar tint, the customer context and the entries.
 - Partner links carry `customerId`, so the chosen customer stays when the page changes.
 - The logo is `components/Brand.tsx`, 28px high. Never redraw it or put it in a box.
 - Gradients are allowed only for the sidebar, never for content, buttons or tables.
 - Each page has one header with its title, stats and actions, in the page content.
-- At 900px and below the sidebar is one short bar with a menu button. Controls are 44px there.
+- Above 1000px use 232px, at 901–1000px use 224px, at 701–900px use the labelled 88px rail.
+  The corresponding variables are `--nav-desktop`, `--nav-compact` and `--nav-rail`. At 700px and below
+  the menu opens under the brand bar. Navigation rows are at least 40px, or 44px on touch screens.
+- At 901px and above the collapse button switches to the rail. The startup script applies `styrimp-nav=rail`
+  before paint. Open tabs follow changes. Narrower layouts leave the preference intact.
+  Escape and link selection close the drawer and focus its button. When resizing hides the button,
+  focus moves to the current link, falling back to the brand link.
+- The active link uses `aria-current="page"`. The Lucide map in `components/nav-icons.ts` uses LayoutDashboard,
+  History and Settings. Search, Bell, Sun, Moon, Monitor (System), Menu and X complete the shared set.
+  These use a 24-unit view box, `--icon-size` (20px) and `--icon-stroke` (2). Domain icons keep their own sizing.
 - Keep the skip link, visible keyboard focus and accessible navigation labels.
 
 ## Page patterns

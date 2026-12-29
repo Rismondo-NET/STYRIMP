@@ -69,7 +69,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
   function renderItem(item: NavItem) {
     const Icon = navIcons[item.key]
     if (!item.href) return <span key={item.key} className="portal-nav-link portal-nav-link-disabled" aria-disabled="true"><Icon aria-hidden="true" /><span>{item.label}</span><small>Soon</small></span>
-    return <a key={item.key} className={cn("portal-nav-link", item.key === active && "portal-nav-link-active")} href={item.href} aria-current={item.key === active ? "page" : undefined}><Icon aria-hidden="true" /><span>{item.short ?? item.label}{item.short ? <span className="portal-nav-rest">{item.label.slice(item.short.length)}</span> : null}</span></a>
+    return <a key={item.key} className={cn("portal-nav-link", item.key === active && "portal-nav-link-active")} href={item.href} aria-current={item.key === active ? "page" : undefined} aria-label={item.short ? item.label : undefined}><Icon aria-hidden="true" /><span>{item.short ?? item.label}{item.short ? <span className="portal-nav-rest">{item.label.slice(item.short.length)}</span> : null}</span></a>
   }
 
   return <div className={cn("portal-shell", !isAdmin && "portal-shell-customer")}>

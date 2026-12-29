@@ -2,18 +2,6 @@ import type { Metadata } from "next"
 import localFont from "next/font/local"
 import "./globals.css"
 
-// Fonts are part of the repository, so a build needs no connection to Google.
-// They are not preloaded because Windows shows Segoe UI and never uses them.
-const plexSans = localFont({
-  src: [
-    { path: "./fonts/IBMPlexSans-Regular.woff2", weight: "400" },
-    { path: "./fonts/IBMPlexSans-Medium.woff2", weight: "500" },
-    { path: "./fonts/IBMPlexSans-SemiBold.woff2", weight: "600" },
-  ],
-  variable: "--font-ui",
-  display: "swap",
-  preload: false,
-})
 const plexMono = localFont({
   src: [
     { path: "./fonts/IBMPlexMono-Regular.woff2", weight: "400" },
@@ -60,7 +48,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={plexMono.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

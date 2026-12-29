@@ -29,6 +29,8 @@ jobs:
         run: npm test
       - name: Every class is styled and every style is used
         run: npm run check:css
+      - name: Check shared console in Chrome
+        run: npm run check:console
       - name: Build
         run: npm run build
         env:

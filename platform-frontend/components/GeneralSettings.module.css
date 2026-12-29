@@ -1,5 +1,5 @@
-.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
-.page h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); font-size: var(--font-size-body); line-height: 1.5; overflow-wrap: anywhere; }
+.page h2 { margin: 0; font-size: var(--font-size-heading-card); font-weight: var(--weight-semibold); }
 .page p, .page dl { margin: 0; }
 .columns { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); align-items: start; }
 .panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -9,11 +9,11 @@
 .section label { display: grid; min-width: 0; gap: var(--space-2); }
 .section input { min-width: 0; min-height: 44px; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 44px; cursor: pointer; }
-.toggle small { display: block; font-size: 13px; margin-top: 4px; }
+.toggle small { display: block; font-size: var(--font-size-label); margin-top: 4px; }
 .page dt, .toggle small, .note, .hint { color: var(--muted-foreground); }
 .page dd { margin: 0; }
 .page dd + dt { margin-top: var(--space-2); }
-.page strong { font-weight: 600; }
+.page strong { font-weight: var(--weight-semibold); }
 .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .page :global(.modal-footer) { flex-wrap: wrap; }
 @media (min-width: 1100px) {

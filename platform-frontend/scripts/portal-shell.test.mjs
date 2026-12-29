@@ -214,3 +214,10 @@ test("the bell never counts possibly silenced rows in the initial response", () 
   assert.match(html, /Checking for alerts/)
   assert.doesNotMatch(html, /topbar-count|A private alert|Nothing needs your attention/)
 })
+
+test("partner navigation follows the shared order and omits inaccessible groups", () => {
+  const { navigation: { order }, identity: { STYRIMP } } = require("../../tools/console-reference.json")
+  const groups = roles => navigation.buildNavigation({ variant: "admin", roles }).map(group => group.label ?? group.items[0].label)
+  assert.deepEqual(groups(["Partner.Admin"]), order.map(label => label.replace("{section}", STYRIMP.section)))
+  assert.deepEqual(groups(["Partner.DeviceOperator"]), ["Overview", "Services", "Operations"])
+})
