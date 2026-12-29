@@ -1004,7 +1004,7 @@ touch "$SKYE_INSTALL_ROOT/started"
 exec {sys.executable} "$@"
 """)
         script = str(self.source / "deploy/update-source.sh")
-        for action, line in (("remove", ""), ("set", "another_token")):
+        for action, line in (("remove", ""), ("set", "another_token"), ("set another/repo", "")):
             self.reset()
             (self.root / "started").unlink(missing_ok=True)
             host = u.Updater(self.root)
@@ -1013,7 +1013,7 @@ exec {sys.executable} "$@"
             host.data.update(state="prepared", offer={"version": VERSION, "releaseId": 45, "notes": ""}, retry=retry)
             host.package.write_text("archive")
             host.publish()
-            result = subprocess.run(["bash", script, action], env=self.environment, input=line + "\n",
+            result = subprocess.run(["bash", script, *action.split()], env=self.environment, input=line + "\n",
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(u.settings(self.root)[1], line)

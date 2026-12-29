@@ -408,9 +408,8 @@ class Updater:
         public["release"] = ({k: item[k] for k in ("version", "releaseId", "notes")} if item else None)
         save(self.status, public, 0o640)
 
-    def reset(self, keep_retry=False):
+    def reset(self):
         self.data.update(offer=None, lastCheck=None, cause=None, step=None,
-                         retry=self.data.get("retry") if keep_retry else None,
                          repository=self.repo, installed=self.version,
                          state="ready")
         self.package.unlink(missing_ok=True)
@@ -474,7 +473,7 @@ class Updater:
                     return True
                 if self.data["pending"]["action"] == "source":
                     # The token on disk is either the old or the new one. Report what is there.
-                    self.reset(keep_retry=True)
+                    self.reset()
                     self.finish(self.data["state"], "interrupted")
                     return True
             self.finish("failed", "interrupted")
@@ -514,12 +513,12 @@ class Updater:
             saved = settings(self.root)[1]
             if saved != self.token:
                 self.token = saved
-                self.reset(keep_retry=True)
+                self.reset()
                 previous = self.data["state"]
             self.finish(previous, error.cause if isinstance(error, Failure) else "source")
             return
         self.token = token
-        self.reset(keep_retry=True)
+        self.reset()
         if token:
             self.data.update(offer=offer, lastCheck=utc())
         self.finish("ready" if not token else "available" if offer else "current")
@@ -598,7 +597,7 @@ class Updater:
         if mode == "init":
             if self.data.get("pending") and not self.journal.exists():
                 self.recover()
-            self.reset(keep_retry=True)
+            self.reset()
             return
         if mode == "test":
             require(not self.journal.exists() and not self.data.get("pending"), "recovery")
