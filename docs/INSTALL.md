@@ -634,7 +634,8 @@ sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-2026010
 
 Customer sign-in, existing sessions and customer mail pause during the review. Staff can
 still sign in. STYRIMP keeps the stricter restrictions from the database and the access
-record. A missing customer returns suspended. Review the tenant IDs, guests, people,
+record. A missing customer returns suspended. **New guests** is off after a restore, because the
+backup can be older than your decision. Guests who first signed in after the backup need it on once more. Review the tenant IDs, guests, people,
 roles and modules before opening access.
 
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.

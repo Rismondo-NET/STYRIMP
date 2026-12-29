@@ -2,6 +2,16 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.8 · 29.12.2026
+
+### Before you update
+
+- **Nothing changes for your guests by itself.** The new switch **New guests** is on after an update, as before. Turn it off in **Settings > Customer sign-in** if you want to approve new people in STYRIMP. In a new installation it is off.
+
+### New
+
+- **You decide whether new guests get in.** Until now, a guest of your directory with a customer role in Entra got access at the first sign-in, without approval in STYRIMP. With **New guests** off they are refused. Guests who already have access keep it, and approvals for customer sign-in are not affected. After a restore the switch is off.
+
 ## 0.4.7 · 29.12.2026
 
 ### New

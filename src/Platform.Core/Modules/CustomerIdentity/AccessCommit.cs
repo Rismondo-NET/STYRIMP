@@ -23,7 +23,9 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
             e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && !Harmless.Contains(p.Metadata.Name)))
         || db.ChangeTracker.Entries<Customer>().Any(e => e.State is EntityState.Added or EntityState.Deleted ||
             e.State == EntityState.Modified && (e.Property(c => c.Status).IsModified || e.Property(c => c.AllowedModules).IsModified ||
-            e.Property(c => c.DisabledModules).IsModified || e.Property(c => c.PortalSignInEnabled).IsModified));
+            e.Property(c => c.DisabledModules).IsModified || e.Property(c => c.PortalSignInEnabled).IsModified))
+        // Counted, so that an older backup cannot quietly turn the switch on again.
+        || db.ChangeTracker.Entries<AccessState>().Any(e => e.State == EntityState.Modified && e.Property(s => s.NewGuests).IsModified);
 
     internal void Count(Guid transactionId) => changed = transactionId;
 
@@ -53,7 +55,7 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
         {
             await db.Database.ExecuteSqlRawAsync("""
                 UPDATE access_state SET held_at = now(), reason = 'Record missing, damaged or inconsistent',
-                    record_applied = false
+                    record_applied = false, new_guests = false
                 """, token);
         }
         state.Counter = checked(state.Counter + 1);

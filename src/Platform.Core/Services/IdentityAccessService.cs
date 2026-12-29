@@ -55,6 +55,13 @@ namespace Platform.Core.Services
             if (!isPartnerTenantUser)
             {
                 if (await dbContext.Access.IsHeldAsync(cancellationToken)) throw new AccessRejectedException(AccessRecovery.Message);
+                // Before Partner Center is asked and before a customer could be created.
+                if (!isPartnerUser && await IsRefusedNewGuestAsync(input, cancellationToken))
+                {
+                    logger.LogWarning("A new guest of tenant {TenantId} was refused because new guests are off", input.TenantId);
+                    await RejectAsync(Guid.Empty, "new_guest");
+                    throw new AccessRejectedException(NewGuestMessage);
+                }
                 customer = await FindOrVerifyCustomerAsync(input.TenantId, cancellationToken);
 
                 if (customer == null)
@@ -90,7 +97,7 @@ namespace Platform.Core.Services
             // While any customer is still under review, an unknown one may have been suspended after the backup.
             if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
             {
-                await dbContext.Access.Lock(cancellationToken);
+                await dbContext.Access.LockAsync(cancellationToken);
                 if (await dbContext.Customers.AnyAsync(c => c.AccessHold, cancellationToken))
                     throw new AccessRejectedException(AccessRecovery.Message);
             }
@@ -98,6 +105,9 @@ namespace Platform.Core.Services
                 await dbContext.Customers.AnyAsync(c => c.Id == customer.Id && c.AccessHold, cancellationToken)))
                 throw new AccessRejectedException(AccessRecovery.Message);
             await CheckGuestAsync(input, cancellationToken);
+            // The setting or the user may have changed while Partner Center answered.
+            if (!isPartnerUser && await IsRefusedNewGuestAsync(input, cancellationToken))
+                throw new AccessRejectedException(NewGuestMessage);
 
             var user = await dbContext.Users.FirstOrDefaultAsync(
                 u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId,
@@ -294,6 +304,13 @@ namespace Platform.Core.Services
             var match = known.FirstOrDefault(c => CustomerVerification.IsSameTenant(c.TenantId, tenantId));
             return match == null ? null : await dbContext.Customers.FirstOrDefaultAsync(c => c.Id == match.Id, cancellationToken);
         }
+
+        private const string NewGuestMessage = "Your account is not set up in this portal. Ask your partner for access.";
+
+        /// <summary>A guest is known once a user record links them to a customer. Without one, the switch decides.</summary>
+        private async Task<bool> IsRefusedNewGuestAsync(AuthenticatedUserInput input, CancellationToken token) =>
+            !await dbContext.Users.AnyAsync(u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId && u.CustomerId != null, token)
+            && !await dbContext.AccessStates.AnyAsync(s => s.NewGuests, token);
 
         private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
         {

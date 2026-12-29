@@ -42,25 +42,29 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
   const links = buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview })
   const { data, error, refetch } = useSettings(request)
   const [selected, select] = useState<SignInCustomer>()
+  const [guests, setGuests] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState("")
-  async function save(customer: SignInCustomer) {
+  function save(customer: SignInCustomer) {
+    return change("/" + customer.id, { expectedEnabled: customer.enabled, enabled: !customer.enabled, expectedApproved: customer.approved },
+      `Customer sign-in turned ${customer.enabled ? "off" : "on"} for ${customer.name}.`)
+  }
+  async function change(path: string, body: object, done: string) {
     if (busy) return
     setBusy(true)
     setNotice("")
     try {
-      const response = await post(request, signInPath + "/" + customer.id, {
-        expectedEnabled: customer.enabled, enabled: !customer.enabled, expectedApproved: customer.approved,
-      })
+      const response = await post(request, signInPath + path, body)
       if (response.status === 403) setNotice("Access denied. Sign in as a partner administrator.")
       else if (response.status === 409) setNotice("The setting, approvals or availability changed. Check the latest details before trying again.")
-      else if (response.ok) setNotice(`Customer sign-in turned ${customer.enabled ? "off" : "on"} for ${customer.name}.`)
+      else if (response.ok) setNotice(done)
       else throw new Error()
     } catch {
       setNotice("Could not confirm the change. Check the latest setting before trying again.")
     } finally {
       await refetch()
       select(undefined)
+      setGuests(undefined)
       setBusy(false)
     }
   }
@@ -93,6 +97,16 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             </div> : <p>Configure encrypted storage before saving an app.</p>}
           </>}
         </div>
+      </section>
+      <section className={styles.panel}>
+        <h2>Guest access</h2>
+        <label className={styles.toggle}>
+          <span>New guests<small>{data.newGuests
+            ? "A guest of your directory with a customer role in Entra gets access at the first sign-in, without approval here."
+            : "Only guests who already have access can sign in. Everyone else uses customer sign-in and your approval."}</small></span>
+          <input type="checkbox" role="switch" className="customers-switch" checked={data.newGuests}
+            disabled={busy || (!data.newGuests && data.customers.some(c => c.paused))} onChange={() => setGuests(!data.newGuests)} />
+        </label>
       </section>
       <section className={styles.panel}>
         <h2>Sign-in by customer</h2>
@@ -134,6 +148,17 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
         setNotice("Customer sign-in app saved.")
         void refetch()
       }} />}
+    {guests !== undefined && <Modal title={`Turn ${guests ? "on" : "off"} new guests?`}
+      description={guests ? "Anyone you invite to your directory with a customer role gets access at the first sign-in. If Partner Center knows the organisation, this can also add the customer."
+        : "Guests without access are refused, even with a customer role in Entra."}
+      onClose={() => setGuests(undefined)} isBusy={busy} footer={<>
+        <Button variant="outline" disabled={busy} onClick={() => setGuests(undefined)}>Cancel</Button>
+        <Button disabled={busy} onClick={() => change("/new-guests", { expectedEnabled: !guests, enabled: guests }, `New guests turned ${guests ? "on" : "off"}.`)}>
+          {busy ? "Saving setting…" : guests ? "Turn on new guests" : "Turn off new guests"}
+        </Button>
+      </>}>
+      <p>Guests who already have access keep it. To remove a guest, take away the role in Entra.</p>
+    </Modal>}
     {selected && <Modal title={`Turn ${selected.enabled ? "off" : "on"} sign-in for ${selected.name}?`}
       description={selected.enabled ? `${affected} ${affected === 1 ? "person loses" : "people lose"} customer access. New requests stop.`
         : `${selected.approved} approved accounts can use the portal. New users must request access.`}

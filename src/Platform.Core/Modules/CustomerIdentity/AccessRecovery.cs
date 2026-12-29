@@ -33,7 +33,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             state is { PendingWrite: true } ? state.Written : null));
     }
 
-    internal Task Lock(CancellationToken token) =>
+    public Task LockAsync(CancellationToken token) =>
         db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccessCommit.LockId})", token);
 
     public async Task<bool> IsHeldAsync(CancellationToken token)
@@ -49,7 +49,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             return await db.AccessStates.AsNoTracking().AnyAsync(s => s.HeldAt != null || s.PendingWrite, token)
                 || !await db.AccessStates.AnyAsync(token);
         }
-        await Lock(token);
+        await LockAsync(token);
         state = await db.AccessStates.AsNoTracking().SingleOrDefaultAsync(token);
         var result = await Evaluate(db, store.Read(), state, false, token);
         if (state == null || result is RestoreResult.Initialize or RestoreResult.Hold) return true;
@@ -103,7 +103,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
         if (action == "use-record" && supplied == null) return Refuse("This file is not a complete access record. Choose another copy.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await db.Database.ExecuteSqlRawAsync("SELECT id FROM customers ORDER BY id FOR NO KEY UPDATE", token);
-        await Lock(token);
+        await LockAsync(token);
         var update = action == "migrate" && await ConsumeMark(token);
         var file = store.Read();
         var state = await db.AccessStates.AsNoTracking().SingleOrDefaultAsync(token);
@@ -123,7 +123,9 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var unbound = result == RestoreResult.Hold || action == "stage";
             state = new AccessState
             {
-                Installation = file.Record?.Installation ?? supplied?.Installation ?? (unbound ? Guid.Empty : Guid.NewGuid())
+                Installation = file.Record?.Installation ?? supplied?.Installation ?? (unbound ? Guid.Empty : Guid.NewGuid()),
+                // An update from a version without this table keeps its behavior. A new installation starts with the switch off.
+                NewGuests = update && result == RestoreResult.Initialize && (await db.Customers.AnyAsync(token) || await db.Users.AnyAsync(token))
             };
             db.Add(state);
         }
@@ -146,6 +148,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 state.RecordApplied = false;
                 state.PendingWrite = false;
                 state.Unmatched = [];
+                // The backup can be older than the decision to turn this off.
+                if (action != "pause") state.NewGuests = false;
             }
             if (bootstrap)
             {
@@ -175,6 +179,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                         applied = true;
                         await Reconcile.Apply(db, state, source, token);
                         state.RecordApplied = true;
+                        if (source.Counter > state.Counter) state.NewGuests = false;
                         state.Counter = Math.Max(state.Counter, source.Counter);
                         await db.SaveChangesAsync(token);
                     }
@@ -266,6 +271,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             : $"All customers are paused since {state.HeldAt:u}: {state.Reason}. " + (state.RecordApplied
                 ? "The access record was applied." : "No access record was applied, so later restrictions may be missing."));
         output.WriteLine($"Installation {state.Installation}, change {state.Counter}.");
+        output.WriteLine($"New guests: {(state.NewGuests ? "set up at their first sign-in" : "refused")}.");
         foreach (var item in state.Unmatched) output.WriteLine($"Decide yourself: {item}");
         foreach (var c in await db.Customers.AsNoTracking().OrderBy(c => c.Id).ToListAsync(token))
         {

@@ -32,12 +32,16 @@ Read this before changing controllers, DTOs, or frontend API calls.
 The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
 The common prefix is `/api/v1/admin/customer-sign-in`.
 
-- GET returns `configured`, total `pending` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
+- GET returns `configured`, total `pending`, `newGuests` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
   `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
   `oldestPendingAt` per customer only to administrators (otherwise null).
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
   during a recovery pause return 409. Disabling preserves decisions and guest blocks.
+- POST `/new-guests` with `expectedEnabled` and the opposite `enabled` returns 204. It decides whether a guest
+  with a customer role in Entra, whom STYRIMP does not link to a customer yet, is set up at the first sign-in.
+  When off, `/api/auth/sync-login` answers 403 for such a guest and creates neither user nor customer. Known guests, staff and
+  customer sign-in requests are not affected. A stale value or turning it on during a recovery pause returns 409.
 - GET `/requests` accepts optional `customerId`, `id`, `search` (up to 256 characters) and `state`
   (an exact identity status or `Closed` for Rejected and Revoked). Returns `counts` by status before
   filtering by state (absent means zero), `more` and up to 50 `items` in descending request time

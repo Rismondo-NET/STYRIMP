@@ -40,6 +40,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("installation");
 
+                    b.Property<bool>("NewGuests")
+                        .HasColumnType("boolean")
+                        .HasColumnName("new_guests");
+
                     b.Property<bool>("PendingWrite")
                         .HasColumnType("boolean")
                         .HasColumnName("pending_write");

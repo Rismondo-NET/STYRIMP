@@ -44,7 +44,7 @@ test("access alerts give administrators the customer, age and exact request scop
 
 test("the web proxy applies settings protection to the list, switches and decisions", async () => {
   const { settingsLimit } = await import("./settings-access.ts")
-  for (const path of ["customer-sign-in", "customer-sign-in/requests", "customer-sign-in/example",
+  for (const path of ["customer-sign-in", "customer-sign-in/requests", "customer-sign-in/example", "customer-sign-in/new-guests",
     "customers/example/identities/identity/approve", "customers/example/identities/identity/return-to-guest"]) {
     assert.equal(settingsLimit("https://example.test/api/v1/admin/" + path), 4096)
   }

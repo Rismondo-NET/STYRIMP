@@ -8,6 +8,7 @@ namespace Platform.API.Routes;
 
 internal static class CustomerSignInAdminRoutes
 {
+    private sealed record GuestSwitch(bool? ExpectedEnabled, bool? Enabled);
     private sealed record Switch(bool? ExpectedEnabled, bool? Enabled, int? ExpectedApproved);
 
     internal static void MapCustomerSignInAdminRoutes(this IEndpointRouteBuilder app,
@@ -40,7 +41,34 @@ internal static class CustomerSignInAdminRoutes
                                        approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
                                        oldestPendingAt = count.Oldest
                                    }).ToListAsync(token);
-            return Results.Ok(new { configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending) });
+            return Results.Ok(new
+            {
+                configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending),
+                newGuests = await db.AccessStates.AnyAsync(s => s.NewGuests, token)
+            });
+        });
+
+        // Guests of the partner directory with a customer role in Entra. Unrelated to the approvals below.
+        group.MapPost("/new-guests", async (GuestSwitch input, HttpContext http, PlatformDbContext db,
+            ICustomerAccessHold hold, IAuditService audit, CancellationToken token) =>
+        {
+            if (!Admin(http)) return Denied();
+            if (input.Enabled is not bool enabled || input.ExpectedEnabled != !enabled)
+                return message(400, "Choose a change and include the previous setting.");
+
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            // Every access change takes this lock before it touches the state row.
+            await db.Access.LockAsync(token);
+            if (enabled && await hold.IsHeldAsync(token))
+                return message(409, "Customer access is paused after a restore. Finish the review first, then turn on new guests.");
+            var state = await db.AccessStates.SingleOrDefaultAsync(token);
+            if (state == null || state.NewGuests != input.ExpectedEnabled)
+                return message(409, "The setting changed. Check the latest setting and try again.");
+            state.NewGuests = enabled;
+            await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
+                "new_guests.changed", "access", state.Installation, "success", new { enabled }, token);
+            await tx.CommitAsync(token);
+            return Results.NoContent();
         });
 
         group.MapPost("/{customerId:guid}", async (Guid customerId, Switch input, HttpContext http,

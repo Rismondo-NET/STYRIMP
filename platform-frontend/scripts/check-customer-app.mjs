@@ -35,7 +35,7 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
       await wait(setup)
       await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
       await wait(`document.documentElement.dataset.theme === "${theme}"`)
-      assert.ok(await evaluate('[...document.querySelectorAll("input[role=switch]")].every(e => e.disabled)'))
+      assert.ok(await evaluate('[...document.querySelectorAll("tbody input[role=switch]")].every(e => e.disabled)'))
       await open()
       await evaluate(`document.querySelectorAll("#customer-app input").forEach((e,i) => { e.value = ${JSON.stringify(fields)}[i] })`)
       await evaluate(submit + ".click()")
@@ -49,7 +49,7 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
       await evaluate(`document.querySelectorAll("#customer-app input").forEach((e,i) => { e.value = ${JSON.stringify(fields)}[i] })`)
       await evaluate(submit + ".click()")
       await wait(button("Manage app"))
-      await wait('document.querySelector("input[role=switch]:enabled")')
+      await wait('document.querySelector("tbody input[role=switch]:enabled")')
       await fits()
       await evaluate(button("Manage app") + ".click()")
       await wait('document.activeElement.id === "customer-client-id"')
@@ -61,5 +61,5 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
   await wait('document.body.innerText.includes("encrypted customer app cannot be read")')
   assert.equal(await evaluate("Boolean(" + setup + ")"), false)
   // Without a working app, an enabled customer can still be turned off, and none can be turned on.
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("input[role=switch]")].map(e => [e.checked, e.disabled])'), [[true, false], [false, true]])
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("tbody input[role=switch]")].map(e => [e.checked, e.disabled])'), [[true, false], [false, true]])
 }

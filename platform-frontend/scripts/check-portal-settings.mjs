@@ -44,6 +44,14 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await visit("customer-sign-in?mode=ready")
     await wait('document.querySelector("tbody input[role=switch]")')
     await noSelection()
+    const guests = 'document.querySelector("label input[role=switch]")'
+    for (const next of ["off", "on"]) {
+      assert.equal(await evaluate(guests + ".checked"), next === "off")
+      await evaluate(guests + ".click()")
+      await wait(`${button(`Turn ${next} new guests`)}`)
+      await evaluate(button(`Turn ${next} new guests`) + ".click()")
+      await wait(`!document.querySelector(".modal-card") && document.body.innerText.includes("New guests turned ${next}.")`)
+    }
     assert.ok(await evaluate(`[...document.querySelectorAll('tbody input[role=switch], th button, button[aria-pressed], input[type=search]')]
       .filter(e => e.offsetWidth).every(e => e.offsetWidth >= 44 && e.offsetHeight >= 44)`))
     await search("Contoso")

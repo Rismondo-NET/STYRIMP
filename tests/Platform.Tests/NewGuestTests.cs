@@ -1,0 +1,197 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Modules.CustomerIdentity;
+using Platform.Core.Modules.Customers;
+
+namespace Platform.Tests;
+
+public sealed class NewGuestTests : IAsyncLifetime
+{
+    private const string SignIn = "/api/auth/sync-login";
+    private const string Settings = "/api/v1/admin/customer-sign-in";
+    private const string Path = Settings + "/new-guests";
+    private const string Previous = "20261229123350_AddAccessState";
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private Task<AccessState> State() => host.UseDatabaseAsync(db => db.AccessStates.AsNoTracking().SingleAsync(Token));
+    private Task<bool> Run(string action) => host.UseDatabaseAsync(db => db.Access.RunAsync(action, token: Token));
+    private Task<int> Set(bool on) => host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, on), Token));
+    private static Task<HttpResponseMessage> Switch(HttpClient client, bool from, bool to) =>
+        client.PostAsJsonAsync(Path, new { expectedEnabled = from, enabled = to }, Token);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_entra_role_sets_up_a_new_guest_only_while_the_switch_is_on(bool on)
+    {
+        var known = await host.AddCustomerAsync();
+        var fresh = Guid.NewGuid().ToString("D");
+        host.PartnerCenter.Tenants[fresh] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-fresh", Name = "Fresh" };
+        await Set(on);
+        foreach (var tenant in new[] { known.Customer.TenantId, fresh })
+        {
+            var oid = Guid.NewGuid().ToString("D");
+            var client = host.CreateClient(oid, tenant, "Customer.Admin");
+            var answer = await client.PostAsync(SignIn, null, Token);
+            Assert.Equal(on ? HttpStatusCode.OK : HttpStatusCode.Forbidden, answer.StatusCode);
+            if (!on) Assert.Contains("not set up in this portal", await answer.Content.ReadAsStringAsync(Token));
+            Assert.Equal(on ? HttpStatusCode.OK : HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/me", Token)).StatusCode);
+            Assert.Equal(on, await host.UseDatabaseAsync(db => db.Users.AnyAsync(u => u.EntraOid == oid, Token)));
+        }
+        Assert.Equal(on, await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == fresh, Token)));
+        // Refused before Microsoft is asked about the organisation.
+        Assert.Equal(on, host.PartnerCenter.Calls.Contains((nameof(IPartnerCenterAdapter.GetCustomerByTenantAsync), fresh)));
+        Assert.Equal(on ? 0 : 2, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == "user.login.rejected", Token)));
+
+        // A guest whom STYRIMP knows keeps access in both states.
+        Assert.Equal(HttpStatusCode.OK, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await known.Client.GetAsync("/api/v1/me", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Restrictions_still_apply_and_a_guest_without_a_customer_counts_as_new()
+    {
+        var known = await host.AddCustomerAsync();
+        await Set(false);
+        await host.UseDatabaseAsync(db => db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "suspended"), Token));
+        Assert.Equal(HttpStatusCode.Forbidden, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "active"), Token);
+            return await db.Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.CustomerId, (Guid?)null), Token);
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
+        Assert.True(await host.UseDatabaseAsync(db => db.Users.AllAsync(u => u.CustomerId == null, Token)));
+        await Set(true);
+        Assert.Equal(HttpStatusCode.OK, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_an_administrator_changes_the_switch_and_every_change_is_counted_and_recorded()
+    {
+        var admin = await host.AddPartnerAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await Switch(await host.AddPartnerAsync("Partner.DeviceOperator"), true, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Switch((await host.AddCustomerAsync()).Client, true, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Switch(admin, true, true)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
+        var before = await State();
+        Assert.True(before.NewGuests);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("newGuests").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, true, false)).StatusCode);
+        var after = await State();
+        Assert.Equal((false, before.Counter + 1, false), (after.NewGuests, after.Counter, after.PendingWrite));
+        Assert.False(await host.UseDatabaseAsync(db => db.Access.IsHeldAsync(Token)));
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == "new_guests.changed" && e.UserId != null, Token)));
+
+        // A manual pause keeps the setting. During any pause it can only be turned off.
+        Assert.True(await Run("pause"));
+        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
+        await Set(true);
+        Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Parallel_changes_of_the_switch_and_of_customers_do_not_block_each_other()
+    {
+        var admin = await host.AddPartnerAsync();
+        var ids = new List<Guid>();
+        for (var i = 0; i < 4; i++) ids.Add((await host.AddCustomerAsync()).Customer.Id);
+        var changes = ids.Select(id => host.UseDatabaseAsync(async db =>
+        {
+            (await db.Customers.SingleAsync(c => c.Id == id, Token)).Status = "suspended";
+            return await db.SaveChangesAsync(Token);
+        }));
+        var switches = Enumerable.Range(0, 4).Select(_ => Switch(admin, true, false)).ToArray();
+        await Task.WhenAll([.. changes, .. switches]);
+        Assert.Single(switches, s => s.Result.StatusCode == HttpStatusCode.NoContent);
+        Assert.Equal(3, switches.Count(s => s.Result.StatusCode == HttpStatusCode.Conflict));
+        Assert.False(await host.UseDatabaseAsync(db => db.Access.IsHeldAsync(Token)));
+    }
+
+    [Fact]
+    public async Task An_older_backup_does_not_turn_the_switch_on_again()
+    {
+        var admin = await host.AddPartnerAsync();
+        await host.AddCustomerAsync();
+        var backup = await State();
+        Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
+        // What the database looks like after the older dump was loaded.
+        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s =>
+            s.SetProperty(a => a.NewGuests, true).SetProperty(a => a.Counter, backup.Counter), Token));
+        Assert.True(await host.UseDatabaseAsync(db => db.Access.IsHeldAsync(Token)));
+        Assert.False((await State()).NewGuests);
+        Assert.True(await Run("open"));
+        var opened = await State();
+        Assert.Equal((null, false), (opened.HeldAt, opened.NewGuests));
+    }
+
+    [Fact]
+    public async Task An_edit_that_discovers_a_restore_turns_the_switch_off()
+    {
+        var customer = (await host.AddCustomerAsync()).Customer;
+        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.Counter, a => a.Counter + 5), Token));
+        await host.UseDatabaseAsync(async db =>
+        {
+            (await db.Customers.SingleAsync(c => c.Id == customer.Id, Token)).Status = "suspended";
+            return await db.SaveChangesAsync(Token);
+        });
+        var state = await State();
+        Assert.NotNull(state.HeldAt);
+        Assert.False(state.NewGuests);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_new_installation_starts_off_and_an_update_from_before_the_access_record_stays_on(bool used, bool marked)
+    {
+        if (used) await host.AddPartnerAsync();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.AccessStates.ExecuteDeleteAsync(Token);
+            File.Delete(System.IO.Path.Combine(host.AccessDirectory, "current.json"));
+            if (marked) await db.Access.MarkUpdateAsync();
+            return true;
+        });
+        Assert.True(await Run("migrate"));
+        var state = await State();
+        Assert.Equal(used && marked, state.NewGuests);
+        // Data without the proof of an update is a restored backup.
+        Assert.Equal(used && !marked, state.HeldAt != null);
+    }
+
+    [Fact]
+    public async Task The_migration_keeps_used_installations_on_and_older_versions_can_still_write()
+    {
+        await host.UseDatabaseAsync(async db =>
+        {
+            var migrator = db.GetService<IMigrator>();
+            await migrator.MigrateAsync(Previous, Token);
+            await db.Database.MigrateAsync(Token);
+            Assert.True(await db.AccessStates.Select(s => s.NewGuests).SingleAsync(Token));
+
+            await db.AccessStates.ExecuteDeleteAsync(Token);
+            await migrator.MigrateAsync(Previous, Token);
+            await db.Database.MigrateAsync(Token);
+            Assert.False(await db.AccessStates.AnyAsync(Token));
+            // An older version after a rollback does not know the column.
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO access_state (id, installation, counter, record_applied, unmatched, pending_write, written)
+                VALUES (1, {Guid.NewGuid()}, 0, false, ARRAY[]::text[], false, 0)
+                """, Token);
+            Assert.False(await db.AccessStates.Select(s => s.NewGuests).SingleAsync(Token));
+            return true;
+        });
+    }
+}
