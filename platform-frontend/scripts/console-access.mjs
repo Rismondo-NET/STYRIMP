@@ -540,6 +540,9 @@ test("optional organisation login, portal access withdrawal and console separati
   const consent = await page("/api/customer-auth/callback/customer?error=consent_required")
   assert.equal(new URL(consent.headers.get("location")).search, "?error=consent")
   assert.match(await (await page("/customer-access?error=consent")).text(), /Microsoft administrator/)
+  // An administrator who approved the app for an organisation returns without a sign-in.
+  const approved = await page("/api/customer-auth/callback/customer?admin_consent=True&tenant=" + crypto.randomUUID())
+  assert.equal(new URL(approved.headers.get("location")).pathname, "/login")
   // Follow the real web callback with a locally signed identity and the fake API.
   const jar = new Map([["authjs.session-token.0", "previous"]])
   const cookies = () => [...jar].map(([key, value]) => key + "=" + value).join("; ")
