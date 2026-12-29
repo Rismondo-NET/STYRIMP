@@ -234,7 +234,8 @@ public sealed class CustomerPageTests
                 "broken" => new(HttpStatusCode.OK) { Content = new StringContent("{") },
                 "tenant" => Json(new { totalCount = 1, items = new[] { new { id = "unrelated", companyProfile = new { } } } }),
                 "missing" => Json(new { totalCount = 2, items }),
-                "link" => Json(new { totalCount = 1, items, links = new { next = new { uri = "/v1/customers?seekOperation=Next" } } }),
+                "link" => page > 1 ? Json(new { totalCount = 0, items = Array.Empty<object>() })
+                    : Json(new { totalCount = 1, items, links = new { next = new { uri = "/v1/customers?seekOperation=Next" } } }),
                 _ => Json(new { totalCount = 1, items, continuationToken = fault == "repeat" ? "same" : $"page{page}" })
             };
         });

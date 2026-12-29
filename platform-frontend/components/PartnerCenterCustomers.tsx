@@ -9,7 +9,7 @@ import { Match } from "@/components/ui/search"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDateTime } from "@/lib/datetime"
 import { buildLinks } from "@/lib/navigation"
-import { discoveryView, type DiscoveredCustomer } from "@/lib/partner-center-customers"
+import { discoveryView, relationshipsOf, type DiscoveredCustomer } from "@/lib/partner-center-customers"
 
 type Snapshot = { readAt: string; items: DiscoveredCustomer[] }
 type Props = { userId: string; preview?: boolean; request?: typeof fetch }
@@ -35,7 +35,7 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   })
   const items = data?.items ?? []
   const { rows, counts } = discoveryView(items, search, view, status, relationship)
-  const relationships = Object.fromEntries(items.flatMap(row => row.relationship ? [[row.relationship, words(row.relationship)]] : []))
+  const relationships = Object.fromEntries(items.flatMap(relationshipsOf).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
     ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer}>Open customer</a>
     : "—"

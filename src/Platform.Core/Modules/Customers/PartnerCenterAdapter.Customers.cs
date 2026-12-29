@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Platform.Core.Modules.Customers;
 
@@ -51,6 +52,8 @@ public sealed partial class PartnerCenterAdapter
 
                 page = NextPage("/customers", root, response.ContinuationToken, Incomplete);
                 if (page != null && length == 0) throw Incomplete();
+                // Without a position the next answer could be empty and end the list early.
+                if (page is { Token: null } next && !Regex.IsMatch(next.Path, "[?&]seek=[^&]", RegexOptions.IgnoreCase)) throw Incomplete();
                 if (page?.Path == "/customers?seekOperation=Next") page = ("/customers?size=500&seekOperation=Next", page.Value.Token);
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
