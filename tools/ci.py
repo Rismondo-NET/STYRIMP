@@ -15,7 +15,7 @@ BUILD = ("src/*", "global.json", "Platform.sln", "Directory.*", "*.props", "*.ta
          "NuGet.config", "nuget.config")
 PATHS = {
     "backend": (*BUILD, "tests/*", "platform-frontend/public/third-party-licenses.txt"),
-    "frontend": ("platform-frontend/*", "VERSION", "README.md", "docs/DESIGN.md", "LICENSE", "THIRD-PARTY-NOTICES.md"),
+    "frontend": ("platform-frontend/*", "tools/console-reference.json", "VERSION", "README.md", "docs/DESIGN.md", "LICENSE", "THIRD-PARTY-NOTICES.md"),
     "installer": ("deploy/*", "VERSION"),
     # Both Docker build contexts, the bundle helper and imports, and smoke-test Compose mounts.
     "images": (*BUILD, "platform-frontend/*", "VERSION", ".dockerignore", "*.Dockerfile", "*.Dockerfile.dockerignore",

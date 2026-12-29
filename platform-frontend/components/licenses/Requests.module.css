@@ -1,6 +1,6 @@
 .table tbody + tbody { border-top: 1px solid var(--table-row-border); }
 .table td { overflow-wrap: anywhere; }
-.table time { color: var(--muted-foreground); font-size: 13px; }
+.table time { color: var(--muted-foreground); font-size: var(--font-size-label); }
 .table .expand {
   display: flex;
   gap: var(--space-2);
@@ -17,12 +17,12 @@
 }
 .expand > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .expand svg { flex: none; color: var(--muted-foreground); }
-.expand strong { font-weight: 600; }
+.expand strong { font-weight: var(--weight-semibold); }
 .expand:hover strong { text-decoration: underline; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .details { display: grid; gap: var(--space-3); justify-items: start; padding: 4px 0 8px; }
 .details dl { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 12px 20px; margin: 0; }
-.details dt { color: var(--muted-foreground); font-size: 13px; }
+.details dt { color: var(--muted-foreground); font-size: var(--font-size-label); }
 .details dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog { margin: auto; padding: 0; width: min(32rem, calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow: hidden; }
 .dialog::backdrop { background: var(--console-overlay); }

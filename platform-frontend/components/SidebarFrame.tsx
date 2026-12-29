@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
 
 // The start script in the layout applies the stored choice before the first paint.
@@ -8,8 +8,18 @@ const storageKey = "styrimp-nav"
 const isRail = () => document.documentElement.dataset.nav === "rail"
 
 function subscribe(listener: () => void) {
+  function onStorage(event: StorageEvent) {
+    if (event.key !== storageKey && event.key !== null) return
+    if (event.newValue === "rail") document.documentElement.dataset.nav = "rail"
+    else delete document.documentElement.dataset.nav
+    listener()
+  }
+  window.addEventListener("storage", onStorage)
   window.addEventListener(storageKey, listener)
-  return () => window.removeEventListener(storageKey, listener)
+  return () => {
+    window.removeEventListener("storage", onStorage)
+    window.removeEventListener(storageKey, listener)
+  }
 }
 
 function CollapseButton() {
@@ -28,14 +38,38 @@ function CollapseButton() {
 export default function SidebarFrame({ brand, footer, children }: { brand: ReactNode; footer: ReactNode; children: ReactNode }) {
   const toggle = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  return <aside className="portal-sidebar" data-open={open || undefined} onKeyDown={event => {
-    if (event.key === "Escape" && open) {
-      setOpen(false)
-      toggle.current?.focus()
+  function closeMenu() {
+    setOpen(false)
+    toggle.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const phone = window.matchMedia("(max-width: 700px)")
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") closeMenu()
     }
+    function onResize() {
+      if (phone.matches) return
+      setOpen(false)
+      // The toggle is now hidden. Keep focus in the visible navigation.
+      const sidebar = toggle.current?.closest("aside")
+      const target = sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ?? sidebar?.querySelector("a")
+      target?.focus()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    phone.addEventListener("change", onResize)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      phone.removeEventListener("change", onResize)
+    }
+  }, [open])
+
+  return <aside className="portal-sidebar" data-open={open || undefined} onClick={event => {
+    if (open && event.target instanceof Element && event.target.closest("a")) closeMenu()
   }}>
     <div className="portal-brand">{brand}</div>
-    <button ref={toggle} type="button" className="portal-menu-toggle" aria-expanded={open} aria-controls="portal-menu" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
+    <button ref={toggle} type="button" className="portal-menu-toggle" aria-expanded={open} aria-controls="portal-menu" aria-label={open ? "Close menu" : "Open menu"} onClick={() => open ? closeMenu() : setOpen(true)}>
       {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
     </button>
     <div id="portal-menu" className="portal-menu">{children}<CollapseButton />{footer}</div>

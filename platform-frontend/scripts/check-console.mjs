@@ -1,0 +1,197 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { withPreview } from "./console-browser.mjs"
+
+const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
+assert.equal(createHash("sha256").update(file).digest("hex"), "fe5eb529b07b62d7394b08bfd65d634f409c98dbb5fe698620fd50ecbbc901c0")
+const { navigation: nav, icons, identity: { STYRIMP }, type, appearance, controlRadiusPx, ...reference } = JSON.parse(file)
+const rgb = hex => "rgb(" + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(", ") + ")"
+
+// Executed in the page, using rendered elements even when a token has a local override.
+function measure() {
+  const find = selector => document.querySelector(selector)
+  const style = selector => getComputedStyle(find(selector))
+  const visible = selector => Boolean(find(selector).offsetWidth)
+  const rows = [...document.querySelectorAll(".portal-nav-link")].filter(row => row.offsetWidth)
+  const body = style("body")
+  return {
+    sidebar: find(".portal-sidebar").offsetWidth, viewport: document.documentElement.clientWidth,
+    toggle: visible(".portal-menu-toggle"), menu: visible(".portal-menu"), collapse: visible(".portal-collapse"),
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    heights: rows.map(row => row.offsetHeight),
+    clipped: rows.filter(row => row.scrollWidth > row.clientWidth || !row.innerText.trim()).map(row => row.outerHTML),
+    active: [...document.querySelectorAll(".portal-nav [aria-current=page]")].map(link => link.textContent),
+    colours: [body.backgroundColor, style(".command-trigger").backgroundColor, body.color, style(".command-trigger").color,
+      getComputedStyle(find(".portal-nav-link-active"), "::before").backgroundColor,
+      style(".overview .ui-button-default").backgroundColor, style(".overview .ui-button-default").color],
+    radius: parseFloat(style(".command-trigger").borderRadius),
+    stack: body.fontFamily.replaceAll('"', "").split(", "),
+    lineHeight: parseFloat(body.lineHeight) / parseFloat(body.fontSize),
+    text: Object.fromEntries(Object.entries({ page: "h1", section: ".overview-panel-title h2", body: "body",
+      supporting: ".command-trigger", metadata: ".portal-version" }).map(([role, selector]) =>
+      [role, [parseFloat(style(selector).fontSize), Number(style(selector).fontWeight)]])),
+  }
+}
+
+async function checkLayout(tab, width, theme, touch = false, collapsed = false) {
+  const m = await tab.evaluate('(' + measure + ')()')
+  const label = width + "px " + theme
+  const drawer = width <= nav.drawerMaxPx
+  const rail = width <= nav.railMaxPx || collapsed
+  const expected = drawer ? m.viewport : rail ? nav.railPx : width <= nav.compactMaxPx ? nav.compactPx : nav.desktopPx
+  assert.equal(m.sidebar, expected, label + " sidebar width")
+  assert.equal(m.toggle, drawer, label + " menu toggle")
+  assert.equal(m.menu, !drawer, label + " menu visibility")
+  assert.equal(m.collapse, width >= nav.desktopChoiceMinPx, label + " collapse control")
+  assert.equal(m.overflow, 0, label + " horizontal overflow")
+  assert.deepEqual(m.active, ["Overview"])
+  assert.deepEqual(m.clipped, [], label + " clipped or unlabelled navigation")
+  assert.ok(m.heights.every(height => height >= (touch ? nav.touchMinPx : nav.rowMinPx)), label + " navigation height")
+  const { canvas, surface, text, secondaryText } = reference[theme]
+  assert.deepEqual(m.colours, [canvas, surface, text, secondaryText, STYRIMP.accent, STYRIMP.accent, STYRIMP.onAccent].map(rgb), label + " palette")
+  assert.equal(m.radius, controlRadiusPx)
+  assert.deepEqual(m.stack, type.stack)
+  assert.equal(m.lineHeight, type.bodyLineHeight)
+  for (const [role, [size, weight]] of Object.entries(m.text)) {
+    assert.equal(size, type.referencePx[role], role + " size")
+    assert.equal(weight, type.weights[["page", "section"].includes(role) ? 2 : 0], role + " weight")
+  }
+}
+
+async function checkIcon(tab, role, parent = "") {
+  const selector = parent + " svg.lucide-" + icons.map[role]
+  const actual = await tab.evaluate(`(() => {
+    const svg = document.querySelector('${selector}')
+    if (!svg) return null
+    const style = getComputedStyle(svg)
+    return [parseFloat(style.width), parseFloat(style.height), parseFloat(style.strokeWidth), svg.getAttribute("viewBox")]
+  })()`)
+  assert.deepEqual(actual, [icons.sizePx, icons.sizePx, icons.stroke, "0 0 " + icons.viewBox + " " + icons.viewBox], role + " icon")
+}
+
+async function drawer(tab) {
+  const { evaluate, wait, send, resize } = tab
+  const open = async () => {
+    await evaluate('document.querySelector(".portal-menu-toggle").click()')
+    await wait('document.querySelector(".portal-menu").offsetWidth')
+    assert.ok(await evaluate(`[...document.querySelectorAll(".portal-nav a")].every(a => a.offsetHeight >= ${nav.touchMinPx})`))
+  }
+  const closed = async () => {
+    await wait('!document.querySelector(".portal-menu").offsetWidth')
+    assert.equal(await evaluate('document.activeElement.className'), "portal-menu-toggle", "drawer focus return")
+  }
+  await checkIcon(tab, "menu")
+  await open()
+  await checkIcon(tab, "close", ".portal-menu-toggle")
+  await evaluate('document.querySelector(".command-trigger").focus()')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await closed()
+  await open()
+  // Keep the document alive long enough to inspect focus before navigation.
+  await evaluate(`{
+    const link = document.querySelector(".portal-nav a")
+    link.addEventListener("click", event => event.preventDefault(), { once: true })
+    link.focus()
+    link.click()
+  }`)
+  await closed()
+  await open()
+  await resize(701)
+  await wait('document.querySelector(".portal-menu-toggle").getAttribute("aria-expanded") === "false"')
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-current")'), "page", "resize focus return")
+}
+
+await withPreview(async newTab => {
+  const tab = await newTab()
+  const { evaluate, send, wait, visit, resize, scheme } = tab
+  const click = selector => evaluate(`document.querySelector('${selector}').click()`)
+  const choose = value => click('.appearance-option input[value="' + value + '"]')
+  const overview = "admin-overview"
+  // Record the initial state before the first frame containing product content.
+  await send("Page.enable")
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector(".portal-sidebar")) return
+      observer.disconnect()
+      window.initial = [document.documentElement.dataset.theme, document.querySelector(".portal-sidebar").offsetWidth]
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  ` })
+  await scheme("light")
+  await visit(overview)
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".appearance-option input")].map(el => el.value)'), appearance.order)
+  assert.equal(await evaluate('document.querySelector(".appearance-option input:checked").value'), appearance.default)
+  for (const height of [768, 900]) {
+    const touch = height === 900
+    await send("Emulation.setTouchEmulationEnabled", { enabled: touch })
+    for (const theme of ["light", "dark"]) {
+      await scheme(theme)
+      for (const width of [390, 700, 701, 800, 900, 901, 1000, 1001, 1440, 1440 / 2, 1280 / 2]) {
+        await resize(width, height)
+        await checkLayout(tab, width, theme, touch)
+      }
+    }
+  }
+  await resize(701)
+  await evaluate('document.querySelector(".portal-nav a[href*=settings] > span").textContent = "Verwaltungseinstellungen"')
+  await checkLayout(tab, 701, "dark", true)
+  await resize(700)
+  await drawer(tab)
+  await resize(1440)
+  for (const role of ["overview", "activity", "settings"]) await checkIcon(tab, role, ".portal-nav")
+  for (const role of ["notifications", "search"]) await checkIcon(tab, role, ".portal-topbar")
+  await click("[popovertarget=account-menu]")
+  for (const role of appearance.order) await checkIcon(tab, role, ".appearance-icon")
+  await choose("light")
+  await checkLayout(tab, 1440, "light")
+  await choose("dark")
+  await scheme("light")
+  await checkLayout(tab, 1440, "dark")
+  await click(".portal-collapse")
+  await checkLayout(tab, 1440, "dark", true, true)
+  await evaluate("window.previousPage = true")
+  await send("Page.reload")
+  await wait('!window.previousPage && window.initial && document.querySelector(".portal-collapse")?.getAttribute("aria-expanded") === "false"')
+  assert.deepEqual(await evaluate("window.initial"), ["dark", nav.railPx], "before first paint")
+  for (const width of [390, 700, 701, 900, 901, 1440]) {
+    await resize(width)
+    await checkLayout(tab, width, "dark", true, true)
+  }
+  const other = await newTab()
+  await other.resize(901)
+  await other.visit(overview)
+  await other.wait('document.querySelector(".portal-collapse").getAttribute("aria-expanded") === "false"')
+  await checkLayout(other, 901, "dark", false, true)
+  await click(".portal-collapse")
+  await choose("system")
+  await other.wait('!document.documentElement.dataset.nav && !document.documentElement.dataset.theme')
+  await checkLayout(other, 901, "light")
+  await click(".portal-collapse")
+  await choose("dark")
+  await other.wait('document.documentElement.dataset.nav === "rail" && document.documentElement.dataset.theme === "dark"')
+  await checkLayout(other, 901, "dark", false, true)
+  await send("Page.bringToFront")
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: 'Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Blocked", "SecurityError") } })' })
+  await visit(overview)
+  await checkLayout(tab, 1440, "light", true)
+  // Wait for a working React handler after navigation before testing blocked storage.
+  await wait('document.querySelector(".command-dialog").open || (document.querySelector(".command-trigger").click(), false)')
+  await evaluate('document.querySelector(".command-dialog").close()')
+  await choose("dark")
+  await click(".portal-collapse")
+  await checkLayout(tab, 1440, "dark", true, true)
+  await visit("admin-devices")
+  await wait('[...document.querySelectorAll("button")].some(b => b.innerText.includes("Register device") && !b.disabled)')
+  await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText.includes("Register device")).click()')
+  await wait('document.querySelector(".modal-title")')
+  assert.equal(await evaluate('parseFloat(getComputedStyle(document.querySelector(".modal-title")).fontSize)'), type.referencePx.dialog)
+  await checkIcon(tab, "close", ".modal-card")
+  for (const width of [390, 700, 701, 900, 901, 1001, 1440]) {
+    await resize(width)
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px dialog overflow")
+  }
+  await visit("customer-devices?role=viewer")
+  assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)
+  console.log("Console " + reference.version + " passed in Chrome")
+})

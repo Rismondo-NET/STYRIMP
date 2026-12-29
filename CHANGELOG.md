@@ -14,6 +14,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
+- The console uses shared type and icons, remembers the desktop menu across tabs and returns keyboard focus when the phone menu closes.
 - Products have neutral icons made for STYRIMP.
 - Device and license inventories sync hourly. Recent reads are reused, and Partner Center throttling pauses automatic syncs.
 - Activity records changes, failures and recoveries without repeating the same automatic sync every hour.
