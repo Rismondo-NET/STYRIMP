@@ -47,3 +47,10 @@ export function matchesCustomer(customer: CustomerSummary, search: string, order
     (!sync || (sync === "failed" ? deviceSyncFailed(customer) || licenseSyncFailed(customer)
       : !customer.autopilotPartnerCenterSyncEnabled || !customer.licensesSyncEnabled))
 }
+
+export function portalAvailability(customer: CustomerSummary, key: ModuleKey) {
+  if (!visibleModules(customer.allowedModules).includes(key)) return "Not permitted by you"
+  if (visibleModules(customer.disabledModules).includes(key)) return "Permitted · Customer turned this off"
+  return customer.status === "active" ? "Available in customer portal"
+    : "Permitted · Closed until the customer is active"
+}

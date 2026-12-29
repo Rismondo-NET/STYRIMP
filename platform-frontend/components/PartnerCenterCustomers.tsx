@@ -1,44 +1,53 @@
 "use client"
 
+import type { CustomerListItem } from "@/types/customers"
+import { registerTenant } from "@/lib/partner-center-page"
+import { moduleLabels } from "@/lib/customers"
 import { useQuery } from "@tanstack/react-query"
 import { Building2 } from "lucide-react"
 import { useState } from "react"
-import { CopyValue, InventoryTable, type Column } from "@/components/inventory/InventoryTable"
+import { CopyValue, Drawer, InventoryTable, type Column } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
-import { Match } from "@/components/ui/search"
+import { Match, SearchField } from "@/components/ui/search"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDateTime } from "@/lib/datetime"
 import { buildLinks } from "@/lib/navigation"
 import { discoveryView, relationshipsOf, type DiscoveredCustomer } from "@/lib/partner-center-customers"
 
 type Snapshot = { readAt: string; items: DiscoveredCustomer[] }
-type Props = { userId: string; preview?: boolean; request?: typeof fetch }
+type Props = { userId: string; preview?: boolean; request?: typeof fetch; onAdded?: (customer: CustomerListItem) => void }
 const defaults = { keys: ["customer", "status", "relationship", "duplicate", "open"], widths: {}, height: 56 }
-const guidance = "To add a customer, copy the tenant ID and add it under Customers."
+const guidance = "Adding a customer gives nobody portal access."
 // Microsoft returns "reseller" or "microsoft_support".
 const words = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ")
 
-export default function PartnerCenterCustomers({ userId, preview, request = fetch }: Props) {
-  const [search, setSearch] = useState("")
-  const [view, setView] = useState("")
-  const [status, setStatus] = useState("")
-  const [relationship, setRelationship] = useState("")
-  const { data, isError, isFetching, error, refetch } = useQuery({
+function useDiscovery(userId: string, preview: boolean | undefined, request: typeof fetch) {
+  return useQuery({
     queryKey: ["partner-center-customers", userId, preview], retry: false, gcTime: 0,
     queryFn: async ({ signal }): Promise<Snapshot> => {
       const response = await request("/api/v1/admin/customers/partner-center", { cache: "no-store", signal })
         .catch(() => { throw new Error("Could not reach STYRIMP. Check your connection and try again.") })
       const result = await response.json().catch(() => null)
+      if (response.status === 403) throw new Error("You need partner administrator access to list customers. Check your account.")
       if (!response.ok || !Array.isArray(result?.items)) throw new Error(result?.message || "Could not load Partner Center customers. Try again later.")
       return result
     },
   })
+}
+
+export default function PartnerCenterCustomers({ userId, preview, request = fetch, onAdded }: Props) {
+  const [search, setSearch] = useState("")
+  const [view, setView] = useState("")
+  const [status, setStatus] = useState("")
+  const [relationship, setRelationship] = useState("")
+  const [selected, setSelected] = useState<DiscoveredCustomer | null | undefined>()
+  const { data, isError, isFetching, error, refetch } = useDiscovery(userId, preview, request)
   const items = data?.items ?? []
   const { rows, counts } = discoveryView(items, search, view, status, relationship)
   const relationships = Object.fromEntries(items.flatMap(relationshipsOf).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
     ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer}>Open customer</a>
-    : "—"
+    : <Button onClick={() => setSelected(row)}>Select</Button>
   const columns: Column<DiscoveredCustomer>[] = [
     { key: "customer", label: "Customer", width: 280, min: 180, max: 600, text: row => row.name || row.tenantId },
     { key: "status", label: "STYRIMP", width: 150, min: 100, max: 300,
@@ -54,8 +63,10 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
       <div><h1 className="page-heading">Partner Center customers</h1>
         {data && !isError && <p className="autopilot-stats">Read {formatDateTime(data.readAt)}. {guidance}</p>}
       </div>
-      <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? "/preview/customers" : "/admin/customers"}>Back to Customers</a>
+      <a className="ui-button ui-button-outline ui-button-size-default" href={buildLinks({ variant: "admin", roles: [], preview }).customers}>Back to Customers</a>
     </header>
+    <section><Button variant="outline" onClick={() => setSelected(null)}>Enter tenant ID manually</Button></section>
+    {selected !== undefined && <AddCustomer initial={selected} userId={userId} preview={preview} request={request} close={() => setSelected(undefined)} onAdded={onAdded} />}
     {isError ? <div className="notice-banner notice-banner-error" role="alert">
       <p>{error.message}</p>
       <Button variant="outline" disabled={isFetching} onClick={() => refetch()}>{isFetching ? "Loading customers..." : "Try again"}</Button>
@@ -80,6 +91,97 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
             {column.key === "domain" && row.domain && <CopyValue label="Domain" value={row.domain} />}
           </div>)}
           {!row.customerId && <p>{guidance}</p>}
-        </>} actions={row => row.customerId && open(row)} />}
+        </>} actions={open} />}
   </div>
+}
+
+type AddProps = Props & { initial?: DiscoveredCustomer | null; close: () => void }
+
+export function AddCustomer({ initial, close, userId, preview, request = fetch, onAdded }: AddProps) {
+  const [selection, select] = useState(initial)
+  const [search, setSearch] = useState("")
+  const { data, error, isFetching, refetch } = useDiscovery(userId, preview, request)
+  const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
+  if (selection !== undefined) return <VerifyCustomer selection={selection} request={request} close={close}
+    back={initial === undefined ? () => select(undefined) : close} added={customer => {
+      close()
+      if (onAdded) onAdded(customer)
+      else window.location.assign(address(customer.id) + "&added=1")
+    }} />
+
+  const { rows } = discoveryView(data?.items ?? [], search, "", "", "")
+  return <Drawer title="Add customer" close={close} footer={<Button variant="outline" onClick={close}>Cancel</Button>}>
+    <section className="portal-page-stack">
+      <p>Choose a customer from Partner Center. {guidance}</p>
+      <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={setSearch} />
+      {error ? <div role="alert" className="notice-banner notice-banner-error">
+        <p>{error.message}</p><Button variant="outline" disabled={isFetching} onClick={() => refetch()}>Retry loading</Button>
+      </div> : !data ? <p role="status">Loading Partner Center customers...</p>
+        : !data.items.length ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
+        : !rows.length ? <p role="status">No matches. Try another name, domain or tenant ID.</p>
+        : <div className="customer-discovery">{rows.map(row => <div key={row.id} className="customers-toggle-row">
+          <span><strong>{row.name || row.domain || "Unnamed customer"}</strong>
+            <span className="table-secondary-text">{row.domain}</span><span className="table-secondary-text">{row.tenantId}</span>
+            {row.possibleDuplicate && <span>Possible duplicate. {row.duplicateReason} Check the tenant ID.</span>}
+          </span>
+          {row.customerId ? <a className="summary-link" href={address(row.customerId)}>Already added</a>
+            : <Button onClick={() => select(row)}>Select</Button>}
+        </div>)}</div>}
+      <div><Button variant="outline" onClick={() => select(null)}>Enter tenant ID manually</Button></div>
+    </section>
+  </Drawer>
+}
+
+function VerifyCustomer({ selection, request, close, back, added }: {
+  selection: DiscoveredCustomer | null; request: typeof fetch; close: () => void; back: () => void; added: (customer: CustomerListItem) => void
+}) {
+  const [form, setForm] = useState<{ tenantId: string; name: string; licenseBilling?: boolean; azureBilling?: boolean }>({
+    tenantId: selection?.tenantId ?? "", name: selection?.name ?? "",
+  })
+  const [verified, setVerified] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError("")
+    try {
+      if (verified) return added(await registerTenant(request, form))
+      const response = await request("/api/v1/admin/customers/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tenantId: form.tenantId }),
+      }).catch(() => null)
+      const result = await response?.json().catch(() => null)
+      if (!response?.ok || !result) throw new Error(result?.message || "Could not verify the tenant. Check the ID and try again.")
+      setForm({ ...form, name: result.name?.trim() || form.name })
+      setVerified(true)
+    } catch (reason) { setError((reason as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  return <Drawer title="Verify customer" busy={busy} close={close} footer={<>
+    <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
+    <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
+    <Button type="submit" form="verify-customer" disabled={busy}>{verified ? busy ? "Adding customer..." : "Add customer" : busy ? "Verifying tenant..." : "Verify tenant"}</Button>
+  </>}>
+    <form id="verify-customer" onSubmit={submit}>
+      <fieldset className="customers-create-fields" disabled={busy}>
+        <label className="customer-field"><span className="field-label">Tenant ID</span>
+          <input className="ui-input detail-mono" autoFocus required value={form.tenantId}
+            onChange={event => { setVerified(false); setError(""); setForm({ tenantId: event.target.value, name: "" }) }} />
+        </label>
+        {(verified || form.name) && <label className="customer-field"><span className="field-label">Customer name</span>
+          <input className="ui-input" required={verified} readOnly={!verified} value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} />
+        </label>}
+        {selection?.possibleDuplicate && selection.tenantId === form.tenantId && <p>Possible duplicate. {selection.duplicateReason} Check the tenant ID before adding.</p>}
+        <p className="field-helper-text">STYRIMP checks the Microsoft Entra tenant ID with Partner Center before adding it. {guidance}</p>
+        {verified && <div>{(["licenseBilling", "azureBilling"] as const).map(key => <label key={key} className="customers-toggle-row">
+          {moduleLabels[key === "licenseBilling" ? "costs" : "azure-costs"]}
+          <input className="customers-switch" type="checkbox" role="switch" checked={!!form[key]}
+            onChange={event => setForm({ ...form, [key]: event.target.checked })} />
+        </label>)}</div>}
+        {error && <p className="field-error-text" role="alert">{error}</p>}
+      </fieldset>
+    </form>
+  </Drawer>
 }

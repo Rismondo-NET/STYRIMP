@@ -3,19 +3,22 @@ import CustomerUnavailable from "@/components/CustomerUnavailable"
 import PortalShell from "@/components/PortalShell"
 import { safeAuth } from "@/lib/auth"
 import { billing, type Customer, type Settings } from "@/lib/billing"
+import { buildLinks } from "@/lib/navigation"
 import { loadOptionalJson } from "@/lib/overview-loader"
-import { loadPartnerScope, type PartnerPageProps } from "@/lib/partner-scope"
+import { loadPartnerScope } from "@/lib/partner-scope"
 import type { CustomerDetail } from "@/types/customers"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
 
-export default async function CustomerAdminPage({ searchParams }: PartnerPageProps) {
+export default async function CustomerAdminPage({ searchParams }: { searchParams: Promise<{ customerId?: string | string[]; added?: string }> }) {
   const session = await safeAuth()
   if (!session) redirect("/login")
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
 
-  const { me, customers, customer, problem, unavailableId } = await loadPartnerScope((await searchParams).customerId)
+  const { customerId, added } = await searchParams
+  const { me, customers, customer: selected, requestedId, problem, unavailableId } = await loadPartnerScope(customerId)
+  const customer = requestedId ? selected : null
   const [detail, settings, prices, schedule] = customer ? await Promise.all([
     loadOptionalJson<CustomerDetail>(`/api/admin/customers/${customer.id}`),
     loadOptionalJson<Settings>(billing + "/settings"),
@@ -24,8 +27,10 @@ export default async function CustomerAdminPage({ searchParams }: PartnerPagePro
   ]) : []
   const price = prices?.data?.find((item) => item.id === customer?.id)
   return <PortalShell variant="admin" active="customers" me={me} customers={customers} customerId={customer?.id} unavailableId={unavailableId} title={detail?.data ? undefined : "Customer"}>
-    {!customer ? <CustomerUnavailable problem={problem} canAdd />
-      : detail?.data ? <CustomerPage key={customer.id} detail={detail.data} schedule={schedule?.data ?? null}
+    {!customer ? problem === "failed" ? <CustomerUnavailable problem="failed" canAdd />
+      : <div className="empty-panel" role="status">{requestedId ? "This customer is no longer available. Choose another customer." : "Choose a customer to see their settings."}{" "}
+        <a className="summary-link" href={buildLinks({ variant: "admin", roles: [] }).customers}>Open Customers</a></div>
+      : detail?.data ? <CustomerPage added={added === "1"} key={customer.id} detail={detail.data} schedule={schedule?.data ?? null}
         pricing={settings?.data && price ? { settings: settings.data, customer: price } : null} />
       : <div className="empty-panel" role="alert">This customer could not be loaded. Reload the page to try again.</div>}
   </PortalShell>
