@@ -41,7 +41,7 @@ test("recognise login responses without disrupting downloads, empty writes or pe
   for (const response of [new Response(null, { status: 401 }), Response.redirect("https://example.test"),
     new Response("login", { headers: { "content-type": "text/html" } }), new Response("not JSON")])
     assert.equal(signInEnded(response), true)
-  for (const response of [Response.json([]), new Response(null, { status: 204 }), new Response(null, { status: 403 }),
+  for (const response of [Response.json([]), new Response(null, { status: 204 }), new Response(new ArrayBuffer(0), { status: 202 }), new Response(null, { status: 403 }),
     ...["text/csv", "application/pdf", "application/problem+json"].map(type => new Response("body", { headers: { "content-type": type } }))])
     assert.equal(signInEnded(response), false)
 })

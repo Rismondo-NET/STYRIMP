@@ -579,6 +579,8 @@ test("optional organisation login, portal access withdrawal and console separati
   } })
   assert.match(login, /href="\/msp\/login"/)
   for (const path of ["/msp", "/msp/login", "/msp/settings"]) assert.equal((await portal(path)).status, 404)
+  assert.equal((await portal("/signed-in?staff=1")).headers.get("location"), "/login")
+  assert.equal((await page("/signed-in?staff=1")).headers.get("location"), "/msp/login")
   const guest = await (await portal("/login")).text()
   assert.match(guest, /Guest account/)
   assert.match(guest, /Sign in with your organisation/)

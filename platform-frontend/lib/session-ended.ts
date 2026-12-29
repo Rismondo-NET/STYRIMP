@@ -11,7 +11,7 @@ export function signInEnded(response: Response) {
   if (response.status === 204 || response.status === 205 || response.headers.get("content-length") === "0" || !response.body) return false
   const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
   if (type === "text/html") return true
-  // Preserve ordinary API errors, empty responses and the two download formats.
-  return response.ok && type !== "application/pdf" && type !== "text/csv" &&
+  // Preserve ordinary API errors, the two download formats and answers without content, which arrive without a type.
+  return response.ok && Boolean(type) && type !== "application/pdf" && type !== "text/csv" &&
     type !== "application/json" && !type?.endsWith("+json")
 }
