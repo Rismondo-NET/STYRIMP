@@ -12,7 +12,7 @@ const pages = { admin: destinations("admin"), customer: destinations("customer")
 
 // Match the literal page before any URL normalisation. Never decode a path into a different route.
 export function returnAddress(value: unknown, side: Side): string | undefined {
-  if (typeof value !== "string" || value.length > 1024 || !pages[side].has(value.split("?", 1)[0])) return
+  if (typeof value !== "string" || value.length > 1024 || /[^!-~]/.test(value) || !pages[side].has(value.split("?", 1)[0])) return
   try {
     const decoded = decodeURIComponent(value)
     if (/[\\#@%:\p{Cc}]/u.test(decoded) || decoded.includes("//") ||

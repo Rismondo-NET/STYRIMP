@@ -1,5 +1,6 @@
 "use client"
 
+import { staffLogin } from "@/lib/sign-in-return"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -48,7 +49,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
         if (response.status === 401 && waiting) {
           // The session cookie can change with the addresses, and change back if the host restores them.
-          if (++refused === 5) router.replace("/login")
+          if (++refused === 5) router.replace(staffLogin)
           return
         }
         refused = 0

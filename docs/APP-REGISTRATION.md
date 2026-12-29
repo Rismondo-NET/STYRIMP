@@ -244,7 +244,7 @@ The console works through one application proxy app as before. If customers with
 | Administration | `/msp/` | Microsoft Entra ID |
 
 With one host name, the proxy prompt covers pages under `/msp`, including
-`/msp/login`. Give staff that address. The sign-in return addresses and all of
+`/msp/login`. Give staff that address. The addresses Microsoft returns to after sign-in and all of
 `/api` remain reachable through the passthrough app at `/`. STYRIMP checks
 sign-in and roles for access to data and actions there.
 

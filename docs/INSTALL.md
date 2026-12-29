@@ -472,7 +472,7 @@ The console signs users in itself (OpenID Connect), so every URL users reach it 
 If customers use their own organisations’ accounts on the same host as staff,
 see [the two proxy apps](APP-REGISTRATION.md#with-entra-application-proxy).
 The proxy prompt covers pages under `/msp`, including the staff sign-in page
-at `/msp/login`. The sign-in return addresses and everything under `/api`
+at `/msp/login`. The addresses Microsoft returns to after sign-in and everything under `/api`
 stay reachable through `/` with passthrough. STYRIMP protects data and
 actions there with its own sign-in and role checks.
 
