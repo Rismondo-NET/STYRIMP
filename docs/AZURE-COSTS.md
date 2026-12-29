@@ -1,0 +1,92 @@
+# Azure costs
+
+**Azure > Costs** shows a customer's provisional monthly Azure estimate before tax.
+Choose a month to compare days, subscriptions and services. The daily chart has a table
+with the same amounts. **Download CSV** exports the selected report with its snapshot date.
+Partner administrators see Microsoft cost, markup and customer price. Customer users see
+only their own prices.
+
+STYRIMP requests usage automatically from Microsoft Graph Partner Billing. This optional
+connection starts off. It is for direct bill partners and indirect providers with usage
+billing in the Microsoft public cloud. Live Microsoft behaviour has not been verified.
+
+## Entra administrator
+
+The permission gives the existing **Partner Center integration app** read-only access to
+billing data across the **whole partner account**, including customers outside this console.
+The browser sign-in app needs no change. No customer tenant permission is required.
+
+1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
+   tenant. Open **Entra ID > App registrations > All applications** and choose the existing
+   Partner Center integration app.
+2. On **Overview**, compare **Application (client) ID** with the installation's
+   `PARTNER_CENTER_CLIENT_ID`. Stop if they differ.
+3. Under **Manage > API permissions**, select **Add a permission**. Under **Microsoft APIs**,
+   select **Microsoft Graph > Application permissions**. Find and select
+   `PartnerBilling.Read.All`, then choose **Add permissions**.
+4. Have a **Privileged Role Administrator** or **Global Administrator** review all requested
+   permissions. Select **Grant admin consent for <tenant>**, confirm with **Yes**, then
+   **Refresh**. Application Administrator and Cloud Application Administrator alone cannot
+   grant Microsoft Graph application roles.
+5. Check the Microsoft Graph row for `PartnerBilling.Read.All`. **Type** should be
+   **Application** and **Status** should show **Granted for <tenant>**. A successful token
+   request alone cannot establish billing access. Verify it with the first successful
+   **Sync now** and check for the expected usage.
+
+Microsoft Learn documents the [application permission controls and status](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-daemon-app-python-acquire-token#grant-api-permissions-to-the-daemon-app),
+[tenant-wide consent roles and steps](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent)
+and [unbilled usage export permission](https://learn.microsoft.com/en-us/graph/api/partners-billing-unbilledusage-export?view=graph-rest-1.0).
+Use only the permission named above for this feature.
+
+## Partner administrator
+
+1. Check the partner currency in **Settings > Region** and enable background jobs in
+   **Settings > General**. Allow the [outgoing connections](INSTALL.md) from the API.
+2. Open **Billing > Azure costs sync**, turn on **Sync Azure costs daily** and choose
+   **Sync now**. If the scheduled worker has already started, let it finish.
+3. Check **Last successful sync** and the dates and unknown customer counts in **Monthly
+   snapshots**. Choose a customer, then open **Azure > Costs**.
+
+The worker checks for due work every five minutes. After both periods answer, the next
+daily check is at 03:00 UTC. Microsoft prepares the current and preceding months separately.
+One can update while the other fails. Turning sync off stops new requests and keeps the
+stored estimates. It leaves Entra consent in place.
+
+| Status or symptom | What to do |
+| --- | --- |
+| Off | Complete consent, then enable sync when ready. |
+| Waiting for first sync or queued | Allow a worker cycle. Check background jobs if it stays queued. |
+| Syncing | Wait for Microsoft to prepare the export. An interrupted operation resumes automatically. |
+| Up to date | Check the snapshot date and data cutoff for the selected month. |
+| Sync failed, missing permission | Recheck the app ID, Application permission and tenant consent above. Retry after consent takes effect. |
+| Refused sign-in | Verify the partner tenant, integration client ID and current secret. Correct expired credentials and retry. |
+| Not eligible or request not accepted | Check the partner billing currency. Confirm partner type, usage billing and public cloud with the CSP administrator. Consent alone cannot make an account eligible. |
+| No data | Check the partner currency and whether usage exists. A period with no available data can be a successful response. Check again after the next update. |
+| Throttled or temporarily unavailable | Wait for the next attempt. The worker backs off and respects Microsoft's retry interval. |
+| Damaged or incomplete data | The affected snapshot stays in place. Retry later and contact support if it recurs. |
+| Kept earlier data | The replacement was empty, ended earlier or contained fewer lines for the preceding month. Review the date before using the estimate. |
+| Out of date | Check for a failed or disabled sync. A report warns after 48 hours without a complete successful sync or when the earlier snapshot was kept. |
+
+## Reading the numbers
+
+Every snapshot is **Provisional**, including past months. Microsoft can report usage late
+or stop returning a period while preparing invoices. **Data through** is the latest usage
+date in the export. **Updated** is when STYRIMP last replaced that month's snapshot.
+A past month keeps its last snapshot when it disappears from the source.
+
+The charge start determines the month. Negative credits and corrections reduce the total.
+Reservations and savings plan purchases are excluded. Compare the same number of days in
+the previous month when available in the same currency. This estimate is separate from invoices.
+The current customer markup overrides the partner default. Without either, prices are on
+request. The [API contract](API.md#azure-usage-estimates) explains rounding.
+
+STYRIMP matches tenant IDs on every sync and stores aggregated amounts only for known
+customers. Newly added customers appear after the next sync that includes their usage.
+Older periods that Microsoft no longer returns cannot be reconstructed.
+
+## Customer users
+
+Open **Azure > Costs** with both Azure and Billing enabled. A customer administrator can
+view the tab. Other users need Billing reader together with Viewer or License manager.
+Ask your administrator about missing access and your partner about missing prices or
+outdated estimates. The CSV has the same scope as the report.

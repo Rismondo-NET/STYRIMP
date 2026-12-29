@@ -1,0 +1,104 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { Button } from "@/components/ui/button"
+import { billing, count, date, month } from "@/lib/billing"
+import styles from "../azure/Costs.module.css"
+
+const path = billing + "/azure-costs/sync"
+const labels = { off: "Off", never: "Waiting for first sync", waiting: "Queued", running: "Syncing", ok: "Up to date", failed: "Sync failed" }
+export type SyncStatus = {
+  enabled: boolean; state: keyof typeof labels; stale: boolean; problem: string | null; message: string | null
+  lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null
+  months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
+}
+
+export function BillingTabs({ usage = false }: { usage?: boolean }) {
+  const id = useSearchParams().get("customerId")
+  const base = id ? `?customerId=${encodeURIComponent(id)}&` : "?"
+  return <nav className="autopilot-workspace-tabs link-tabs" aria-label="Billing">
+    <a href={base + "tab=estimates"} aria-current={usage ? undefined : "page"}>Estimates</a>
+    <a href={base + "tab=usage"} aria-current={usage ? "page" : undefined}>Azure costs sync</a>
+  </nav>
+}
+
+export default function AzureUsage({ initial, preview }: { initial: SyncStatus | null; preview?: boolean }) {
+  const [status, setStatus] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    if (preview || busy || !status?.enabled) return
+    const controller = new AbortController()
+    const timer = setInterval(async () => {
+      if (document.hidden) return
+      try {
+        const response = await fetch(path, { cache: "no-store", signal: controller.signal })
+        if (!response.ok) throw new Error()
+        setStatus(await response.json())
+        setError("")
+      } catch {
+        if (!controller.signal.aborted) setError("Could not refresh the sync status. Reload the page.")
+      }
+    }, 15000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [busy, preview, status?.enabled])
+
+  async function change(run: boolean) {
+    if (!status || busy) return
+    setBusy(true)
+    setError("")
+    try {
+      if (preview) {
+        setStatus({ ...status, enabled: run || !status.enabled, state: run ? "running" : status.enabled ? "off" : "waiting",
+          message: null, problem: null, nextAttemptAt: null })
+        return
+      }
+      const response = await fetch(path + (run ? "/run" : ""), run ? { method: "POST" } : {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !status.enabled }),
+      })
+      if (!response.ok) setError((await response.json()).message || "Could not change the sync. Try again.")
+      const updated = await fetch(path, { cache: "no-store" })
+      if (!updated.ok) throw new Error()
+      setStatus(await updated.json())
+    } catch { setError("Could not confirm the change. Reload the page before trying again.") }
+    finally { setBusy(false) }
+  }
+  return <section className={`portal-page-stack ${styles.page}`}>
+    <h1 className="page-heading">Billing</h1>
+    <BillingTabs usage />
+    {!status ? <p role="alert">Sync status is unavailable. Reload the page to try again.</p> : <>
+      <div className={styles.row}>
+        <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}
+          onChange={() => void change(false)} disabled={busy} />Sync Azure costs daily</label>
+        <Button onClick={() => void change(true)} disabled={busy || !status.enabled || ["running", "waiting"].includes(status.state)}>Sync now</Button>
+      </div>
+      {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
+      <div className={styles.summary} role="status">
+        <div>Status<strong>{status.stale && status.state === "ok" ? "Out of date" : labels[status.state]}</strong></div>
+        <div>Last successful sync<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
+        <div>Next attempt<strong>{status.nextAttemptAt ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+      </div>
+      {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
+      {(!status.enabled || status.problem === "permission") && <div>
+        <h2>Microsoft Graph access</h2>
+        <p>In Microsoft Entra, open the Partner Center integration app under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
+        <p>Only direct bill partners and indirect providers with usage billing in the Microsoft public cloud can use this sync.</p>
+      </div>}
+      {!status.enabled && <p>Sync is off. Existing estimates stay available.</p>}
+      <section><h2>Monthly snapshots</h2>
+        {!status.months.length ? <div className="empty-panel">No usage yet. Estimates appear after a successful sync with usage.</div> :
+          <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
+            <thead><tr><th>Month</th><th>Data through</th><th>Updated</th><th>Lines</th><th>Unknown customers</th></tr></thead>
+            <tbody>{status.months.map(m => <tr key={m.month}>
+              <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}</td>
+              <td data-label="Data through">{date(m.dataThrough)}</td>
+              <td data-label="Updated">{date(m.syncedAt, true)}</td>
+              <td data-label="Lines">{count(m.lineCount)}</td>
+              <td data-label="Unknown customers">{count(m.unmatchedCustomers)}</td>
+            </tr>)}</tbody>
+          </table></div>}
+      </section>
+    </>}
+  </section>
+}

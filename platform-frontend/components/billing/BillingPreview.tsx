@@ -1,3 +1,5 @@
+import AzureUsage from "./AzureUsage"
+import { syncDemo } from "../preview/azure-costs"
 import { notFound } from "next/navigation"
 import { autopilotCustomers, previewScope } from "@/components/preview/fixtures"
 import { selectCustomer } from "@/lib/customer-selection"
@@ -9,7 +11,7 @@ import RegionSettings from "./RegionSettings"
 import type { Change } from "@/lib/price-list-changes"
 import type { Customer, Line, Lists, Settings } from "@/lib/billing"
 
-export type PreviewQuery = { state?: string; customerId?: string }
+export type PreviewQuery = { tab?: string; state?: string; customerId?: string }
 
 export default function BillingPreview({ area, query }: { area: "admin" | "customer" | "region" | "pricing" | "price-lists"; query: PreviewQuery }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
@@ -66,6 +68,6 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    <AdminBilling preview lists={lists} customers={customers} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />
+    {query.tab === "usage" ? <AzureUsage preview initial={syncDemo(query.state)} /> : <AdminBilling preview lists={lists} customers={customers} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />}
   </PortalShell>
 }

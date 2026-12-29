@@ -20,6 +20,21 @@ namespace Platform.Tests;
 
 public sealed class BillingTests
 {
+    [Fact]
+    public void Damaged_zip_with_still_valid_price_is_rejected()
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry("prices.csv", CompressionLevel.NoCompression).Open());
+            writer.Write(Header + Row);
+        }
+        var bytes = buffer.ToArray();
+        bytes[bytes.AsSpan().IndexOf("120.06"u8)] = (byte)'9';
+        using var damaged = new MemoryStream(bytes);
+        Assert.Throws<BillingError>(() => PriceListReader.Read(damaged, Upload("prices.zip"), _ => { }, TestContext.Current.CancellationToken));
+    }
+
     internal const string Header = "ProductId,SkuId,TermDuration,BillingPlan,Market,Currency,UnitPrice,EffectiveStartDate,EffectiveEndDate,Segment,ERP Price,Extra\n";
     internal const string Row = "FICT-1,1,P1Y,Monthly,AT,EUR,120.06,2021-01-01,,Commercial,132,Fictional product\n";
     private static PriceListUpload Upload(string name = "fiction.csv") => new() { Market = "AT", Month = Regions.Month, FileName = name, Sha256 = "" };

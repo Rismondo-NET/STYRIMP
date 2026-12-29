@@ -7,10 +7,12 @@ type Context = { params: Promise<{ action: string[] }> }
 
 async function proxy(request: NextRequest, context: Context) {
   const action = (await context.params).action.join("/")
-  if (!/^(lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
+  if (!/^(azure-costs\/sync(?:\/run)?|lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
     return new NextResponse(null, { status: 404 })
   const path = `/api/v1/admin/billing/${action}${request.nextUrl.search}`
-  const options = action.endsWith("/estimate-options")
+  if (request.method === "PUT" && action !== "azure-costs/sync")
+    return new NextResponse(null, { status: 405 })
+  const options = action.endsWith("/estimate-options") || action.startsWith("azure-costs/")
   if (request.method === "GET" && !options) return proxyToPlatformApi(request, path)
   const session = await safeAuth()
   if (!hasPartnerAdminRole(session?.user?.roles))
@@ -30,9 +32,10 @@ async function proxy(request: NextRequest, context: Context) {
     body: request.body,
     requestHeaders: upload ? { "X-File-Name": request.headers.get("X-File-Name") ?? "" } : {},
   })
-  if (pdf) response.headers.set("Cache-Control", "no-store")
+  if (pdf || action.startsWith("azure-costs/")) response.headers.set("Cache-Control", "no-store")
   return response
 }
 
 export const GET = proxy
 export const POST = proxy
+export const PUT = proxy

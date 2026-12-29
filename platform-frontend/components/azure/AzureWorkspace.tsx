@@ -110,6 +110,7 @@ function PlanInventory({ inventory, admin, request }: { inventory: Inventory; ad
 }
 
 export type WorkspaceProps = {
+  tabs?: React.ReactNode
   customerId: string
   roles: readonly string[]
   commerceMode?: string | null
@@ -124,7 +125,7 @@ type Props = WorkspaceProps & {
   send?: RequestSender
 }
 
-export default function AzureWorkspace({ customerId, customers, access, roles, commerceMode, inventory, initialRequests, status, send = fetch }: Props) {
+export default function AzureWorkspace({ tabs, customerId, customers, access, roles, commerceMode, inventory, initialRequests, status, send = fetch }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [name, setName] = useState("")
   const [note, setNote] = useState("")
@@ -182,6 +183,7 @@ export default function AzureWorkspace({ customerId, customers, access, roles, c
         <p className="table-secondary-text">STYRIMP records requests locally. A partner administrator makes the change in Partner Center and marks the request completed here.</p>
       </div>
     </header>
+    {tabs}
     {notice && <div className="notice-banner notice-banner-success" role="status">{notice} <a className="summary-link" href="#requests">View requests</a></div>}
     {disabled ? <Disabled roles={roles} /> : !inventory ? <LoadError href={href} status={status} />
       : <PlanInventory inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}

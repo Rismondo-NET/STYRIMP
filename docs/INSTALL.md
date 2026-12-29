@@ -29,7 +29,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
 | Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm intended reachability with your MSP before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
-| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
 | Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both registrations below and an administrator who can grant consent and assign users. |
 
@@ -71,7 +71,7 @@ record its expiry securely. The secret ID cannot authenticate the application.
 | Feature | Access to configure |
 | --- | --- |
 | Browser sign-in and session renewal | The sign-in app requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
-| Graph and client secret validation | **No Graph application permission identified for this release.** The API registers a Graph client and validates a replacement secret by requesting `https://graph.microsoft.com/.default`. The current code makes no Graph data request. This conclusion comes from code inspection. The customer Graph importer remains paused. Do not grant directory-wide access for this check. |
+| Sign-in and client secret validation | Neither requires a Microsoft Graph application permission. Validation requests a token without reading Graph data. The customer Graph importer remains paused. |
 | Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key in section 2. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
 | Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. These calls are inferred from the adapter. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication. Leave writes disabled until separately verified. |
 
@@ -80,6 +80,17 @@ grant admin consent for the approved access. A successful token request alone
 does not verify any Partner Center operation. See Microsoft’s guides to [exposing an API](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis),
 [app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps)
 and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent).
+
+### Optional Graph access
+
+| Feature | App | API | Type | Permission | Consent |
+| --- | --- | --- | --- | --- | --- |
+| Azure costs sync | Existing Partner Center integration app | Microsoft Graph | Application | `PartnerBilling.Read.All` | Partner tenant administrator with Privileged Role Administrator or Global Administrator |
+
+This grants read-only billing access for the entire partner account. The sync uses its own
+Graph token, separate from the Partner Center token. The browser sign-in app stays unchanged.
+After consent, a partner administrator enables sync under **Billing > Azure costs sync**.
+Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has not been verified.
 
 ## Install
 

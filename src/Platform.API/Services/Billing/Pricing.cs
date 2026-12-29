@@ -56,6 +56,8 @@ internal static class Pricing
     };
     internal static bool ValidMarkup(decimal? value) => value is null || value is >= 0 and <= 1000 && decimal.Round(value.Value, 2) == value;
 
+    internal static decimal RoundPrice(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+
     internal static Breakdown? Calculate(PriceListItem item, decimal? markup, int quantity)
     {
         var periods = (item.TermDuration, item.BillingPlan) switch
@@ -67,7 +69,7 @@ internal static class Pricing
             _ => 0
         };
         if (periods == 0 || !ValidMarkup(markup) || quantity <= 0) return null;
-        decimal Round(decimal amount) => decimal.Round(amount / periods, 2, MidpointRounding.AwayFromZero);
+        decimal Round(decimal amount) => RoundPrice(amount / periods);
         decimal? unit = markup == null ? null : Round(item.UnitPrice * (1m + markup.Value / 100m));
         decimal? erp = item.ErpPrice == null ? null : Round(item.ErpPrice.Value);
         return new(Round(item.UnitPrice), markup, unit, erp, unit * quantity, unit > erp);

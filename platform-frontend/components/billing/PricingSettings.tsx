@@ -153,6 +153,7 @@ export function PriceLists({ settings, lists, preview, changes }: { settings: Se
   return <section className="billing-page">
     <h1 className="page-heading">Price lists</h1>
     <SettingsNav active="priceLists" preview={preview} />
+    <a className="summary-link" href={preview ? "/preview/admin-billing?tab=usage" : "/admin/billing?tab=usage"}>Manage Azure costs sync in Billing</a>
     {notice}
     {missing && <p className="notice-banner notice-banner-warning">Upload the {month(lists.month)} list for {missing}. Prices are on request until these currencies are available.</p>}
     <h2>Lists by country · {month(lists.month)}</h2>

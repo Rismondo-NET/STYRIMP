@@ -58,7 +58,7 @@ internal static class PriceListReader
             using var archive = upload.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? OpenArchive(input) : null;
             var entry = archive?.Entries.Single();
             using var expanded = entry?.Open();
-            using var bounded = new CsvStream(expanded ?? input, entry?.Length ?? input.Length);
+            using var bounded = new CsvStream(expanded ?? input, entry?.Length ?? input.Length, entry?.Crc32);
             // Consume only a UTF-8 byte order mark, before parsing even a quoted first header.
             using var reader = new StreamReader(bounded, new UTF8Encoding(true, true), false, 32768);
             using var csv = new CsvReader(reader, new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -189,8 +189,16 @@ internal static class PriceListReader
 
     // Also enforce actual bytes and record size. An attacker can lie in the ZIP directory,
     // or supply millions of delimiters without ever exceeding a field limit.
-    private sealed class CsvStream(Stream inner, long expected) : Stream
+    internal sealed class CsvStream(Stream inner, long expected, uint? checksum) : Stream
     {
+        internal static readonly uint[] CrcTable = [.. Enumerable.Range(0, 256).Select(i =>
+        {
+            var value = (uint)i;
+            for (var bit = 0; bit < 8; bit++) value = (value & 1) == 0 ? value >> 1 : 0xEDB88320 ^ value >> 1;
+            return value;
+        })];
+        // ZipArchive reads an entry without comparing its checksum.
+        private uint crc = uint.MaxValue;
         private long bytes;
         private int record;
         private bool quoted;
@@ -199,9 +207,10 @@ internal static class PriceListReader
         {
             var n = inner.Read(buffer, offset, count);
             bytes += n;
-            if (bytes > expected || bytes > MaxExpanded || (n == 0 && bytes != expected)) throw new InvalidDataException();
+            if (bytes > expected || bytes > MaxExpanded || (n == 0 && (bytes != expected || checksum is { } sum && sum != ~crc))) throw new InvalidDataException();
             foreach (var b in buffer.AsSpan(offset, n))
             {
+                crc = CrcTable[(byte)(crc ^ b)] ^ crc >> 8;
                 if (b == 0 || ++record > 256 * 1024) throw new InvalidDataException();
                 if (b == '"') quoted = !quoted;
                 if (!quoted && b is 10 or 13) record = 0;
