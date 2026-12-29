@@ -6,11 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
-- **Long lists open faster.** **Partner Center customers** and **FLYTIMP** load 50 rows at a time while you scroll. Search, filters, counts and order cover the full list. Partner Center is read once, not again for every search.
-
-### Fixed
-
-- **A failed page no longer closes the list.** The rows that are already loaded, your search and the filters stay. Try again repeats only the page that failed.
+- **Long lists open faster.** **Partner Center customers** and **FLYTIMP** load 50 rows at a time while you scroll. Search, filters, counts and order cover the full list. Partner Center is read once, not again for every search. If a page fails, your rows, search and filters stay.
 
 ## 0.4.8 · 29.12.2026
 

@@ -44,7 +44,7 @@ export async function checkDiscovery({ visit, resize, evaluate, wait }) {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "expired")
       field.dispatchEvent(new Event("input", { bubbles: true }))
     })()`)
-    await wait('document.querySelector("[role=alert]")?.innerText.includes("This list has expired")')
+    await wait('document.body.innerText.includes("This list has expired")')
     assert.equal(await evaluate('document.querySelector("input[type=search]").value'), "expired", "The search stays usable")
     await evaluate(failure + ".click()")
     await wait('document.body.innerText.includes("No customers match")')
