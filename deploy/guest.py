@@ -1,5 +1,6 @@
 """Read-only checks on the application guest. No package or provider requests."""
 import concurrent.futures
+import ipaddress
 import os
 from pathlib import Path
 import platform
@@ -66,6 +67,18 @@ def listener(port):
     return " Listening program: " + ", ".join(names) + "." if names else ""
 
 
+HOSTS = Path("/etc/hosts")
+
+
+def host_addresses(name):
+    try:
+        lines = HOSTS.read_text(errors="replace").splitlines()
+    except OSError:
+        return set()
+    entries = [line.partition("#")[0].lower().split() for line in lines]
+    return {entry[0] for entry in entries if name.lower() in entry[1:]}
+
+
 def check_dns(name):
     interfaces = output("ip", "-o", "address", "show")
     local = set(re.findall(r"\binet6? ([^/ ]+)/", interfaces or "")) or set((output("hostname", "-I") or "").split())
@@ -73,9 +86,19 @@ def check_dns(name):
         addresses = {item[4][0] for item in socket.getaddrinfo(name, None)}
     except (OSError, UnicodeError):
         addresses = set()
-    if addresses & local:
+    try:
+        local = {ip for ip in local if not ipaddress.ip_address(ip).is_loopback}
+    except ValueError:
+        local = set()
+    remote = {ip for ip in addresses if not ipaddress.ip_address(ip).is_loopback}
+    if addresses and addresses <= host_addresses(name):
+        result = "resolves only through /etc/hosts on this guest. Verify DNS from a client"
+    elif addresses and not remote:
+        result = "resolves only to loopback on this guest. Check /etc/hosts and DNS"
+    elif remote & local:
         return
-    result = "resolves to " + ", ".join(sorted(addresses)) if addresses else "does not resolve"
+    else:
+        result = "resolves to " + ", ".join(sorted(remote)) if remote else "does not resolve"
     print(f"attention  {name} {result}. Guest addresses: {', '.join(sorted(local)) or 'unknown'}.")
     print("Check DNS and browser access. Different addresses can be normal behind a proxy or NAT.")
 

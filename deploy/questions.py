@@ -62,6 +62,10 @@ class Problem(Exception):
     pass
 
 
+class ResumeCorrection(Problem):
+    """Saved credentials need interactive correction."""
+
+
 def read_answers(path):
     answers = {}
     for number, line in enumerate(path.read_text().splitlines(), 1):
@@ -168,7 +172,7 @@ def validate(key, value, a):
         return "Use a base64-encoded 32-byte key."
 
 
-def ask(key, a, unattended, edit=False):
+def ask(key, a, unattended, edit=False, correcting=False):
     label, reason, *defaults = FIELDS[key]
     default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
     if key == HOST and not unattended:
@@ -183,7 +187,9 @@ def ask(key, a, unattended, edit=False):
         if value is None and not unattended:
             print(reason)
             clearable = key in (EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
-            if edit and clearable:
+            if correcting:
+                prompt = label + " (enter a replacement or type cancel): "
+            elif edit and clearable:
                 prompt = label + " (Enter keeps it, none clears it): "
             elif edit and key in SECRET:
                 prompt = label + " (Enter keeps the current value): "
@@ -200,6 +206,11 @@ def ask(key, a, unattended, edit=False):
                         raise Problem("Cannot hide the secret. Use a private terminal or answers file.")
             else:
                 value = input(prompt)
+            if correcting and value.lower() == "cancel":
+                return False
+            if correcting and not value:
+                value = None
+                continue
             if edit and clearable and value.lower() == "none":
                 a[key] = ""
                 return
@@ -229,7 +240,7 @@ def ask(key, a, unattended, edit=False):
             error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
         if not error:
             a[key] = value
-            return
+            return True
         if unattended:
             raise Problem(f"{key} — {error}")
         print(error)
@@ -241,7 +252,7 @@ def ask(key, a, unattended, edit=False):
 REFUSALS = {
     90002: ("TENANT_ID", "Tenant not found. Copy the Directory (tenant) ID from Overview."),
     900023: ("TENANT_ID", "Invalid tenant. Copy the Directory (tenant) ID from Overview."),
-    700016: ("CLIENT_ID", "Application not found in this tenant. Check the Application (client) ID."),
+    700016: ("CLIENT_ID", "Application not found. Check the Application (client) ID and Directory (tenant) ID."),
     7000112: ("CLIENT_ID", "Application disabled. Ask an administrator to enable it or correct the client ID."),
     7000215: ("CLIENT_SECRET", "Invalid secret. Copy the secret Value from Certificates & secrets, not the Secret ID."),
     7000222: ("CLIENT_SECRET", "This client secret has expired in Entra. Create a new secret and paste its Value."),
@@ -274,7 +285,7 @@ def token_check(a, prefix, scope):
             conn.close()
 
 
-def check_credentials(a, unattended):
+def check_credentials(a, unattended, *, resume=False, retained=False):
     print("A token does not verify roles, admin consent or Partner Center access.")
     for prefix, app, scope in (("AZURE_AD_", "Sign-in", "https://graph.microsoft.com/.default"),
                                ("PARTNER_CENTER_", "Partner Center", "https://api.partnercenter.microsoft.com/.default")):
@@ -285,13 +296,31 @@ def check_credentials(a, unattended):
                 break
             if not result:
                 print(f"attention  Credentials were not checked. {app} app. Check Microsoft connectivity and retry later.")
+                if guest.proxy_configured():
+                    print("A configured proxy is not used for this check.")
                 break
             field, reason = result
             key = prefix + field
+            if retained and field == "CLIENT_SECRET":
+                print(f"attention  Microsoft rejected the {app} bootstrap secret. The console may hold a newer secret.")
+                break
             if unattended:
+                if resume:
+                    raise ResumeCorrection(f"{key} — {reason} Correct the saved value in guided setup.")
                 raise Problem(f"{key} — {reason} Correct the setting and retry.")
             print(app, "app —", reason)
-            ask(key, a, False, edit=True)
+            if not resume:
+                return False
+            if result == REFUSALS[700016]:
+                print("Saved tenant ID", a[prefix + "TENANT_ID"])
+                choice = input("Edit tenant or client ID? Type tenant, client or cancel [cancel]: ").strip().lower()
+                if choice not in ("tenant", "client"):
+                    return False
+                if choice == "tenant":
+                    key = prefix + "TENANT_ID"
+            if not ask(key, a, False, edit=True, correcting=True):
+                return False
+    return True
 
 
 def docker_review():
@@ -353,8 +382,9 @@ def wizard(a, root, version, adding, unattended, bundle=None):
         if action == "install" and not invalid:
             if adding and not unattended and input("Install Docker as shown? Type yes [no]: ") != "yes":
                 return False
-            check_credentials(a, unattended)
-            return True
+            if check_credentials(a, unattended):
+                return True
+            continue
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
             ask(key, a, False, True)

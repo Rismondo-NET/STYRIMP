@@ -130,7 +130,8 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    a review item number to change it, **cancel** to leave the guest unchanged,
    or **install** to approve the listed exposure, files, downloads and services.
 
-Setup warns if the console name does not resolve or points elsewhere.
+Setup warns if the console name does not resolve, points elsewhere or
+resolves only to loopback addresses or entries in `/etc/hosts`.
 A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
@@ -139,7 +140,9 @@ After approval and before changing the guest, setup requests a token from
 app validation and the Partner Center scope for the integration app. A token
 does not confirm user roles, admin consent or Partner Center access. If
 Microsoft rejects the tenant, app or secret with a known error, guided setup
-asks for that value again. Unattended setup stops. If Microsoft is unreachable
+returns to the review menu so you can edit the relevant item or cancel.
+Unattended setup stops. The token check connects directly and ignores proxy
+settings. If Microsoft is unreachable
 or the response is inconclusive, setup reports **Credentials were not checked**
 and continues. Verify both apps when connectivity returns.
 
@@ -168,9 +171,8 @@ sudo ./deploy/install.sh --config /root/answers.env --non-interactive
 
 ### First sign-in and first task
 
-Save a protected copy of `$ROOT/styrimp.env` off the guest now. It holds the
-only copy of the generated encryption key. Daily backups start disabled.
-Turn them on in **Settings > Backups** and arrange secure off-guest copies.
+Save a protected copy of `$ROOT/styrimp.env` off the guest now. If setup
+generated the encryption key, this file holds its only copy.
 
 1. **Installed** means the local stack and helpers were set up. **Local ready**
    means the API checked PostgreSQL and storage and the web login page answered
@@ -198,6 +200,8 @@ Turn them on in **Settings > Backups** and arrange secure off-guest copies.
    after Partner Center verification. Inspect the customer read-only and
    confirm the expected tenant before considering setup ready. No test order
    or device registration is necessary.
+5. Daily backups start disabled. Turn them on in **Settings > Backups** and
+   arrange secure off-guest copies.
 
 ### Resume, inspect and remove
 
@@ -208,7 +212,11 @@ migrate, API, web and Caddy when available. Never share this file. A successful 
 Rerun the same verified release to resume. Setup ignores new answers on
 resume and reuses the saved configuration, keys and database. It rechecks
 both saved app credentials. If Microsoft rejects one, rerun without
-`--non-interactive` to correct the rejected field. After building,
+`--non-interactive` to correct the rejected field. For an unknown application,
+check both the tenant ID and the client ID. Type **cancel** to keep the saved
+answers and resume later. When reinstalling over retained data, an invalid or
+expired bootstrap secret produces a warning because the console may hold a
+newer secret. Tenant and app errors still stop installation. After building,
 low build space and unavailable build hosts are warnings. A configured proxy
 or registry mirror may satisfy a download even when the direct check fails.
 

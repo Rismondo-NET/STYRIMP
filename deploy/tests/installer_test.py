@@ -51,7 +51,7 @@ UPDATE_GITHUB_TOKEN={SECRET}
         self.bin = self.base / "bin"
         self.bin.mkdir()
         self.stub("id", 'if [[ $BLOCK == *root* ]]; then echo 1; else echo 0; fi')
-        self.stub("ip", "echo 1: eth0 inet 192.0.2.1/24")
+        self.stub("ip", "echo 1: eth0 inet 192.0.2.1/24 inet 127.0.0.1/8 inet6 ::1/128")
         self.stub("ss", """echo 'users:(("fixture-proxy",pid=123,fd=6))'""")
         self.stub("hostname", "echo guest.example.test")
         self.stub("systemd-detect-virt", '[[ $BLOCK == *container* ]] && echo lxc')
@@ -132,28 +132,60 @@ esac
         self.assertNotIn(SECRET, self.calls.read_text())
 
     def test_credentials_unknown(self):
-        for block in ("unreachable", "malformed", "123456"):
+        for block in ("unreachable", "malformed", "123456", "proxy,unreachable"):
             out = self.invoke(args=AUTO, block=block + ",build", ok=False)
             self.assertIn("attention  Credentials were not checked.", out)
             self.assertIn("Installing — build", out)
+            self.assertEqual("A configured proxy is not used for this check." in out, "proxy" in block)
 
     def test_credentials_on_resume(self):
         self.invoke(args=AUTO, block="build", ok=False)
         before = self.env.read_text()
         out = self.invoke(args=AUTO, block="partner,7000222", ok=False)
         self.assertIn("PARTNER_CENTER_CLIENT_SECRET", out)
+        self.assertIn("Retry without --non-interactive: ", out)
+        retry = out.split("Retry without --non-interactive: ")[1].splitlines()[0]
+        self.assertIn("install.sh", retry)
+        self.assertNotIn("--non-interactive", retry)
+        previous = self.calls.read_text().count("https://api.partnercenter.microsoft.com/.default")
+        out = self.invoke(lines=["", "cancel"], block="partner,7000222")
+        self.assertEqual(self.calls.read_text().count("https://api.partnercenter.microsoft.com/.default"), previous + 1)
+        self.assertIn("Cancelled", out)
+        self.assertTrue((self.private / "install-journal/phase").exists())
         self.assertEqual(self.env.read_text(), before)
         out = self.invoke(lines=["corrected_secret"], block="partner,7000222")
         self.assertNotIn("corrected_secret", out + self.calls.read_text())
         self.assertEqual(self.env.read_text(), before.replace("PARTNER_CENTER_CLIENT_SECRET='" + SECRET,
                                                               "PARTNER_CENTER_CLIENT_SECRET='corrected_secret"))
 
+    def test_resume_wrong_tenant(self):
+        self.invoke(args=AUTO, block="build", ok=False)
+        corrected = "20000000-0000-0000-0000-000000000001"
+        out = self.invoke(lines=["tenant", corrected], block="700016")
+        self.assertIn("Saved tenant ID " + TENANT, out)
+        self.assertIn(f"AZURE_AD_TENANT_ID='{corrected}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_TENANT_ID='{TENANT}'", self.env.read_text())
+
+    def test_retained_bootstrap_secret(self):
+        self.invoke(args=AUTO)
+        before = self.env.read_bytes()
+        self.invoke("uninstall", lines=["uninstall"])
+        for code in ("700016", "90002"):
+            self.assertIn("TENANT_ID" if code == "90002" else "CLIENT_ID",
+                          self.invoke(args=AUTO, block=code, ok=False))
+        out = self.invoke(args=AUTO, block="7000215,build", ok=False)
+        self.assertIn("The console may hold a newer secret.", out)
+        self.assertTrue((self.private / "install-journal/retained").exists())
+        out = self.invoke(block="partner,7000222")
+        self.assertIn("The console may hold a newer secret.", out)
+        self.assertEqual(self.env.read_bytes(), before)
+
     def test_guided_credentials(self):
         lines = GUIDED.copy()
         lines.insert(6, "")
-        out = self.invoke(lines=lines + ["install", "corrected_secret"], block="7000215")
+        out = self.invoke(lines=lines + ["install", "8", "corrected_secret", "install"], block="7000215")
         self.assertIn("A value is required.", out)
-        self.assertIn("Invalid secret", out)
+        self.assertIn("Review STYRIMP", out.split("Invalid secret")[1])
         self.assertNotIn("corrected_secret", out + self.calls.read_text())
         self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
         self.assertIn("Daily backups are off", out)
@@ -177,6 +209,23 @@ esac
         self.assertIn("proxy or NAT", out)
         self.assertNotIn("attention  console", self.invoke(args=args))
         self.assertNotIn("token ", self.calls.read_text())
+
+    def test_dns_local_records(self):
+        args = ["--check", "--config", "answers"]
+        hosts = self.units / "hosts"
+        hosts.write_text("127.0.1.1 console.example.test\n::1 console.example.test\n")
+        out = self.invoke(args=args, block="loopback")
+        self.assertIn("resolves only through /etc/hosts", out)
+        self.assertIn("Guest addresses: 192.0.2.1.", out)
+        hosts.write_text("192.0.2.1 guest console.example.test\n")
+        self.assertIn("resolves only through /etc/hosts", self.invoke(args=args))
+        hosts.write_text("")
+        out = self.invoke(args=args, block="mixed,wrong-dns")
+        self.assertIn("resolves to 192.0.2.9", out)
+        self.assertNotIn("127.0.0.1", out)
+        self.assertNotIn("attention  console", self.invoke(args=args, block="mixed"))
+        self.stub("ip", "exit 1")
+        self.assertIn("Guest addresses: unknown", self.invoke(args=args))
 
     def test_separate_image_store(self):
         out = self.invoke(args=["--check"], block="store", ok=False)

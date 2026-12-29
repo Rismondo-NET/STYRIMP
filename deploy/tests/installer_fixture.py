@@ -50,11 +50,16 @@ if failed("zone"):
 if failed("missing"):
     shutil.which = lambda _: None
 
+HOSTS = SYSTEM / "hosts"
+
 def resolve(name, port):
     if failed("no-dns"):
         raise socket.gaierror()
     address = "192.0.2.9" if failed("wrong-dns") else "192.0.2.1"
-    return [(None, None, None, None, (address, port))]
+    addresses = ["127.0.1.1", "::1"] if failed("loopback") else [address]
+    if failed("mixed"):
+        addresses.append("127.0.0.1")
+    return [(None, None, None, None, (ip, port)) for ip in addresses]
 
 socket.getaddrinfo = resolve
 """)
@@ -85,6 +90,8 @@ class HTTPSConnection:
             raise TimeoutError("fixture_hidden_value")
         self.code = next((int(item) for item in os.getenv("BLOCK", "").split(",") if item.isdigit()), 0)
         if guest.failed("partner") != ("partnercenter" in scope) or fields["client_secret"] == ["corrected_secret"]:
+            self.code = 0
+        if path.startswith("/20000000-0000-0000-0000-000000000001/"):
             self.code = 0
 
     def getresponse(self):

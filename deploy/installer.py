@@ -334,7 +334,10 @@ def install(args):
             print("Cancelled. The unfinished installation remains unchanged.")
             return
     if resume:
-        q.check_credentials(answers, args.non_interactive)
+        if not q.check_credentials(answers, args.non_interactive, resume=True,
+                                   retained=retained or (JOURNAL / "retained").exists()):
+            print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
+            return
     STEP = "configuration"
     if not ROOT.exists():
         ROOT.mkdir(parents=True, mode=0o755)
@@ -870,5 +873,9 @@ if __name__ == "__main__":
         else:
             if STEP in ("preflight", "review"):
                 print("No installation changes made.", file=sys.stderr)
-        print("Retry", guest.command(ROOT, sys.argv[1], *sys.argv[2:]), file=sys.stderr)
+        if isinstance(exc, q.ResumeCorrection):
+            options = [arg for arg in sys.argv[2:] if arg != "--non-interactive"]
+            print("Retry without --non-interactive:", guest.command(ROOT, "install", *options), file=sys.stderr)
+        else:
+            print("Retry", guest.command(ROOT, sys.argv[1], *sys.argv[2:]), file=sys.stderr)
         sys.exit(130 if interrupted else 1)
