@@ -239,7 +239,8 @@ done
 compose exec -T postgres pg_restore --file=/dev/null < "$db_dump" > /dev/null 2>&1 || damaged "$db_dump"
 
 # Recovery removes and renames these names. They must belong to this restore only.
-[ "$(sql <<< "SELECT count(*) FROM pg_database WHERE datname IN (:'new', :'old')")" = 0 ] && in_stores "$store_unused" \
+found="$(sql <<< "SELECT count(*) FROM pg_database WHERE datname IN (:'new', :'old')")" || found=""
+[ "$found" = 0 ] && in_stores "$store_unused" \
   || die "Data of another restore is still present: the database $staged or $kept, or .restore- entries in a volume. Nothing was changed. See Restore safely in docs/INSTALL.md."
 
 copy=""
