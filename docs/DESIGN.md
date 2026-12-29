@@ -255,7 +255,7 @@ All enabled switches use the blue primary fill and white thumb in both themes.
 
 ## Inventory lists
 
-Devices in both portals and partner Licenses > Subscriptions use the shared inventory table.
+Devices and Licenses > Subscriptions in both portals use the shared inventory table.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
 Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
@@ -267,7 +267,7 @@ Headers stay in view as the document scrolls. A row opens its details on the rig
 to the name. Seats / units shows the purchased quantity only.
 
 The table displays 50 more rows at a time from the filtered inventory. The header checkbox selects
-loaded rows. For subscriptions, Export CSV covers all matching rows for this customer or all
+loaded rows. For subscriptions in the partner console, Export CSV covers all matching rows for this customer or all
 customers, regardless of selection or how far the user has scrolled.
 
 Device selection survives filters and sorting. The selection bar counts devices outside the view.
