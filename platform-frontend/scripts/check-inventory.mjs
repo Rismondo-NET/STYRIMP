@@ -79,6 +79,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   // The widest a column may grow still leaves every other column in place.
   await resize(1280)
   const headers = 'document.querySelectorAll("thead th").length'
+  await wait('[...document.querySelectorAll("thead th")].some(th => th.innerText === "Renewal")')
   const before = await evaluate(headers)
   for (let i = 0; i < 40; i++) await evaluate(`document.querySelector("[role=separator]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))`)
   assert.equal(await evaluate(headers), before)
