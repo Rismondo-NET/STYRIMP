@@ -25,9 +25,9 @@ public sealed partial class PartnerCenterAdapter
                 var root = document.RootElement;
                 var items = root.GetProperty("items");
                 var length = items.GetArrayLength();
-                // The total is optional. Once it is reached, only an empty last page may follow.
+                // The total is optional.
                 var count = root.TryGetProperty("totalCount", out var total) && total.ValueKind != JsonValueKind.Null ? total.GetInt32() : length;
-                if (response.StatusCode != HttpStatusCode.OK || count < length || length > 0 && customers.Count >= expected)
+                if (response.StatusCode != HttpStatusCode.OK || count < length)
                     throw Incomplete();
 
                 // Some collections count just this page. Check any larger advertised total before collapsing tenants.
