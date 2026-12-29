@@ -58,6 +58,7 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
 
 - [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
+- [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
 - [Price lists and estimates](docs/PRICE-LISTS.md)
 - [API](docs/API.md), including read-only access for other systems
 - [Changelog](CHANGELOG.md)
