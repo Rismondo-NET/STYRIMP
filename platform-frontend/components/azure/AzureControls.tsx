@@ -55,11 +55,12 @@ export function PlanSubscriptions({ userId, plans, request }: { userId: string; 
   const [view, setView] = useState("")
   const [selected, setSelected] = useState("")
   const planId = plans.length > 1 && plans.some(plan => plan.id === selected) ? selected : ""
-  const columns = request ? [...facts, { key: "actions", label: "Actions", width: 190, min: 130, max: 420, text: () => "",
-    cell: ({ subscription }: Row) => ["active", "suspended"].includes(subscription.status.trim().toLowerCase())
-      ? <SubscriptionActions subscription={subscription} request={request} first /> : "—" }] : facts
+  // Always defined, so a saved layout with this column survives a customer without requests.
+  const columns: Column<Row>[] = [...facts, { key: "actions", label: "Actions", width: 190, min: 130, max: 420, sortable: false, text: () => "",
+    cell: ({ subscription }) => request && ["active", "suspended"].includes(subscription.status.trim().toLowerCase())
+      ? <SubscriptionActions subscription={subscription} request={request} first /> : "—" }]
   const defaults = { keys: ["name", "status", "plan", ...(request ? ["actions"] : [])], widths: {}, height: 56 }
-  const options = Object.fromEntries(plans.map(plan => [plan.id, plans.some(other => other !== plan && planName(other) === planName(plan))
+  const options = Object.fromEntries(plans.filter(plan => plan.subscriptions.length).map(plan => [plan.id, plans.some(other => other !== plan && planName(other) === planName(plan))
     ? `${planName(plan)} (${plan.id})` : planName(plan)]))
   const all = plans.flatMap(plan => plan.subscriptions.map(subscription => ({ plan, subscription, id: JSON.stringify([plan.id, subscription.id]) })))
   const needle = search.trim().toLowerCase()

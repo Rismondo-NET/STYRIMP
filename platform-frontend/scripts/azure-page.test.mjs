@@ -149,6 +149,8 @@ test("Azure actions depend on role, commerce mode, inventory and subscription st
   for (const scope of [{ ...enabled, commerceMode: "view_only" }, { customers: [], roles: ["Partner.DeviceOperator"] }]) {
     const readOnly = await render(read, scope)
     assert.match(readOnly, /Requests/)
+    // The action column stays defined, otherwise a saved layout that names it would be reset.
+    assert.match(readOnly, /Copy two.*<b>—<\/b>/)
     assert.doesNotMatch(readOnly, /Request subscription|Request suspension|Request cancellation|Request reactivation/)
   }
 })

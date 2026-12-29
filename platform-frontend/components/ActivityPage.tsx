@@ -133,6 +133,7 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
   const [error, setError] = useState("")
   const focusRow = useRef<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     if (!pending) return
@@ -157,6 +158,8 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
         if (controller.signal.aborted) return
         if (pending?.manual) focusRow.current = data.items[0]?.id ?? null
         setItems((current) => cursor ? current.concat(data.items) : data.items)
+        // The button disappears with the last page. Keep the keyboard position next to it.
+        if (!data.nextCursor && !pending?.manual && document.activeElement?.matches(".table-pagination-row button")) status.current?.focus()
         setNextCursor(data.nextCursor)
       } catch (problem) {
         if (!controller.signal.aborted) setError(problem instanceof RangeError
@@ -235,9 +238,9 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
       <p className="empty-panel-copy">{filters ? "Try a wider date range or clear the filters." : "Check back after someone makes a change."}</p>
     </div>}
     <div className="table-pagination-row" ref={end}>
-      <span role="status">{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count : ""}</span>
+      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count : ""}</span>
       {error ? <Button variant="outline" onClick={load}>Try again</Button>
-        : nextCursor && <Button className="activity-older" variant="outline" aria-disabled={!!pending} onClick={load}>Load older events</Button>}
+        : nextCursor && <Button className={"IntersectionObserver" in window ? "activity-older" : undefined} variant="outline" aria-disabled={!!pending} onClick={load}>Load older events</Button>}
     </div>
   </div>
 }

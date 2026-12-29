@@ -60,7 +60,7 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
       text: row => synced(row.autopilotPartnerCenterLastSyncedAt, row.autopilotPartnerCenterSyncEnabled, deviceSyncFailed(row)) },
     { key: "licenseSync", label: "License sync", width: 180, min: 110, max: 360, sort: row => time(row.licensesLastSyncSuccessAt),
       text: row => synced(row.licensesLastSyncSuccessAt, row.licensesSyncEnabled, licenseSyncFailed(row)) },
-    { key: "open", label: "Action", width: 130, min: 110, max: 260, text: () => "Open customer", cell: open },
+    { key: "open", label: "Action", width: 130, min: 110, max: 260, sortable: false, text: () => "Open customer", cell: open },
     { key: "tenant", label: "Tenant ID", width: 260, min: 140, max: 460, text: row => row.tenantId },
   ]
   return <InventoryTable noun="customers" label="Customers" storageKey={`styrimp:inventory:customers:${userId}`}
