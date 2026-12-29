@@ -32,7 +32,7 @@ type Props<T> = {
     nextCursor: string | null
     more: () => void
     retry: () => void
-    exportControl: (keys: string[]) => ReactNode
+    exportControl?: (keys: string[]) => ReactNode
   }
   columns: Column<T>[]
   defaults: Layout
@@ -292,7 +292,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true })
   }, [removed])
   return <div className={styles.root} ref={surface}>
-    {server?.exportControl(layout.keys)}
+    {server?.exportControl?.(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
       <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
