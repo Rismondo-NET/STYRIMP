@@ -18,6 +18,7 @@ public sealed class GuestIsolationReaderTests
     private static readonly string Groups = User + "/transitiveMemberOf";
     private static readonly string Portal = $"servicePrincipals(appId='{Id(3)}')";
     private static string Grants(int n) => $"servicePrincipals/{Id(n)}/appRoleAssignedTo";
+    private const string Context = "@odata.context";
     private const string Apps = "servicePrincipals";
     private const string Policies = "identity/conditionalAccess/policies";
     private const string Visibility = "policies/authorizationPolicy";
@@ -58,12 +59,12 @@ public sealed class GuestIsolationReaderTests
         {
             ["operator"] = "OR", ["builtInControls"] = mfa ? Array.Empty<string>() : ["block"],
             ["customAuthenticationFactors"] = Array.Empty<string>(), ["termsOfUse"] = Array.Empty<string>(),
-            ["authenticationStrength@odata.context"] = "https://graph.microsoft.com/v1.0/$metadata#strength/$entity",
+            ["authenticationStrength" + Context] = "https://graph.microsoft.com/v1.0/$metadata#strength/$entity",
             ["authenticationStrength"] = mfa ? new Dictionary<string, object>
             {
                 ["id"] = Id(8), ["displayName"] = "private-marker", ["policyType"] = "builtIn",
                 ["requirementsSatisfied"] = "mfa", ["allowedCombinations"] = new[] { "fido2" },
-                ["combinationConfigurations@odata.context"] = "https://graph.microsoft.com/v1.0/$metadata#combinations",
+                ["combinationConfigurations" + Context] = "https://graph.microsoft.com/v1.0/$metadata#combinations",
                 ["combinationConfigurations"] = Array.Empty<object>()
             } : null
         }
