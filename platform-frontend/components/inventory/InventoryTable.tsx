@@ -206,6 +206,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const [only, setOnly] = useState(false)
   const [space, setSpace] = useState(0)
   const surface = useRef<HTMLDivElement>(null)
+  const [launched, setLaunched] = useState<string>()
   const end = useRef<HTMLDivElement>(null)
   const query = JSON.stringify([category.value, filters.map(f => f.value), search, sort])
   const [previous, setPrevious] = useState(query)
@@ -281,11 +282,15 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
   const close = () => {
+    setLaunched(active)
     setActive(undefined)
-    // A decision may have removed the launching row from the current category.
-    if (!shown.some(row => row.id === active))
-      requestAnimationFrame(() => surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true }))
   }
+  // A saved change can move the launching row out of the current category, now or after the next read.
+  const removed = !active && launched !== undefined && !shown.some(row => row.id === launched)
+  useEffect(() => {
+    if (removed && document.activeElement === document.body)
+      surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true })
+  }, [removed])
   return <div className={styles.root} ref={surface}>
     {server?.exportControl(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
@@ -379,7 +384,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     </div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer busy={props.detailBusy} title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}
-    </>}>{props.details(item, () => setActive(undefined))}</Drawer>}
+      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, close)}
+    </>}>{props.details(item, close)}</Drawer>}
   </div>
 }

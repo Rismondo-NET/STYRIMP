@@ -33,13 +33,16 @@ type Prices = Pick<Customer, "market" | "markupPercent" | "azureMarkupPercent">
 export const pricesKey = (prices: Partial<Prices>) => [prices.market, prices.markupPercent, prices.azureMarkupPercent].join(":")
 
 /** Country and markup of one customer. The caller sends them, so it can show its own progress. */
-export function CustomerPriceForm({ customer, settings, save, close, busy }: {
-  customer: Customer; settings: Settings; save: (values: Prices, submit: () => Promise<unknown>) => void; close?: () => void; busy: boolean
+export function CustomerPriceForm({ customer, settings, save, close, leave, busy }: {
+  customer: Customer; settings: Settings; save: (values: Prices, submit: () => Promise<unknown>) => void; close?: () => void; leave?: () => void; busy: boolean
 }) {
   const [azure, setAzure] = useState(customer.azureMarkupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
   const [market, setMarket] = useState(customer.market ?? "")
   const [markup, setMarkup] = useState(customer.markupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
   const [problem, setProblem] = useState("")
+  // An error belongs to this visit. Reopening the customer starts clean.
+  const left = useRef(leave)
+  useEffect(() => () => left.current?.(), [])
   return <form className="customer-prices" onSubmit={event => {
     event.preventDefault()
     setProblem("")
@@ -145,7 +148,7 @@ export function CustomerPricing({ settings, customers, preview }: { settings: Se
           <p>Azure billing · {c.azureEnabled ? "Permitted" : "Hidden"}</p>
           <p>Prices in store · {c.showPrices ? "Shown" : "Hidden"}</p>
           <h3>Edit prices</h3>
-          <CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} busy={busy} close={close}
+          <CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} busy={busy} close={close} leave={() => setSubmittedCustomer(undefined)}
             save={(_, submit) => {
               setSubmittedCustomer(c.id)
               void save(submit, `Prices saved for ${c.name}.`, close)

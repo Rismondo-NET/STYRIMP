@@ -37,7 +37,7 @@ internal static class CustomerIdentityRoutes
             {
                 var reason = facts.State == IdentityState.Suspended ? "person_suspended"
                     : !facts.CustomerActive ? "organisation_suspended"
-                    : facts.Hold ? "recovery_hold" : null;
+                    : facts.Hold && facts.SignInEnabled ? "recovery_hold" : null;
                 if (reason != null)
                     return Results.Ok(new { status = "refused", message = "Access was refused. Contact your partner.", reason });
             }
