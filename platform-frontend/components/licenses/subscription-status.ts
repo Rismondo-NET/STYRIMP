@@ -28,9 +28,10 @@ export function matchesSubscriptionStatus(status: string | null | undefined, fil
   return normalize(status) === "active"
 }
 
-export function subscriptionChanges(status?: string | null): string[] {
+/** Items billed by use have no seats, so the seat change is left out. The server decides which items these are. */
+export function subscriptionChanges(status?: string | null, usageBased?: boolean): string[] {
   switch (normalize(status)) {
-    case "active": return ["change_quantity", "suspend", "cancel"]
+    case "active": return usageBased ? ["suspend", "cancel"] : ["change_quantity", "suspend", "cancel"]
     case "suspended": return ["reactivate"]
     default: return []
   }

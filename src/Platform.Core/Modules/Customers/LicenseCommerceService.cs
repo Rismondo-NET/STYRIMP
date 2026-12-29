@@ -43,6 +43,7 @@ public sealed partial class LicenseCommerceService(
                 BillingCycle = item.BillingCycle,
                 AutoRenewEnabled = item.AutoRenewEnabled,
                 IsAzurePlan = item.IsAzurePlan,
+                IsUsageBased = LicenseRequestPolicy.IsUsageBased(item),
                 LastSeenAt = item.LastSeenAt
             };
         }).ToArray();
