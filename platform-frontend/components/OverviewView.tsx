@@ -1,6 +1,8 @@
 import { SoftwareTopic, type SoftwareStatus } from "@/components/Software"
 import InventoryUpdate from "@/components/InventoryUpdate"
 import { ChevronRight, CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
+import { accessAttention } from "@/lib/overview-attention"
+import type { SignInCustomer } from "@/lib/access-requests"
 import { OverviewAttention } from "@/components/AttentionList"
 import PortalShell from "@/components/PortalShell"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
@@ -20,6 +22,7 @@ type Props = Omit<OverviewInput, "audience" | "links" | "canRequest" | "canOrder
   customers?: readonly (SwitcherCustomer & { licensesCommerceMode?: string | null })[]
   readAt?: string
   preview?: boolean
+  access?: SignInCustomer | null
   softwareFixture?: SoftwareStatus
 }
 
@@ -31,7 +34,7 @@ function StateIcon({ state }: { state: State }) {
   return <Icon className={cn("state-icon", state === "ok" && "is-ok", state === "attention" && "is-attention", state === "error" && "is-error")} role="img" aria-label={stateNames[state]} />
 }
 
-export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, softwareFixture, ...data }: Props) {
+export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, softwareFixture, access, ...data }: Props) {
   const links = buildLinks({ variant, roles: me.roles, customerId, preview })
   if (variant !== "admin" || !me.roles.includes("Partner.Admin")) links.customer = links.overview
   const canRequest = canChangeDevices(me.roles)
@@ -44,6 +47,12 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
   // The same identity as in the alerts of the other pages, so one that was silenced there stays silent here.
   const scopeId = variant === "admin" ? customerId : me.customerId
   const attention = overview.attention.map((item) => item.id.startsWith("update:") ? item : { ...item, id: `${scopeId}:${item.id}` })
+
+  if (variant === "admin" && me.roles.includes("Partner.Admin")) {
+    if (access) attention.push(...accessAttention(access, { variant, roles: me.roles, preview }, readAt))
+    else if (access === null) attention.push({ id: "access-unavailable", state: "error", transient: true,
+      text: "Access requests could not be loaded. Open the list to try again.", href: links.accessRequests, action: "Open access requests" })
+  }
 
   return <PortalShell variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
     <div className="overview">

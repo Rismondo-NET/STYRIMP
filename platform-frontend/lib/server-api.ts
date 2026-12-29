@@ -132,7 +132,7 @@ export async function proxyToPlatformApi(
 
     const headers = buildResponseHeaders(response)
     if (discovery || bodyLimit || /\/(reducible-seats|refresh|devices\/overview|azure\/costs)$/.test(path.split("?", 1)[0])) headers.set("Cache-Control", "no-store")
-    return new NextResponse(await response.arrayBuffer(), {
+    return new NextResponse(response.status === 204 ? null : await response.arrayBuffer(), {
       status: response.status,
       headers,
     })

@@ -1,0 +1,20 @@
+.review, .review fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.review p, .review dl, .review dd, .review fieldset { margin: 0; }
+.review fieldset { padding: 0; border: 0; }
+.review dl > div { padding: 10px 0; border-bottom: 1px solid var(--table-row-border); }
+.review dt, .review small { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.review dt { margin-bottom: 4px; }
+.review dd { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.review label { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.review input { flex-shrink: 0; }
+.review small { display: block; }
+.review select { min-width: 0; min-height: 44px; }
+.review legend { font-weight: var(--weight-semibold); padding: 0; margin-bottom: 8px; }
+.review button { min-height: 44px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.more { font-size: var(--font-size-label); color: var(--muted-foreground); }
+.back { display: inline-flex; gap: 6px; align-items: center; justify-self: start; }
+@media (max-width: 700px) {
+  .page :is(button, summary, a, input[type="search"], select) { min-height: 44px; }
+  .page button[aria-label] { min-width: 44px; }
+}

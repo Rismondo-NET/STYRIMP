@@ -28,6 +28,7 @@ public static class ActivityActions
         ["access.initialized"] = new("users", ActivityAudience.Administrator, "Saved the customer access record."),
         ["access.paused"] = new("users", ActivityAudience.Administrator, "Paused customer access for review."),
         ["access.opened"] = new("users", ActivityAudience.Administrator, "Confirmed customer access after review."),
+        ["customer_sign_in.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in setting."),
         ["customer_identity.requested"] = new("users", ActivityAudience.Administrator, "Requested customer sign-in."),
         ["customer_identity.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in access."),
         ["customer_identity.returned"] = new("users", ActivityAudience.Administrator, "Restored guest sign-in."),

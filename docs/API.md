@@ -29,7 +29,25 @@ Read this before changing controllers, DTOs, or frontend API calls.
 
 ## Customer portal sign-in
 
-These routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
+The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
+The common prefix is `/api/v1/admin/customer-sign-in`.
+
+- GET returns `configured`, total `pending` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
+  `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
+  `oldestPendingAt` per customer only to administrators (otherwise null).
+- POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
+  from the confirmation returns 204. Stale values or enabling without an app, during suspension or
+  during a recovery pause return 409. Disabling preserves decisions and guest blocks.
+- GET `/requests` accepts optional `customerId`, `id`, `search` (up to 256 characters) and `state`
+  (an exact identity status or `Closed` for Rejected and Revoked). Returns `counts` by status before
+  filtering by state (absent means zero), `more` and up to 50 `items` in descending request time
+  and ID order. Pass the last item's UTC `requestedAt` and `id` as `before` and `beforeId` for the
+  next page. Each item adds `customerId`, `customer` (name), `tenantId`, `wasGuest` and `revision`
+  to the per-customer identity fields below.
+- GET `/{customerId}/guests` lists unlinked users belonging to that customer and home tenant
+  with `id`, `displayName`, `email` and `entraOid`. Email does not establish a match.
+
+The following customer and per-customer identity routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
 The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
@@ -48,7 +66,8 @@ Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open e
 Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
 GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
 `lastSignInAt`, `decidedAt` and `guestBlocked`. POST to `/{identityId}/{action}` under this path with
-`expectedState` copied from the list. Success returns 204. Invalid input returns 400 and a stale or
+`expectedState` copied from the list. Include optional `expectedRevision` from the cross-customer list
+to reject intervening decisions even when the status stayed the same. Success returns 204. Invalid input returns 400 and a stale or
 unavailable change returns 409. Reload the list before trying again.
 
 | Action | Expected state | Additional fields |
