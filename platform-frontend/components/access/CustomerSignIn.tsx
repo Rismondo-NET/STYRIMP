@@ -83,8 +83,8 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       setBusy(false)
     }
   }
-  // Guests of a suspended customer are refused.
-  const withGuests = data?.customers.filter(c => c.guests && c.status === "active") ?? []
+  // Guests of a suspended or paused customer are refused.
+  const withGuests = data?.customers.filter(c => c.guests && c.status === "active" && !c.paused) ?? []
   const guestCount = withGuests.reduce((sum, c) => sum + c.guests, 0)
   const configured = data?.configured && app?.configured && !app.unreadable
   const state = (c: SignInCustomer) => c.status !== "active" ? "Suspended" : c.paused ? "Paused" : c.enabled ? "On" : "Off"

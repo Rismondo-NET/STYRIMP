@@ -76,8 +76,12 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
   await evaluate(`{ const b = ${button("Turn on new guests")}; b.click(); b.click() }`)
   await wait('!document.querySelector(".modal-card") && document.querySelector(".notice-banner-error[role=alert]")')
   assert.ok(await evaluate('document.activeElement !== document.body && !document.querySelector("label input[role=switch]").checked'))
+  await visit("customer-sign-in?mode=empty")
+  await wait('document.body.innerText.includes("3 guests of 1 customer still sign in through your directory")')
   await visit("customer-sign-in?mode=paused")
   await wait('document.querySelector("label input[role=switch]:disabled")')
+  await wait('document.querySelectorAll("tbody tr").length === 2')
+  assert.ok(await evaluate('!document.body.innerText.includes("still sign in through your directory")'), "Paused guests cannot sign in")
   for (const page of ["general", "customer-modules"]) {
     await visit(page)
     const toggle = 'document.querySelector("input[role=switch]")'
