@@ -33,7 +33,7 @@ The container images also contain or use PostgreSQL (PostgreSQL License), Caddy 
 
 ## Fonts
 
-IBM Plex Sans and IBM Plex Mono, Copyright IBM Corp., SIL Open Font License 1.1. The text is in `platform-frontend/app/fonts/LICENSE.txt`.
+IBM Plex Mono, Copyright IBM Corp., SIL Open Font License 1.1. The text is in `platform-frontend/app/fonts/LICENSE.txt`.
 
 ## Microsoft trademarks
 
