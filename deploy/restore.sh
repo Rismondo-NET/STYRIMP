@@ -3,6 +3,7 @@
 #
 #   sudo ./deploy/restore.sh /opt/styrimp/backups/styrimp-db-<stamp>.dump [/opt/styrimp/backups/styrimp-storage-<stamp>.tar.gz] [--yes]
 #   sudo ./deploy/restore.sh --recover     # after a power cut during a restore
+#   --without-copy                         # restore an old backup without checksums although the current data cannot be copied
 #
 # The backup is restored next to the current data while STYRIMP keeps running. Only a complete copy takes
 # its place, and the current data stays until STYRIMP answers with the restored one.
@@ -17,12 +18,14 @@ storage_archive=""
 credentials_archive=""
 assume_yes=0
 recover_only=0
+without_copy=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --recover) recover_only=1; shift ;;
     --yes) assume_yes=1; shift ;;
+    --without-copy) without_copy=1; shift ;;
     --client-secrets) credentials_archive="${2:?--client-secrets needs an archive}"; shift 2 ;;
-    -h|--help) echo "Usage: sudo $0 <db.dump> [storage.tar.gz] [--client-secrets credentials.tar.gz] [--yes]"; echo "       sudo $0 --recover"; exit 0 ;;
+    -h|--help) echo "Usage: sudo $0 <db.dump> [storage.tar.gz] [--client-secrets credentials.tar.gz] [--yes] [--without-copy]"; echo "       sudo $0 --recover"; exit 0 ;;
     --*) die "Unknown option: $1" ;;
     *)
       if [ -z "$db_dump" ]; then db_dump="$1"
@@ -46,6 +49,7 @@ kept="styrimp_restore_old"
 journal="$STYRIMP_PRIVATE/restore-journal"
 
 # stage: only copies exist. swap: current data is being replaced, go back. commit: the restored data counts, go forward.
+# The volumes this restore replaces follow the phase, so recovery never touches anything else.
 record() {
   printf '%s\n' "$1" > "$journal.new"
   sync -f "$STYRIMP_PRIVATE"
@@ -91,18 +95,21 @@ DROP DATABASE IF EXISTS :"new" WITH (FORCE);
 SQL
 }
 
+# These steps run with errexit, so each one stands alone instead of in a && list.
 # Uploaded files and credentials live in volumes. Copies stay inside the same volume, so replacing is only renaming.
 own="! -name .restore-new ! -name .restore-old ! -name .restore-moved ! -name client-secrets.lock"
-store_stage='umask 077; rm -rf .restore-new && mkdir .restore-new && tar -xzf - --no-same-owner --exclude=./client-secrets.lock --exclude="./.restore-*" -C .restore-new'
-store_swap="[ -d .restore-new ] && [ ! -e .restore-old ] && [ ! -e .restore-moved ] && mkdir .restore-old
+store_stage='umask 077; mkdir .restore-new; tar -xzf - --no-same-owner --exclude=./client-secrets.lock --exclude="./.restore-*" -C .restore-new; sync'
+store_swap="[ -d .restore-new ]; [ ! -e .restore-moved ]; mkdir .restore-old
   find . -mindepth 1 -maxdepth 1 $own -exec mv -t .restore-old {} +
-  : > .restore-moved; sync
+  sync; : > .restore-moved; sync
   find .restore-new -mindepth 1 -maxdepth 1 -exec mv -t . {} +; sync"
-# Without the marker the entries in place are still the original ones.
-store_undo="if [ -e .restore-moved ]; then find . -mindepth 1 -maxdepth 1 $own -exec rm -rf {} +; rm .restore-moved; fi
+# Without the marker the entries in place are still the original ones. Each step is on disk before the next one relies on it.
+store_undo="if [ -e .restore-moved ]; then find . -mindepth 1 -maxdepth 1 $own -exec rm -rf {} +; sync; rm .restore-moved; sync; fi
   if [ -d .restore-old ]; then find .restore-old -mindepth 1 -maxdepth 1 -exec mv -t . {} +; rmdir .restore-old; fi
-  rm -rf .restore-new"
-store_finish='rm -rf .restore-moved .restore-old .restore-new'
+  rm -rf .restore-new; sync"
+store_drop='rm -rf .restore-new; sync'
+store_finish='rm -rf .restore-moved .restore-old .restore-new; sync'
+store_unused='for name in .restore-new .restore-old .restore-moved; do [ ! -e "$name" ] || exit 1; done'
 in_storage() { compose run --rm --no-deps -T --entrypoint sh api -ec 'cd "${STORAGE_ROOT:?}"; eval "$1"' sh "$1"; }
 # The API writes credentials under this lock. The web server reads the store through its group.
 in_credentials() {
@@ -112,11 +119,17 @@ in_credentials() {
 }
 has_credentials() { grep -q 'client_secrets:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.yml"; }
 in_transaction() { [ "${STYRIMP_IN_TRANSACTION:-}" = 1 ]; }
-# The rollback of an update restores only the database.
+# Runs one step in every volume named in $parts. The rollback of an update names none.
+parts=""
 in_stores() {
-  if in_transaction; then return 0; fi
-  in_storage "$1"
-  if has_credentials; then in_credentials "$1"; fi
+  local part
+  for part in $parts; do "in_$part" "$1" || return 1; done
+}
+
+# Jobs and device changes stay off and nothing restarts by itself while the restored data can still go back.
+trial() {
+  local restore_trial="$SCRIPT_DIR/update-trial.yml"
+  compose "$@"
 }
 
 start_platform() {
@@ -125,8 +138,13 @@ start_platform() {
 }
 
 recover() {
-  case "$(cat "$journal")" in
-    stage) undo_database; in_stores "$store_undo" ;;
+  local phase
+  read -r phase parts < "$journal"
+  case "$phase" in
+    stage)
+      printf 'DROP DATABASE IF EXISTS :"new" WITH (FORCE);\n' | sql
+      in_stores "$store_drop"
+      ;;
     swap)
       if ! in_transaction; then compose stop -t 60 caddy web api; fi
       undo_database
@@ -146,7 +164,7 @@ recover() {
 
 if [ -e "$journal" ]; then
   if ! in_transaction && [ "$recover_only" -ne 1 ]; then die "A restore was interrupted. Run: sudo $0 --recover"; fi
-  phase="$(cat "$journal")"
+  read -r phase _ < "$journal"
   recover
   if [ "$recover_only" -eq 1 ]; then
     if [ "$phase" = commit ]; then log "The restored data is in use."; else log "The data from before the restore is in use."; fi
@@ -164,6 +182,9 @@ if [ -n "$credentials_archive" ]; then
   has_credentials || die "This installed release does not support encrypted credentials."
 fi
 
+if [ -n "$storage_archive" ]; then parts="storage"; fi
+if [ -n "$credentials_archive" ]; then parts="$parts credentials"; fi
+
 if [ "$assume_yes" -ne 1 ]; then
   echo "The current data is replaced for good once the restored data works. Run backup.sh first if you may need it again."
   read -rp "Replace database '$db'${storage_archive:+ and all uploaded files}${credentials_archive:+ and runtime client credentials} with the backup? Type 'restore' to continue: " answer
@@ -177,21 +198,68 @@ if ! in_transaction; then
 fi
 
 log "Reading the backup"
+damaged() { die "$1 is damaged or incomplete. Nothing was changed. Use another backup."; }
+unproven=""
+# backup.sh writes checksums next to the archives. Without them a changed byte can go unnoticed.
+for archive in "$db_dump" "$storage_archive" "$credentials_archive"; do
+  [ -n "$archive" ] || continue
+  name="$(basename "$archive")"
+  expected=""
+  if [[ "$name" =~ -([0-9]{8}-[0-9]{6})\. ]] && [ -f "$(dirname "$archive")/styrimp-checksums-${BASH_REMATCH[1]}.sha256" ]; then
+    expected="$(awk -v name="$name" '$2 == name { print $1 }' "$(dirname "$archive")/styrimp-checksums-${BASH_REMATCH[1]}.sha256")"
+    # An unreadable checksum file is damage too.
+    [ -n "$expected" ] || damaged "The checksum file for $archive"
+  fi
+  if [ -z "$expected" ]; then unproven="$unproven $name"
+  elif [ "$(sha256sum < "$archive")" != "$expected  -" ]; then damaged "$archive"; fi
+done
 size=0
 for archive in "$storage_archive" "$credentials_archive"; do
   [ -n "$archive" ] || continue
-  tar -tzf "$archive" > /dev/null 2>&1 || die "$archive is damaged or incomplete. Nothing was changed. Use another backup."
+  tar -tzf "$archive" > /dev/null 2>&1 || damaged "$archive"
   size=$((size + $(gzip -dc "$archive" | wc -c)))
 done
-compose exec -T postgres pg_restore --file=/dev/null < "$db_dump" > /dev/null 2>&1 \
-  || die "$db_dump is damaged or incomplete. Nothing was changed. Use another backup."
+compose exec -T postgres pg_restore --file=/dev/null < "$db_dump" > /dev/null 2>&1 || damaged "$db_dump"
 
+# Recovery removes and renames these names. They must belong to this restore only.
+[ "$(sql <<< "SELECT count(*) FROM pg_database WHERE datname IN (:'new', :'old')")" = 0 ] && in_stores "$store_unused" \
+  || die "Data of another restore is still present: the database $staged or $kept, or .restore- entries in a volume. Nothing was changed. See Restore safely in docs/INSTALL.md."
+
+copy=""
 if ! in_transaction; then
+  mib() { echo $(($1 >> 20)); }
   live="$(sql <<< "SELECT coalesce((SELECT pg_database_size(datname) FROM pg_database WHERE datname = :'db'), 0)")"
   dump_size=$(($(stat -c %s "$db_dump") * 5))
-  size=$((size + (live > dump_size ? live : dump_size) + (512 << 20)))
+  need=$((size + (live > dump_size ? live : dump_size) + (512 << 20)))
+  if [ -n "$unproven" ] && [ "$without_copy" -ne 1 ] && [ "$live" -gt 0 ]; then
+    copy="$STYRIMP_INSTALL_ROOT/backups/before-restore-$(date -u +%Y%m%d-%H%M%S)"
+    need=$((need + live + $(in_storage 'du -sk .' | awk '{ print $1 }') * 1024))
+    free=$(($(df -Pk "$STYRIMP_INSTALL_ROOT/backups" | awk 'END { print $4 }') * 1024))
+    [ "$free" -ge "$need" ] || die "About $(mib "$need") MiB of free disk space are needed for the copies, but only $(mib "$free") MiB are free. Nothing was changed."
+  fi
+  # An estimate. Running out of space later still leaves the current data in use.
   free=$(($(compose exec -T postgres df -Pk /var/lib/postgresql | awk 'END { print $4 }') * 1024))
-  [ "$free" -ge "$size" ] || die "The restore needs $((size >> 20)) MiB of free disk space for a second copy, but only $((free >> 20)) MiB are free. Nothing was changed."
+  for part in $parts; do
+    space=$(($("in_$part" 'df -Pk .' | awk 'END { print $4 }') * 1024))
+    [ "$space" -ge "$((size + (64 << 20)))" ] || die "About $(mib "$((size + (64 << 20)))") MiB of free disk space are needed in the volume for $part, but only $(mib "$space") MiB are free. Nothing was changed."
+  done
+  [ "$free" -ge "$need" ] || die "About $(mib "$need") MiB of free disk space are needed for a second copy, but only $(mib "$free") MiB are free. Nothing was changed."
+fi
+
+if [ -n "$copy" ]; then
+  warn "No checksum for$unproven. Backups of version 0.4.2 and earlier have none, so damage may stay unnoticed."
+  log "Keeping a copy of the current data in $copy"
+  umask 077
+  mkdir -p "$copy"
+  # An if would switch off errexit inside the function.
+  set +e
+  (set -e; write_backup_set "$copy" "${copy##*before-restore-}"; sync -f "$copy")
+  code=$?
+  set -e
+  if [ "$code" -ne 0 ]; then
+    rm -rf "$copy"
+    die "The current data could not be copied. Nothing was changed. If it is lost anyway, add --without-copy."
+  fi
 fi
 
 # From here every way out, also Ctrl+C or a lost SSH connection, puts the previous data back.
@@ -200,7 +268,7 @@ finish() {
   trap - EXIT
   trap '' INT TERM HUP
   if [ "$code" -ne 0 ] && [ -e "$journal" ]; then
-    if [ "$(cat "$journal")" = commit ]; then
+    if grep -q '^commit' "$journal"; then
       warn "The restored data is in use, but the last steps did not finish. Correct the problem, then run: sudo $0 --recover"
       exit "$code"
     fi
@@ -212,13 +280,12 @@ finish() {
   fi
   exit "$code"
 }
-record stage
+record "stage $parts"
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
 log "Restoring a copy of the database next to the current one"
 sql <<'SQL'
-DROP DATABASE IF EXISTS :"new" WITH (FORCE);
 CREATE DATABASE :"new" OWNER :"USER";
 SQL
 compose exec -T postgres pg_restore -U "$user" -d "$staged" --no-owner --no-privileges --exit-on-error < "$db_dump"
@@ -226,7 +293,7 @@ sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT coun
   || die "This is not a STYRIMP database backup."
 if ! in_transaction; then
   log "Bringing the copy to the installed version"
-  POSTGRES_DB="$staged" compose run --rm --no-deps -T migrate
+  POSTGRES_DB="$staged" trial run --rm --no-deps -T migrate
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
@@ -235,10 +302,14 @@ fi
 if [ -n "$credentials_archive" ]; then
   log "Unpacking encrypted client credentials (use the key from the matching env backup)"
   in_credentials "$store_stage
-    find .restore-new -mindepth 1 -type d -exec chmod 2750 {} +; find .restore-new -type f -exec chmod 640 {} +; chmod 2750 ." < "$credentials_archive"
+    find .restore-new -mindepth 1 -type d -exec chmod 2750 {} +; find .restore-new -type f -exec chmod 640 {} +; chmod 2750 .; sync" < "$credentials_archive"
+  # shellcheck disable=SC2016
+  secrets_root="$(compose run --rm --no-deps -T --entrypoint sh api -ec 'printf %s "${CLIENT_SECRETS_ROOT:?}"')"
+  compose run --rm --no-deps -T -e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" api --client-secrets check > /dev/null \
+    || die "The credentials in $credentials_archive cannot be read with the key in $STYRIMP_ENV_FILE. Set CLIENT_SECRETS_ENCRYPTION_KEY from the matching env backup, then restore again."
 fi
 
-record swap
+record "swap $parts"
 log "Replacing the current data"
 if in_transaction; then compose stop web api; else compose stop -t 60 caddy web api; fi
 swap_database
@@ -248,17 +319,22 @@ if [ -n "$credentials_archive" ]; then in_credentials "$store_swap"; fi
 if ! in_transaction; then
   log "Checking STYRIMP with the restored data"
   # The reverse proxy stays stopped, so nobody can work in data that may still go back.
-  compose up -d --no-deps api web
+  trial up -d --no-deps api web
   compose run --rm --no-deps -T --entrypoint sh caddy -ec '
     for attempt in $(seq 1 60); do
       if wget -T 5 -qO /dev/null http://api:8080/health/ready && wget -T 5 -qO /dev/null http://web:3000/login; then exit 0; fi
       sleep 5
     done
     exit 1'
+  if [ -n "$credentials_archive" ]; then
+    # shellcheck disable=SC2016
+    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; [ ! -e client-secrets.json ] || cat client-secrets.json > /dev/null'
+  fi
 fi
 
-record commit
+record "commit $parts"
 recover
 # The updater journals the end of restoration before re-opening the old stack.
 if in_transaction; then exit 0; fi
 log "Restore complete"
+if [ -n "$copy" ]; then log "The data from before the restore is kept in $copy. Delete it when STYRIMP works as expected."; fi

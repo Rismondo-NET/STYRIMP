@@ -660,7 +660,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         require(not (root / ".updater/settings-journal").exists(), "recovery")
         require(not (root / ".updater/backup-journal").exists(), "recovery")
-        require(not (root / ".updater/restore-journal").exists(), "recovery")
+        # An update that goes back runs its own restore and has to be able to finish it.
+        require((root / ".updater/journal").exists() or not (root / ".updater/restore-journal").exists(), "recovery")
         with (root / "update/queue.lock").open("r") as queue:
             fcntl.flock(queue, fcntl.LOCK_EX)
             Updater(root).run(mode, lock.fileno())

@@ -84,8 +84,12 @@ class Backups:
         require(re.fullmatch(r"[0-9]{8}-[0-9]{6}", stamp))
         return [self.folder / (prefix + "-" + name.format(stamp)) for name in FILES]
 
+    def checksums(self, stamp):
+        # Releases up to 0.4.2 wrote none, so a missing file does not make a set incomplete.
+        return self.folder / f"styrimp-checksums-{stamp}.sha256"
+
     def collision(self, stamp):
-        return any(os.path.lexists(p) for prefix in PREFIXES for p in self.files(stamp, prefix))
+        return any(os.path.lexists(p) for prefix in PREFIXES for p in [*self.files(stamp, prefix), self.checksums(stamp)])
 
     def inventory(self):
         dumps = [(p.stem.split("-", 2)[2], prefix) for prefix in PREFIXES
@@ -121,6 +125,8 @@ class Backups:
                 continue
             for path in reversed(old):
                 path.unlink()
+            if prefix == "styrimp":
+                self.checksums(key).unlink(missing_ok=True)
             self.marker(key).unlink()
         sync(self.folder)
         sync(self.private)

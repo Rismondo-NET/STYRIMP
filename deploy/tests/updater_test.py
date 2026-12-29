@@ -589,7 +589,10 @@ case "$*" in
   "info -f "*) echo "$root" ;;
   *"-czf -"*) tar -czf - --files-from /dev/null ;;
   *" df -Pk "*) echo "x 1 1 99999999 1% /" ;;
-  *" psql "*) if grep -q pg_database_size; then echo 0; fi ;;
+  *" psql "*)
+    sql=$(cat)
+    [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
+    if [[ "$sql" = *pg_database_size* || "$sql" = *"count(*) FROM pg_database"* ]]; then echo 0; fi ;;
   *"pg_dump"*) echo "${DUMP:-backup}" ;;
   *"pg_restore"*) grep -q backup ;;
   *"docker-compose.yml"*"build --pull"*) touch "$root/built" ;;
@@ -950,6 +953,27 @@ if sys.argv[1] == "recover":
                 self.assertEqual(status["lastResult"]["rolledBack"], bool(failure))
                 self.assertNotIn(TOKEN, host.status.read_text())
                 self.assert_version(version)
+
+    def test_the_service_finishes_the_restore_of_a_console_update(self):
+        shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+        host = u.Updater(self.root)
+        host.reset()
+        host.data.update(state="installing", pending=dict(id="a" * 32, action="install", version=VERSION, releaseId=45), requestId="a" * 32)
+        u.save(host.record, host.data)
+        subprocess.run(["bash", str(self.private / "update.sh")], capture_output=True,
+                       env=dict(self.environment, FAIL="trial", NO_RENAME="1", STYRIMP_CONSOLE_UPDATE="1", STYRIMP_PREPARED_TREE=str(self.source)))
+        restore = self.private / "restore-journal"
+        self.assertEqual((self.journal.read_text().split(), restore.read_text().split()), (["restore"], ["swap"]))
+        # Standalone recovery would forget the update, so it points to the update instead.
+        alone = subprocess.run(["bash", str(self.current / "deploy/restore.sh"), "--recover"], env=self.environment, capture_output=True, text=True)
+        self.assertIn("An update needs recovery first", alone.stderr)
+        # Through the entry point of the systemd service, not the class.
+        result = subprocess.run([sys.executable, "-I", str(self.private / "updater.py"), "recover"], env=self.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        status = u.read(host.status)
+        self.assertEqual((status["state"], status["lastResult"]["rolledBack"]), ("failed", True))
+        self.assertFalse(restore.exists())
+        self.assert_version(self.old)
 
     def test_missing_or_changed_prepared_archive_never_builds(self):
         host = u.Updater(self.root)
