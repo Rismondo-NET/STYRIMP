@@ -1,10 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import { AddCustomer } from "./PartnerCenterCustomers"
-import CustomerInventory from "./CustomerInventory"
-import type { Customer as Pricing } from "@/lib/billing"
+import CustomerInventory, { useCustomerPages, type Customer } from "./CustomerInventory"
 import { switchModule } from "@/lib/customers"
 import { buildLinks } from "@/lib/navigation"
 import { Plus } from "lucide-react"
@@ -14,10 +13,6 @@ import type { CustomerListItem } from "@/types/customers"
 type Props = {
   userId: string
   customerId?: string
-  customers: CustomerListItem[]
-  /** Null when prices could not be read. */
-  pricing: Pricing[] | null
-  customersUnavailable?: boolean
   request?: typeof fetch
   preview?: boolean
   onAdded?: (customer: CustomerListItem) => void
@@ -28,8 +23,10 @@ async function readJson<T>(response: Response): Promise<T | null> {
 }
 
 /** Every customer at a glance. Everything about one of them is on its own page. */
-export default function AdminCustomersPage({ userId, customerId, customers, pricing, customersUnavailable, request = fetch, preview, onAdded }: Props) {
-  const router = useRouter()
+export default function AdminCustomersPage({ userId, customerId, request = fetch, preview, onAdded }: Props) {
+  const list = useCustomerPages(request)
+  const { customerCount, server } = list
+  const customersUnavailable = customerCount === undefined && !!server.failure
   const [access, setAccess] = useState<Record<string, string[]>>({})
   const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
   const params = useSearchParams()
@@ -51,7 +48,7 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
     }
   }
 
-  async function toggleBilling(customer: CustomerListItem, key: "costs" | "azure-costs", on: boolean) {
+  async function toggleBilling(customer: Customer, key: "costs" | "azure-costs", on: boolean) {
     setChanges(previous => ({ ...previous, [customer.id]: "saving" }))
     const originalAllowedModules = access[customer.id] ?? customer.allowedModules
     const allowedModules = switchModule(originalAllowedModules, key, on)
@@ -62,13 +59,14 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
     if (result.ok && saved?.id === customer.id && saved.allowedModules) {
       setAccess(previous => ({ ...previous, [customer.id]: saved.allowedModules }))
       setChanges(previous => ({ ...previous, [customer.id]: "saved" }))
+      void server.refresh()
     } else setChanges(previous => ({ ...previous, [customer.id]: result.status === 409 ? "stale" : "failed" }))
   }
 
   return <div className="portal-page-stack customers-page">
     <header className="autopilot-page-header">
       <div><h1 className="page-heading">Customers</h1>
-        <p className="autopilot-stats"><span>{customersUnavailable ? "Customers unavailable" : `${customers.length} ${customers.length === 1 ? "customer" : "customers"}`}</span></p>
+        <p className="autopilot-stats"><span>{customersUnavailable ? "Customers unavailable" : customerCount === undefined ? "Loading customers..." : `${customerCount} ${customerCount === 1 ? "customer" : "customers"}`}</span></p>
       </div>
       <div className="autopilot-page-actions">
         <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], preview }).accessRequests}>Access requests</a>
@@ -78,11 +76,11 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
 
     {customersUnavailable ? <div className="notice-banner notice-banner-error" role="alert">
       <p className="notice-title">Could not load customers</p>
-      <Button variant="outline" onClick={() => router.refresh()}>Retry loading</Button>
+      <Button variant="outline" onClick={server.retry}>Retry loading</Button>
     </div> : null}
 
-    {customers.length ? <CustomerInventory key={JSON.stringify([userId, customerId])} userId={userId} customers={customers}
-      pricing={pricing} access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
+    {!customersUnavailable && customerCount !== 0 ? <CustomerInventory key={JSON.stringify([userId, customerId])} userId={userId} list={list}
+      access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
       : customersUnavailable ? null : <div className="empty-panel" role="status">No customers yet. Add a customer tenant to manage portal access, prices and devices.</div>}
 
     {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={() => setIsCreateOpen(false)} onAdded={onAdded} />}

@@ -1,3 +1,5 @@
+import { customerPage } from "./customer-page.ts"
+import type { Customer } from "../../lib/billing"
 import { softwareFixture } from "./software.ts"
 import { CUSTOMER_ROLES } from "../../lib/roles.ts"
 import type { CustomerListItem, CustomerProvisionedUser } from "../../types/customers"
@@ -6,6 +8,7 @@ import type { CustomerListItem, CustomerProvisionedUser } from "../../types/cust
 export function createCustomerFixtureRequest(
   initialCustomers: CustomerListItem[],
   initialUsers: Record<string, CustomerProvisionedUser[]>,
+  pricing?: Customer[],
 ): typeof fetch {
   const customers = structuredClone(initialCustomers)
   for (const customer of customers) Object.assign(customer, { disabledModules: ["licenses"] })
@@ -35,6 +38,10 @@ export function createCustomerFixtureRequest(
     const withVisibility = (link: ReturnType<typeof connection>) => ({
       ...link, portalVisible: link.showToCustomer && customers.some(item => item.id === link.customerId && item.status === "active"),
     })
+    if (path === "/api/v1/admin/customers/page" && pricing) {
+      performance.mark(String(input))
+      return customerPage(customers, pricing, new URL(String(input), "http://preview.invalid").searchParams)
+    }
     if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()].map(withVisibility))
     if (path === "/api/v1/admin/customers/verify" && method === "POST") {
       const name = body.tenantId?.endsWith("000005") ? "Cedar Logistics" : body.tenantId?.endsWith("000004") ? "Fabrikam Services" : "Preview customer"

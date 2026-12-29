@@ -1,18 +1,24 @@
 import { useState } from "react"
 import { Building2 } from "lucide-react"
-import { CopyValue, InventoryTable, type Column } from "@/components/inventory/InventoryTable"
+import { CopyValue, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { Badge } from "@/components/ui/badge"
-import { percent, type Customer as Pricing } from "@/lib/billing"
-import { customerCondition, deviceSyncFailed, licenseSyncFailed, matchesCustomer, moduleLabels, orderModes, visibleModules } from "@/lib/customers"
+import { percent } from "@/lib/billing"
+import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleLabels, orderModes, visibleModules } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
-import { statusCategories } from "@/lib/inventory-table"
-import type { CustomerListItem as Customer } from "@/types/customers"
+import { useServerPages, type ServerPage } from "./inventory/useServerPages"
+import type { CustomerSummary } from "@/types/customers"
+
+export type Customer = Omit<CustomerSummary, "autopilotPartnerCenterSyncEligibleDeviceCount"> & {
+  markupPercent: number | null
+  effectiveMarkup: number | null
+  effectiveAzureMarkup: number | null
+}
+type Page = ServerPage<Customer> & { customerCount: number }
 
 type Props = {
   userId: string
-  customers: Customer[]
-  pricing: Pricing[] | null
+  list: ReturnType<typeof useCustomerPages>
   access: Record<string, string[]>
   address: (id: string) => string
   changes: Record<string, "saving" | "failed" | "saved" | "stale">
@@ -27,16 +33,27 @@ function synced(at: string | undefined, on: boolean, failed: boolean) {
   return [formatDateTime(at, "Never"), failed && "Last sync failed", !on && "Auto-sync off"].filter(Boolean).join(" · ")
 }
 
-export default function CustomerInventory({ userId, customers, pricing, access, address, changes, toggleBilling }: Props) {
+const initialSort = { key: "customer", descending: false }
+
+export function useCustomerPages(request: typeof fetch) {
   const [search, setSearch] = useState("")
   const [view, setView] = useState("")
   const [ordering, setOrdering] = useState("")
   const [sync, setSync] = useState("")
   const [moduleKey, setModule] = useState("")
-  const prices = new Map(pricing?.map(item => [item.id, item]))
-  const all = customers.map(row => ({ ...row, allowedModules: access[row.id] ?? row.allowedModules }))
-  const matching = all.filter(row => matchesCustomer(row, search, ordering, sync, moduleKey))
-  const { rows, ...category } = statusCategories(all, matching, status, view)
+  const [sort, setSort] = useState<InventorySort>(initialSort)
+  const query = new URLSearchParams({ search, status: view, ordering, sync, module: moduleKey, sort: sort.key,
+    direction: sort.descending ? "desc" : "asc" })
+  const server = useServerPages<Customer, Page>("/api/v1/admin/customers/page", query.toString(), request)
+  const [last, setLast] = useState<Page>()
+  if (server.page && server.page !== last) setLast(server.page)
+  return { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule,
+    sort, setSort, server, customerCount: last?.customerCount, counts: last?.counts ?? {} }
+}
+
+export default function CustomerInventory({ userId, list, access, address, changes, toggleBilling }: Props) {
+  const { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule, sort, setSort, server, counts } = list
+  const options = Object.fromEntries(Object.keys(counts).filter(Boolean).map(key => [key, key.charAt(0).toUpperCase() + key.slice(1)]))
   const open = (row: Customer) => <a className="summary-link" href={address(row.id)}>Open customer</a>
   const columns: Column<Customer>[] = [
     { key: "customer", label: "Customer", width: 330, min: 180, max: 600, text: row => row.name },
@@ -46,14 +63,9 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
       text: row => visibleModules(row.allowedModules).map(key => moduleLabels[key]).join(", ") || "None" },
     { key: "devices", label: "Devices", width: 84, min: 78, max: 220, text: row => String(row.autopilotPartnerCenterDeviceCount),
       sort: row => row.autopilotPartnerCenterDeviceCount },
-    { key: "markup", label: "License markup", width: 140, min: 100, max: 300, sort: row => prices.get(row.id)?.effectiveMarkup,
-      text: row => {
-        const price = prices.get(row.id)
-        const fallback = price?.markupPercent === null && price.effectiveMarkup !== null
-        return pricing ? percent(price?.effectiveMarkup ?? null) + (fallback ? " · Default" : "") : "Unavailable"
-      } },
-    { key: "azureMarkup", label: "Azure markup", width: 128, min: 100, max: 300, sort: row => prices.get(row.id)?.effectiveAzureMarkup,
-      text: row => pricing ? percent(prices.get(row.id)?.effectiveAzureMarkup ?? null) : "Unavailable" },
+    { key: "markup", label: "License markup", width: 140, min: 100, max: 300, text: row =>
+      percent(row.effectiveMarkup) + (row.markupPercent === null && row.effectiveMarkup !== null ? " · Default" : "") },
+    { key: "azureMarkup", label: "Azure markup", width: 128, min: 100, max: 300, text: row => percent(row.effectiveAzureMarkup) },
     { key: "ordering", label: "Ordering", width: 160, min: 100, max: 300, text: row => orderModes[row.licensesCommerceMode]?.label ?? "Unknown" },
     { key: "deviceSync", label: "Device sync", width: 180, min: 110, max: 360, sort: row => time(row.autopilotPartnerCenterLastSyncedAt),
       text: row => synced(row.autopilotPartnerCenterLastSyncedAt, row.autopilotPartnerCenterSyncEnabled, deviceSyncFailed(row)) },
@@ -63,8 +75,10 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
     { key: "tenant", label: "Tenant ID", width: 260, min: 140, max: 460, text: row => row.tenantId },
   ]
   return <InventoryTable noun="customers" label="Customers" storageKey={`styrimp:inventory:customers:${userId}`}
-    rows={rows} detailRows={all} columns={columns} defaults={defaults}
-    category={{ ...category, label: "Customer status", change: setView }}
+    rows={server.page?.items ?? []} retainDetail total={server.page?.total ?? 0}
+    server={{ ...server, nextCursor: server.page?.nextCursor ?? null }}
+    order={{ sort, change: next => setSort(next ?? initialSort) }} columns={columns} defaults={defaults}
+    category={{ initial: "", value: view, counts, options: { "": "All", ...options }, label: "Customer status", change: setView }}
     filters={[
       { label: "Ordering", value: ordering, change: setOrdering, options: { "": "All modes", ...orderingOptions } },
       { label: "Sync", value: sync, change: setSync, options: { "": "All sync states", failed: "Last sync failed", off: "Auto-sync off" } },
@@ -75,7 +89,9 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
     identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: <Match text={row.tenantId} query={search} />,
       copy: row.tenantId })}
     empty={<div className="empty-panel" role="status">No customers match your search. Try another name or tenant ID.</div>}
-    details={row => <>
+    details={original => {
+      const row = { ...original, allowedModules: access[original.id] ?? original.allowedModules }
+      return <>
       {columns.slice(1).filter(column => column.key !== "open").map(column => <div key={column.key}><span>{column.label}</span>{column.text(row)}
         {column.key === "tenant" && <CopyValue label="Tenant ID" value={row.tenantId} />}
       </div>)}
@@ -88,5 +104,5 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
       {changes[row.id] === "stale" && <p className="field-error-text" role="alert">Permissions changed for {row.name}. Reload the page to review them before trying again.</p>}
       {changes[row.id] === "failed" && <p className="field-error-text" role="alert">Could not confirm billing access for {row.name}. Reload the page before trying again.</p>}
       {changes[row.id] === "saved" && <p role="status">Billing access saved for {row.name}.</p>}
-    </>} actions={row => <a className="ui-button ui-button-default ui-button-size-default" href={address(row.id)}>Open customer</a>} />
+    </> }} actions={row => <a className="ui-button ui-button-default ui-button-size-default" href={address(row.id)}>Open customer</a>} />
 }

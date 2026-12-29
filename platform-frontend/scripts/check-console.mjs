@@ -1,3 +1,4 @@
+import { checkCustomers } from "./check-customers.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
 import assert from "node:assert/strict"
@@ -272,6 +273,7 @@ await withPreview(async newTab => {
   await other.evaluate(approve + ".click()")
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkInventory(other)
+  await checkCustomers(other)
   await checkCustomerApp(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
