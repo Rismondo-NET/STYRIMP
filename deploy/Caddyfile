@@ -1,7 +1,7 @@
 # STYRIMP reverse proxy: terminates TLS and forwards to the web container.
 # caddy-tls.sh selects internal TLS or a complete certificate and key pair.
 # STYRIMP_EXTERNAL_HOSTNAME (optional) is the Host header sent by Entra application proxy when its external URL
-# differs from the internal one. Requests for any other host name are not served.
+# differs from the internal one. STYRIMP_CUSTOMER_HOSTNAME is an optional customer-only name.
 {
 	admin unix//run/caddy-admin.sock
 	skip_install_trust
@@ -9,7 +9,7 @@
 	https_port {$STYRIMP_HTTPS_PORT}
 }
 
-{$STYRIMP_HOSTNAME} {$STYRIMP_EXTERNAL_HOSTNAME} {
+{$STYRIMP_HOSTNAME} {$STYRIMP_EXTERNAL_HOSTNAME} {$STYRIMP_CUSTOMER_HOSTNAME} {
 	tls {$STYRIMP_TLS}
 	encode zstd gzip
 
@@ -20,7 +20,20 @@
 		-Server
 	}
 
-	reverse_proxy web:3000 {
-		header_up X-Console-Peer {http.request.remote.host}
+	# The only other admitted Host is the optional customer name. Match the
+	# decoded, cleaned path before Next can redirect or dispatch a request.
+	@customer not host {$STYRIMP_HOSTNAME} {$STYRIMP_EXTERNAL_HOSTNAME}
+	@restricted {
+		not host {$STYRIMP_HOSTNAME} {$STYRIMP_EXTERNAL_HOSTNAME}
+		path_regexp restricted `(?i)(^|/)(msp|admin|integration|platform-certificate)(/|\.|$)|\\|%[0-9a-f]{2}`
+	}
+	route {
+		respond @restricted 404
+		request_header X-Styrimp-Portal {$STYRIMP_PORTAL_MODE:shared}
+		request_header @customer X-Styrimp-Portal customer
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-Host {http.request.hostport}
+			header_up X-Console-Peer {http.request.remote.host}
+		}
 	}
 }

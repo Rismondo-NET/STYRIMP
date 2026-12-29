@@ -163,6 +163,17 @@ test("absent or half configured app is off and staff login clears customer chunk
   assert.equal(response.headers.getSetCookie().filter(line => line.includes("Max-Age=0")).length, 2)
 })
 
+test("switching host modes retires the preceding staff session after sign-in", () => {
+  for (const [before, after] of [["__Secure-", "__Host-"], ["__Host-", "__Secure-"]]) {
+    const cookie = before + "authjs.session-token.0=prior; " + after + "authjs.session-token=current"
+    const response = new Response(null, { headers: { "Set-Cookie": after + "authjs.session-token=value" } })
+    clearOtherSession(new Request(base, { headers: { cookie } }), response, false)
+    const cleared = response.headers.getSetCookie().filter(line => line.includes("Max-Age=0"))
+    assert.equal(cleared.length, 1)
+    assert.ok(cleared[0].startsWith(before + "authjs.session-token.0="))
+  }
+})
+
 test("administrator consent is distinct from cancelling sign-in", () => {
   assert.equal(needsConsent("consent_required"), true)
   assert.equal(needsConsent("access_denied", "AADSTS90094: sample"), true)

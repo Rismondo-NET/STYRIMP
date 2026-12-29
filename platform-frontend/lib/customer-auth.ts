@@ -26,28 +26,31 @@ export function customerApp() {
   return { clientId, clientSecret }
 }
 
-export function customerCookies(secure: boolean) {
+export function customerCookies(secure: boolean, prefix = "customer") {
   const cookie = (key: string) => ({
-    name: (secure ? "__Host-" : "") + "customer." + key,
+    name: (secure ? "__Host-" : "") + prefix + "." + key,
     options: { httpOnly: true, secure, sameSite: "lax" as const, path: "/" },
   })
   return {
-    sessionToken: cookie("session"), callbackUrl: cookie("callback"), csrfToken: cookie("csrf"),
+    sessionToken: cookie(prefix === "customer" ? "session" : "session-token"), callbackUrl: cookie("callback"), csrfToken: cookie("csrf"),
     state: cookie("state"), nonce: cookie("nonce"), pkceCodeVerifier: cookie("pkce"),
   }
 }
 
 export function clearOtherSession(request: Request, response: Response, customer: boolean) {
-  const staff = /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/
+  const staff = /^(?:__Secure-|__Host-)?authjs\.session-token(?:\.\d+)?$/
   const portal = /^(?:__Host-)?customer\.session(?:\.\d+)?$/
-  const completed = response.headers.getSetCookie().some(line => {
+  const completed = response.headers.getSetCookie().find(line => {
     const [name, value] = line.split(";", 1)[0].split("=")
     return value && (customer ? portal : staff).test(name)
   })
   if (completed) {
     for (const pair of request.headers.get("cookie")?.split(";") ?? []) {
       const name = pair.trim().split("=", 1)[0]
-      if ((customer ? staff : portal).test(name))
+      // After a mode change, discard the previous staff cookie too. It must
+      // not become active again if the administrator switches back later.
+      const previous = !customer && staff.test(name) && name.startsWith("__Host-") !== completed.startsWith("__Host-")
+      if (previous || (customer ? staff : portal).test(name))
         response.headers.append("Set-Cookie", name + "=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax" + (name.startsWith("__") ? "; Secure" : ""))
     }
   }

@@ -74,14 +74,36 @@ public sealed class CustomerMailTests : IAsyncLifetime
         }
     }
 
-    private Task Run(Sender sender) => host.UseDatabaseAsync(async db =>
+    private Task Run(Sender sender, GeneralSettingsExchange? settings = null) => host.UseDatabaseAsync(async db =>
     {
         await new NotificationJob(db, new AuditService(db), Mail, sender,
-            host.Factory.Services.GetRequiredService<GeneralSettingsExchange>(),
+            settings ?? host.Factory.Services.GetRequiredService<GeneralSettingsExchange>(),
             host.Factory.Services.GetRequiredService<CertificateExchange>(),
             new ConfigurationManager { ["STYRIMP_EXTERNAL_HOSTNAME"] = "outside.example.test" }).RunAsync(Token);
         return true;
     });
+
+    [Fact]
+    public async Task Separate_host_keeps_partner_and_customer_links_on_their_own_addresses()
+    {
+        var (admin, customer) = await Configure(staff: true);
+        var id = await Request(customer);
+        await Post(admin, $"{Actions(customer, true)}/{id}/decision", new { decision = "approve", note = "Approved" });
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            await File.WriteAllTextAsync(System.IO.Path.Combine(root.FullName, "settings-result.json"),
+                JsonSerializer.Serialize(new { revision = Guid.NewGuid(), externalHostname = "admin.example.test",
+                    customerHostname = "customers.example.test" }), Token);
+            var sender = new Sender();
+            await Run(sender, new GeneralSettingsExchange(root.FullName));
+            Assert.Contains($"https://customers.example.test/orders?requestId={id}",
+                Assert.Single(sender.Messages, m => m.Address == Inbox).Message.Body);
+            Assert.Contains("https://admin.example.test/msp/orders?",
+                Assert.Single(sender.Messages, m => m.Address == Staff).Message.Body);
+        }
+        finally { root.Delete(true); }
+    }
 
     [Fact]
     public async Task A_restore_pauses_only_customer_mail_until_opening()

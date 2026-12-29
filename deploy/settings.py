@@ -14,10 +14,11 @@ import uuid
 # Isolated Python (-I) does not import siblings. Only use the installed root-owned directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from updater import canonical, env_file, install_root, normalized
-from certificate import API_UID, Installer, claim, discard, replace, save, sync, unique
+from certificate import API_UID, Installer, claim, discard, missing_name, resolves, replace, save, sync, unique
 
-FIELDS = {"externalHostname": "STYRIMP_EXTERNAL_HOSTNAME", "deviceChanges": "DEVICES_PROVIDER_WRITES_ENABLED",
-          "backgroundJobs": "BACKGROUND_JOBS_ENABLED"}
+HOSTS = ("externalHostname", "customerHostname")
+FIELDS = {"customerHostname": "STYRIMP_CUSTOMER_HOSTNAME", "externalHostname": "STYRIMP_EXTERNAL_HOSTNAME",
+          "deviceChanges": "DEVICES_PROVIDER_WRITES_ENABLED", "backgroundJobs": "BACKGROUND_JOBS_ENABLED"}
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 
 
@@ -28,9 +29,10 @@ def require(ok):
 
 def validate(values):
     require(isinstance(values, dict) and values.keys() == FIELDS.keys())
-    name = values["externalHostname"]
-    require(type(name) is str and len(name) <= 253 and (not name or (
-        re.fullmatch(rf"(?:{LABEL}\.)+{LABEL}", name) and not re.fullmatch(r"[0-9.]+", name))))
+    for field in HOSTS:
+        name = values[field]
+        require(type(name) is str and len(name) <= 253 and (not name or (
+            re.fullmatch(rf"(?:{LABEL}\.)+{LABEL}", name) and not re.fullmatch(r"[0-9.]+", name))))
     require(type(values["deviceChanges"]) is bool and type(values["backgroundJobs"]) is bool)
 
 
@@ -41,6 +43,9 @@ def parse(data):
     for key in ("requestId", "revision"):
         require(type(item[key]) is str and str(uuid.UUID(item[key])) == item[key])
     old, new = item["expected"], item["values"]
+    # A previous release can leave a journal without the optional name.
+    if isinstance(old, dict) and isinstance(new, dict) and "customerHostname" not in old and "customerHostname" not in new:
+        old["customerHostname"] = new["customerHostname"] = ""
     validate(old)
     validate(new)
     require(old != new and item["confirmDeviceChanges"] is (new["deviceChanges"] and not old["deviceChanges"]))
@@ -68,7 +73,7 @@ class Settings:
                 require(key not in raw and re.fullmatch("'[^']*'", value))
                 raw[key] = value[1:-1]
         raw = normalized(raw)
-        values = dict(externalHostname=raw.get(FIELDS["externalHostname"], "").lower())
+        values = {field: raw.get(FIELDS[field], "").lower() for field in HOSTS}
         for field, default in (("deviceChanges", "false"), ("backgroundJobs", "true")):
             value = raw.get(FIELDS[field], default)
             require(value in ("true", "false"))
@@ -102,6 +107,7 @@ class Settings:
         values, _ = self.read()
         # A fresh revision consumes the previous one, even for refusals and rollbacks.
         save(self.result, dict(revision=str(uuid.uuid4()), externalHostname=values["externalHostname"],
+                               customerHostname=values["customerHostname"],
                                lastResult=last), 0o640)
 
     def invoke(self, action):
@@ -113,12 +119,22 @@ class Settings:
         old, new = item["expected"], item["values"]
         self.write(old if restore else new)
         self.step("restore-env" if restore else "env")
-        proxy = old["externalHostname"] != new["externalHostname"]
+        proxy = any(old[k] != new[k] for k in HOSTS)
         api = any(old[k] != new[k] for k in ("deviceChanges", "backgroundJobs"))
         self.invoke("both" if proxy and api else "caddy" if proxy else "api")
         self.step("restore-ready" if restore else "ready")
-        if proxy and (self.exchange / "certificate-host.json").exists():
-            Installer(self.root).publish()
+        if proxy:
+            # Going back must not depend on the address or certificate that failed.
+            if new["customerHostname"] not in ("", old["customerHostname"]) and not restore:
+                cert = Installer(self.root)
+                # Same names as before the change. The external one can have its certificate elsewhere.
+                cert.names = [cert.names[0], cert.customer]
+                if cert.active() == "internal":
+                    cert.internal_digest()
+                else:
+                    require(cert.confirmed(cert.saved(cert.active()), True))
+            if (self.exchange / "certificate-host.json").exists():
+                Installer(self.root).publish()
         self.step("restore-host" if restore else "host")
 
     def cleanup(self):
@@ -183,8 +199,22 @@ class Settings:
             if recovering:
                 return self.rollback(item)
             current, hostname = self.read()
-            if current != item["expected"] or (hostname and item["values"]["externalHostname"] == hostname):
+            target = item["values"]
+            names = [name for name in (hostname, *(target[k] for k in HOSTS)) if name]
+            if current != item["expected"] or len(set(names)) != len(names):
                 return self.finish(item, "changed")
+            customer = target["customerHostname"]
+            if customer and customer != current["customerHostname"]:
+                if not resolves(customer):
+                    return self.finish(item, "customerDns")
+                # The external name can end at Microsoft's proxy with a certificate of its own.
+                try:
+                    cert = Installer(self.root)
+                    slot = cert.active()
+                    if slot != "internal" and missing_name(cert.files(slot)[0].read_bytes(), [hostname, customer]):
+                        return self.finish(item, "certificate")
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    return self.finish(item, "certificate")
             if any(os.path.lexists(inbox / name) for name in ("request.json", "certificate.json")) or (
                     self.exchange / "certificate-busy").exists():
                 return self.finish(item, "busy")

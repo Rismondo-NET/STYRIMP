@@ -5,9 +5,9 @@ using Platform.Core.Services;
 
 namespace Platform.API.Services;
 
-internal sealed record GeneralValues(string ExternalHostname, bool DeviceChanges, bool BackgroundJobs);
+internal sealed record GeneralValues(string ExternalHostname, bool DeviceChanges, bool BackgroundJobs, string? CustomerHostname = null);
 internal sealed record SettingsResult(Guid RequestId, string State);
-internal sealed record SettingsStatus(Guid Revision, string ExternalHostname, SettingsResult? LastResult);
+internal sealed record SettingsStatus(Guid Revision, string ExternalHostname, SettingsResult? LastResult, string CustomerHostname = "");
 
 internal sealed class GeneralSettingsExchange(string root)
 {
@@ -33,7 +33,7 @@ internal sealed class GeneralSettingsExchange(string root)
         if (stream.Length > 4096) throw new InvalidDataException();
         var status = JsonSerializer.Deserialize<SettingsStatus>(stream, JsonSerializerOptions.Web);
         if (status?.ExternalHostname == null || status.Revision == Guid.Empty ||
-            status.LastResult is { State: not ("applied" or "restored" or "busy" or "changed") })
+            status.LastResult is { State: not ("applied" or "restored" or "busy" or "changed" or "customerDns" or "certificate") })
             throw new InvalidDataException();
         return status;
     }

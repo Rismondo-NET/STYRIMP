@@ -82,7 +82,10 @@ export default function PlatformCertificate({ initial, preview = false, referenc
       </div>
       {warning && <p className="certificate-warning" role="status">{warning}</p>}
       {cert && settings.automatic && <p className="certificate-line">Internal certificate. The server renews it automatically, but browsers do not trust it. Replace it with a certificate from your certification authority.</p>}
+      {cert && settings.message && <p className="certificate-warning" role="status">{settings.message}</p>}
       {cert ? <dl className="certificate-details">
+        {settings.customerCertificate && <><dt>Customer portal certificate</dt>
+          <dd>{settings.customerCertificate.dnsNames.join(", ")} · Expires {formatDateTime(settings.customerCertificate.notAfter)}</dd></>}
         <dt>DNS names</dt><dd>{cert.dnsNames.join(", ") || "No DNS names"}</dd>
         <dt>Issuer</dt><dd>{settings.issuer}</dd>
         <dt>Expires</dt><dd>{formatDateTime(cert.notAfter)}</dd>

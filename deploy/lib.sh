@@ -84,14 +84,14 @@ compose_in() (
   fi
   unset DEVICES_PROVIDER_WRITES_ENABLED BACKGROUND_JOBS_ENABLED CUSTOMER_PORTAL_CLIENT_ID CUSTOMER_PORTAL_CLIENT_SECRET
   local suffix
-  for suffix in VERSION PUBLIC_URL EXTERNAL_HOSTNAME HOSTNAME TLS CERT_DIR HTTP_PORT HTTPS_PORT; do
+  for suffix in VERSION PUBLIC_URL EXTERNAL_HOSTNAME CUSTOMER_HOSTNAME HOSTNAME TLS CERT_DIR HTTP_PORT HTTPS_PORT; do
     unset "SKYE_$suffix" "STYRIMP_$suffix"
   done
   # The old release must see the old project and image tags until commit.
   # Never promote a legacy version to STYRIMP_VERSION on ordinary starts.
   if [ "$STYRIMP_PROJECT" = skye ] && [ -f "$release_dir/deploy/docker-compose.yml" ] && grep -q '^STYRIMP_' "$STYRIMP_ENV_FILE" &&
       ! grep -q 'STYRIMP_VERSION' "$release_dir/deploy/docker-compose.yml"; then
-    for suffix in VERSION PUBLIC_URL EXTERNAL_HOSTNAME HOSTNAME TLS CERT_DIR HTTP_PORT HTTPS_PORT; do
+    for suffix in VERSION PUBLIC_URL EXTERNAL_HOSTNAME CUSTOMER_HOSTNAME HOSTNAME TLS CERT_DIR HTTP_PORT HTTPS_PORT; do
       if grep -q "^STYRIMP_$suffix=" "$STYRIMP_ENV_FILE"; then
         export "SKYE_$suffix=$(env_value "STYRIMP_$suffix")"
       fi

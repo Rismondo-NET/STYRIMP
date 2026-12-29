@@ -881,7 +881,7 @@ b {
 .ui-table { font-size: var(--font-size-body); }
 :where(.ui-table th) { font-size: var(--font-size-body); }
 .autopilot-table-wrap { border-radius: var(--radius); overflow: auto; }
-.autopilot-serial { font-family: var(--font-code), ui-monospace, Consolas, monospace; font-size: var(--font-size-body); }
+.autopilot-serial { font-size: var(--font-size-body); }
 .autopilot-group-tag { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: 6px; font-size: var(--font-size-caption); border: 1px solid var(--border); background: var(--group-tag-surface); color: var(--group-tag-foreground); }
 .autopilot-registration-status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--font-size-body); white-space: nowrap; }
 .autopilot-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--neutral-foreground); flex: none; }
@@ -1007,8 +1007,6 @@ button, input, select, textarea { font-family: inherit; }
 .device-exports button { justify-content: flex-start; }
 #autopilot-panel-devices .autopilot-registration-status { white-space: normal; }
 #autopilot-panel-devices .autopilot-group-tag { max-width: 100%; }
-#autopilot-panel-devices button[aria-haspopup="dialog"] { font-family: var(--font-code), monospace; }
-#autopilot-panel-devices button[aria-haspopup="dialog"] small { font-family: var(--font-ui); }
 
 .license-exports { position: relative; }
 .license-exports summary { cursor: pointer; list-style: none; }
@@ -1848,7 +1846,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 
 .login-choices { display: grid; width: 100%; gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .login-choices .ui-button { min-height: 44px; height: auto; white-space: normal; }
-.login-choices .ui-button:first-child { grid-column: 1 / -1; }
+.login-choices .ui-button:first-child, .login-choices .ui-button:nth-child(2):last-of-type { grid-column: 1 / -1; }
 .customer-access.ui-card { width: min(100%, 480px); min-width: 0; overflow-wrap: anywhere; }
 .customer-access p { margin: 0 0 var(--space-2); }
 @media (max-width: 700px) {

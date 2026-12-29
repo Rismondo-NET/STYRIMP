@@ -12,8 +12,8 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   return <PortalShell {...previewScope(customerId)} preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
     <GeneralSettings preview initial={{
-      values: { externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
-      dnsNames: ["console.example.test", "access.example.test"], version: "0.2.0", consoleAddress: "https://console.example.test",
+      values: { customerHostname: "customers.example.test", externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
+      dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.2.0", consoleAddress: "https://console.example.test",
       revision: "preview", lastResult: null, pending: false, recovering: false,
     }} />
   </PortalShell>

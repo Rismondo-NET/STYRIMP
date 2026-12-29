@@ -76,6 +76,25 @@ public sealed class GeneralSettingsTests(DatabaseFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task Customer_name_is_distinct_and_published_with_the_revision()
+    {
+        using var client = await Admin();
+        foreach (var customer in new[] { "https://portal.test", "access.example.test", "portal.example.test" })
+        {
+            var response = await client.PostAsJsonAsync(Route, new
+            {
+                revision = _revision, confirmDeviceChanges = false,
+                values = new { externalHostname = "access.example.test", customerHostname = customer,
+                    deviceChanges = false, backgroundJobs = false }
+            }, Token);
+            Assert.Equal(customer == "portal.example.test" ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest, response.StatusCode);
+        }
+        var request = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(FileName("inbox/settings.json")));
+        Assert.Equal("portal.example.test", request.GetProperty("values").GetProperty("customerHostname").GetString());
+        Assert.Equal("", request.GetProperty("expected").GetProperty("customerHostname").GetString());
+    }
+
+    [Fact]
     public async Task Refuses_during_maintenance_or_unfinished_device_work()
     {
         using var client = await Admin();
@@ -131,7 +150,7 @@ public sealed class GeneralSettingsTests(DatabaseFactory factory) : IClassFixtur
         Assert.Equal(_revision, payload.GetProperty("revision").GetGuid());
         Assert.True(payload.GetProperty("confirmDeviceChanges").GetBoolean());
         Assert.Equal(current.ToString(), payload.GetProperty("expected").ToString());
-        Assert.Equal(3, payload.GetProperty("values").EnumerateObject().Count());
+        Assert.Equal(4, payload.GetProperty("values").EnumerateObject().Count());
         File.Delete(request);
         Save("settings-result.json", new { revision = Guid.NewGuid(), externalHostname = "", lastResult = new { requestId = id, state = "restored" } });
         var reads = await Task.WhenAll(client.GetStringAsync(Route, Token), client.GetStringAsync(Route, Token));

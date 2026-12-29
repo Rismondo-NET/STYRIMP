@@ -8,11 +8,12 @@ import ts from "typescript"
 const { outputText } = ts.transpileModule(readFileSync(new URL("../lib/auth.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
-let configure
+let configure, guestOnly = false
 vm.runInNewContext(outputText, {
   Buffer, exports: {}, process: { env: { AZURE_AD_TENANT_ID: "test", AZURE_AD_CLIENT_ID: "test" } },
   require(name) {
-    if (name === "next/headers" || name === "./customer-auth") return {}
+    if (name === "next/headers") return { headers: async () => ({ get: () => guestOnly ? "customer" : null }) }
+    if (name === "./customer-auth") return { customerCookies: () => ({}) }
     if (name === "next-auth") return { __esModule: true, default: factory => { configure = factory; return {} } }
     if (name === "@/lib/client-secrets/store.mjs") return { readCurrentClientSecret: async () => ({ value: "placeholder" }) }
     throw new Error(name)
@@ -28,5 +29,19 @@ test("sign-in uses identity from the ID token and roles only from the access tok
     const session = await callbacks.session({ session: { user: {} }, token })
     assert.equal(session.user.oid, "user")
     assert.deepEqual([...session.user.roles], roles ?? [])
+  }
+})
+
+test("guest callback keeps returns local and refuses partner roles", async () => {
+  guestOnly = true
+  const { callbacks } = await configure()
+  const baseUrl = "https://customers.example.test"
+  for (const url of ["/msp", "//elsewhere.test", "https://elsewhere.test/login", baseUrl + "/admin"])
+    assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/signed-in")
+  assert.equal(callbacks.redirect({ baseUrl, url: "/login" }), baseUrl + "/login")
+  for (const role of ["Partner.Admin", "Partner.DeviceOperator", "Customer.Viewer"]) {
+    const account = { access_token: jwt({ roles: [role] }), expires_at: Date.now() / 1000 + 3600 }
+    const token = await callbacks.jwt({ token: {}, account })
+    assert.equal(token === null, role.startsWith("Partner."))
   }
 })
