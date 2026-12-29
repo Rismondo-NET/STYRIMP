@@ -42,6 +42,7 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
       current.revision += "-next"
       current.clientId = mode === "installation" ? null : body.clientId ?? current.clientId
       current.configured = !!current.clientId
+      current.unreadable = false
     }
     status = { ...status, revision: customer ? status.revision : `${status.revision}-next`, credentials: status.credentials.map(item => item.key !== key ? item
       : mode === "installation" ? { ...item, source: "environment", expiresAt: null, changedAt: null, expired: false, expiresSoon: false }

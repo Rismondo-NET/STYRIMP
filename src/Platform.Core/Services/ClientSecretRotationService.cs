@@ -96,21 +96,33 @@ public sealed class ClientSecretRotationService(
         EncryptedClientSecretStore.EnsureSupported(key);
         await using var lease = await store.AcquireLockAsync(token);
         var customer = key == ClientSecretKeys.Customer;
-        await ReconcileAsync(token, customer);
-        var current = store.Read(customer);
+        var unreadable = false;
+        ClientSecretPayload current;
+        try
+        {
+            await ReconcileAsync(token, customer);
+            current = store.Read(customer);
+        }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE" && customer && !expiry.HasValue)
+        {
+            // This file holds only the customer app. Discarding it never touches the staff secrets.
+            current = new();
+            unreadable = true;
+        }
         EnsureRevision(current, revision);
-        if (!current.Credentials.TryGetValue(key, out var saved))
+        if (!current.Credentials.TryGetValue(key, out var saved) && !unreadable)
             throw new ClientSecretException("CREDENTIAL_NOT_OVERRIDDEN", "The installation secret is already in use. Reload the page.", 409);
-        var remove = customer && !expiry.HasValue && !store.InstallationId.HasValue;
+        var remove = unreadable || (customer && !expiry.HasValue && !store.InstallationId.HasValue);
         var operation = CreateOperation(current, key, userId, "console",
-            expiry.HasValue ? "Correct expiry date" : remove ? "Remove customer app" : "Use installation secret", expiry,
-            customer && !expiry.HasValue && !remove ? store.InstallationId : saved.ClientId);
+            expiry.HasValue ? "Correct expiry date" : unreadable ? "Remove unreadable customer app" : remove ? "Remove customer app" : "Use installation secret", expiry,
+            customer && !expiry.HasValue && !remove ? store.InstallationId : saved?.ClientId);
+        if (unreadable) await WriteAuditAsync(operation, "recovery_from_unreadable_store", token);
         var credentials = new Dictionary<string, ClientSecretValue>(current.Credentials, StringComparer.Ordinal);
         if (expiry is { } date)
         {
             if (date <= DateTimeOffset.UtcNow)
                 throw new ClientSecretException("CREDENTIAL_EXPIRY_INVALID", "Enter a future expiry date from Entra.", 400);
-            credentials[key] = new() { ClientId = saved.ClientId, Value = saved.Value, ChangedAt = saved.ChangedAt, ExpiresAt = date.ToUniversalTime() };
+            credentials[key] = new() { ClientId = saved!.ClientId, Value = saved.Value, ChangedAt = saved.ChangedAt, ExpiresAt = date.ToUniversalTime() };
         }
         else
         {
@@ -151,9 +163,9 @@ public sealed class ClientSecretRotationService(
             await ReconcileAsync(cancellationToken, customer);
             current = store.Read(customer);
         }
-        catch (ClientSecretException exception) when (exception.Code == "CREDENTIAL_STORE_UNREADABLE" && (key == "all" || clearAll))
+        catch (ClientSecretException exception) when (exception.Code == "CREDENTIAL_STORE_UNREADABLE" && (key == "all" || customer))
         {
-            // Only the explicit SSH recovery clear-all may discard unreadable ciphertext.
+            // Unreadable staff ciphertext needs the explicit clear-all. The customer file holds only this app.
             current = new ClientSecretPayload();
             recoveredUnreadableStore = true;
         }

@@ -17,7 +17,7 @@ const actions = { replace: "Replace secret", expiry: "Correct expiry date", inst
 
 function actionLabel(item: ClientSecretStatus, mode: keyof typeof actions) {
   if (item.key !== "CUSTOMER_PORTAL_CLIENT_SECRET" || mode === "expiry") return actions[mode]
-  if (mode === "installation") return item.installationAvailable ? "Use installation values" : "Remove app"
+  if (mode === "installation") return item.installationAvailable && !item.unreadable ? "Use installation values" : "Remove app"
   return "Replace app"
 }
 
@@ -96,7 +96,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
       }
       setStatus(payload as ClientSecretsResponse)
       setNotice({ error: false, message: key === "CUSTOMER_PORTAL_CLIENT_SECRET" && action === "installation"
-        ? selected?.installationAvailable ? "Customer sign-in now uses the installation values." : "Customer sign-in app removed."
+        ? selected?.installationAvailable && !selected.unreadable ? "Customer sign-in now uses the installation values." : "Customer sign-in app removed."
         : `${CLIENT_SECRET_LABELS[key]} ${action === "installation" ? "now uses the installation secret" : action === "expiry" ? "expiry date was corrected" : "client secret was replaced"}.` })
       setSelectedKey(null)
       if (!preview) router.refresh()
@@ -128,7 +128,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         const application = credential.key === "AZURE_AD_CLIENT_SECRET" ? "Entra sign-in" : CLIENT_SECRET_LABELS[credential.key]
         const customer = credential.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
         return <tr key={credential.key} id={customer ? "customer-app-entry" : undefined}>
-          <td>{customer ? <a className="summary-link" href={links.customerSignIn + (preview && credential.configured ? "?mode=ready" : "")}>{application}</a> : application}{credential.unreadable ? <p className="field-error-text">Cannot read encrypted settings. Check the storage key or restore a backup.</p>
+          <td>{customer ? <a className="summary-link" href={links.customerSignIn + (preview && credential.configured ? "?mode=ready" : "")}>{application}</a> : application}{credential.unreadable ? <p className="field-error-text">Cannot read encrypted settings. Check the storage key or restore a backup.{customer && " You can also remove the app and set it up again."}</p>
             : !credential.configured ? <p className="table-secondary-text">Not configured{credential.key === "CUSTOMER_PORTAL_CLIENT_SECRET" ? ". See the app registration guide, part 3." : ""}</p> : null}
             <ApplicationId label="Tenant ID" value={credential.tenantId} application={application} />
             {credential.clientId && <ApplicationId label="Client (application) ID" value={credential.clientId} application={application} />}
@@ -138,8 +138,8 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
           <td data-label="Last changed">{formatDateTime(credential.changedAt, "Not recorded")}</td>
           <td><div className="portal-page-stack">{customer && !credential.configured && !credential.unreadable ?
             <a className="ui-button ui-button-outline ui-button-size-sm" href={links.customerSignIn}>Set up customer app</a>
-            : !credential.unreadable && (["replace", "expiry", "installation"] as const).map(mode =>
-            (mode === "replace" || credential.source === "override") && <Button key={mode} variant="outline" size="sm" disabled={formDisabled}
+            : (["replace", "expiry", "installation"] as const).map(mode =>
+            (credential.unreadable ? customer && mode === "installation" : mode === "replace" || credential.source === "override") && <Button key={mode} variant="outline" size="sm" disabled={formDisabled}
               onClick={() => { setNotice(null); setSecretIdWarning(false); setAction(mode); setSelectedKey(credential.key) }}
               aria-label={`${actionLabel(credential, mode)} for ${application}`}>{actionLabel(credential, mode)}</Button>)}</div></td>
         </tr>
@@ -164,7 +164,8 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
           {secretIdWarning ? <p id={`${selected.key}-warning`} className="field-error-text" role="alert">This looks like a Secret ID. Paste the secret Value instead.</p> : null}
         </div>}
         {action === "installation" && selected.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
-          ? <p>{selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app." : "Customers will no longer be able to sign in. Their approvals and roles will stay in place."}</p>
+          ? <p>{selected.unreadable ? `The saved app cannot be read and will be deleted. Staff and Partner Center secrets stay unchanged. ${selected.installationAvailable ? "Customer sign-in then uses the installation values." : "Set the app up again afterwards."}`
+            : selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app." : "Customers will no longer be able to sign in. Their approvals and roles will stay in place."}</p>
           : action === "installation" ? <p>STYRIMP will check the installation secret with Microsoft first. If it works, the saved secret will be removed. This leaves both credentials in Entra unchanged.</p> : <div>
           <label className="field-label" htmlFor={`${selected.key}-expiry`}>Expiry date</label>
           <Input id={`${selected.key}-expiry`} name="expiry" type="text" placeholder="DD.MM.YYYY" required disabled={formDisabled}

@@ -1074,7 +1074,9 @@ are refused. Success returns the same metadata as GET with a fresh revision.
   acquisition as a replacement before removing that override. A missing or
   rejected credential leaves the current revision intact. For the customer app only, when
   `installationAvailable` is false, this action removes the app and disables customer
-  organisation sign-in. Approvals and roles remain stored.
+  organisation sign-in. Approvals and roles remain stored. An `unreadable` customer app
+  is discarded without validation, using the revision returned by GET. The staff file is
+  never touched. Other actions on an unreadable entry return 503.
 
 Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or missing override returns 409. SSH recovery remains separate.

@@ -1097,7 +1097,7 @@ sudo "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
   --reason "Revert to valid bootstrap credential"
 ```
 
-If ciphertext or a pending journal is corrupt, clear all overrides:
+If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides:
 
 ```bash
 sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
@@ -1115,6 +1115,10 @@ sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SEC
 sudo "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
   --reason "Remove saved customer app"
 ```
+
+An unreadable customer app never needs `clear all`. Remove it with the last command
+above or with **Remove app** in **Settings > Client secrets**, then save it again.
+Staff and Partner Center overrides stay in place.
 
 The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.
 

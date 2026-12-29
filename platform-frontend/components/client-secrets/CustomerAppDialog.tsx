@@ -77,7 +77,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
       <a className="summary-link" ref={guide} href={url} target="_blank" rel="noreferrer">Open the full guide</a>
       <ol>
         <li>In your partner tenant, open <a className="summary-link" href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">Entra app registrations</a>.
-          Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. Copy the application (client) ID.</li>
+          Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. Choose a name your customers recognize. Copy the application (client) ID.</li>
         <li>Under <strong>Authentication</strong>, add each redirect URI to the <strong>Web</strong> platform.
           {redirects?.length ? redirects.map(uri => <div key={uri} className={styles.address}>
             <code>{uri}</code><CopyValue value={uri} label={uri} />

@@ -27,7 +27,13 @@ internal static class CustomerAuthentication
     {
         if (http.Features.Get<CurrentApp>() is not { } current)
         {
-            current = new CurrentApp(http.RequestServices.GetRequiredService<EncryptedClientSecretStore>().CustomerId());
+            Guid? id = null;
+            try { id = http.RequestServices.GetRequiredService<EncryptedClientSecretStore>().CustomerId(); }
+            catch (ClientSecretException)
+            {
+                // Invalid storage settings turn customer sign-in off. Staff requests must keep working.
+            }
+            current = new CurrentApp(id);
             http.Features.Set(current);
         }
         return current.Id;

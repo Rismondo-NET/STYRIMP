@@ -83,6 +83,53 @@ public sealed class ClientSecretRotationTests
         Assert.NotNull(f.Store.CustomerId());
     }
 
+    [Theory]
+    [InlineData(true, EncryptedClientSecretStore.CustomerFile)]
+    [InlineData(true, "customer-app.pending.json")]
+    [InlineData(false, EncryptedClientSecretStore.CustomerFile)]
+    [InlineData(false, "customer-app.pending.json")]
+    public async Task An_unreadable_customer_app_can_be_removed_without_touching_staff_overrides(bool console, string file)
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
+        var staff = Path.Combine(f.Root, EncryptedClientSecretStore.FileName);
+        var original = File.ReadAllBytes(staff);
+        Task Save(Guid revision) => f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override",
+            DateTimeOffset.UtcNow.AddDays(60), revision, null, "console", null, token, Guid.NewGuid());
+        await Save(Guid.Empty);
+        var readable = f.Store.Read(true).Revision;
+        File.WriteAllText(Path.Combine(f.Root, file), "damaged");
+        var shown = (await f.Service.GetMetadataAsync(token)).Credentials[2];
+        Assert.True(shown.Unreadable);
+        Task Change(Guid revision, DateTimeOffset? expiry = null) =>
+            f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, revision, Guid.NewGuid(), expiry, token);
+        Assert.Equal("CREDENTIAL_REVISION_CONFLICT", (await Assert.ThrowsAsync<ClientSecretException>(() => Change(readable))).Code);
+        Assert.Equal("CREDENTIAL_STORE_UNREADABLE", (await Assert.ThrowsAsync<ClientSecretException>(() =>
+            Change(shown.Revision!.Value, DateTimeOffset.UtcNow.AddDays(5)))).Code);
+        if (console) await Change(shown.Revision!.Value);
+        else await f.Service.ClearAsync(ClientSecretKeys.Customer, "Recovery", token);
+        Assert.Contains("recovery_from_unreadable_store", f.Audit.Phases);
+        Assert.Equal("success", f.Audit.Phases.Last());
+        Assert.Empty(f.Store.Read(true).Credentials);
+        Assert.Null(f.Store.ReadPending(true));
+        Assert.Equal(original, File.ReadAllBytes(staff));
+        await Save(f.Store.Read(true).Revision);
+        Assert.NotNull(f.Store.CustomerId());
+    }
+
+    [Fact]
+    public async Task Unreadable_staff_secrets_still_need_the_explicit_clear_all()
+    {
+        using var f = new RotationFixture();
+        await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
+        File.WriteAllText(Path.Combine(f.Root, EncryptedClientSecretStore.FileName), "damaged");
+        Assert.Equal("CREDENTIAL_STORE_UNREADABLE", (await Assert.ThrowsAsync<ClientSecretException>(() =>
+            f.Service.ClearAsync(ClientSecretKeys.AzureAd, "Recovery", CancellationToken.None))).Code);
+        Assert.Equal("CREDENTIAL_STORE_UNREADABLE", (await Assert.ThrowsAsync<ClientSecretException>(() =>
+            f.Service.ChangeOverrideAsync(ClientSecretKeys.AzureAd, Guid.Empty, Guid.NewGuid(), null, CancellationToken.None))).Code);
+    }
+
     [Fact]
     public async Task Encrypts_without_secret_fragments_and_survives_restart()
     {

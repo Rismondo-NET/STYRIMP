@@ -248,6 +248,22 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
     }
 
     [Fact]
+    public async Task Invalid_secret_storage_turns_customer_sign_in_off_and_keeps_staff_requests_working()
+    {
+        using var factory = new ApiFactory();
+        using var configured = Create(factory);
+        using var app = configured.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("CLIENT_SECRETS_ROOT", Path.GetTempPath());
+            builder.UseSetting("CLIENT_SECRETS_ENCRYPTION_KEY", "malformed");
+        });
+        using var client = Client(app, Jwt(Guid.NewGuid().ToString()));
+        Assert.Equal(NotFound, (await client.GetAsync(SignIn, Token)).StatusCode);
+        // The staff handler answers. It refuses this token instead of failing the request.
+        Assert.Equal(Unauthorized, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
+    }
+
+    [Fact]
     public async Task Saving_changing_and_removing_an_app_takes_effect_on_the_next_request()
     {
         using var storage = new RotationFixture();

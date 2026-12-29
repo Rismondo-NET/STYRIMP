@@ -73,7 +73,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
         <h2>{configured ? "Customer app configured" : "Set up customer sign-in"}</h2>
         <div className={styles.section}>
           {!app || app.unreadable ? <p role="alert" className="notice-banner notice-banner-warning">{app?.unreadable
-            ? "The encrypted customer app cannot be read. Check the original encryption key or restore the credential backup."
+            ? <>The encrypted customer app cannot be read. Check the original encryption key, restore the credential backup, or <a className="summary-link" href={links.clientSecrets + (preview ? "?state=unreadable" : "") + "#customer-app-entry"}>remove the app</a> and set it up again.</>
             : "Could not read the app settings. Reload this page or check Client secrets."}</p>
           : app.configured !== data.configured ? <p role="alert">App settings changed. Reload this page before continuing.</p>
           : <>

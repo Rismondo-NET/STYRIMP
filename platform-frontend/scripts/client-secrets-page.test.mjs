@@ -137,4 +137,7 @@ test("customer app links to setup and removal uses the independent revision", as
   await configured.submit()
   assert.deepEqual(calls, [{ url: "/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET/installation",
     body: { expectedRevision: "preview-customer-1" } }])
+  const damaged = pageHarness(async () => Response.json(buildClientSecretsFixture()), "Remove app for Customer sign-in app", "unreadable")
+  assert.ok(damaged.render().some(item => String(item.props?.children).includes("Staff and Partner Center secrets stay unchanged")))
+  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Replace app for Customer sign-in app"), false)
 })

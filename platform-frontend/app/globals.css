@@ -478,6 +478,7 @@ button, input, select, textarea {
 .field-helper-text {
   line-height: 1.5; font-size: var(--font-size-label); font-weight: var(--weight-regular); color: var(--muted-foreground);
 }
+.modal-form .ui-input + .field-helper-text { margin-top: 7px; }
 .field-label {
   line-height: 1.5; display: block; margin-bottom: 7px; font-size: var(--font-size-label); font-weight: var(--weight-regular);
   color: var(--muted-foreground);
