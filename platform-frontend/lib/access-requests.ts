@@ -1,0 +1,57 @@
+export type SignInCustomer = {
+  id: string; name: string; status: string; enabled: boolean; paused: boolean
+  pending: number; approved: number; oldestPendingAt: string | null
+}
+export type SignInSettings = { configured: boolean; pending: number; customers: SignInCustomer[] }
+export type Person = {
+  id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
+  displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean
+  wasGuest: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
+}
+export type Page = { items: Person[]; counts: Partial<Record<State, number>>; more: boolean }
+export type Guest = { id: string; displayName: string; email: string; entraOid: string }
+export type State = "Pending" | "Approved" | "Suspended" | "Rejected" | "Revoked"
+export const categories = { Pending: "Pending", Approved: "Approved", Suspended: "Suspended", Closed: "Rejected and revoked" }
+export const roles: Record<string, [string, string]> = {
+  "Customer.Viewer": ["Viewer", "View devices, licenses, prices, Azure and orders."],
+  "Customer.DeviceOperator": ["Device operator", "Upload, move and remove devices."],
+  "Customer.LicenseManager": ["License manager", "View prices and request licenses and Azure subscriptions."],
+  "Customer.BillingReader": ["Billing reader", "View billing information."],
+  "Customer.Admin": ["Customer administrator", "Manage all enabled areas, see the people of this customer and choose portal modules."],
+}
+export const decisions = {
+  approve: ["Approve request", "Only the selected role applies to this customer."],
+  reject: ["Reject request", "This person cannot request access again until you allow it."],
+  "change-role": ["Change role", "The new role replaces the current role at once."],
+  suspend: ["Suspend access", "This person loses portal access until you reactivate it."],
+  reactivate: ["Reactivate access", "The existing role applies again when customer sign-in is available."],
+  revoke: ["Revoke access", "Remove the role. A new approval is required for access. Guest access stays blocked if previously transferred. To give back guest sign-in, use Return to guest sign-in instead."],
+  "allow-request": ["Allow another request", "Move this person back to Pending. They still need approval."],
+  "return-to-guest": ["Return to guest sign-in", "Revoke customer sign-in and restore the previous guest sign-in and its Entra permissions, including any staff access."],
+}
+export type Action = keyof typeof decisions
+export function availableActions(person: Pick<Person, "status" | "guestBlocked">, customer: SignInCustomer | undefined, configured: boolean, busy: boolean): Action[] {
+  if (busy || !configured || !customer) return []
+  const open = !customer.paused && customer.status === "active"
+  switch (person.status) {
+    case "Pending": return open ? ["approve", "reject"] : ["reject"]
+    case "Approved": {
+      const actions: Action[] = open ? ["change-role", "suspend", "revoke"] : ["suspend", "revoke"]
+      if (open && person.guestBlocked) actions.push("return-to-guest")
+      return actions
+    }
+    case "Suspended": return open ? ["reactivate", "revoke"] : ["revoke"]
+    case "Rejected": case "Revoked": return ["allow-request"]
+    default: return []
+  }
+}
+
+export const signInPath = "/api/v1/admin/customer-sign-in"
+export async function read<T>(request: typeof fetch, path: string, signal?: AbortSignal): Promise<T> {
+  const response = await request(signInPath + path, { cache: "no-store", signal })
+  if (!response.ok) throw new Error(response.status === 403 ? "denied" : "failed")
+  return response.json()
+}
+export function post(request: typeof fetch, path: string, body: object) {
+  return request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+}

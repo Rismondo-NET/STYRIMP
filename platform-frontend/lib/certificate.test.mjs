@@ -61,7 +61,7 @@ test("30-day expiry warning and administrator-only activity destination", () => 
   assert.match(certificateWarning(day(0), at), /expired/)
   for (const role of ["Partner.DeviceOperator", "partner.admin", "Partner.Admin"])
     assert.equal(activityHref({ variant: "admin", roles: [role] }, { destination: "certificate" }),
-      role === "Partner.Admin" ? "/admin/settings/certificate" : undefined)
+      role === "Partner.Admin" ? "/msp/settings/certificate" : undefined)
 })
 
 test("the latest deployment says when the server has moved to another certificate", () => {

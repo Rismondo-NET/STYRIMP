@@ -8,7 +8,7 @@ test("backup settings, search and activity links are administrator-only", () => 
   const admin = { variant: "admin", roles: ["Partner.Admin"] }
   for (const role of ["Partner.DeviceOperator", "Customer.Admin", "partner.admin", "Partner.Admin"]) {
     const input = { ...admin, roles: [role] }
-    const href = role === "Partner.Admin" ? "/admin/settings/backups" : undefined
+    const href = role === "Partner.Admin" ? "/msp/settings/backups" : undefined
     assert.equal(buildCommands(input).find(item => item.label === "Backups")?.href, href)
     assert.equal(activityHref(input, { destination: "backups" }), href)
   }

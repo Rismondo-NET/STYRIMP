@@ -51,7 +51,7 @@ function shell(roles, options = {}) {
 
 test("partner admins get one settings link and the expiry warning before the page content", () => {
   const html = shell(["Partner.Admin"])
-  assert.equal((html.match(/href="\/admin\/settings"/g) ?? []).length, 1)
+  assert.equal((html.match(/href="\/msp\/settings"/g) ?? []).length, 1)
   assert.ok(html.indexOf("data-expiry-warning") > html.indexOf("</aside>"))
   assert.ok(html.indexOf("data-expiry-warning") < html.indexOf("data-page-content"))
   assert.match(html, /data-brand/)
@@ -62,15 +62,15 @@ test("partner admins get one settings link and the expiry warning before the pag
 
 test("other roles and customer shells show neither settings nor the warning", () => {
   for (const roles of [[], ["Partner.DeviceOperator"], ["Customer.Viewer"], ["Customer.DeviceOperator"], ["partner.admin"]]) {
-    assert.doesNotMatch(shell(roles), /href="\/admin\/settings|data-expiry-warning/)
+    assert.doesNotMatch(shell(roles), /href="\/msp\/settings|data-expiry-warning/)
   }
-  assert.doesNotMatch(shell(["Partner.Admin"], { variant: "customer" }), /href="\/admin|data-expiry-warning/)
+  assert.doesNotMatch(shell(["Partner.Admin"], { variant: "customer" }), /href="\/msp|data-expiry-warning/)
 })
 
 test("exactly the active page is marked, and every module has a page", () => {
   const html = shell(["Partner.Admin"], { active: "orders" })
   assert.equal((html.match(/aria-current="page"/g) ?? []).length, 1)
-  assert.match(html, /portal-nav-link-active" href="\/admin\/orders" aria-current="page"/)
+  assert.match(html, /portal-nav-link-active" href="\/msp\/orders" aria-current="page"/)
   assert.doesNotMatch(html, /portal-nav-link-disabled/)
 })
 
@@ -79,7 +79,7 @@ test("Azure navigation needs explicit access in the customer portal and keeps pa
   assert.doesNotMatch(shell(["Customer.Viewer"], viewer), /href="\/azure"/)
   assert.match(shell(["Customer.Viewer"], { ...viewer, azureEnabled: true }), /href="\/azure" aria-current="page"/)
   assert.doesNotMatch(shell(["Partner.DeviceOperator"], { customerId: "a" }), /portal-nav-rest|Licenses|Orders|Billing/)
-  assert.match(shell(["Partner.Admin"], { active: "azure", customerId: "a" }), /href="\/admin\/azure\?customerId=a" aria-current="page"/)
+  assert.match(shell(["Partner.Admin"], { active: "azure", customerId: "a" }), /href="\/msp\/azure\?customerId=a" aria-current="page"/)
 })
 
 test("customer scope stays in the partner shell on global pages and only validated choices are remembered", () => {
@@ -90,7 +90,7 @@ test("customer scope stays in the partner shell on global pages and only validat
     assert.match(selected, /portal-context"><button data-switcher="Example tenant"/)
     assert.match(selected, /data-remember-customer/)
     for (const path of ["overview", "devices/autopilot", "customers", "settings"])
-      assert.ok(selected.includes(`href="/admin/${path}?customerId=c2"`))
+      assert.ok(selected.includes(`href="/msp/${path}?customerId=c2"`))
     const invalid = shell(me.roles, { ...options, unavailableId: "absent" })
     assert.doesNotMatch(invalid, /data-remember-customer/)
     assert.match(invalid, /data-switcher="none"/)
@@ -102,18 +102,18 @@ test("customer scope stays in the partner shell on global pages and only validat
 
 test("the session cookie carries just the validated ID through Settings and is rechecked on return", async () => {
   const document = {}
-  const location = { protocol: "https:", href: "https://console.example.test/admin/licenses?tab=shop#cart" }
+  const location = { protocol: "https:", href: "https://console.example.test/msp/licenses?tab=shop#cart" }
   const selection = require("../lib/customer-selection.ts")
   const remember = load("../components/RememberCustomer.tsx", {
-    react: { useEffect: effect => effect() }, "@/lib/customer-selection": selection,
+    react: { useEffect: effect => effect() }, "@/lib/customer-selection": selection, "@/lib/navigation": require("../lib/navigation.ts"),
     "next/navigation": { useSearchParams: () => null },
   }, { document, URL, location, setTimeout: run => run(), window: { history: { replaceState: (_, __, url) => { location.href = String(url) } } } }).default
   const me = { userId: "user-1" }
   const customers = [{ id: "c1", name: "First" }, { id: "c2", name: "Second" }]
   remember({ ...me, customerId: customers[1].id })
-  assert.equal(document.cookie, selection.customerCookie(me.userId) + "=c2; Path=/admin; SameSite=Lax; Secure")
+  assert.equal(document.cookie, selection.customerCookie(me.userId) + "=c2; Path=/msp; SameSite=Lax; Secure")
   // The address keeps this tab on its customer when another tab chooses a different one.
-  assert.equal(location.href, "https://console.example.test/admin/licenses?tab=shop&customerId=c2#cart")
+  assert.equal(location.href, "https://console.example.test/msp/licenses?tab=shop&customerId=c2#cart")
   remember({ ...me, customerId: "c1" })
   assert.match(location.href, /customerId=c2/)
   remember({ ...me, customerId: "c2" })
@@ -172,7 +172,7 @@ test("the bell opens the attention dialog and counts the actual rows", () => {
 
 test("settings is in the side navigation only", () => {
   const html = shell(["Partner.Admin"], { active: "settings" })
-  assert.match(html.slice(0, html.indexOf("</aside>")), /portal-nav-link-active" href="\/admin\/settings" aria-current="page"/)
+  assert.match(html.slice(0, html.indexOf("</aside>")), /portal-nav-link-active" href="\/msp\/settings" aria-current="page"/)
   assert.doesNotMatch(html.slice(html.indexOf("<header")), /Settings/)
 })
 

@@ -11,7 +11,7 @@ test("each role gets only the pages it can open", () => {
   assert.deepEqual(linked({ variant: "admin", roles: ["Partner.DeviceOperator"] }), ["overview", "devices", "activity"])
   assert.deepEqual(linked({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: true }), ["overview", "licenses", "devices", "orders", "activity"])
   assert.deepEqual(linked({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: false, autopilotEnabled: true }), ["overview", "devices", "activity"])
-  assert.ok(items({ variant: "customer", roles: ["Partner.Admin"], licensesEnabled: true }).every((item) => !item.href?.startsWith("/admin")))
+  assert.ok(items({ variant: "customer", roles: ["Partner.Admin"], licensesEnabled: true }).every((item) => !item.href?.startsWith("/msp")))
 })
 
 test("the preview shows the same pages as the console and never leaves it", () => {
@@ -47,18 +47,18 @@ test("Azure is a read-only page in search and navigation, independently entitled
   assert.deepEqual(azure({ ...viewer, azureEnabled: true }).map(target), [{ label: "Azure subscriptions", hint: "Page", href: "/azure" }])
   assert.deepEqual(azure({ variant: "admin", roles: ["Partner.DeviceOperator"], customerId: "a&b" }), [])
   assert.deepEqual(azure({ variant: "admin", roles: ["Partner.Admin"], customerId: "a&b" }).map(target).slice(0, 1),
-    [{ label: "Azure subscriptions", hint: "Page", href: "/admin/azure?customerId=a%26b" }])
+    [{ label: "Azure subscriptions", hint: "Page", href: "/msp/azure?customerId=a%26b" }])
   assert.deepEqual(azure({ ...viewer, variant: "admin" }), [])
 })
 
 test("partner links keep the customer that is being worked on", () => {
   const input = { variant: "admin", roles: ["Partner.Admin"], customerId: "a&b" }
   const href = Object.fromEntries(items(input).map((item) => [item.key, item.href]))
-  assert.equal(href.licenses, "/admin/licenses?customerId=a%26b")
-  assert.equal(href.orders, "/admin/orders?customerId=a%26b")
-  assert.equal(href.billing, "/admin/billing?customerId=a%26b")
-  assert.equal(href.customers, "/admin/customers?customerId=a%26b")
-  assert.equal(href.settings, "/admin/settings?customerId=a%26b")
+  assert.equal(href.licenses, "/msp/licenses?customerId=a%26b")
+  assert.equal(href.orders, "/msp/orders?customerId=a%26b")
+  assert.equal(href.billing, "/msp/billing?customerId=a%26b")
+  assert.equal(href.customers, "/msp/customers?customerId=a%26b")
+  assert.equal(href.settings, "/msp/settings?customerId=a%26b")
   assert.equal(items({ variant: "customer", roles: [], licensesEnabled: true, customerId: "other" }).find((item) => item.key === "licenses").href, "/licenses")
 })
 
@@ -70,8 +70,8 @@ test("search offers actions only to roles that may request changes, and customer
   const viewer = labels({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: true }, customers)
   for (const label of ["Order licenses", "Register Autopilot device", "Contoso"]) assert.ok(!viewer.includes(label), label)
   assert.deepEqual(filterCommands(buildCommands({ variant: "admin", roles: ["Partner.Admin"] }, customers), " CON ").map((command) => command.href),
-    ["/admin/overview?customerId=1", "/admin/settings/flytimp", "/admin/settings/certificate"])
-  assert.deepEqual(filterCommands(buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "1" }), "device register").map((command) => command.href), ["/admin/devices/autopilot?customerId=1&upload=single"])
+    ["/msp/overview?customerId=1", "/msp/settings/flytimp", "/msp/settings/certificate"])
+  assert.deepEqual(filterCommands(buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "1" }), "device register").map((command) => command.href), ["/msp/devices/autopilot?customerId=1&upload=single"])
 })
 
 test("partner actions are offered only when a customer is known", () => {
@@ -92,10 +92,10 @@ test("a customer without the Autopilot module gets no device links, partner staf
 test("legacy license links keep the request and customer on Orders, including invalid scopes", () => {
   for (const tab of ["history", " Requests "]) {
     const params = { tab, customerId: "a&b", requestId: "r&2" }
-    assert.equal(legacyOrdersHref("admin", params), "/admin/orders?customerId=a%26b&requestId=r%262")
+    assert.equal(legacyOrdersHref("admin", params), "/msp/orders?customerId=a%26b&requestId=r%262")
     assert.equal(legacyOrdersHref("customer", { tab, requestId: "r" }), "/orders?requestId=r")
-    assert.equal(legacyOrdersHref("admin", { tab, customerId: "" }), "/admin/orders?customerId=")
-    assert.equal(legacyOrdersHref("admin", { tab, customerId: ["all", "b"] }), "/admin/orders?customerId=all&customerId=b")
+    assert.equal(legacyOrdersHref("admin", { tab, customerId: "" }), "/msp/orders?customerId=")
+    assert.equal(legacyOrdersHref("admin", { tab, customerId: ["all", "b"] }), "/msp/orders?customerId=all&customerId=b")
     assert.equal(legacyOrdersHref("customer", { tab, mode: "view_only" }, true), "/preview/customer-orders?mode=view_only")
   }
   assert.equal(legacyOrdersHref("admin", { tab: "subscriptions" }), undefined)
@@ -128,8 +128,8 @@ test("actions the server would refuse are not offered", () => {
 
 test("Activity and its command keep partner scope, and customer links use only the signed-in customer", () => {
   for (const [input, expected] of [
-    [{ variant: "admin", roles: ["Partner.Admin"] }, "/admin/activity"],
-    [{ variant: "admin", roles: ["Partner.DeviceOperator"], customerId: "a&b" }, "/admin/activity?customerId=a%26b"],
+    [{ variant: "admin", roles: ["Partner.Admin"] }, "/msp/activity"],
+    [{ variant: "admin", roles: ["Partner.DeviceOperator"], customerId: "a&b" }, "/msp/activity?customerId=a%26b"],
     [{ variant: "customer", roles: ["Customer.Viewer"], autopilotEnabled: false, azureEnabled: true, customerId: "ignored" }, "/activity"],
     [{ variant: "admin", roles: ["Partner.Admin"], preview: true }, "/preview/activity?variant=admin"],
   ]) {
@@ -143,7 +143,7 @@ test("every search result belongs to a shown group and has an icon", () => {
   const commands = buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "a", commerceMode: "self_service" }, customers)
   const groups = COMMAND_GROUPS.map((group) => group.hint)
   assert.ok(commands.every((command) => command.icon && groups.includes(command.hint)))
-  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Client secrets", "API access", "FLYTIMP", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
+  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Customer sign-in", "Client secrets", "API access", "FLYTIMP", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
   // The keyboard steps through the list in this order, so it must match the groups on screen.
   const order = commands.map((command) => groups.indexOf(command.hint))
   assert.deepEqual(order, [...order].sort((left, right) => left - right))

@@ -6,6 +6,7 @@ import { loadMe } from "@/lib/internal-api"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { visibleAreas } from "@/lib/activity"
 import { hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -14,7 +15,7 @@ export default async function CustomerActivityRoute() {
   if (!session) redirect("/login")
   const roles = session.user?.roles ?? []
   if (!hasOnlyKnownRoles(roles)) redirect("/role-required")
-  if (roles.some((role) => role.startsWith("Partner."))) redirect("/admin/activity")
+  if (roles.some((role) => role.startsWith("Partner."))) redirect(`${ADMIN_PREFIX}/activity`)
 
   const [me, access] = await Promise.all([loadMe(), loadModuleAccess()])
   if (!me.customerId) redirect("/dashboard")

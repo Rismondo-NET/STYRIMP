@@ -35,11 +35,11 @@ test("links go to the row’s own customer and respect roles and module access",
   const admin = { variant: "admin", roles: ["Partner.DeviceOperator"], customerId: "a" }
   const viewer = { variant: "customer", roles: ["Customer.Viewer"] }
   const request = { destination: "orders", customerId: "b" }
-  assert.equal(activityHref(admin, request), "/admin/orders?customerId=b")
+  assert.equal(activityHref(admin, request), "/msp/orders?customerId=b")
   assert.equal(activityHref(admin, { destination: "devices" }), undefined)
   assert.equal(activityHref(admin, { destination: "settings" }), undefined)
   assert.equal(activityHref(admin, { destination: "updates" }), undefined)
-  assert.equal(activityHref({ ...admin, roles: ["Partner.Admin"] }, { destination: "updates" }), "/admin/settings/updates?customerId=a")
+  assert.equal(activityHref({ ...admin, roles: ["Partner.Admin"] }, { destination: "updates" }), "/msp/settings/updates?customerId=a")
   assert.equal(activityHref(viewer, request), undefined)
   assert.equal(activityHref({ ...viewer, licensesEnabled: true }, request), "/orders")
   assert.equal(activityHref({ ...viewer, azureEnabled: true }, request), "/azure#requests")
@@ -61,7 +61,7 @@ test("the area filter offers only what the reader can see", () => {
 
 test("live requests open the matching order and started events are named", () => {
   const item = { destination: "orders", customerId: "b", requestId: "id&x" }
-  assert.equal(activityHref({ variant: "admin", roles: ["Partner.Admin"] }, item), "/admin/orders?customerId=b&requestId=id%26x")
+  assert.equal(activityHref({ variant: "admin", roles: ["Partner.Admin"] }, item), "/msp/orders?customerId=b&requestId=id%26x")
   assert.equal(activityHref({ variant: "customer", licensesEnabled: true, roles: ["Customer.Viewer"] }, item), "/orders?requestId=id%26x")
   assert.equal(activityHref({ variant: "customer", azureEnabled: true, roles: ["Customer.Viewer"] }, item), "/azure?requestId=id%26x#requests")
   assert.equal(results.requested, "Started")

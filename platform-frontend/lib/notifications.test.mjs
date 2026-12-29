@@ -12,7 +12,7 @@ const request = { url: origin + notificationPath, headers: new Headers({ host: "
 test("only partner administrators see the notification command, activity link or proxy response", () => {
   for (const role of ["Partner.Admin", "Partner.DeviceOperator", "Customer.Admin", "partner.admin"]) {
     const input = { ...admin, roles: [role] }
-    const href = role === "Partner.Admin" ? "/admin/settings/notifications" : undefined
+    const href = role === "Partner.Admin" ? "/msp/settings/notifications" : undefined
     assert.equal(buildCommands(input).find(command => command.label === "Notifications")?.href, href)
     assert.equal(activityHref(input, { destination: "notifications" }), href)
     for (const method of ["GET", "POST"]) assert.equal(canProxyNotifications(request, method, input.roles), Boolean(href))
