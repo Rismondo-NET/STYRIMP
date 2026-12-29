@@ -9,7 +9,7 @@ export type GeneralStatus = {
   version: string | null
   automatic?: boolean
   dnsNames: string[] | null
-  lastResult: { requestId: string; state: "applied" | "restored" | "busy" | "changed" | "customerDns" | "externalDns" | "certificate" } | null
+  lastResult: { requestId: string; state: "applied" | "restored" | "busy" | "changed" | "customerDns" | "certificate" } | null
 }
 
 export function hostError(host: string, address: string | null) {

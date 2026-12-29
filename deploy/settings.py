@@ -124,14 +124,17 @@ class Settings:
         self.invoke("both" if proxy and api else "caddy" if proxy else "api")
         self.step("restore-ready" if restore else "ready")
         if proxy:
-            cert = Installer(self.root)
-            if cert.customer:
+            # Going back must not depend on the address or certificate that failed.
+            if new["customerHostname"] not in ("", old["customerHostname"]) and not restore:
+                cert = Installer(self.root)
+                # Same names as before the change. The external one can have its certificate elsewhere.
+                cert.names = [cert.names[0], cert.customer]
                 if cert.active() == "internal":
                     cert.internal_digest()
                 else:
                     require(cert.confirmed(cert.saved(cert.active()), True))
             if (self.exchange / "certificate-host.json").exists():
-                cert.publish()
+                Installer(self.root).publish()
         self.step("restore-host" if restore else "host")
 
     def cleanup(self):
@@ -200,15 +203,15 @@ class Settings:
             names = [name for name in (hostname, *(target[k] for k in HOSTS)) if name]
             if current != item["expected"] or len(set(names)) != len(names):
                 return self.finish(item, "changed")
-            changed = [key for key in HOSTS if target[key] and current[key] != target[key]]
-            for key in changed:
-                if not resolves(target[key]):
-                    return self.finish(item, "customerDns" if key == "customerHostname" else "externalDns")
-            if changed:
+            customer = target["customerHostname"]
+            if customer and customer != current["customerHostname"]:
+                if not resolves(customer):
+                    return self.finish(item, "customerDns")
+                # The external name can end at Microsoft's proxy with a certificate of its own.
                 try:
                     cert = Installer(self.root)
                     slot = cert.active()
-                    if slot != "internal" and missing_name(cert.files(slot)[0].read_bytes(), names):
+                    if slot != "internal" and missing_name(cert.files(slot)[0].read_bytes(), [hostname, customer]):
                         return self.finish(item, "certificate")
                 except (OSError, ValueError, subprocess.SubprocessError):
                     return self.finish(item, "certificate")

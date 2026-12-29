@@ -176,7 +176,8 @@ def missing_name(leaf, names):
     dns = {n.decode("ascii").lower() for n in re.findall(rb"DNS:([*a-zA-Z0-9.-]+)(?=,|\s|$)", sans)}
     for name in names:
         name = name.lower()
-        if name not in dns and "*." + name.partition(".")[2] not in dns:
+        # A wildcard never stands directly below a top-level domain.
+        if name not in dns and (name.count(".") < 2 or "*." + name.partition(".")[2] not in dns):
             return name
     return None
 
@@ -264,10 +265,11 @@ class Installer:
         settings = normalized(settings)
         self.names = [settings.get("STYRIMP_HOSTNAME", "")]
         self.external = settings.get("STYRIMP_EXTERNAL_HOSTNAME", "")
-        self.customer = settings.get("STYRIMP_CUSTOMER_HOSTNAME", "")
+        self.customer = settings.get("STYRIMP_CUSTOMER_HOSTNAME", "").lower()
         self.names.extend(name for name in (self.external, self.customer) if name)
         self.port = int(settings.get("STYRIMP_HTTPS_PORT", 443))
-        self.initial = {v: k for k, v in DIRECTIVES.items()}[settings.get("STYRIMP_TLS", "internal")]
+        self.initial = {v: k for k, v in DIRECTIVES.items()}.get(settings.get("STYRIMP_TLS", "internal"))
+        require(self.initial)
         require(Path(settings.get("STYRIMP_CERT_DIR", self.certs)) == self.certs)
 
     def active(self):

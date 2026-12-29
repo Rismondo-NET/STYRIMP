@@ -182,6 +182,7 @@ public sealed class CertificateRouteTests(DatabaseFactory factory) : IClassFixtu
         internal string? Digest { get; set; } = new string('a', 64);
 
         internal override Task<ServedCertificate> ServedAsync(CertificateHost host, CancellationToken token) =>
+            host.Hostname == "broken.example.test" ? throw CertificateRefusal.Listener() :
             Task.FromResult(new ServedCertificate(Digest ?? throw CertificateRefusal.Listener(),
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [host.Hostname], "public", "Test issuer"));
     }
@@ -304,6 +305,30 @@ public sealed class CertificateRouteTests(DatabaseFactory factory) : IClassFixtu
         Assert.Equal(HttpStatusCode.OK, (await machine.GetAsync("/api/v1/integration/platform", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await machine.GetAsync("/api/v1/integration/customers", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await machine.PostAsJsonAsync(Deploy, new { }, Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_broken_customer_listener_does_not_hide_the_console_certificate()
+    {
+        using var admin = await factory.AddPartnerAsync();
+        using var machine = Machine(new FakeExchange(_root.FullName));
+        await Issue(admin, machine);
+        var status = await machine.GetFromJsonAsync<JsonElement>(Base, Token);
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("customerCertificateCode").ValueKind);
+
+        Save("certificate-host.json", CertificateTests.Host with { CustomerHostname = "broken.example.test" });
+        status = await machine.GetFromJsonAsync<JsonElement>(Base, Token);
+        Assert.Equal(new string('a', 64), status.GetProperty("certificate").GetProperty("fingerprint").GetString());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("customerCertificate").ValueKind);
+        Assert.Equal("LISTENER_CHECK_FAILED", status.GetProperty("customerCertificateCode").GetString());
+
+        using var client = factory.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+            s.AddSingleton<CertificateExchange>(new FakeExchange(_root.FullName)))).CreateClient();
+        client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+        var settings = await client.GetFromJsonAsync<JsonElement>(Admin, Token);
+        Assert.True(settings.GetProperty("automatic").GetBoolean());
+        Assert.Equal(new string('a', 64), settings.GetProperty("certificate").GetProperty("fingerprint").GetString());
+        Assert.Contains("listener", settings.GetProperty("message").GetString());
     }
 
     [Fact]

@@ -10,8 +10,7 @@ import styles from "./GeneralSettings.module.css"
 
 const outcomes = {
   customerDns: "The customer host name did not resolve. Check its DNS record and try again.",
-  externalDns: "The external host name did not resolve. Check its DNS record and try again.",
-  certificate: "The certificate could not be verified for all names. Check Settings > Certificate and try again.",
+  certificate: "The certificate does not cover the console and customer host names. Check Settings > Certificate and try again.",
   applied: "General settings saved.",
   restored: "The console did not become ready. The host restored the previous settings. Check the services before trying again.",
   busy: "The host was busy. Wait for maintenance and device work to finish, then try again.",
@@ -42,14 +41,17 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     if (preview || saving || (editing && !busy && !offline)) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
+    let refused = 0
     const poll = async () => {
       try {
         const response = await fetch(generalPath, { cache: "no-store",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
         if (response.status === 401 && waiting) {
-          router.replace("/login")
+          // The session cookie can change with the addresses, and change back if the host restores them.
+          if (++refused === 5) router.replace("/login")
           return
         }
+        refused = 0
         if (!response.ok) throw new Error()
         const next: GeneralStatus = await response.json()
         if (controller.signal.aborted) return
@@ -162,10 +164,10 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           <dl>
             {host && !externalError && <><dt>External URL</dt><dd>https://{host}/</dd>
               <dt>Translate URLs in headers</dt><dd>No. Pass the external host name through to the console.</dd></>}
-            <dt>Web redirect URIs for staff and guests</dt>
+            {origins.length > 0 && <><dt>Web redirect URIs for staff and guests</dt>
             {origins.map(origin => <dd key={String(origin)}>{origin}/api/auth/callback/azure-ad</dd>)}
             <dt>Web redirect URIs for the customer app, if enabled</dt>
-            {origins.map(origin => <dd key={String(origin)}>{origin}/api/customer-auth/callback/customer</dd>)}
+            {origins.map(origin => <dd key={String(origin)}>{origin}/api/customer-auth/callback/customer</dd>)}</>}
           </dl>
         </div>
       </section>

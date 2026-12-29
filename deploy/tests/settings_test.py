@@ -133,10 +133,69 @@ class Tests(unittest.TestCase):
         host = json.loads((self.exchange / "certificate-host.json").read_bytes())
         self.assertEqual(host["customerHostname"], target["customerHostname"])
         self.assertEqual(host["externalHostname"], "")
-        self.prepare(ORIGINAL)
-        self.process()
+        # A broken customer listener must not block going back, or removing the name.
+        with patch.object(settings.Installer, "internal_digest", side_effect=OSError()):
+            self.prepare(ORIGINAL)
+            self.failure = ["caddy"]
+            self.process()
+            self.check("restored", target)
+            self.prepare(ORIGINAL)
+            self.process()
         self.check("applied", ORIGINAL)
         self.assertEqual(self.status()["customerHostname"], "")
+
+    def test_external_name_needs_no_local_dns_or_certificate(self):
+        self.resolve.return_value = False
+        with patch.object(settings.Installer, "active", return_value="legacy"):
+            with patch.object(settings.Installer, "saved", return_value="a" * 64):
+                self.process()
+        self.check("applied", TARGET)
+
+    def test_customer_name_ignores_the_proxy_name_in_the_certificate(self):
+        self.process()
+        target = dict(TARGET, customerHostname="portal.example.test")
+        self.prepare(target)
+        asked = []
+        def served(cert, name):
+            if name == TARGET["externalHostname"] or name in broken:
+                raise OSError()
+            return "a" * 64
+        broken = []
+        with patch.object(settings.Installer, "active", return_value="legacy"), \
+                patch.object(settings.Installer, "saved", return_value="a" * 64), \
+                patch.object(settings.Installer, "files", return_value=(self.env, self.env)), \
+                patch.object(settings.Installer, "served", served), \
+                patch.object(settings, "missing_name", side_effect=lambda leaf, names: asked.extend(names)):
+            self.process()
+            self.check("applied", target)
+            # Changing only the external name does not depend on the customer listener.
+            broken.append("portal.example.test")
+            for name in ("", TARGET["externalHostname"]):
+                values = dict(target, externalHostname=name)
+                self.prepare(values)
+                self.process()
+                self.check("applied", values)
+            # A new customer name that is not served is still rolled back.
+            broken.append("other.example.test")
+            self.prepare(dict(target, customerHostname="other.example.test"))
+            self.process()
+            self.check("restored", target)
+        self.assertEqual(asked, ["console.example.test", "portal.example.test", "console.example.test", "other.example.test"])
+
+    def test_unmanaged_certificates_keep_working_without_a_customer_name(self):
+        (self.exchange / "certificate-host.json").unlink()
+        text = self.env.read_text()
+        for line in ("SKYE_CERT_DIR='/etc/custom-certs'\n", "SKYE_TLS='/certs/custom.crt /certs/custom.key'\n"):
+            self.env.write_text(text.replace("SKYE_TLS='internal'\n", "") + line)
+            for values in (TARGET, ORIGINAL):
+                self.prepare(values)
+                self.process()
+                self.assertEqual(self.status()["lastResult"]["state"], "applied")
+                self.assertFalse(self.host.busy.exists())
+            self.prepare(dict(ORIGINAL, customerHostname="portal.example.test"))
+            self.process()
+            self.assertEqual(self.status()["lastResult"]["state"], "certificate")
+            self.assertFalse(self.host.busy.exists() or self.host.journal.exists())
 
     def test_customer_proxy_paths(self):
         import re
