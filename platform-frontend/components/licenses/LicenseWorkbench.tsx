@@ -48,6 +48,7 @@ export type LicenseBasketDraft = {
   targetAzureSubscriptionName: string
   confirmationNote: string
   sourceStatus: string
+  usageBased?: boolean
 }
 
 export type SubmitBasketResult = {
@@ -120,7 +121,7 @@ function buildDraftFromSubscription(item: LicenseSubscriptionSummaryItem): Licen
     lineKind: "existing_subscription_change",
     title: item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId,
     subtitle: `${formatNumber(item.quantity)} seats • ${item.billingCycle || item.termDuration || "Current subscription"}`,
-    actionType: isSuspendedStatus(item.status) ? "reactivate" : "change_quantity",
+    actionType: isSuspendedStatus(item.status) ? "reactivate" : item.isUsageBased ? "suspend" : "change_quantity",
     partnerCenterSubscriptionId: item.partnerCenterSubscriptionId,
     requestedQuantity: item.quantity?.toString() || "",
     requestedSeatDelta: "",
@@ -129,6 +130,7 @@ function buildDraftFromSubscription(item: LicenseSubscriptionSummaryItem): Licen
     targetAzureSubscriptionName: "",
     confirmationNote: "",
     sourceStatus: item.status || "active",
+    usageBased: item.isUsageBased,
   }
 }
 
@@ -184,7 +186,7 @@ const changeLabels: Record<string, string> = {
 }
 
 function ChangeOptions({ draft }: { draft: LicenseBasketDraft }) {
-  return subscriptionChanges(draft.sourceStatus).map(action => <option value={action} key={action}>{changeLabels[action]}</option>)
+  return subscriptionChanges(draft.sourceStatus, draft.usageBased).map(action => <option value={action} key={action}>{changeLabels[action]}</option>)
 }
 
 function BasketEditor({ draft, price, timing, isSubmitting, onUpdate, onRemove }: {
@@ -472,7 +474,7 @@ export default function LicenseWorkbench({
   const outdated = drafts.filter(draft => {
     if (draft.source !== "subscription" || isLoading) return false
     const item = subscriptions.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
-    return !item || item.isAzurePlan || !subscriptionChanges(item.status).includes(draft.actionType)
+    return !item || item.isAzurePlan || !subscriptionChanges(item.status, item.isUsageBased).includes(draft.actionType)
   })
   const reductions = new Map<string, { item: LicenseSubscriptionSummaryItem; count: number }>()
   for (const draft of drafts) {
