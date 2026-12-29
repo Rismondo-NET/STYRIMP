@@ -14,7 +14,7 @@ const request = (path, body, extra) => new Request(origin + path, { method: "POS
 test("General navigation, activity and settings writes are restricted to exact partner admins", () => {
   for (const role of ["Partner.DeviceOperator", "Customer.Admin", "partner.admin", "Partner.Admin"]) {
     const input = { ...admin, roles: [role] }
-    const href = role === "Partner.Admin" ? "/admin/settings/general" : undefined
+    const href = role === "Partner.Admin" ? "/msp/settings/general" : undefined
     assert.equal(buildCommands(input).find(command => command.label === "General")?.href, href)
     assert.equal(activityHref(input, { destination: "general" }), href)
     for (const method of ["GET", "POST"]) assert.equal(canProxySettings(request(generalPath), method, input.roles), Boolean(href))

@@ -129,9 +129,9 @@ for (const path of pages) test(`a suspended customer that opens ${path} reads wh
 })
 
 const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
-for (const path of adminPages) test(`a partner whose role was removed opens /admin/${path} without a server error`, async () => {
+for (const path of adminPages) test(`a partner whose role was removed opens /msp/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
-  const page = await get(`/admin/${path}`)
+  const page = await get(`/msp/${path}`)
   assert.equal(page.status, 307)
   assert.equal(page.location, "/signed-in")
 })
@@ -161,9 +161,26 @@ for (const [claims, expected] of [[{ roles: ["Customer.Viewer"] }, ["Customer.Vi
     assert.deepEqual(session.user.roles, expected)
   })
 
+test("old /admin page addresses forward to /msp for GET and HEAD only", async () => {
+  state = { partner: true, roles: ["Partner.Admin"], modules: [] }
+  for (const method of ["GET", "HEAD"]) {
+    const reply = await get("/admin/orders?customerId=a%26b", { method })
+    assert.deepEqual({ status: reply.status, location: reply.location }, { status: 307, location: "/msp/orders?customerId=a%26b" })
+  }
+  // Next.js may first collapse the double slash; either way the answer is a path on this host.
+  for (const path of ["/admin//evil.example", "//evil.example"]) assert.match((await get(path)).location ?? "/msp/", /^\/(?!\/)/)
+  assert.notEqual((await get("/admin/orders", { method: "POST", body: "x" })).status, 307)
+  assert.notEqual((await get("/administrator")).location?.startsWith("/msp"), true)
+})
+
+test("a customer who opens /msp is sent away like before", async () => {
+  state = { roles: ["Customer.Viewer"], modules: [] }
+  assert.equal((await get("/msp/overview")).location, "/dashboard")
+})
+
 test("old Azure costs links keep customer and month in Billing", async () => {
   for (const partner of [false, true]) {
-    const base = partner ? "/admin" : ""
+    const base = partner ? "/msp" : ""
     state = { partner, roles: [partner ? "Partner.Admin" : "Customer.BillingReader"], modules: ["azure-costs"] }
     const query = `&customerId=${customer}&month=2026-11`
     assert.equal((await get(base + "/azure?tab=costs" + query)).location, base + "/billing?tab=azure" + query)
@@ -298,7 +315,7 @@ test("only partner administrators see discovery and its list is never cached", a
   state.roles = ["Partner.Admin"]
   const reply = await get(path)
   assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
-  assert.doesNotMatch((await get("/admin/customers")).body, /Partner Center customers/)
+  assert.doesNotMatch((await get("/msp/customers")).body, /Partner Center customers/)
   calls.length = 0
   assert.ok((await get(path, { method: "POST", headers: { origin: web, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}" })).status >= 400)
   assert.deepEqual(calls, [])
@@ -392,12 +409,12 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
   const pages = buildNavigation(input).flatMap(group => group.items.map(item => item.href))
   assert.deepEqual(buildCommands(input).filter(item => item.hint === "Page").map(item => item.href), pages)
   for (const path of adminPages) {
-    const url = "/admin/" + path
+    const url = "/msp/" + path
     const reply = await get(url)
     const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
     const closed = path === "customers/partner-center" && !partnerCenterPageOpen
     assert.equal(reply.status, allowed && !closed ? 200 : 307, url)
-    if (allowed && closed) assert.equal(reply.location, "/admin/customers")
+    if (allowed && closed) assert.equal(reply.location, "/msp/customers")
   }
 })
 

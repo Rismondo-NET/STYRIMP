@@ -6,6 +6,7 @@ import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } fro
 import { date, money, month, percent } from "@/lib/billing"
 import { BillingTabs } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 function download(data: Usage, admin: boolean) {
   const link = document.createElement("a")
@@ -89,7 +90,7 @@ export default function AzureCosts({ data, error, admin, preview, both, customer
     {admin && customerId && <p className="autopilot-stats">
       <span>{data?.portalVisible == null ? "Portal access unavailable" : data.portalVisible
         ? "Azure billing is visible to this customer." : "Azure billing is hidden from this customer."}</span>
-      <a className="summary-link" href={`${preview ? "/preview" : "/admin"}/customer?customerId=${encodeURIComponent(customerId)}#portal-access`}>Manage portal access</a>
+      <a className="summary-link" href={`${preview ? "/preview" : ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customerId)}#portal-access`}>Manage portal access</a>
     </p>}
     {!data ? <div className="empty-panel" role="alert"><p>{error ?? "Could not load Azure usage. Reload the page to try again."}</p>
         {params.has("subscriptionId") && <p><a className="summary-link" href={without("subscriptionId")}>Show all subscriptions{params.get("month") ? " for this month" : ""}</a></p>}

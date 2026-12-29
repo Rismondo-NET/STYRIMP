@@ -210,11 +210,11 @@ test("partner summary names each affected customer and omits disabled modules", 
   const other = { ...storedRow, id: "other", name: "Other", status: "suspended", licenses: null, devices: null }
   const snapshot = storedAttention({ ...data, customers: [storedRow, other] }, { ...scope, customerId: undefined })
   assert.deepEqual(snapshot.items.map(item => item.customer), ["Example", "Example", "Other"])
-  assert.equal(snapshot.items.at(-1).href, "/admin/customer?customerId=other")
+  assert.equal(snapshot.items.at(-1).href, "/msp/customer?customerId=other")
 })
 
 test("one platform update alert belongs only to the partner console, on Overview and in the alert panel", () => {
-  const alert = { id: "update:1.2.3", text: "STYRIMP 1.2.3 is available.", state: "attention", href: "/admin/settings/updates", action: "Review update" }
+  const alert = { id: "update:1.2.3", text: "STYRIMP 1.2.3 is available.", state: "attention", href: "/msp/settings/updates", action: "Review update" }
   assert.deepEqual(build({ audience: "partner", updateVersion: "1.2.3", links: buildLinks(scope) }).attention, [alert])
   const update = { ...data, updateVersion: "1.2.3" }
   assert.deepEqual(storedAttention(update, scope).items.at(-1), alert)
@@ -229,7 +229,7 @@ test("only partner admins see approved work to order, including for a view-only 
   assert.equal(cell(partner, "Orders").headline, "2 open")
   const stored = { ...data, customers: [{ ...storedRow, licenses: { ...storedRow.licenses, suspended: 0, toOrder: 1 } }] }
   assert.deepEqual(storedAttention(stored, scope).items.map(x => x.text), partner.attention.map(x => x.text))
-  assert.equal(partner.attention[1].href, "/admin/orders?customerId=c1")
+  assert.equal(partner.attention[1].href, "/msp/orders?customerId=c1")
   assert.equal(storedAttention(stored, { ...scope, roles: ["Partner.DeviceOperator"] }).items.length, 1)
   assert.equal(build({ requests }).attention.length, 1)
   const operator = build({ requests, audience: "partner", views: { licenses: false, devices: true } })
@@ -290,7 +290,7 @@ test("stale sync alerts use the read time, strict 6-hour boundary and Auto-sync 
   // Only a partner administrator can start the sync, and gets the way to it.
   const partner = storedAttention({ ...data, readAt }, scope).items.at(-1)
   assert.match(partner.text, /until the next sync/)
-  assert.equal(partner.href, "/admin/customer?customerId=c1#sync")
+  assert.equal(partner.href, "/msp/customer?customerId=c1#sync")
   assert.equal(storedAttention({ ...data, readAt }, { ...scope, variant: "customer" }).items.at(-1).text, stale.attention[0].text)
   const off = { ...storedRow, licenses: { ...storedRow.licenses, licensesSyncEnabled: false } }
   assert.match(storedAttention({ ...data, readAt, customers: [off] }, scope).items.at(-1).text, /automatic sync is turned off/)

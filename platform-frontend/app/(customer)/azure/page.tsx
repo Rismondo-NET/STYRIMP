@@ -6,6 +6,7 @@ import { safeAuth } from "@/lib/auth"
 import { loadMe } from "@/lib/internal-api"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { hasOnlyKnownRoles } from "@/lib/roles"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -15,7 +16,7 @@ export default async function CustomerAzureRoute({ searchParams }: { searchParam
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
 
   const me = await loadMe()
-  if (!me.customerId) redirect(me.roles.some((role) => role.startsWith("Partner.")) ? "/admin/azure" : "/role-required")
+  if (!me.customerId) redirect(me.roles.some((role) => role.startsWith("Partner.")) ? `${ADMIN_PREFIX}/azure` : "/role-required")
 
   const query = await searchParams
   if (query.tab === "costs") redirect(azureBillingUrl(false, query))
