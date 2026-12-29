@@ -70,7 +70,7 @@ test("search offers actions only to roles that may request changes, and customer
   const viewer = labels({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: true }, customers)
   for (const label of ["Order licenses", "Register Autopilot device", "Contoso"]) assert.ok(!viewer.includes(label), label)
   assert.deepEqual(filterCommands(buildCommands({ variant: "admin", roles: ["Partner.Admin"] }, customers), " CON ").map((command) => command.href),
-    ["/msp/overview?customerId=1", "/msp/settings/certificate"])
+    ["/msp/overview?customerId=1", "/msp/settings/flytimp", "/msp/settings/certificate"])
   assert.deepEqual(filterCommands(buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "1" }), "device register").map((command) => command.href), ["/msp/devices/autopilot?customerId=1&upload=single"])
 })
 
@@ -143,7 +143,7 @@ test("every search result belongs to a shown group and has an icon", () => {
   const commands = buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "a", commerceMode: "self_service" }, customers)
   const groups = COMMAND_GROUPS.map((group) => group.hint)
   assert.ok(commands.every((command) => command.icon && groups.includes(command.hint)))
-  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Client secrets", "API access", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
+  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Client secrets", "API access", "FLYTIMP", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
   // The keyboard steps through the list in this order, so it must match the groups on screen.
   const order = commands.map((command) => groups.indexOf(command.hint))
   assert.deepEqual(order, [...order].sort((left, right) => left - right))

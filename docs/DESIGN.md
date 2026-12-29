@@ -254,6 +254,13 @@ and All. Deleted rows appear only for Deleted or All; other ended records appear
 Clear filters restores Active. Header counts exclude deleted records and include suspended records.
 All enabled switches use the blue primary fill and white thumb in both themes.
 
+Settings > Integrations > FLYTIMP lists all customers by connection status. The inventory
+drawer tests the credential and shows the matching customer and tenant before saving.
+Changing the inputs clears the match. Suspended customers allow inspection and unlinking only.
+The customer page has one Software deployment switch in Portal access. It shares status with
+the linked report panel at `#software`. Unknown access shows “Unknown”. A blocked switch links
+to setup, and an enabled switch always allows turning access off.
+
 ## Inventory lists
 
 Customers in the partner console and Devices, Licenses > Subscriptions, Orders, Azure subscriptions and
@@ -341,7 +348,7 @@ customer context and dense tables, Linear for hierarchy, and Vercel dashboard fo
 In `platform-frontend`, set `STYRIMP_PREVIEW_FIXTURES=1` and placeholder values for
 `AZURE_AD_TENANT_ID`, `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET`, then run `npm run dev`.
 Open `/preview/admin-devices` or `/preview/customer-devices` and use the tabs/upload controls.
-Other routes: `/preview/dashboard` and `/preview/admin-overview` (with `?state=calm|empty|partial|error`), `/preview/customers`, `/preview/admin-licenses`,
+Other routes: `/preview/flytimp`, `/preview/dashboard` and `/preview/admin-overview` (with `?state=calm|empty|partial|error`), `/preview/customers`, `/preview/admin-licenses`,
 `/preview/customer-licenses`, `/preview/login`, `/preview/role-required`.
 License previews also accept `?mode=view_only|approval_required|self_service` and `?basket=mixed`.
 Fixtures are synthetic, all writes stay local and production disables preview routes.
