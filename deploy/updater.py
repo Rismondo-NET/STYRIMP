@@ -122,7 +122,7 @@ def parse_request(data):
         require(re.fullmatch("[0-9a-f]{32}", request.get("id", "")))
         fields = {"id", "action"}
         if action == "source":
-            # An empty token disconnects the source.
+            # An empty token restores anonymous access.
             fields.add("token")
             require(request.get("token") == "" or re.fullmatch(TOKEN, request.get("token", "")))
         elif action == "schedule":
@@ -210,7 +210,7 @@ def retry_time(headers):
 
 class GitHub:
     def __init__(self, repo, token):
-        require(re.fullmatch(REPOSITORY, repo) and re.fullmatch(TOKEN, token), "source")
+        require(re.fullmatch(REPOSITORY, repo) and (token == "" or re.fullmatch(TOKEN, token)), "source")
         self.repo, self.token = repo, token
 
     def get(self, path, limit, output=None):
@@ -220,8 +220,9 @@ class GitHub:
         for hop in range(4):
             headers = {"User-Agent": "STYRIMP-updater"}
             if hop == 0:
-                headers.update({"Authorization": "Bearer " + self.token,
-                                "Accept": "application/octet-stream" if asset else "application/vnd.github+json",
+                if self.token:
+                    headers["Authorization"] = "Bearer " + self.token
+                headers.update({"Accept": "application/octet-stream" if asset else "application/vnd.github+json",
                                 "X-GitHub-Api-Version": "2022-11-28"})
             connection = http.client.HTTPSConnection(host, timeout=15)
             try:
@@ -233,10 +234,12 @@ class GitHub:
                 if asset and response.status in (301, 302, 303, 307, 308):
                     url = urlsplit(response.getheader("Location", ""))
                     require(url.scheme == "https" and url.netloc in ASSETS and not url.fragment
-                            and self.token not in url.geturl(), "source")
+                            and (not self.token or self.token not in url.geturl()), "source")
                     host = url.netloc
                     target = url.path + ("?" + url.query if url.query else "")
                     continue
+                if response.status in (401, 403, 404) and not self.token:
+                    raise Failure("repository")
                 if path.startswith("/releases?") and response.status in (401, 403, 404):
                     raise Failure("access")
                 require(response.status == 200, "source")
@@ -275,7 +278,7 @@ class GitHub:
                 if item and newer(item["version"], best["version"] if best else installed):
                     best = item
             if len(releases) < 100:
-                if best:
+                if best and self.token:
                     best["notes"] = best["notes"].replace(self.token, "[redacted]")
                 return best
         raise Failure("source")
@@ -399,7 +402,7 @@ class Updater:
         save(self.record, self.data)
         public = {key: self.data.get(key) for key in
                   ("state", "cause", "lastCheck", "lastResult", "requestId", "step")}
-        public.update(installedVersion=self.version, repository=self.repo, connected=bool(self.token))
+        public.update(installedVersion=self.version, repository=self.repo, connected=True, tokenStored=bool(self.token))
         public["retryAt"] = utc(self.data["retry"]) if self.data.get("retry") else None
         item = self.data.get("offer")
         public["release"] = ({k: item[k] for k in ("version", "releaseId", "notes")} if item else None)
@@ -409,7 +412,7 @@ class Updater:
         self.data.update(offer=None, lastCheck=None, cause=None, step=None,
                          retry=self.data.get("retry") if keep_retry else None,
                          repository=self.repo, installed=self.version,
-                         state="ready" if self.token else "unconfigured")
+                         state="ready")
         self.package.unlink(missing_ok=True)
         self.publish()
 
@@ -519,7 +522,7 @@ class Updater:
         self.reset(keep_retry=True)
         if token:
             self.data.update(offer=offer, lastCheck=utc())
-        self.finish("unconfigured" if not token else "available" if offer else "current")
+        self.finish("ready" if not token else "available" if offer else "current")
 
     def schedule(self, enabled):
         # Idempotent on recovery, including a cut between enable and start.
@@ -542,7 +545,6 @@ class Updater:
         if request:
             self.data.update(pending=request, requestId=request["id"])
         try:
-            require(self.token, "unconfigured")
             if action != "check":
                 require(item and newer(item["version"], self.version)
                         and all(request[k] == item[k] for k in ("version", "releaseId")), "changed")
@@ -599,7 +601,6 @@ class Updater:
             self.reset()
             return
         if mode == "test":
-            require(self.token, "unconfigured")
             require(not self.journal.exists() and not self.data.get("pending"), "recovery")
             require((self.data.get("retry") or 0) <= time.time(), "limited")
             try:
@@ -614,7 +615,7 @@ class Updater:
         if self.recover():
             return
         if (self.data.get("installed") != self.version or self.data.get("repository") != self.repo
-                or bool(self.token) == (self.data.get("state") == "unconfigured")):
+                or self.data.get("state") == "unconfigured"):
             self.reset()
         # Republish after a crash between private and public writes.
         self.publish()
@@ -637,7 +638,7 @@ class Updater:
                     self.execute(request)
             else:
                 (self.private / "claimed").unlink()
-        elif self.token and self.data["state"] != "prepared" and (self.data.get("retry") or 0) <= time.time():
+        elif self.data["state"] != "prepared" and (self.data.get("retry") or 0) <= time.time():
             if subprocess.run(["systemctl", "is-enabled", "--quiet", "styrimp-updater.timer"]).returncode == 0:
                 self.execute(None)
 
@@ -668,6 +669,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as error:
         # Never log network exceptions, signed URLs, responses or request bytes.
+        if isinstance(error, Failure) and error.cause == "repository":
+            sys.exit("GitHub could not find the repository or it is private. Check the name. Private forks need a GitHub read token.")
         sys.exit("STYRIMP update did not finish. Check the update source and recovery instructions in INSTALL.md.")

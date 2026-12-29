@@ -16,6 +16,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     : state === "failed" ? "The new version did not become ready. Ask the host administrator to check the release before retrying." : null
   const status: UpdateStatus = {
     installedVersion: state === "complete" ? "0.2.0" : "0.1.1", repository: "Rismondo-NET/STYRIMP", connected: state !== "unconfigured", state, step: state === "installing" ? "build" : null,
+    tokenStored: state === "unconfigured" ? undefined : false,
     automaticChecks: true, nextCheck: "2026-12-21T03:00:00Z",
     lastCheck: state === "unconfigured" ? null : at, message,
     release: ["unconfigured", "current", "complete"].includes(state) ? null : {

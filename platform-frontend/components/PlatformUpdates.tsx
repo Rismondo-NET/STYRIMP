@@ -23,8 +23,8 @@ function Progress({ status }: { status: UpdateStatus }) {
   </ol>
 }
 
-function SourceForm({ repository, disabled, onConnect, onCancel }: {
-  repository: string; disabled: boolean; onConnect: (token: string) => void; onCancel?: () => void
+function SourceForm({ repository, replacing = false, disabled, onConnect, onCancel }: {
+  repository: string; replacing?: boolean; disabled: boolean; onConnect: (token: string) => void; onCancel?: () => void
 }) {
   const [error, setError] = useState("")
   const input = useRef<HTMLInputElement>(null)
@@ -43,12 +43,12 @@ function SourceForm({ repository, disabled, onConnect, onCancel }: {
       <Input ref={input} type="password" maxLength={512} autoComplete="new-password" disabled={disabled} required />
     </label>
     <p className="field-helper-text">
-      Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token on GitHub</a> with
+      Only the host administrator can change the repository over SSH. Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token on GitHub</a> with
       access to <b>{repository}</b> only and the permission <b>Contents: Read-only</b>. STYRIMP checks it before saving and never shows it again.
     </p>
     {error && <p className="notice-banner notice-banner-error" role="alert">{error}</p>}
     <div className="update-actions">
-      <Button type="submit" disabled={disabled}>Connect GitHub</Button>
+      <Button type="submit" disabled={disabled}>{replacing ? "Replace token" : "Add token"}</Button>
       {onCancel && <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>}
     </div>
   </form>
@@ -110,7 +110,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
       }
       const state = action === "prepare" ? "prepared" : action === "install" ? "installing" : status.release ? "available" : "current"
       if (token !== undefined) {
-        setStatus({ ...status, state: token ? "current" : "unconfigured", connected: Boolean(token), message: null, lastResult: null, release: null })
+        setStatus({ ...status, state: token ? "current" : "ready", connected: true, tokenStored: Boolean(token), lastCheck: token ? status.lastCheck : null, message: null, lastResult: null, release: null })
         return
       }
       setStatus({ ...status, state, message: null, lastResult: null, step: state === "installing" ? "build" : null })
@@ -146,6 +146,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
   const failed = state === "failed" || state === "recovery"
   const actions = offline || busy ? [] : updateActions(status, now)
   const repository = current.repository || defaultRepository
+  const tokenStored = current.tokenStored ?? current.connected
   const locked = offline || busy || ["prepared", "recovery", "unavailable"].includes(status.state)
   const limited = Boolean(status.retryAt && Date.parse(status.retryAt) > now)
   const unavailable = state === "unavailable" || state === "unconfigured"
@@ -206,15 +207,17 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
     </section>}
     {current.connected && <section className="overview-panel">
       <div className="update-summary">
-        <div><h2>Update source</h2><p>GitHub repository {repository}</p>
+        <div><h2>Update source</h2><p>{repository}</p>
           {status.state === "prepared" && <p>Install or discard the downloaded release before changing access.</p>}
         </div>
         {!editing && <div className="update-actions">
-          <Button variant="outline" disabled={locked || limited} onClick={() => { setEditing(true); setError("") }}>Replace token</Button>
-          <Button variant="ghost" disabled={locked} onClick={() => setDisconnecting(true)}>Disconnect GitHub</Button>
+          <Button variant="ghost" disabled={locked || limited} onClick={() => { setEditing(true); setError("") }}>
+            {tokenStored ? "Replace token" : "Use a private repository"}
+          </Button>
+          {tokenStored && <Button variant="ghost" disabled={locked} onClick={() => setDisconnecting(true)}>Remove token</Button>}
         </div>}
       </div>
-      {editing && <SourceForm repository={repository} disabled={locked || limited} onCancel={() => setEditing(false)}
+      {editing && <SourceForm repository={repository} replacing={tokenStored} disabled={locked || limited} onCancel={() => setEditing(false)}
         onConnect={token => void send("source", null, token)} />}
     </section>}
     {release && <section className="overview-panel">
@@ -229,11 +232,13 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
         {lastResult.message && lastResult.message !== detail && ` ${lastResult.message}`}
       </div>
     </section>}
-    {disconnecting && <Modal title="Disconnect GitHub?" description="STYRIMP will delete the stored token and stop checking for new versions."
+    {disconnecting && <Modal title="Remove GitHub token?" description={current.tokenStored == null
+      ? "This older host needs a token. Removing it will stop update checks."
+      : "STYRIMP will check for updates without a token. Private repositories will no longer be accessible."}
       onClose={() => setDisconnecting(false)}
       footer={<><Button variant="outline" onClick={() => setDisconnecting(false)}>Cancel</Button>
-        <Button variant="destructive" onClick={() => void send("source", null, "")}>Disconnect GitHub</Button></>}>
-      <p>The installed version keeps running. You can connect again at any time.</p>
+        <Button variant="destructive" onClick={() => void send("source", null, "")}>Remove token</Button></>}>
+      <p>You can add a token again at any time.</p>
     </Modal>}
     {confirm && <Modal title={`Install STYRIMP ${confirm.version}?`} description="The partner console and customer portal will be unavailable for several minutes."
       onClose={() => setConfirm(null)}

@@ -14,7 +14,8 @@ internal sealed record UpdateResult(string Id, string Action, string? Version, s
 
 internal sealed record UpdateStatus(string State, string? InstalledVersion, UpdateRelease? Release = null,
     string? RequestId = null, string? Step = null, string? Cause = null, DateTimeOffset? LastCheck = null,
-    DateTimeOffset? RetryAt = null, UpdateResult? LastResult = null, string? Repository = null, bool Connected = false, bool? AutomaticChecks = null)
+    DateTimeOffset? RetryAt = null, UpdateResult? LastResult = null, string? Repository = null, bool Connected = false, bool? AutomaticChecks = null,
+    bool? TokenStored = null)
 {
     public DateTimeOffset? NextCheck
     {
@@ -35,6 +36,7 @@ internal sealed record UpdateStatus(string State, string? InstalledVersion, Upda
         "unavailable" => "Ask the host administrator to check Python 3 and the systemd updater units.",
         "unconfigured" => "Connect GitHub with a read token to receive new versions.",
         "source" => "GitHub could not be reached or sent an unexpected answer. Check the internet connection of the host and try again.",
+        "repository" => "GitHub could not find the repository or it is private. Check the repository name. Private forks need a GitHub read token.",
         "access" => "GitHub refused access. Check that the token is valid and may read the contents of the repository.",
         "limited" => "GitHub has limited requests. Wait until the next retry time before checking again.",
         "digest" => "The download did not match the published size or SHA-256 checksum. Check the release before trying again.",

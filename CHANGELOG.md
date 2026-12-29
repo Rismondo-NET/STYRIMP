@@ -2,10 +2,11 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.5.0 · not released yet
+## 0.4.1 · not released yet
 
 ### New
 
+- Public platform updates work without a GitHub token. Private forks can still use a read token in Settings > Platform updates.
 - Partner administrators can send signed activity events to webhook receivers from Settings > Notifications.
 - Partner administrators can link FLYTIMP to see software deployment status on Overview and choose whether customers see it too.
 - The sign-in page has new artwork that keeps its details visible across screen sizes.

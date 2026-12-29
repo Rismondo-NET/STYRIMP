@@ -226,11 +226,19 @@ class Protocol(Temporary):
         self.assertTrue((self.private / "receipts" / self.check["id"]).exists())
         self.assertEqual(u.read(host.status)["lastResult"]["cause"], "interrupted")
 
-    def test_no_token(self):
+    def test_legacy_unconfigured_recovers_without_enabling_daily_checks(self):
         self.env.write_text("SKYE_VERSION='0.1.1'\n")
         updater = u.Updater(self.root)
         updater.reset()
-        self.assertEqual(u.read(updater.status)["state"], "unconfigured")
+        updater.finish("unconfigured")
+        with patch.object(u, "claim", return_value=None), patch.object(subprocess, "run") as timer, \
+                patch.object(u.GitHub, "latest") as latest:
+            timer.return_value.returncode = 1
+            u.Updater(self.root).run("run", -1)
+            timer.assert_called_once_with(["systemctl", "is-enabled", "--quiet", "styrimp-updater.timer"])
+            latest.assert_not_called()
+        status = u.read(updater.status)
+        self.assertEqual((status["state"], status["connected"], status["tokenStored"]), ("ready", True, False))
 
 
 class Source(Temporary):
@@ -242,6 +250,7 @@ class Source(Temporary):
         self.redirect = "https://release-assets.githubusercontent.com/download"
         self.limited = False
         self.refused = ""
+        self.missing = False
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -250,6 +259,10 @@ class Source(Temporary):
 
             def do_GET(self):
                 fixture.visits.append((self.path, self.headers.get("Authorization"), self.headers.get("Referer")))
+                if fixture.missing:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
                 if fixture.limited:
                     self.send_response(429)
                     self.send_header("Retry-After", "90")
@@ -291,6 +304,34 @@ class Source(Temporary):
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.github = u.GitHub("owner/repo", TOKEN)
+
+    def test_anonymous_daily_check_prepare_and_install(self):
+        self.env.write_text("SKYE_VERSION='0.1.1'\n")
+        host = u.Updater(self.root)
+        with patch.object(u, "claim", return_value=None), patch.object(subprocess, "run") as timer:
+            timer.return_value.returncode = 0
+            host.run("run", -1)
+        self.assertEqual(u.read(host.status)["state"], "available")
+        selection = dict(self.check, version=VERSION, releaseId=45)
+        u.Updater(self.root).execute(dict(selection, action="prepare"))
+        status = u.read(host.status)
+        self.assertEqual((status["state"], status["release"]["notes"]), ("prepared", "Notes"))
+        self.assertEqual(self.visits[-1][0], "/download")
+        self.assertTrue(all(auth is None for _, auth, _ in self.visits))
+        with patch.object(u.Updater, "run_script") as install:
+            u.Updater(self.root).execute(dict(selection, action="install"))
+            install.assert_called_once()
+
+    def test_anonymous_check_distinguishes_missing_repository_and_rate_limit(self):
+        self.env.write_text("SKYE_VERSION='0.1.1'\n")
+        host = u.Updater(self.root)
+        host.reset()
+        self.missing = True
+        host.execute(self.check)
+        self.assertEqual(host.data["cause"], "repository")
+        self.missing, self.limited = False, True
+        host.execute(self.check)
+        self.assertEqual(host.data["cause"], "limited")
 
     def test_redirect_allows_only_https_assets_and_never_authenticates(self):
         item = self.github.latest("0.1.0")
@@ -370,10 +411,11 @@ class Source(Temporary):
         updater = u.Updater(self.root)
         updater.reset()
         status = self.send(1, self.refused)
-        self.assertEqual((status["state"], status["cause"], status["connected"]), ("unconfigured", "access", False))
+        self.assertEqual((status["state"], status["cause"], status["connected"]), ("ready", "access", True))
         self.assertEqual(self.env.read_text(), base)
         status = self.send(2, first)
         self.assertEqual((status["state"], status["cause"], status["connected"]), ("available", None, True))
+        self.assertTrue(status["tokenStored"])
         self.assertEqual(status["repository"], "owner/repo")
         self.assertEqual(self.env.read_text(), base + f"UPDATE_GITHUB_TOKEN='{first}'\n")
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
@@ -390,8 +432,13 @@ class Source(Temporary):
         self.assertIn(second, self.env.read_text())
         held.finish("available")
         status = self.send(6, "")
-        self.assertEqual((status["state"], status["connected"], status["release"]), ("unconfigured", False, None))
+        self.assertEqual((status["state"], status["connected"], status["release"]), ("ready", True, None))
+        self.assertFalse(status["tokenStored"])
         self.assertNotIn(second, self.env.read_text())
+        self.item["draft"] = True
+        u.Updater(self.root).execute(self.check)
+        self.assertEqual(u.read(updater.status)["state"], "current")
+        self.assertIsNone(self.visits[-1][1])
         self.assertTrue(all(path.startswith("/repos/owner/repo/") for path, *_ in self.visits))
 
     def test_connect_respects_the_retry_time_but_disconnect_does_not_wait(self):
@@ -404,7 +451,7 @@ class Source(Temporary):
         self.send(2, "github_pat_new")
         self.assertEqual(len(self.visits), 1)
         status = self.send(3, "")
-        self.assertEqual((status["state"], status["connected"]), ("unconfigured", False))
+        self.assertEqual((status["state"], status["connected"]), ("ready", True))
         self.assertIsNotNone(status["retryAt"])
 
     def test_interrupted_disconnect_keeps_the_retry_time(self):
@@ -422,7 +469,7 @@ class Source(Temporary):
             self.send(1, "")
         u.Updater(self.root).run("recover", -1)
         status = u.read(updater.status)
-        self.assertEqual((status["state"], status["connected"]), ("unconfigured", False))
+        self.assertEqual((status["state"], status["connected"]), ("ready", True))
         self.assertIsNotNone(status["retryAt"])
 
     def test_interrupted_connect_leaves_no_token_and_reports_what_is_saved(self):
@@ -938,11 +985,12 @@ if sys.argv[1] == "recover":
 
     def test_source_script_stdin_and_remove(self):
         script = str(self.source / "deploy/update-source.sh")
-        for action in ("set", "remove"):
-            result = subprocess.run(["bash", script, action], env=self.environment, input=TOKEN + "\n",
+        for action, token in (("set", ""), ("set", TOKEN), ("remove", "")):
+            args = ["owner/repo"] if action == "set" else []
+            result = subprocess.run(["bash", script, action, *args], env=self.environment, input=token + "\n",
                                     capture_output=True, text=True, check=True)
             self.assertNotIn(TOKEN, result.stdout + result.stderr)
-            self.assertEqual(TOKEN in self.env.read_text(), action == "set")
+            self.assertEqual(u.settings(self.root)[:2], ("owner/repo", token))
             self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         before = self.env.read_text()
         self.inbox.mkdir(parents=True, exist_ok=True)

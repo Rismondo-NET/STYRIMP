@@ -44,8 +44,8 @@ FIELDS = {
     "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "Integration app > Certificates & secrets. Copy the client secret Value."),
     "DEVICES_PROVIDER_WRITES_ENABLED": ("Device changes", "true permits real registrations, removals and moves. Leave false.", "false"),
     "BACKGROUND_JOBS_ENABLED": ("Background jobs", "true runs sync, file validation and mail delivery. false pauses them.", "true"),
-    "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for private updates. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
-    "UPDATE_GITHUB_TOKEN": ("GitHub token", "GitHub > Developer settings > Fine-grained tokens, Contents read only.", ""),
+    "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for releases. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
+    "UPDATE_GITHUB_TOKEN": ("GitHub token", "Leave blank for public releases. For a private fork, use a fine-grained token with Contents read only.", ""),
     KEY: ("Encryption key", "Enter generates a key for stored credentials. Or supply 32 bytes in base64.", ""),
 }
 SECTIONS = {HOST: "Console and network",

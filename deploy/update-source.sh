@@ -28,12 +28,12 @@ if [ "$1" = set ]; then
   repository="${repository:-Rismondo-NET/STYRIMP}"
   [[ "$repository" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$ ]] || die "Enter the repository as owner/name."
   if [ -t 0 ]; then
-    read -rsp "GitHub read token: " token
+    read -rsp "GitHub read token (leave blank for public releases): " token
     printf '\n' >&2
   else
     read -r token || [ -n "$token" ]
   fi
-  [[ "$token" =~ ^[A-Za-z0-9_]{1,512}$ ]] || die "The update token format is invalid."
+  [[ "$token" =~ ^[A-Za-z0-9_]{0,512}$ ]] || die "The update token format is invalid."
   # Publish the repository and its token together, including on rotation.
   tmp="$(mktemp "$STYRIMP_ENV_FILE.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
@@ -45,4 +45,4 @@ else
 fi
 unset token
 if [ -f "$helper" ]; then python3 -I "$helper" init; fi
-log "Update source saved. Setting or removing access discards a prepared release."
+log "Update source saved. Changing the repository or token discards a prepared release."
