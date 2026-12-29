@@ -158,6 +158,10 @@ public sealed class CustomerIdentityRulesTests
         Assert.Equal(RestoreResult.Normal, RestoreCheck.Evaluate(Running));
         Assert.Equal(RestoreResult.Normal, RestoreCheck.Evaluate(Running with { HasData = false, DatabaseCounter = 0, RecordCounter = 0 }));
         Assert.Equal(RestoreResult.CatchUp, RestoreCheck.Evaluate(Running with { DatabaseCounter = 8 }));
+        var first = Unused with { DatabaseInstallation = Id(7), DatabaseCounter = 0 };
+        Assert.Equal(RestoreResult.CatchUp, RestoreCheck.Evaluate(first));
+        Assert.All(new[] { first with { HasData = true }, first with { DatabaseCounter = 1 }, first with { RecordExists = true }, first with { DatabaseInstallation = Guid.Empty } },
+            facts => Assert.Equal(RestoreResult.Hold, RestoreCheck.Evaluate(facts)));
     }
 
     [Fact]

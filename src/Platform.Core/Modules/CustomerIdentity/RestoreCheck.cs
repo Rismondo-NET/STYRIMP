@@ -31,6 +31,9 @@ public static class RestoreCheck
                 // A record further behind was itself replaced and proves nothing.
                 _ => RestoreResult.Hold
             };
+        // A crash in the very first start, before the record was written. There is nobody to protect yet.
+        if (facts is { HasData: false, DatabaseInstallation: { } first, DatabaseCounter: 0, RecordExists: false, RecordInstallation: null, RecordCounter: null }
+            && first != Guid.Empty) return RestoreResult.CatchUp;
         // Nothing was counted yet. A failed setup or update leaves an unused record behind.
         var unused = facts is { DatabaseInstallation: null, DatabaseCounter: null }
             && (facts.RecordExists ? facts.RecordInstallation is { } id && id != Guid.Empty && facts.RecordCounter == 0
