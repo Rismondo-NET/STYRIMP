@@ -7,8 +7,10 @@ using Platform.Core.Services;
 
 namespace Platform.API.Services.Billing;
 
-internal sealed class SyncProblem(string code, TimeSpan? retry = null) : Exception(code)
+internal sealed class SyncProblem(string code, TimeSpan? retry = null, bool shared = false) : Exception(code)
 {
+    /// <summary>The answer came from the sign-in, which both periods use.</summary>
+    internal bool Shared => shared;
     internal string Code => Message;
     internal TimeSpan? Retry => retry;
 }
@@ -54,7 +56,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             };
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             if (!response.IsSuccessStatusCode)
-                throw new SyncProblem((int)response.StatusCode is 400 or 401 or 403 ? "signin" : "temporary", Retry(response));
+                throw new SyncProblem((int)response.StatusCode is 400 or 401 or 403 ? "signin" : "temporary", Retry(response), true);
             var json = await Json(response, token);
             return (json.GetProperty("access_token").GetString()!, DateTime.UtcNow.AddSeconds(json.GetProperty("expires_in").GetInt32()));
         }, token);

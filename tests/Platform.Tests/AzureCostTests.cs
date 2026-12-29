@@ -37,10 +37,12 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     {
         public CurrentClientSecret GetCurrent(string key) => new("secret-marker", Guid.Empty);
         internal Action? SignedIn { get; init; }
+        internal Func<HttpResponseMessage>? SignIn { get; init; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.RequestUri!.Host != "login.microsoftonline.com") return send(request);
             SignedIn?.Invoke();
+            if (SignIn != null) return Task.FromResult(SignIn());
             return Task.FromResult(Json(new { access_token = "token-marker", expires_in = 3600 }));
         }
     }
@@ -270,6 +272,50 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         await Run(fake, TimeSpan.FromMinutes(3));
         Assert.Equal(0, polls);
         Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddMinutes(2))));
+    }
+
+    [Fact]
+    public async Task Throttled_sign_in_holds_back_both_periods()
+    {
+        await Start();
+        var tokens = 0;
+        using var fake = new Fake(_ => throw new InvalidOperationException())
+        {
+            SignedIn = () => tokens++,
+            SignIn = () => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) } }
+        };
+        await Run(fake);
+        Assert.Equal(1, tokens);
+        Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddHours(4))));
+    }
+
+    [Fact]
+    public void Run_across_the_daily_start_does_not_skip_it()
+    {
+        var day = new DateTimeOffset(2026, 3, 5, 3, 0, 0, TimeSpan.Zero);
+        AzureCostOperation[] waiting = [new() { Period = "current", PollAt = day.AddHours(2) }];
+        Assert.Equal(day, AzureCostJob.NextAttempt(waiting, day.AddMinutes(-1), day.AddMinutes(1)));
+        Assert.Equal(day.AddHours(2), AzureCostJob.NextAttempt(waiting, day, day.AddMinutes(1)));
+        Assert.Equal(day.AddDays(1), AzureCostJob.NextAttempt([], day, day.AddMinutes(1)));
+    }
+
+    [Fact]
+    public async Task Accepted_export_from_before_a_switch_waits_and_is_shown_as_queued()
+    {
+        var admin = await Start();
+        using var fake = new Fake(async _ =>
+        {
+            foreach (var enabled in new[] { false, true })
+                (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+            var response = Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.FromHours(2));
+            return response;
+        });
+        await Run(fake);
+        var op = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().SingleAsync(x => x.Period == "current"));
+        Assert.Null(op.OperationId);
+        Assert.True(op.PollAt > DateTimeOffset.UtcNow.AddHours(1));
+        Assert.Equal("waiting", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
     }
 
     [Theory]

@@ -29,13 +29,14 @@ public static class AzureCostRoutes
             var months = await db.AzureCostSnapshots.AsNoTracking().OrderByDescending(x => x.Month).ToListAsync(token);
             var working = await Working(db, token);
             var pending = await Pending(db, token);
+            var delayed = await db.Set<AzureCostOperation>().AnyAsync(x => !x.Completed && x.PollAt > DateTimeOffset.UtcNow, token);
             var stale = status.LastSuccessAt == null || status.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48);
             return Results.Ok(new
             {
                 status.Enabled, status.LastAttemptAt, status.LastSuccessAt, status.NextAttemptAt,
                 status.Problem, message = status.UserErrorReason, stale,
                 state = !status.Enabled ? "off" : working ? "running" : status.RequestedAt != null ? "waiting" :
-                    status.Problem != null ? "failed" : pending ? "running" : status.LastAttemptAt == null ? "never" : "ok",
+                    status.Problem != null ? "failed" : pending ? "running" : delayed ? "waiting" : status.LastAttemptAt == null ? "never" : "ok",
                 months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })
             });

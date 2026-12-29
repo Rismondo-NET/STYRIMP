@@ -56,6 +56,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(token);
         }
+        var started = now;
         client.CheckEnabled = () => Check(db, generation, token);
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
         var deadline = now.AddMinutes(2);
@@ -83,13 +84,12 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
                     failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
                 try { await Save(op, generation, token); }
-                catch (SyncProblem off) when (off.Code == "off")
+                catch (SyncProblem off) when (off.Code == "off") { return; }
+                if (problem.Shared && op.PollAt is { } poll)
                 {
-                    // The switch changed meanwhile. Only Microsoft's waiting time still counts.
-                    if (op.PollAt is { } poll)
-                        await db.Set<AzureCostOperation>().Where(x => x.Period == period)
-                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), token);
-                    return;
+                    await db.Set<AzureCostOperation>().Where(x => x.PollAt == null || x.PollAt < poll)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), token);
+                    break;
                 }
             }
         }
@@ -127,12 +127,16 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             status.FailureCount = 0;
         }
         else status.UserErrorReason = status.Problem = null;
-        // Wake for the first period that may continue. A delay holds back only its own period.
-        status.NextAttemptAt = pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
-            .Append(Daily(now)).Min();
+        status.NextAttemptAt = NextAttempt(pending, started, now);
         await db.SaveChangesAsync(token);
         await finish.CommitAsync(token);
     }
+
+    // Wake for the first period that may continue. A delay holds back only its own period.
+    // The daily run counts from the start, so a run that passes 03:00 UTC does not skip it.
+    internal static DateTimeOffset NextAttempt(IEnumerable<AzureCostOperation> pending, DateTimeOffset started, DateTimeOffset now) =>
+        pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
+            .Append(Daily(started)).Min();
 
     private static DateTimeOffset Daily(DateTimeOffset now)
     {
@@ -179,7 +183,15 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     {
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await Lock(db, token);
-        await Check(db, generation, token);
+        try { await Check(db, generation, token); }
+        catch (SyncProblem) when (op.PollAt is { } poll)
+        {
+            // The switch changed meanwhile. Only Microsoft's waiting time still counts.
+            await db.Set<AzureCostOperation>().Where(x => x.Period == op.Period)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), token);
+            await tx.CommitAsync(token);
+            throw;
+        }
         await db.SaveChangesAsync(token);
         await tx.CommitAsync(token);
     }
