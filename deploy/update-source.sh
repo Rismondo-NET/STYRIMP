@@ -23,6 +23,8 @@ if [ -e "$STYRIMP_INSTALL_ROOT/update/inbox/request.json" ] || [ -e "$STYRIMP_PR
   die "A request from the console is waiting. Try again in a minute."
 fi
 token=""
+# Discard a prepared release first, so an interruption below cannot leave one from the previous source.
+discard() { if [ -f "$helper" ]; then python3 -I "$helper" init; fi; }
 if [ "$1" = set ]; then
   repository="${2:-$(env_value UPDATE_REPOSITORY)}"
   repository="${repository:-Rismondo-NET/STYRIMP}"
@@ -34,6 +36,7 @@ if [ "$1" = set ]; then
     read -r token || [ -n "$token" ]
   fi
   [[ "$token" =~ ^[A-Za-z0-9_]{0,512}$ ]] || die "The update token format is invalid."
+  discard
   # Publish the repository and its token together, including on rotation.
   tmp="$(mktemp "$STYRIMP_ENV_FILE.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
@@ -41,8 +44,9 @@ if [ "$1" = set ]; then
   printf "UPDATE_REPOSITORY='%s'\nUPDATE_GITHUB_TOKEN='%s'\n" "$repository" "$token" >> "$tmp"
   mv -f "$tmp" "$STYRIMP_ENV_FILE"
 else
+  discard
   set_env_value UPDATE_GITHUB_TOKEN ""
 fi
 unset token
-if [ -f "$helper" ]; then python3 -I "$helper" init; fi
+discard
 log "Update source saved. Changing the repository or token discards a prepared release."

@@ -238,10 +238,10 @@ class GitHub:
                     host = url.netloc
                     target = url.path + ("?" + url.query if url.query else "")
                     continue
-                if response.status in (401, 403, 404) and not self.token:
-                    raise Failure("repository")
-                if path.startswith("/releases?") and response.status in (401, 403, 404):
-                    raise Failure("access")
+                # A single missing release says nothing about access to the repository.
+                if hop == 0 and (response.status == 401
+                                 or path.startswith("/releases?") and response.status in (403, 404)):
+                    raise Failure("access" if self.token else "repository")
                 require(response.status == 200, "source")
                 if asset and response.length is not None:
                     require(response.length == limit, "digest")
@@ -598,7 +598,7 @@ class Updater:
         if mode == "init":
             if self.data.get("pending") and not self.journal.exists():
                 self.recover()
-            self.reset()
+            self.reset(keep_retry=True)
             return
         if mode == "test":
             require(not self.journal.exists() and not self.data.get("pending"), "recovery")

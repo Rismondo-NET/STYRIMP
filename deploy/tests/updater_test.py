@@ -333,6 +333,18 @@ class Source(Temporary):
         host.execute(self.check)
         self.assertEqual(host.data["cause"], "limited")
 
+    def test_expired_token_is_named_and_a_removed_release_is_not_an_access_problem(self):
+        item = self.github.latest("0.1.0")
+        self.refused = TOKEN
+        with self.assertRaises(u.Failure) as error:
+            self.github.download(item, self.request)
+        self.assertEqual(error.exception.cause, "access")
+        self.missing = True
+        for token in (TOKEN, ""):
+            with self.assertRaises(u.Failure) as error:
+                u.GitHub("owner/repo", token).download(item, self.request)
+            self.assertEqual(error.exception.cause, "source")
+
     def test_redirect_allows_only_https_assets_and_never_authenticates(self):
         item = self.github.latest("0.1.0")
         self.github.download(item, self.request)
@@ -982,6 +994,33 @@ if sys.argv[1] == "recover":
         calls = self.invoke("--resume", expect=False)
         self.assertNotIn("DROP DATABASE", calls)
         self.assertEqual(self.journal.read_text().strip(), "restore")
+
+    def test_interrupted_source_change_discards_the_release_and_keeps_the_waiting_time(self):
+        shutil.copy(DEPLOY / "updater.py", self.private / "updater.py")
+        # The second start of the helper fails, as if the power went out right after the change.
+        self.command("python3", f"""
+if [[ -e "$SKYE_INSTALL_ROOT/started" ]]; then exit 1; fi
+touch "$SKYE_INSTALL_ROOT/started"
+exec {sys.executable} "$@"
+""")
+        script = str(self.source / "deploy/update-source.sh")
+        for action, line in (("remove", ""), ("set", "another_token")):
+            self.reset()
+            (self.root / "started").unlink(missing_ok=True)
+            host = u.Updater(self.root)
+            host.reset()
+            retry = int(time.time()) + 1800
+            host.data.update(state="prepared", offer={"version": VERSION, "releaseId": 45, "notes": ""}, retry=retry)
+            host.package.write_text("archive")
+            host.publish()
+            result = subprocess.run(["bash", script, action], env=self.environment, input=line + "\n",
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(u.settings(self.root)[1], line)
+            u.Updater(self.root).run("recover", -1)
+            host = u.Updater(self.root)
+            self.assertEqual((host.data["state"], host.data["offer"], host.data["retry"]), ("ready", None, retry))
+            self.assertFalse(host.package.exists())
 
     def test_source_script_stdin_and_remove(self):
         script = str(self.source / "deploy/update-source.sh")

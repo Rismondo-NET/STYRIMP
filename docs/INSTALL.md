@@ -555,7 +555,12 @@ or token over SSH discards a prepared download.
 cd "$ROOT/current/deploy"
 sudo ./update-source.sh set OWNER/REPOSITORY
 sudo ./update-source.sh test
-# Remove only the token and return to anonymous access
+```
+
+To remove only the token later and return to anonymous access:
+
+```bash
+cd "$ROOT/current/deploy"
 sudo ./update-source.sh remove
 ```
 
