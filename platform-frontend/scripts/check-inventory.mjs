@@ -195,6 +195,36 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait(rows + ".length > 0")
   assert.equal(await evaluate(`[...document.querySelectorAll("tbody button")].filter(b => /^(Approve|Reject|Mark)/.test(b.innerText)).length`), 0)
 
+  await visit("admin-orders?state=inventory")
+  const entry = index => `document.querySelector('tbody tr[aria-rowindex="${index + 2}"] [aria-haspopup=dialog]')`
+  const key = (key, windowsVirtualKeyCode) => send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode })
+  await wait('document.querySelector("table")?.getAttribute("aria-rowcount") === "1001"')
+  await click("tbody input")
+  // The result grows by 50 at the document end. Only a viewport plus overscan stays mounted.
+  for (let loaded = 100; loaded <= 1000; loaded += 50) {
+    await evaluate("scrollTo(0, document.body.scrollHeight)")
+    await wait(`document.body.innerText.includes("${loaded} of 1000 requests")`)
+    assert.ok(await evaluate(rows + ".length < 60"))
+  }
+  await evaluate("scrollTo(0, document.body.scrollHeight)")
+  await wait(entry(999))
+  await evaluate(entry(999) + ".focus()")
+  await key("ArrowUp", 38)
+  await wait("document.activeElement === " + entry(998))
+  await wait("!" + entry(0))
+  const position = await evaluate("scrollY")
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("1 year")')
+  await key("Escape", 27)
+  await wait("document.activeElement === " + entry(998))
+  assert.equal(await evaluate("scrollY"), position)
+  await evaluate("scrollTo(0,0)")
+  await wait('document.querySelector(`tbody tr[aria-rowindex="2"] input`)?.checked')
+  await wait("document.activeElement === " + entry(998))
+  await change('input[aria-label="Search requests"]', "Subscription 1000")
+  await count(1)
+  await wait(first + '.innerText.includes("Subscription 1000")')
+
   async function checkWidths(page) {
     for (const width of [360, 690]) {
       await resize(width)

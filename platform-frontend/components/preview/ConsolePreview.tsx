@@ -50,7 +50,13 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const showAll = page === "admin-orders" && requested === everyCustomer
   const selection = selectCustomer(switcherCustomers, audience === "admin" ? requested : undefined)
   const selectedCustomer = selection.customer?.id ?? ""
-  const [actions, setActions] = useState(state === "empty" ? [] : previewActions)
+  const [actions, setActions] = useState(() => {
+    if (state === "empty") return []
+    if (isOrders && state === "inventory") return Array.from({ length: 1000 }, (_, index) => ({
+      ...previewActions[1], id: `order-${index}`, productTitle: `Subscription ${index + 1}${index % 4 ? "" : " for the regional customer support and engineering teams"}`,
+    }))
+    return previewActions
+  })
   const [retriedCatalog, setRetriedCatalog] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
