@@ -16,7 +16,7 @@ internal static class Reconcile
         var unmatched = state.Unmatched.ToHashSet();
         var now = DateTimeOffset.UtcNow;
         foreach (var restored in customers.Where(c => !source.Customers.Any(r => r.Id == c.Id)))
-            unmatched.Add($"{restored.TenantId} customer absent from record {restored.Id}");
+            unmatched.Add($"{(Guid.TryParse(restored.TenantId, out var known) ? known.ToString() : restored.TenantId)} customer absent from record {restored.Id}");
         foreach (var item in source.Customers)
         {
             var valid = Guid.TryParse(item.Tenant, out var tenant) && tenant != Guid.Empty;

@@ -12,7 +12,7 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261229115631_AddAccessState")]
+    [Migration("20261229123350_AddAccessState")]
     partial class AddAccessState
     {
         /// <inheritdoc />
@@ -59,6 +59,10 @@ namespace Platform.Core.Migrations
                         .IsRequired()
                         .HasColumnType("text[]")
                         .HasColumnName("unmatched");
+
+                    b.Property<long>("Written")
+                        .HasColumnType("bigint")
+                        .HasColumnName("written");
 
                     b.HasKey("Id");
 

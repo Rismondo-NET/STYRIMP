@@ -13,4 +13,6 @@ public sealed class AccessState
     [Column("record_applied")] public bool RecordApplied { get; set; }
     [Column("unmatched")] public string[] Unmatched { get; set; } = [];
     [Column("pending_write")] public bool PendingWrite { get; set; }
+    // Counter of the record when the pending write began. A full disk can delay several changes.
+    [Column("written")] public long Written { get; set; }
 }

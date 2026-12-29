@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 
@@ -13,8 +14,13 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
     private Guid? changed;
     private AccessRecord? snapshot;
 
+    // Another sign-in of the same person changes no access, so it needs neither the counter nor a new record.
+    private static readonly string[] Harmless = [nameof(Entities.CustomerIdentity.LastSignInAt),
+        nameof(Entities.CustomerIdentity.UpdatedAt), nameof(Entities.CustomerIdentity.DisplayName), nameof(Entities.CustomerIdentity.Email)];
+
     internal static bool ChangesAccess(PlatformDbContext db) =>
-        db.ChangeTracker.Entries<Entities.CustomerIdentity>().Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+        db.ChangeTracker.Entries<Entities.CustomerIdentity>().Any(e => e.State is EntityState.Added or EntityState.Deleted ||
+            e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && !Harmless.Contains(p.Metadata.Name)))
         || db.ChangeTracker.Entries<Customer>().Any(e => e.State is EntityState.Added or EntityState.Deleted ||
             e.State == EntityState.Modified && (e.Property(c => c.Status).IsModified || e.Property(c => c.AllowedModules).IsModified ||
             e.Property(c => c.DisabledModules).IsModified || e.Property(c => c.PortalSignInEnabled).IsModified));
@@ -51,13 +57,26 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
                 """, token);
         }
         state.Counter = checked(state.Counter + 1);
-        await db.Database.ExecuteSqlAsync($"UPDATE access_state SET counter = {state.Counter}, pending_write = {publish}", token);
+        await db.Database.ExecuteSqlAsync($"UPDATE access_state SET counter = {state.Counter}, pending_write = {publish}, written = {file.Record?.Counter ?? 0}", token);
         if (publish)
         {
             snapshot = await AccessRecord.Capture(db, state, token);
             await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({LockId})", token);
         }
         return result;
+    }
+
+    public override Task TransactionFailedAsync(DbTransaction transaction, TransactionErrorEventData data, CancellationToken token = default)
+    {
+        // The session lock may outlive the failed commit. Close this connection instead of returning it to the pool.
+        if (changed == data.TransactionId) Release(data.Context!);
+        snapshot = null;
+        return Task.CompletedTask;
+    }
+
+    internal static void Release(DbContext db)
+    {
+        if (db.Database.GetDbConnection() is NpgsqlConnection connection) NpgsqlConnection.ClearPool(connection);
     }
 
     public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData data,

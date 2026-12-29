@@ -57,6 +57,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text[]")
                         .HasColumnName("unmatched");
 
+                    b.Property<long>("Written")
+                        .HasColumnType("bigint")
+                        .HasColumnName("written");
+
                     b.HasKey("Id");
 
                     b.ToTable("access_state", t =>

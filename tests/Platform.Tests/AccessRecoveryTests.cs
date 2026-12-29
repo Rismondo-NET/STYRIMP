@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Services;
 
@@ -68,8 +70,10 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.True(await Held());
         await using var foreign = File.OpenRead(Path.Combine(other.AccessDirectory, "current.json"));
         Assert.False(await Run("use-record", copy: foreign));
-        Assert.False(await Run("open"));
         Assert.True(await Held());
+        // Without any customer there is no list to go through, so the confirmation alone ends the pause.
+        Assert.True(await Run("open"));
+        Assert.False(await Held());
     }
 
     [Fact]
@@ -173,6 +177,12 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
                 Assert.True(await Run("open", Guid.Parse(a.Customer.TenantId)));
                 Assert.Equal(HttpStatusCode.OK, (await a.Client.GetAsync("/api/v1/me", Token)).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, (await b.Client.GetAsync("/api/v1/me", Token)).StatusCode);
+                // An unknown customer may have been suspended after the backup, so it stays out until the review is complete.
+                var unknown = Guid.NewGuid().ToString();
+                host.PartnerCenter.Tenants[unknown] = new() { IsCustomer = true, PartnerCenterId = "new", Name = "Unknown" };
+                var first = host.CreateClient(Guid.NewGuid().ToString(), unknown, "Customer.Admin");
+                Assert.Equal(HttpStatusCode.Forbidden, (await first.PostAsync("/api/auth/sync-login", null, Token)).StatusCode);
+                Assert.False(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == unknown, Token)));
                 Assert.False(await Run("open"));
                 Assert.True(await Run("open", Guid.Parse(b.Customer.TenantId)));
             }
@@ -192,6 +202,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         File.SetUnixFileMode(host.AccessDirectory, UnixFileMode.UserExecute | UnixFileMode.UserRead);
         try
         {
+            await Change(customer.Customer.Id, c => c.DisabledModules = ["azure"]);
+            await Change(customer.Customer.Id, c => c.DisabledModules = ["azure", "costs"]);
             await Change(customer.Customer.Id, c => c.DisabledModules = ["licenses"]);
             Assert.True((await State()).PendingWrite);
             Assert.True(await Held());
@@ -200,6 +212,93 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         finally { File.SetUnixFileMode(host.AccessDirectory, mode); }
         Assert.False(await Held());
         Assert.False((await State()).PendingWrite);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_server_accepts_the_record_of_the_old_one_before_or_after_the_database(bool databaseFirst)
+    {
+        await using var old = new DatabaseFactory();
+        await old.InitializeAsync();
+        var customer = (await old.AddCustomerAsync()).Customer;
+        await host.AddPartnerAsync();
+        Stream Copy() => new MemoryStream(File.ReadAllBytes(Path.Combine(old.AccessDirectory, "current.json")));
+        if (!databaseFirst) Assert.True(await Run("use-record", copy: Copy()));
+        // A backup of 0.4.2 has customers but no counter.
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.AccessStates.ExecuteDeleteAsync(Token);
+            return await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO customers (id, tenant_id, name, partner_center_id, status, created_at, updated_at)
+                VALUES ({customer.Id}, {customer.TenantId}, 'Restored', 'Restored', 'active', now(), now())
+                """, Token);
+        });
+        Assert.True(await Run("stage"));
+        Assert.True(await Run("startup"));
+        if (databaseFirst)
+        {
+            Assert.False(await Run("open"));
+            Assert.True(await Run("use-record", copy: Copy()));
+        }
+        Assert.True(await Held());
+        Assert.True(await Run("open"));
+        Assert.False(await Held());
+        Assert.Equal((await old.UseDatabaseAsync(db => db.AccessStates.SingleAsync(Token))).Installation, (await State()).Installation);
+    }
+
+    [Fact]
+    public async Task A_failed_commit_leaves_no_lock_on_a_pooled_connection()
+    {
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var plain = await host.UseDatabaseAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'failed'; END $$;
+                CREATE CONSTRAINT TRIGGER fail_at_commit AFTER UPDATE ON customers DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW EXECUTE FUNCTION fail_at_commit();
+                """, Token);
+            return db.Database.GetConnectionString()!;
+        });
+        var pooled = new NpgsqlConnectionStringBuilder(plain) { Pooling = true }.ConnectionString;
+        var options = new DbContextOptionsBuilder<PlatformDbContext>().UseNpgsql(pooled).Options;
+        foreach (var recovery in new[] { false, true })
+        {
+            await using (var db = new PlatformDbContext(options, new AccessRecordStore(host.AccessDirectory)))
+            {
+                if (recovery)
+                {
+                    await host.UseDatabaseAsync(h => h.Database.ExecuteSqlRawAsync("""
+                        ALTER TABLE customers DISABLE TRIGGER fail_at_commit;
+                        UPDATE customers SET access_hold = true;
+                        ALTER TABLE customers ENABLE TRIGGER fail_at_commit;
+                        """, Token));
+                    await Assert.ThrowsAnyAsync<Exception>(() => db.Access.RunAsync("open", Guid.Parse(customer.TenantId), token: Token));
+                }
+                else
+                {
+                    (await db.Customers.SingleAsync(c => c.Id == customer.Id, Token)).Status = "suspended";
+                    await Assert.ThrowsAnyAsync<Exception>(() => db.SaveChangesAsync(Token));
+                }
+            }
+            Assert.Equal(0, await host.UseDatabaseAsync(db => db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND granted
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                """).SingleAsync(Token)));
+        }
+    }
+
+    [Fact]
+    public async Task Another_sign_in_of_the_same_person_writes_no_new_record()
+    {
+        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var person = new CustomerPerson(Guid.Parse(customer.TenantId), Guid.NewGuid(), null, null);
+        Task<CustomerIdentity?> Request() => host.UseDatabaseAsync(db =>
+            new CustomerIdentityService(db, new AuditService(db), db.Access).RequestAsync(person, Token));
+        var first = await Request();
+        var counted = (await State()).Counter;
+        Assert.True((await Request())!.LastSignInAt > first!.LastSignInAt);
+        Assert.Equal(counted, (await State()).Counter);
     }
 
     [Fact]

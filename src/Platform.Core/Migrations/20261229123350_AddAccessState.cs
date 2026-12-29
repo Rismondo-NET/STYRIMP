@@ -29,7 +29,8 @@ namespace Platform.Core.Migrations
                     reason = table.Column<string>(type: "text", nullable: true),
                     record_applied = table.Column<bool>(type: "boolean", nullable: false),
                     unmatched = table.Column<string[]>(type: "text[]", nullable: false),
-                    pending_write = table.Column<bool>(type: "boolean", nullable: false)
+                    pending_write = table.Column<bool>(type: "boolean", nullable: false),
+                    written = table.Column<long>(type: "bigint", nullable: false)
                 },
                 constraints: table =>
                 {

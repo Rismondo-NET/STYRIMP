@@ -344,7 +344,7 @@ write_backup_set() {
       name="styrimp-access-$stamp.json"
       # Atomic replacement makes this one complete revision. A lost volume must not prevent a database backup.
       # shellcheck disable=SC2016
-      compose run --rm --no-deps -T --entrypoint sh api -ec 'file="${ACCESS_RECORD_ROOT:?}/current.json"; if [ -f "$file" ]; then cat "$file"; fi' > "$folder/$name"
+      compose run --rm --no-deps -T --entrypoint sh api -ec 'file="${ACCESS_RECORD_ROOT:?}/current.json"; if [ -f "$file" ]; then cat "$file"; fi' > "$folder/$name" || : > "$folder/$name"
       if [ -s "$folder/$name" ]; then
         files+=("$name")
       else

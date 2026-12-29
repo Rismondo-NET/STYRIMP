@@ -102,7 +102,7 @@ if (accessCommand)
         if (success) return;
     }
     catch (Exception) { /* Keep database diagnostics off the terminal. */ }
-    Console.Error.WriteLine("Could not complete the access check. Check the record and run access.sh status.");
+    Console.Error.WriteLine(access.Problem ?? "Could not complete the access check. Check that the database is running, then run access.sh status.");
     Environment.ExitCode = 1;
     return;
 }

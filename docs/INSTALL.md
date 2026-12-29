@@ -530,7 +530,8 @@ If you may need it again, run `backup.sh` first. Keep the newest `styrimp-access
 and its checksums in restricted storage away from the server, even when restoring an older dump.
 
 On a **new, empty installation**, run the following command before `restore.sh` if you have a
-saved record. On the original server, leave the live record in its separate volume.
+saved record. Partner staff may already have signed in, but add no customer first. On the original
+server, leave the live record in its separate volume.
 
 ```bash
 sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-20260101-030000.json
@@ -549,7 +550,9 @@ sudo ./access.sh open --all
 
 Opening all customers requires an applied record and no unmatched entries. If the record
 was lost or damaged, use `use-record` with the newest trusted copy, then check again.
-Without one, check each customer against your own records. The backup cannot tell you
+Without one, check each customer against your own records. `status` also applies a record that
+it finds, so read its list again after each step. Until the last customer is opened, no unknown
+customer can sign in for the first time. The backup cannot tell you
 who lost access later. Resolve differences before confirming each tenant separately with
 `sudo ./access.sh open --customer <tenant-id>`. Opening asks for confirmation. Scripts
 can add `--yes`. Opening lifts the pause and leaves suspensions and revocations in place.

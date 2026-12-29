@@ -7,6 +7,15 @@ namespace Platform.Core.Modules.CustomerIdentity;
 
 public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store) : ICustomerAccessHold
 {
+    /// <summary>Why the last command was refused, in words for the administrator on the server.</summary>
+    public string? Problem { get; private set; }
+
+    private bool Refuse(string problem)
+    {
+        Problem = problem;
+        return false;
+    }
+
     public const string Message = "Customer access is paused after a restore. Contact your partner.";
 
     internal static async Task<RestoreResult> Evaluate(PlatformDbContext db, (bool Exists, AccessRecord? Record) file,
@@ -15,7 +24,8 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
         var populated = (state == null || !file.Exists && state.Counter == 0) &&
             (await db.Customers.AnyAsync(token) || await db.Users.AnyAsync(token));
         return RestoreCheck.Evaluate(new(state?.HeldAt != null, populated, state?.Installation, state?.Counter,
-            file.Exists, file.Record?.Installation, file.Record?.Counter, update));
+            file.Exists, file.Record?.Installation, file.Record?.Counter, update,
+            state is { PendingWrite: true } ? state.Written : null));
     }
 
     internal Task Lock(CancellationToken token) =>
@@ -73,15 +83,16 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
             END $reset$
             """, token);
         // The update backs up all files between the mark and the migration, which can take hours.
+        // The clock may be corrected in between, in either direction.
         return mark.Split('.') is [var nonce, var time] && Guid.TryParseExact(nonce, "N", out _) &&
-            long.TryParse(time, out var seconds) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds is >= 0 and <= 6 * 3600;
+            long.TryParse(time, out var seconds) && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds) <= 6 * 3600;
     }
 
     public async Task<bool> RunAsync(string action, Guid? tenant = null, Stream? copy = null,
         TextWriter? output = null, CancellationToken token = default)
     {
         var supplied = copy == null ? null : AccessRecordStore.Decode(copy);
-        if (action == "use-record" && supplied == null) return false;
+        if (action == "use-record" && supplied == null) return Refuse("This file is not a complete access record. Choose another copy.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await db.Database.ExecuteSqlRawAsync("SELECT id FROM customers ORDER BY id FOR NO KEY UPDATE", token);
         await Lock(token);
@@ -107,7 +118,7 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
             var staged = action == "stage";
             var opening = action == "open";
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
-                result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(token);
+                result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
             var pause = bootstrap || staged || action == "pause" || result == RestoreResult.Hold && state.HeldAt == null;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
@@ -132,7 +143,11 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
-                if (supplied != null && supplied.Installation != state.Installation) return false;
+                // The backup came from before counting began and took the ID of this new, still empty server.
+                if (supplied != null && state.Counter == 0 && file.Record is { Counter: 0, Customers: [], People: [] } &&
+                    file.Record.Installation == state.Installation) state.Installation = supplied.Installation;
+                if (supplied != null && supplied.Installation != state.Installation)
+                    return Refuse("This access record belongs to another installation.");
                 if (!staged && (pause || !state.RecordApplied || supplied != null || file.Record?.Counter > state.Counter))
                 {
                     foreach (var source in new[] { file.Record, supplied })
@@ -148,20 +163,26 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                     }
                 }
             }
-            else if (supplied != null) return false;
+            else if (supplied != null)
+                return Refuse("Access is not paused and this installation is in use. Run access.sh pause first.");
 
             if (opening)
             {
-                if (pause || applied) return false; // Show newly discovered restrictions before accepting confirmation.
-                if (tenant == null && (!state.RecordApplied || state.Unmatched.Length != 0)) return false;
+                // Show newly discovered restrictions before accepting confirmation.
+                if (pause || applied) return Refuse("The access data has just changed. Check the list again, then repeat the command.");
                 var customers = await db.Customers.Where(c => c.AccessHold).ToListAsync(token);
+                if (tenant == null && customers.Count != 0 && (!state.RecordApplied || state.Unmatched.Length != 0))
+                    return Refuse(state.RecordApplied
+                        ? "Some entries need your own decision. Check them, then open each customer with open --customer <tenant-id>."
+                        : "No access record was applied. Add one with use-record <file>, or check and open each customer with open --customer <tenant-id>.");
                 if (tenant != null)
                 {
                     customers = customers.Where(c => Guid.TryParse(c.TenantId, out var id) && id == tenant).ToList();
-                    if (customers.Count != 1) return false;
-                    state.Unmatched = state.Unmatched.Where(x => !x.StartsWith($"{tenant:D} ", StringComparison.Ordinal)).ToArray();
+                    if (customers.Count != 1) return Refuse("No paused customer has this tenant ID.");
+                    state.Unmatched = await db.Customers.AnyAsync(c => c.AccessHold && c.Id != customers[0].Id, token)
+                        ? state.Unmatched.Where(x => !x.StartsWith($"{tenant:D} ", StringComparison.Ordinal)).ToArray() : [];
                 }
-                if (state.HeldAt == null && customers.Count == 0) return false;
+                if (state.HeldAt == null && customers.Count == 0) return Refuse("No customer is paused.");
                 foreach (var customer in customers) customer.AccessHold = false;
                 if (state.Installation == Guid.Empty) state.Installation = Guid.NewGuid();
                 state.HeldAt = null;
@@ -170,7 +191,11 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 publish = true;
             }
 
-            if (publish) state.PendingWrite = true;
+            if (publish)
+            {
+                state.PendingWrite = true;
+                state.Written = file.Record?.Counter ?? 0;
+            }
             if (db.ChangeTracker.HasChanges() || supplied != null || applied)
             {
                 var audit = new AuditService(db);
@@ -189,13 +214,16 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
             {
                 await tx.CommitAsync(token);
                 if (snapshot == null) return true;
-                if (!store.Write(snapshot)) return false;
+                if (!store.Write(snapshot))
+                    return Refuse("The change is saved, but the access record could not be written. Free disk space. Customers stay out until STYRIMP can write it.");
                 await db.Database.ExecuteSqlRawAsync("UPDATE access_state SET pending_write = false", CancellationToken.None);
                 return true;
             }
             finally
             {
-                if (snapshot != null && db.Database.CurrentTransaction == null)
+                // Still in the transaction means that the commit failed and the lock may be left on this connection.
+                if (snapshot != null && db.Database.CurrentTransaction != null) AccessCommit.Release(db);
+                else if (snapshot != null)
                     await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({AccessCommit.LockId})", CancellationToken.None);
                 await db.Database.CloseConnectionAsync();
             }
@@ -209,7 +237,7 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
 
     private async Task Describe(AccessState state, TextWriter output, CancellationToken token)
     {
-        output.WriteLine(state.HeldAt == null ? "New customers can sign in."
+        output.WriteLine(state.HeldAt == null ? "There is no general pause. Check each customer below."
             : $"All customers are paused since {state.HeldAt:u}: {state.Reason}. " + (state.RecordApplied
                 ? "The access record was applied." : "No access record was applied, so later restrictions may be missing."));
         output.WriteLine($"Installation {state.Installation}, change {state.Counter}.");

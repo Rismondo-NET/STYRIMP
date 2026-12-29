@@ -87,8 +87,13 @@ namespace Platform.Core.Services
                     $"SELECT 1 FROM customers WHERE id = {customer.Id} FOR NO KEY UPDATE", cancellationToken);
             }
             // There is no customer row to lock on a first sign-in. Serialize creation with pause/open.
+            // While any customer is still under review, an unknown one may have been suspended after the backup.
             if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
+            {
                 await dbContext.Access.Lock(cancellationToken);
+                if (await dbContext.Customers.AnyAsync(c => c.AccessHold, cancellationToken))
+                    throw new AccessRejectedException(AccessRecovery.Message);
+            }
             if (customer != null && (await dbContext.Access.IsHeldAsync(cancellationToken) ||
                 await dbContext.Customers.AnyAsync(c => c.Id == customer.Id && c.AccessHold, cancellationToken)))
                 throw new AccessRejectedException(AccessRecovery.Message);
