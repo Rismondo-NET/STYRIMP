@@ -70,6 +70,15 @@ public sealed class NewGuestTests : IAsyncLifetime
         });
         Assert.Equal(HttpStatusCode.Forbidden, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
         Assert.True(await host.UseDatabaseAsync(db => db.Users.AllAsync(u => u.CustomerId == null, Token)));
+        // A link to a customer that no longer exists must not bring the customer back.
+        host.PartnerCenter.Tenants[known.Customer.TenantId] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-again" };
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.CustomerId, known.Customer.Id), Token);
+            return await db.Customers.ExecuteDeleteAsync(Token);
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(Token)));
         await Set(true);
         Assert.Equal(HttpStatusCode.OK, (await known.Client.PostAsync(SignIn, null, Token)).StatusCode);
     }
@@ -94,10 +103,51 @@ public sealed class NewGuestTests : IAsyncLifetime
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == "new_guests.changed" && e.UserId != null, Token)));
 
         // A manual pause keeps the setting. During any pause it can only be turned off.
-        Assert.True(await Run("pause"));
-        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
         await Set(true);
+        Assert.True(await Run("pause"));
+        Assert.True((await State()).NewGuests);
         Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_switch_stays_off_until_every_customer_is_reviewed()
+    {
+        var admin = await host.AddPartnerAsync();
+        await Set(false);
+        await host.AddCustomerAsync(configure: c => c.AccessHold = true);
+        Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
+        await host.UseDatabaseAsync(db => db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, false), Token));
+        Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, false, true)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_first_sign_in_already_on_its_way_adds_nobody_once_the_switch_is_off(bool newCustomer)
+    {
+        var tenant = Guid.NewGuid().ToString("D");
+        if (newCustomer) host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsCustomer = true, PartnerCenterId = "pc-late" };
+        else tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var oid = Guid.NewGuid().ToString("D");
+        var waiting = await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Access.LockAsync(Token);
+            var signIn = host.CreateClient(oid, tenant, "Customer.Viewer").PostAsync(SignIn, null, Token);
+            // It passed the first check and waits for the lock.
+            for (var i = 0; i < 200 && await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                """).SingleAsync(Token) == 0; i++) await Task.Delay(50, Token);
+            Assert.False(signIn.IsCompleted);
+            await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, false), Token);
+            await tx.CommitAsync(Token);
+            return signIn;
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, (await waiting).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.Users.AnyAsync(u => u.EntraOid == oid, Token)));
+        Assert.Equal(!newCustomer, await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == tenant, Token)));
     }
 
     [Fact]
@@ -152,6 +202,7 @@ public sealed class NewGuestTests : IAsyncLifetime
 
     [Theory]
     [InlineData(false, false)]
+    [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
     public async Task A_new_installation_starts_off_and_an_update_from_before_the_access_record_stays_on(bool used, bool marked)
@@ -166,9 +217,27 @@ public sealed class NewGuestTests : IAsyncLifetime
         });
         Assert.True(await Run("migrate"));
         var state = await State();
-        Assert.Equal(used && marked, state.NewGuests);
+        Assert.Equal(marked, state.NewGuests);
         // Data without the proof of an update is a restored backup.
         Assert.Equal(used && !marked, state.HeldAt != null);
+    }
+
+    [Theory]
+    [InlineData("Paused by administrator", false, true)]
+    [InlineData("Restored backup", false, false)]
+    [InlineData(null, true, false)]
+    [InlineData(null, false, true)]
+    public async Task The_migration_leaves_the_switch_off_during_a_restore_review(string? reason, bool customerHeld, bool on)
+    {
+        await host.AddCustomerAsync(configure: c => c.AccessHold = customerHeld);
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.GetService<IMigrator>().MigrateAsync(Previous, Token);
+            await db.Database.ExecuteSqlAsync($"UPDATE access_state SET reason = {reason}, held_at = CASE WHEN {reason}::text IS NULL THEN NULL ELSE now() END", Token);
+            await db.Database.MigrateAsync(Token);
+            Assert.Equal(on, await db.AccessStates.Select(s => s.NewGuests).SingleAsync(Token));
+            return true;
+        });
     }
 
     [Fact]

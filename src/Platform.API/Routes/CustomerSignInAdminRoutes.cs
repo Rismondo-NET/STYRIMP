@@ -59,7 +59,7 @@ internal static class CustomerSignInAdminRoutes
             await using var tx = await db.Database.BeginTransactionAsync(token);
             // Every access change takes this lock before it touches the state row.
             await db.Access.LockAsync(token);
-            if (enabled && await hold.IsHeldAsync(token))
+            if (enabled && (await hold.IsHeldAsync(token) || await db.Customers.AnyAsync(c => c.AccessHold, token)))
                 return message(409, "Customer access is paused after a restore. Finish the review first, then turn on new guests.");
             var state = await db.AccessStates.SingleOrDefaultAsync(token);
             if (state == null || state.NewGuests != input.ExpectedEnabled)

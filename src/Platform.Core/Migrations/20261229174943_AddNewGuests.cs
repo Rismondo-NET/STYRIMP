@@ -19,7 +19,12 @@ namespace Platform.Core.Migrations
 
             // The row exists only in an installation that an earlier version already used. It keeps setting up new guests
             // until an administrator turns that off. A new installation creates its row later, with the switch off.
-            migrationBuilder.Sql("UPDATE access_state SET new_guests = true;");
+            // A restore that is still under review starts with the switch off as well. A pause by an administrator does not count.
+            migrationBuilder.Sql("""
+                UPDATE access_state SET new_guests = true
+                WHERE reason = 'Paused by administrator'
+                   OR held_at IS NULL AND NOT EXISTS (SELECT 1 FROM customers WHERE access_hold);
+                """);
         }
 
         /// <inheritdoc />

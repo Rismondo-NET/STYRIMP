@@ -113,7 +113,8 @@ async function drawer(tab) {
   }
   const closed = async () => {
     await wait('!document.querySelector(".portal-menu").offsetWidth')
-    assert.equal(await evaluate('document.activeElement.className'), "portal-menu-toggle", "drawer focus return")
+    // The close event returns focus. It arrives after the drawer has closed.
+    await wait('document.activeElement.className === "portal-menu-toggle"')
   }
   await checkIcon(tab, "menu")
   await open()

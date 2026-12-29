@@ -125,7 +125,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             {
                 Installation = file.Record?.Installation ?? supplied?.Installation ?? (unbound ? Guid.Empty : Guid.NewGuid()),
                 // An update from a version without this table keeps its behavior. A new installation starts with the switch off.
-                NewGuests = update && result == RestoreResult.Initialize && (await db.Customers.AnyAsync(token) || await db.Users.AnyAsync(token))
+                NewGuests = update && result == RestoreResult.Initialize
             };
             db.Add(state);
         }

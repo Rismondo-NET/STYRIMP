@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Before you update
 
-- **Nothing changes for your guests by itself.** The new switch **New guests** is on after an update, as before. Turn it off in **Settings > Customer sign-in** if you want to approve new people in STYRIMP. In a new installation it is off.
+- **Nothing changes for your guests by itself.** The new switch **New guests** is on after an update, as before. It is off only if a restore is still under review. Turn it off in **Settings > Customer sign-in** if you want to approve new people in STYRIMP. In a new installation it is off.
 
 ### New
 
