@@ -78,7 +78,8 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, outer);
             timeout.CancelAfter(limit * limits);
             try { return new Read<T>.Success(at, await action(timeout.Token)); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
+            // Every cancellation but the caller's is a time limit. The one for a stalled body can end first.
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 return new Read<T>.Incomplete(at);
             }
