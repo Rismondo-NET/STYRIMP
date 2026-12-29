@@ -62,7 +62,5 @@ Application proxy app settings:
 Add this redirect URI (Web platform) to the Entra sign-in app registration $(env_value AZURE_AD_CLIENT_ID):
   https://$STYRIMP_EXTERNAL_HOSTNAME/api/auth/callback/azure-ad
 EOF
-if [[ -n "$(env_value CUSTOMER_PORTAL_CLIENT_ID)" && -n "$(env_value CUSTOMER_PORTAL_CLIENT_SECRET)" ]]; then
-  echo "Add this Web redirect URI to the customer portal app registration"
-  echo "  https://$STYRIMP_EXTERNAL_HOSTNAME/api/customer-auth/callback/customer"
-fi
+echo "If you use customer organisation sign-in, add this Web redirect URI to the customer portal app registration:"
+echo "  https://$STYRIMP_EXTERNAL_HOSTNAME/api/customer-auth/callback/customer"

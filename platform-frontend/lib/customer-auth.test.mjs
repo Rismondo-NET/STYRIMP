@@ -85,6 +85,15 @@ async function login({ tid = first, override = {}, status = "approved", missing,
   return { token, posts, jar, run, access, refresh, problem, headerBytes, callbackCookie, path, location: result.headers.get("location"), bytes: Buffer.byteLength(cookie()) }
 }
 
+test("customer sessions are bound to the current app ID across replacements", async () => {
+  const salt = "__Host-customer.session"
+  const token = await encode({ token: { sub: oid }, salt, secret: customerConfig(app, true).secret })
+  const rotated = customerConfig({ ...app, clientSecret: "replacement" }, true)
+  assert.equal((await decode({ token, salt, secret: rotated.secret })).sub, oid)
+  const changed = customerConfig({ ...app, clientId: second }, true)
+  await assert.rejects(decode({ token, salt, secret: changed.secret }))
+})
+
 test("two organisation issuers, fixed return, separate cookies and compact session", async t => {
   for (const tid of [first, second]) {
     const { token, posts, jar, bytes, access, refresh, location, run } = await login({ tid })
@@ -144,19 +153,19 @@ test("refresh distinguishes outage and rejection", async () => {
   assert.equal(calls, 2)
 })
 
-test("absent or half configured app is off and staff login clears customer chunks", t => {
+test("absent or half configured app is off and staff login clears customer chunks", async t => {
   const warn = t.mock.method(console, "warn", () => {})
   delete process.env.CUSTOMER_PORTAL_CLIENT_ID
   delete process.env.CUSTOMER_PORTAL_CLIENT_SECRET
-  assert.equal(customerApp(), null)
+  assert.equal(await customerApp(), null)
   process.env.CUSTOMER_PORTAL_CLIENT_ID = app.clientId
-  assert.equal(customerApp(), null)
+  assert.equal(await customerApp(), null)
   process.env.CUSTOMER_PORTAL_CLIENT_SECRET = app.clientSecret
   process.env.AZURE_AD_CLIENT_ID = " " + app.clientId + " "
-  assert.equal(customerApp(), null)
+  assert.equal(await customerApp(), null)
   assert.equal(warn.mock.callCount(), 1)
   delete process.env.AZURE_AD_CLIENT_ID
-  assert.deepEqual(customerApp(), app)
+  assert.deepEqual(await customerApp(), app)
   const request = new Request(base, { headers: { cookie: "__Host-customer.session.0=a; __Host-customer.session.1=b" } })
   const response = new Response(null, { headers: { "Set-Cookie": "__Secure-authjs.session-token=value" } })
   clearOtherSession(request, response, false)

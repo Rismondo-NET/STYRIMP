@@ -20,5 +20,5 @@ export default async function LoginPage({ searchParams }: PageProps) {
   const errorCode = resolvedSearchParams?.error || ""
   const errorMessage = loginErrorMessage(errorCode)
 
-  return <LoginView guestOnly={await portalMode() === "customer"} organisation={!!customerApp()} errorMessage={errorMessage} />
+  return <LoginView guestOnly={await portalMode() === "customer"} organisation={!!await customerApp()} errorMessage={errorMessage} />
 }

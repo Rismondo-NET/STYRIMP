@@ -128,7 +128,7 @@ function isRecoverableSessionError(error: unknown) {
 
 export async function safeAuth() {
   try {
-    const app = customerApp()
+    const app = await customerApp()
     if (app) {
       const incoming = await headers()
       const secure = incoming.get("x-forwarded-proto")?.split(",")[0].trim() === "https"

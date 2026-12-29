@@ -90,6 +90,7 @@ class ComposeEnvironmentTests(unittest.TestCase):
                                               "config", "--format", "json"], env=values)
             services = json.loads(result)["services"]
             self.assertEqual(services["api"]["environment"]["CustomerPortal__ClientId"], app if secret else "")
+            self.assertEqual(services["api"]["environment"]["CustomerPortal__ClientSecret"], secret)
             self.assertEqual(services["web"]["environment"]["CUSTOMER_PORTAL_CLIENT_SECRET"], secret)
             for service in services.keys() - {"web"}:
                 self.assertNotIn("CUSTOMER_PORTAL_CLIENT_SECRET", services[service].get("environment", {}))

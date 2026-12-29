@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic"
 
 export default async function Preview({ searchParams }: { searchParams: Promise<{ customerId?: string; mode?: string }> }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
-  const { customerId, mode = "default" } = await searchParams
+  const { customerId, mode = "missing" } = await searchParams
   const scope = previewScope(customerId === "all" ? undefined : customerId)
   return <PortalShell {...scope} allCustomers preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>

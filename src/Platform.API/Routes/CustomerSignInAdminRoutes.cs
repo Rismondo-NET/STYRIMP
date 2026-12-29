@@ -10,7 +10,7 @@ internal static class CustomerSignInAdminRoutes
 {
     private sealed record Switch(bool? ExpectedEnabled, bool? Enabled, int? ExpectedApproved);
 
-    internal static void MapCustomerSignInAdminRoutes(this IEndpointRouteBuilder app, bool configured,
+    internal static void MapCustomerSignInAdminRoutes(this IEndpointRouteBuilder app,
         Func<int, string, IResult> message)
     {
         var group = app.MapGroup("/api/v1/admin/customer-sign-in").RequireAuthorization()
@@ -31,7 +31,7 @@ internal static class CustomerSignInAdminRoutes
                 oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                     .Min(i => (DateTimeOffset?)i.RequestedAt)
             }).ToListAsync(token);
-            return Results.Ok(new { configured, customers, pending = customers.Sum(c => c.pending) });
+            return Results.Ok(new { configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending) });
         });
 
         group.MapPost("/{customerId:guid}", async (Guid customerId, Switch input, HttpContext http,
@@ -49,7 +49,7 @@ internal static class CustomerSignInAdminRoutes
                 input.ExpectedApproved is int count && count != await db.CustomerIdentities.CountAsync(
                     i => i.CustomerId == customerId && i.Status == IdentityState.Approved, token))
                 return message(409, "The setting or number of approvals changed. Review the customer and try again.");
-            if (enabled && (!configured || customer.Status != "active" || customer.AccessHold || await hold.IsHeldAsync(token)))
+            if (enabled && (!http.CustomerConfigured() || customer.Status != "active" || customer.AccessHold || await hold.IsHeldAsync(token)))
                 return message(409, "Sign-in cannot be enabled. Check the customer, app and recovery status.");
 
             customer.PortalSignInEnabled = enabled;

@@ -7,7 +7,7 @@ namespace Platform.API.Routes;
 
 internal static class SetupRoutes
 {
-    internal static void MapSetupRoutes(this IEndpointRouteBuilder app, bool configured)
+    internal static void MapSetupRoutes(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/admin/setup", async (HttpContext http, PlatformDbContext db,
             GeneralSettingsExchange exchange, CustomerDiscoveryCache discovery, CancellationToken token) =>
@@ -35,6 +35,7 @@ internal static class SetupRoutes
                 (!c.AllowedModules.Contains("autopilot") || deviceReads.Any(e => e.CustomerId == c.Id)) &&
                 (!(c.AllowedModules.Contains("licenses") || c.AllowedModules.Contains("azure")) || c.LicensesLastSyncSuccessAt != null), token));
             var prices = await Check(() => db.PriceListUploads.TagWith("Partner setup").AnyAsync(p => p.Active && p.RowCount > 0, token));
+            var configured = http.CustomerConfigured();
             var signIn = configured ? await Check(() => customers.AnyAsync(c => c.PortalSignInEnabled && c.Status == "active", token)) : false;
             var approved = await Check(() => db.CustomerIdentities.TagWith("Partner setup").AnyAsync(i => i.Status == IdentityState.Approved, token));
             // Setup asks whether backups work at all. An older last backup must not reopen the checklist.

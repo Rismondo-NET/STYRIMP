@@ -4,7 +4,7 @@ import { withForwardedOrigin } from "@/lib/auth-origin"
 import { clearOtherSession, customerApp, customerConfig, customerCookies, needsConsent } from "@/lib/customer-auth"
 
 async function handle(request: NextRequest) {
-  const app = customerApp()
+  const app = await customerApp()
   const path = request.nextUrl.pathname
   const callback = path === "/api/customer-auth/callback/customer"
   const get = request.method === "GET"

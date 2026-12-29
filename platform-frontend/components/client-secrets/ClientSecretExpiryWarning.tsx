@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { secretProblem } from "@/lib/client-secrets/presentation"
 import { formatDate } from "@/lib/datetime"
 import { CLIENT_SECRET_LABELS, type ClientSecretsResponse } from "@/types/client-secrets"
 import { ADMIN_PREFIX } from "@/lib/navigation"
@@ -30,14 +31,14 @@ export default function ClientSecretExpiryWarning({ initialStatus, preview = fal
     }
   }, [preview])
 
-  const warnings = status?.credentials.filter((credential) => credential.expiresSoon || credential.expired) ?? []
+  const warnings = status?.credentials.filter(secretProblem) ?? []
   if (!failed && warnings.length === 0) return null
 
   return (
     <div className="notice-banner notice-banner-warning" role="status">
       <div>{failed ? <p className="notice-message">Client secret expiry could not be checked. Open Settings to check the credential status.</p> : warnings.map((credential) => (
         <p className="notice-message" key={credential.key}>
-          {CLIENT_SECRET_LABELS[credential.key]} client secret {credential.expired ? "has expired" : "expires within 30 days"}.
+          {CLIENT_SECRET_LABELS[credential.key]} client secret {secretProblem(credential)}.
           {credential.expiresAt ? ` Expiry date ${formatDate(credential.expiresAt)}.` : ""}
         </p>
       ))}</div>

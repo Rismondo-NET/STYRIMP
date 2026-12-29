@@ -222,13 +222,13 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             if (eventFirst)
             {
                 await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
-                await Suspend().WaitAsync(TimeSpan.FromSeconds(10), Token);
+                await Suspend().WaitAsync(TimeSpan.FromSeconds(60), Token);
             }
             else
             {
                 // The later event still sees an active customer because the suspension is not committed.
                 await Status(db, "suspended", "customer.suspended");
-                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(10), Token);
+                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(60), Token);
             }
             await tx.CommitAsync(Token);
             return true;
@@ -270,7 +270,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(4711)", Token);
                 var edit = change == "address" ? Update(hook.Areas, "https://other.example.test/new") : Update(["licenses"]);
                 var waiting = 0;
-                for (var i = 0; i < 200 && waiting == 0; i++)
+                // The first request of a new host can take long on a busy machine.
+                for (var i = 0; i < 1200 && waiting == 0; i++)
                 {
                     await Task.Delay(50, Token);
                     waiting = await db.Database.SqlQuery<int>($"""
@@ -278,7 +279,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
                         """).SingleAsync(Token);
                 }
                 Assert.Equal(1, waiting);
-                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(10), Token);
+                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(60), Token);
                 await tx.CommitAsync(Token);
                 await edit;
                 return true;

@@ -10,6 +10,9 @@ namespace Platform.Core.Services;
 public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 {
     public const string FileName = "client-secrets.json";
+    public const string CustomerFile = "customer-app.json";
+    private static string Journal(bool customer) => customer ? "customer-app.pending.json" : "client-secrets.pending.json";
+    private static readonly byte[] CustomerData = Encoding.UTF8.GetBytes("styrimp-customer-app:v1");
     private const int MaximumFileBytes = 1024 * 1024;
     private static readonly byte[] AssociatedData = Encoding.UTF8.GetBytes("skye-client-secrets:v1");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -49,7 +52,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     public CurrentClientSecret GetCurrent(string key)
     {
         EnsureSupported(key);
-        var payload = Read();
+        var payload = Read(key == ClientSecretKeys.Customer);
         var value = payload.Credentials.TryGetValue(key, out var replacement)
             ? replacement.Value : EnvironmentValue(key);
         if (string.IsNullOrWhiteSpace(value))
@@ -59,19 +62,47 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         return new CurrentClientSecret(value, payload.Revision);
     }
 
-    public ClientSecretPayload Read()
+    public bool ValidCustomerId(Guid? id) => id.HasValue && id != Guid.Empty &&
+        (!Guid.TryParse(_configuration["AzureAd:ClientId"] ?? _configuration["AZURE_AD_CLIENT_ID"], out var staff) || staff != id) &&
+        (!Guid.TryParse(_configuration["PartnerCenter:ClientId"] ?? _configuration["PARTNER_CENTER_CLIENT_ID"], out var partner) || partner != id);
+
+    // Select a complete configuration source before inspecting either value.
+    private (Guid? Id, string? Secret) InstallationApp()
+    {
+        var client = _configuration["CustomerPortal:ClientId"];
+        var secret = _configuration["CustomerPortal:ClientSecret"];
+        if (client is null && secret is null)
+        {
+            client = _configuration["CUSTOMER_PORTAL_CLIENT_ID"];
+            secret = _configuration[ClientSecretKeys.Customer];
+        }
+        return Guid.TryParseExact(client?.Trim(), "D", out var id) && ValidCustomerId(id) && !string.IsNullOrWhiteSpace(secret)
+            ? (id, secret.Trim()) : (null, null);
+    }
+
+    internal Guid? InstallationId => InstallationApp().Id;
+
+    public Guid? CustomerId()
+    {
+        try { return Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId; }
+        catch (ClientSecretException) { return null; }
+    }
+
+    public ClientSecretPayload Read(bool customer = false)
     {
         if (!Enabled)
         {
             return new ClientSecretPayload();
         }
-        var payload = ReadEncrypted<ClientSecretPayload>(FileName);
+        var payload = ReadEncrypted<ClientSecretPayload>(customer ? CustomerFile : FileName, customer);
         if (payload is null)
         {
             return new ClientSecretPayload();
         }
         if (payload.Credentials is null || payload.Credentials.Any(entry =>
-            !ClientSecretKeys.IsSupported(entry.Key) || entry.Value is null ||
+            entry.Value is null || (customer
+                ? entry.Key != ClientSecretKeys.Customer || !ValidCustomerId(entry.Value.ClientId)
+                : !ClientSecretKeys.Staff.Contains(entry.Key)) ||
             string.IsNullOrWhiteSpace(entry.Value.Value) || entry.Value.Value.Length > 8192 ||
             entry.Value.ExpiresAt == default || entry.Value.ExpiresAt.Offset != TimeSpan.Zero ||
             entry.Value.ChangedAt == default || entry.Value.ChangedAt.Offset != TimeSpan.Zero) ||
@@ -82,18 +113,21 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         return payload;
     }
 
-    public ClientSecretsMetadata Metadata(ClientSecretPayload payload, DateTimeOffset now)
+    public ClientSecretsMetadata Metadata(ClientSecretPayload payload, DateTimeOffset now, bool customer = false, bool unreadable = false)
     {
-        return new ClientSecretsMetadata(payload.Revision, Enabled, ClientSecretKeys.All.Select(key =>
+        return new ClientSecretsMetadata(payload.Revision, Enabled, (customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff).Select(key =>
         {
             payload.Credentials.TryGetValue(key, out var replacement);
             var expiry = replacement?.ExpiresAt;
+            var installed = !string.IsNullOrWhiteSpace(EnvironmentValue(key));
             return new ClientSecretMetadata(key,
-                replacement is not null || !string.IsNullOrWhiteSpace(EnvironmentValue(key)),
+                !unreadable && (replacement is not null || installed),
                 replacement is null ? "environment" : "override",
                 expiry, replacement?.ChangedAt,
                 expiry is not null && expiry <= now.AddDays(30),
-                expiry is not null && expiry <= now);
+                expiry is not null && expiry <= now,
+                customer && !unreadable ? replacement?.ClientId ?? InstallationId : null,
+                payload.Revision, installed, unreadable);
         }).ToArray());
     }
 
@@ -151,12 +185,20 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         }
     }
 
-    public PendingClientSecretRotation? ReadPending() => ReadEncrypted<PendingClientSecretRotation>("client-secrets.pending.json");
-    public void WritePending(PendingClientSecretRotation pending) => WriteEncrypted("client-secrets.pending.json", pending);
-    public void Publish(ClientSecretPayload payload) => WriteEncrypted(FileName, payload);
-    public void ClearPending()
+    public PendingClientSecretRotation? ReadPending(bool customer = false)
     {
-        File.Delete(Path.Combine(_root!, "client-secrets.pending.json"));
+        var pending = ReadEncrypted<PendingClientSecretRotation>(Journal(customer), customer);
+        if (pending != null && (pending.Operation is null || pending.Payload is null ||
+            pending.Operation.Revision == Guid.Empty || pending.Payload.Revision != pending.Operation.Revision ||
+            (pending.Operation.Key == ClientSecretKeys.Customer) != customer))
+            throw Unreadable();
+        return pending;
+    }
+    public void WritePending(PendingClientSecretRotation pending, bool customer = false) => WriteEncrypted(Journal(customer), pending, customer);
+    public void Publish(ClientSecretPayload payload, bool customer = false) => WriteEncrypted(customer ? CustomerFile : FileName, payload, customer);
+    public void ClearPending(bool customer = false)
+    {
+        File.Delete(Path.Combine(_root!, Journal(customer)));
         FlushDirectory();
     }
 
@@ -194,19 +236,22 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     [DllImport("libc", EntryPoint = "close")]
     private static extern int CloseDirectory(int descriptor);
 
-    internal string? EnvironmentValue(string key) => key == ClientSecretKeys.AzureAd
-        ? _configuration["AzureAd:ClientSecret"] ?? _configuration[key]
-        : _configuration["PartnerCenter:ClientSecret"] ?? _configuration[key];
+    internal string? EnvironmentValue(string key) => key switch
+    {
+        ClientSecretKeys.Customer => InstallationApp().Secret,
+        ClientSecretKeys.AzureAd => _configuration["AzureAd:ClientSecret"] ?? _configuration[key],
+        _ => _configuration["PartnerCenter:ClientSecret"] ?? _configuration[key]
+    };
 
     public static void EnsureSupported(string key)
     {
         if (!ClientSecretKeys.IsSupported(key))
         {
-            throw new ClientSecretException("CREDENTIAL_KEY_INVALID", "Choose the sign-in secret or Partner Center secret.", 400);
+            throw new ClientSecretException("CREDENTIAL_KEY_INVALID", "Choose a supported application secret.", 400);
         }
     }
 
-    private T? ReadEncrypted<T>(string name) where T : class
+    private T? ReadEncrypted<T>(string name, bool customer) where T : class
     {
         if (!Enabled)
         {
@@ -222,7 +267,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
                 throw Unreadable();
             }
             var envelope = JsonSerializer.Deserialize<SecretEnvelope>(stream, JsonOptions) ?? throw Unreadable();
-            return envelope.Decrypt<T>(_key!, AssociatedData);
+            return envelope.Decrypt<T>(_key!, customer ? CustomerData : AssociatedData);
         }
         catch (FileNotFoundException)
         {
@@ -239,9 +284,9 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         }
     }
 
-    private void WriteEncrypted<T>(string name, T value)
+    private void WriteEncrypted<T>(string name, T value, bool customer)
     {
-        var envelope = SecretEnvelope.Encrypt(_key!, AssociatedData, value);
+        var envelope = SecretEnvelope.Encrypt(_key!, customer ? CustomerData : AssociatedData, value);
         var tempPath = Path.Combine(_root!, $"{name}.{Guid.NewGuid():N}.tmp");
         try
         {

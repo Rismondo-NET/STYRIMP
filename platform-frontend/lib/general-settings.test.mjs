@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { generalChange, generalPath, hostError, hostWarning } from "./general-settings.ts"
+import { customerRedirects, generalChange, generalPath, hostError, hostWarning } from "./general-settings.ts"
 import { settingsLimit, canProxySettings, readSettingsBody } from "./settings-access.ts"
 import { certificateFileError, uploadFiles } from "./certificate.ts"
 import { activityHref } from "./activity.ts"
@@ -62,4 +62,12 @@ test("certificate size checks precede file reads and PEM submissions omit the pa
   assert.equal(certificateFileError(file(1048576), file(32768)), "")
   for (const [chain, key] of [[0, 10], [10, 0], [10, 32769], [1048577, 10]]) assert.ok(certificateFileError(file(chain), file(key)))
   assert.deepEqual(await uploadFiles(file(2), file(3), "unrelated"), { chain: "aa", key: "aaa" })
+})
+
+test("customer app redirects include each configured Web host and the console port", () => {
+  const callback = "/api/customer-auth/callback/customer"
+  const status = { consoleAddress: origin + ":8443/", values: { externalHostname: "access.example.test", customerHostname: "customers.example.test" } }
+  assert.deepEqual(customerRedirects(status), [origin + ":8443", "https://access.example.test", "https://customers.example.test"].map(x => x + callback))
+  assert.deepEqual(customerRedirects({ ...status, values: {} }), [origin + ":8443" + callback])
+  assert.deepEqual(customerRedirects(null), [])
 })

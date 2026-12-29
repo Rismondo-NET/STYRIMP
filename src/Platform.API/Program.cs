@@ -128,12 +128,8 @@ var clientId = azureAdSection["ClientId"] ?? throw new InvalidOperationException
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApi(azureAdSection);
 
-var portalApp = builder.Configuration["CustomerPortal:ClientId"];
-if (!string.IsNullOrWhiteSpace(portalApp))
-{
-    builder.Services.AddCustomerAuthentication(portalApp, clientId, tenantId);
-    builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
-}
+builder.Services.AddCustomerAuthentication(tenantId);
+builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
 builder.Services.AddAuthorization();
 builder.Services.AddCertificateServices(builder.Configuration);
 // The addresses hold customer IDs, so requests are not logged.
@@ -272,8 +268,17 @@ app.Use(async (context, next) =>
         context.Response.Headers.CacheControl = "no-store";
     await next();
 });
+app.Use(async (http, next) =>
+{
+    if (http.GetEndpoint()?.Metadata.GetMetadata<CustomerAppRequired>() != null && !http.CustomerConfigured())
+    {
+        http.Response.StatusCode = 404;
+        return;
+    }
+    await next();
+});
 app.UseAuthentication();
-if (!string.IsNullOrWhiteSpace(portalApp)) app.Use(CustomerAuthentication.Guard);
+app.Use(CustomerAuthentication.Guard);
 app.UseAuthorization();
 app.Use(UpdateGuard.ProtectWrites);
 app.Use(async (context, next) =>
@@ -848,8 +853,8 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 });
 
 app.MapLicenseRoutes();
-app.MapCustomerSignInAdminRoutes(!string.IsNullOrWhiteSpace(portalApp), JsonMessage);
-if (!string.IsNullOrWhiteSpace(portalApp)) app.MapCustomerIdentityRoutes(JsonMessage);
+app.MapCustomerSignInAdminRoutes(JsonMessage);
+app.MapCustomerIdentityRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapRequestRoutes(HasPartnerRole, JsonMessage);
@@ -864,7 +869,7 @@ app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
-app.MapSetupRoutes(!string.IsNullOrWhiteSpace(portalApp));
+app.MapSetupRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
@@ -918,13 +923,11 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
         return Results.Problem("Could not finish sign-in right now.");
     }
 }).RequireAuthorization().SkipResolvedRequestContext();
-if (!string.IsNullOrWhiteSpace(portalApp))
-{
-    // Check the scheme already selected. Re-authenticating here could retry a rejected token as staff.
-    syncLogin.RequireAuthorization(policy => policy.RequireAssertion(auth =>
-        auth.Resource is HttpContext http && http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticateResultFeature>()
-            ?.AuthenticateResult?.Ticket?.AuthenticationScheme == JwtBearerDefaults.AuthenticationScheme));
-}
+// Check the scheme already selected. Re-authenticating here could retry a rejected token as staff.
+syncLogin.RequireAuthorization(policy => policy.RequireAssertion(auth =>
+    auth.Resource is HttpContext http && (!http.CustomerConfigured() ||
+        http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticateResultFeature>()
+            ?.AuthenticateResult?.Ticket?.AuthenticationScheme == JwtBearerDefaults.AuthenticationScheme)));
 
 app.MapGet("/api/modules", modulesHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
 app.MapGet("/api/v1/modules", modulesHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();

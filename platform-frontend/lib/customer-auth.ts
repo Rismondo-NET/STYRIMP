@@ -1,3 +1,4 @@
+import { readCustomerApp } from "./client-secrets/store.mjs"
 import { createHmac, createPublicKey, verify } from "node:crypto"
 import { customFetch } from "@auth/core"
 import type { NextAuthConfig } from "next-auth"
@@ -14,16 +15,18 @@ const guid = (value: unknown): value is string => typeof value === "string" &&
 
 const runtime = globalThis as typeof globalThis & { customerConfigWarned?: boolean }
 
-export function customerApp() {
-  const clientId = process.env.CUSTOMER_PORTAL_CLIENT_ID?.trim().toLowerCase()
-  const clientSecret = process.env.CUSTOMER_PORTAL_CLIENT_SECRET?.trim()
-  if (!clientId && !clientSecret) return null
-  if (!guid(clientId) || !clientSecret || clientId === process.env.AZURE_AD_CLIENT_ID?.trim().toLowerCase()) {
-    if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check CUSTOMER_PORTAL_CLIENT_ID and CUSTOMER_PORTAL_CLIENT_SECRET.")
-    runtime.customerConfigWarned = true
-    return null
-  }
-  return { clientId, clientSecret }
+export async function customerApp() {
+  try {
+    const pair = await readCustomerApp()
+    const clientId = pair.clientId?.trim().toLowerCase()
+    const clientSecret = pair.clientSecret
+    if (!clientId && !clientSecret) return null
+    if (guid(clientId) && clientSecret && clientId !== process.env.AZURE_AD_CLIENT_ID?.trim().toLowerCase() &&
+        clientId !== process.env.PARTNER_CENTER_CLIENT_ID?.trim().toLowerCase()) return { clientId, clientSecret }
+  } catch { /* Never fall back to installation values after a storage error. */ }
+  if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check the customer app in Settings and its encrypted storage.")
+  runtime.customerConfigWarned = true
+  return null
 }
 
 export function customerCookies(secure: boolean, prefix = "customer") {
@@ -122,7 +125,7 @@ export async function customerStatus(access: string, method: "POST" | "GET", sen
   return "failed" as const
 }
 
-export function customerConfig(app: NonNullable<ReturnType<typeof customerApp>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied") => void = () => {}): NextAuthConfig {
+export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof customerApp>>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied") => void = () => {}): NextAuthConfig {
   const root = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET
   if (!root) throw new Error("Missing session secret.")
   const scope = "openid profile email offline_access api://" + app.clientId + "/access_as_user"

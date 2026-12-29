@@ -4,8 +4,9 @@ public static class ClientSecretKeys
 {
     public const string AzureAd = "AZURE_AD_CLIENT_SECRET";
     public const string PartnerCenter = "PARTNER_CENTER_CLIENT_SECRET";
-    public static readonly string[] All = [AzureAd, PartnerCenter];
-    public static bool IsSupported(string key) => All.Contains(key, StringComparer.Ordinal);
+    public const string Customer = "CUSTOMER_PORTAL_CLIENT_SECRET";
+    public static readonly string[] Staff = [AzureAd, PartnerCenter];
+    public static bool IsSupported(string key) => key == Customer || Staff.Contains(key, StringComparer.Ordinal);
 }
 
 public sealed class ClientSecretException(string code, string message, int statusCode = 503) : Exception(message)
@@ -17,6 +18,8 @@ public sealed class ClientSecretException(string code, string message, int statu
 
 public sealed class ClientSecretValue
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ClientId { get; init; }
     public string Value { get; init; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; init; }
     public DateTimeOffset ChangedAt { get; init; }
@@ -39,7 +42,8 @@ public sealed class CurrentClientSecret(string value, Guid revision)
 
 public sealed record ClientSecretMetadata(
     string Key, bool Configured, string Source, DateTimeOffset? ExpiresAt,
-    DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired);
+    DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired,
+    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false);
 
 public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, IReadOnlyList<ClientSecretMetadata> Credentials);
 
@@ -47,6 +51,8 @@ public sealed class ClientSecretOperation
 {
     public Guid Revision { get; init; }
     public Guid PreviousRevision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ClientId { get; init; }
     public Guid? UserId { get; init; }
     public string Key { get; init; } = string.Empty;
     public string Source { get; init; } = "console";
@@ -63,7 +69,7 @@ public sealed class PendingClientSecretRotation
 
 public interface IClientSecretValidator
 {
-    Task ValidateAsync(string key, string value, CancellationToken cancellationToken);
+    Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null);
 }
 
 public interface IClientSecretRotationAudit

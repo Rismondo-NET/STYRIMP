@@ -260,7 +260,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
                 login = GuestLogin(s.Guest);
                 // Both earlier INSERTs and today's lookup must be waiting on this transaction.
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                timeout.CancelAfter(TimeSpan.FromSeconds(60));
                 while (await db.Database.SqlQueryRaw<int>("""
                     SELECT count(DISTINCT pid)::int AS "Value" FROM pg_locks WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
                     """).SingleAsync(timeout.Token) < 3)

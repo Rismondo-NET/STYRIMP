@@ -6,11 +6,11 @@ namespace Platform.API.Services;
 
 public sealed class ClientSecretValidator(IHttpClientFactory httpClientFactory, IConfiguration configuration) : IClientSecretValidator
 {
-    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken)
+    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? customerId = null)
     {
-        var isAzure = key == ClientSecretKeys.AzureAd;
+        var isAzure = key != ClientSecretKeys.PartnerCenter;
         var tenant = configuration[isAzure ? "AzureAd:TenantId" : "PartnerCenter:TenantId"];
-        var clientId = configuration[isAzure ? "AzureAd:ClientId" : "PartnerCenter:ClientId"];
+        var clientId = key == ClientSecretKeys.Customer ? customerId?.ToString() : configuration[isAzure ? "AzureAd:ClientId" : "PartnerCenter:ClientId"];
         if (!Guid.TryParse(tenant, out _) || !Guid.TryParse(clientId, out _))
         {
             throw new ClientSecretException("CREDENTIAL_CONFIGURATION_INVALID", "The application's fixed tenant or client ID is not configured correctly.");

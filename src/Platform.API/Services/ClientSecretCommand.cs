@@ -14,6 +14,8 @@ public static class ClientSecretCommand
                 var candidate = services.GetRequiredService<EncryptedClientSecretStore>();
                 candidate.Read();
                 candidate.ReadPending();
+                candidate.Read(true);
+                candidate.ReadPending(true);
                 Console.WriteLine("The encrypted client secrets can be read.");
                 return 0;
             }
@@ -26,7 +28,7 @@ public static class ClientSecretCommand
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 3; index < args.Length; index += 2)
             {
-                if (index + 1 >= args.Length || args[index] is not ("--expires-at" or "--reason") ||
+                if (index + 1 >= args.Length || args[index] is not ("--expires-at" or "--reason" or "--client-id") ||
                     !options.TryAdd(args[index], args[index + 1]))
                 {
                     throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
@@ -36,6 +38,15 @@ public static class ClientSecretCommand
             {
                 throw new ClientSecretException("CREDENTIAL_REASON_REQUIRED", "Provide a recovery reason of at most 500 characters. Do not include any secret in the reason.", 400);
             }
+            Guid? clientId = null;
+            if (options.TryGetValue("--client-id", out var id))
+            {
+                if (command != "replace" || key != ClientSecretKeys.Customer || !Guid.TryParseExact(id, "D", out var parsed))
+                    throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
+                clientId = parsed;
+            }
+            if (command == "replace" && key == ClientSecretKeys.Customer && clientId is null)
+                throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", "Provide --client-id with the customer application ID.", 400);
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var scope = services.CreateScope();
             var store = scope.ServiceProvider.GetRequiredService<EncryptedClientSecretStore>();
@@ -79,8 +90,8 @@ public static class ClientSecretCommand
                     throw new ClientSecretException("CREDENTIAL_VALUE_INVALID", "The replacement is too long. Use a client secret of at most 8,192 characters.", 400);
                 }
                 // Service performs a second revision check under the inter-process lock.
-                var revision = store.Read().Revision;
-                await service.ReplaceAsync(key, value, expiry, revision, null, "break-glass", reason.Trim(), cancellation.Token);
+                var revision = store.Read(key == ClientSecretKeys.Customer).Revision;
+                await service.ReplaceAsync(key, value, expiry, revision, null, "break-glass", reason.Trim(), cancellation.Token, clientId);
             }
             Console.WriteLine("Client secret recovery completed and audited.");
             return 0;
@@ -97,5 +108,5 @@ public static class ClientSecretCommand
         }
     }
 
-    private static string Usage() => "Usage: --client-secrets replace KEY --expires-at ISO-UTC --reason REASON (secret via stdin), or --client-secrets clear KEY|all --reason REASON.";
+    private static string Usage() => "Usage: --client-secrets replace KEY [--client-id GUID] --expires-at ISO-UTC --reason REASON (secret via stdin), or --client-secrets clear KEY|all --reason REASON.";
 }

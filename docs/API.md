@@ -47,7 +47,9 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
 - GET `/{customerId}/guests` lists unlinked users belonging to that customer and home tenant
   with `id`, `displayName`, `email` and `entraOid`. Email does not establish a match.
 
-The following customer and per-customer identity routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
+The following customer and per-customer identity routes return 404 without a complete customer app.
+Each request uses the saved pair or, if absent, the installation pair. An unreadable customer file
+disables this sign-in. Changing or removing the app ID invalidates tokens for the old ID immediately.
 The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
@@ -1010,7 +1012,10 @@ There is no endpoint that returns a secret value, prefix, suffix or token.
       "expiresAt": null,
       "changedAt": null,
       "expiresSoon": false,
-      "expired": false
+      "expired": false,
+      "revision": "00000000-0000-0000-0000-000000000000",
+      "installationAvailable": true,
+      "unreadable": false
     },
     {
       "key": "PARTNER_CENTER_CLIENT_SECRET",
@@ -1021,7 +1026,24 @@ There is no endpoint that returns a secret value, prefix, suffix or token.
       "expiresAt": null,
       "changedAt": null,
       "expiresSoon": false,
-      "expired": false
+      "expired": false,
+      "revision": "00000000-0000-0000-0000-000000000000",
+      "installationAvailable": true,
+      "unreadable": false
+    },
+    {
+      "key": "CUSTOMER_PORTAL_CLIENT_SECRET",
+      "tenantId": "00000000-0000-0000-0000-000000000001",
+      "clientId": null,
+      "configured": false,
+      "source": "environment",
+      "expiresAt": null,
+      "changedAt": null,
+      "expiresSoon": false,
+      "expired": false,
+      "revision": "00000000-0000-0000-0000-000000000000",
+      "installationAvailable": false,
+      "unreadable": false
     }
   ]
 }
@@ -1032,21 +1054,30 @@ is true at or within 30 days before expiry; `expired` is true at or after expiry
 Environment expiry is unknown. Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
-Each credential includes non-secret `tenantId` and `clientId` from its existing
+The staff and integration entries include non-secret `tenantId` and `clientId` from their existing
 `AzureAd` or `PartnerCenter` configuration, respectively. An unconfigured ID is
 `null`. These read-only IDs identify the Entra app registration; replacement
 does not change them. The example IDs above are synthetic.
 
+The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
+home tenant and the current customer client ID (null when absent). Every entry includes
+`revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
+The top-level revision still applies to the two original keys. The customer app uses a
+separate encrypted file and revision. If a file is unreadable, its entries are unavailable
+until recovery. The other file remains usable.
+
 ### PUT /api/v1/admin/client-secrets/{key}
 
-`key` must be `AZURE_AD_CLIENT_SECRET` or `PARTNER_CENTER_CLIENT_SECRET`.
+`key` must be `AZURE_AD_CLIENT_SECRET`, `PARTNER_CENTER_CLIENT_SECRET` or `CUSTOMER_PORTAL_CLIENT_SECRET`.
+Only the customer app requires `clientId`, a non-empty GUID distinct from both other IDs.
+The API validates that pair in the partner home tenant with the Graph `.default` scope.
 JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
 (future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
 The body is bounded to 32 KiB. Success returns the same metadata shape as GET
 with a new revision; no secret is returned.
 
 Token acquisition validates the configured tenant/application before publication.
-It does not create/revoke Entra credentials, change IDs or prove all downstream
+It does not create/revoke Entra credentials, change staff or integration IDs or prove all downstream
 permissions. Validation or prepare-audit failure leaves the active revision
 unchanged. Publication is atomic and serialized; stale revisions return 409.
 Interrupted prepared changes are reconciled against audit history.
@@ -1070,7 +1101,11 @@ are refused. Success returns the same metadata as GET with a fresh revision.
 - `POST /api/v1/admin/client-secrets/{key}/installation` takes only
   `expectedRevision`. It validates the installation value using the same token
   acquisition as a replacement before removing that override. A missing or
-  rejected credential leaves the current revision intact.
+  rejected credential leaves the current revision intact. For the customer app only, when
+  `installationAvailable` is false, this action removes the app and disables customer
+  organisation sign-in. Approvals and roles remain stored. An `unreadable` customer app
+  is discarded without validation, using the revision returned by GET. The staff file is
+  never touched. Other actions on an unreadable entry return 503.
 
 Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or missing override returns 409. SSH recovery remains separate.

@@ -18,7 +18,7 @@ function descendants(element) {
   return [element, ...[element.props?.children, element.props?.footer].flat(Infinity).flatMap(descendants)]
 }
 
-function pageHarness(request) {
+function pageHarness(request, button = "Replace secret for Entra sign-in", state) {
   const states = []
   let hook = 0
   const exports = {}
@@ -29,6 +29,8 @@ function pageHarness(request) {
       get(name) { return this.form.fields[name] }
     },
     require(name) {
+      if (name === "@/lib/navigation") return require("../lib/navigation.ts")
+      if (name === "./CustomerAppDialog") return { __esModule: true, default: () => null }
       if (name === "react") return {
         useState(initial) {
           const index = hook++
@@ -47,12 +49,12 @@ function pageHarness(request) {
       return require(name)
     },
   }, { filename: filename.pathname })
-  const initialStatus = buildClientSecretsFixture()
+  const initialStatus = buildClientSecretsFixture(state)
   const render = () => {
     hook = 0
     return descendants(exports.default({ initialStatus, request, preview: true }))
   }
-  render().find(item => item.props?.["aria-label"] === "Replace secret for Entra sign-in").props.onClick()
+  render().find(item => item.props?.["aria-label"] === button).props.onClick()
   const form = {
     fields: { replacement: "", expiry: "01.01.2030" },
     resets: 0,
@@ -121,4 +123,21 @@ test("a rejected replacement clears fields and displays only the API's safe mess
   await page.submit()
   assert.equal(page.form.fields.replacement, "")
   assert.equal(page.render().find(item => item.props?.role === "alert").props.children, message)
+})
+
+test("customer app links to setup and removal uses the independent revision", async () => {
+  const page = pageHarness(async () => Response.json(buildClientSecretsFixture()))
+  assert.ok(page.render().some(item => item.props?.children === "Set up customer app" && item.props.href === "/preview/customer-sign-in"))
+  const calls = []
+  const configured = pageHarness(async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) })
+    return Response.json(buildClientSecretsFixture())
+  }, "Remove app for Customer sign-in app", "configured")
+  assert.ok(configured.render().some(item => String(item.props?.children).includes("approvals and roles")))
+  await configured.submit()
+  assert.deepEqual(calls, [{ url: "/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET/installation",
+    body: { expectedRevision: "preview-customer-1" } }])
+  const damaged = pageHarness(async () => Response.json(buildClientSecretsFixture()), "Remove app for Customer sign-in app", "unreadable")
+  assert.ok(damaged.render().some(item => String(item.props?.children).includes("Staff and Partner Center secrets stay unchanged")))
+  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Replace app for Customer sign-in app"), false)
 })

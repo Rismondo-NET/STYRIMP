@@ -12,7 +12,7 @@ internal static class CustomerIdentityRoutes
     internal static void MapCustomerIdentityRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> message)
     {
         var signIn = app.MapGroup("/api/v1/customer-sign-in").RequireAuthorization().SkipResolvedRequestContext()
-            .OpenToCustomers().WithMetadata(new FlytimpRoutes.NoStore());
+            .OpenToCustomers().WithMetadata(new FlytimpRoutes.NoStore(), new CustomerAppRequired());
         signIn.MapGet("", Status);
         signIn.MapPost("", Status);
 
@@ -37,7 +37,7 @@ internal static class CustomerIdentityRoutes
         }
 
         var admin = app.MapGroup("/api/v1/admin/customers/{customerId:guid}/identities")
-            .RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
+            .RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore(), new CustomerAppRequired());
         admin.MapGet("", async (Guid customerId, HttpContext http, PlatformDbContext db, CancellationToken token) =>
         {
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))

@@ -39,6 +39,8 @@ public sealed class ClientSecretRoutesTests
         foreach (var action in new[] { "expiry", "installation" })
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/" + action,
                 new { }, TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync("/api/v1/admin/client-secrets/" + ClientSecretKeys.Customer,
+            new { }, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, get.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
         Assert.Equal(0, factory.Validator.Calls);
@@ -65,7 +67,7 @@ public sealed class ClientSecretRoutesTests
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using var document = JsonDocument.Parse(body);
         var credentials = document.RootElement.GetProperty("credentials");
-        Assert.Equal(2, credentials.GetArrayLength());
+        Assert.Equal(3, credentials.GetArrayLength());
         Assert.Equal(ClientSecretKeys.AzureAd, credentials[0].GetProperty("key").GetString());
         Assert.Equal("00000000-0000-0000-0000-000000000001", credentials[0].GetProperty("tenantId").GetString());
         Assert.Equal("00000000-0000-0000-0000-000000000002", credentials[0].GetProperty("clientId").GetString());
@@ -186,6 +188,42 @@ public sealed class ClientSecretRoutesTests
         var output = after.ToString() + final + JsonSerializer.Serialize(factory.Audit.Operations);
         Assert.DoesNotContain("synthetic-override", output);
         Assert.DoesNotContain("bootstrap-partner", output);
+    }
+
+    [Fact]
+    public async Task Customer_pair_requires_distinct_id_and_own_revision_and_is_write_only()
+    {
+        using var factory = new CredentialApiFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
+        const string path = "/api/v1/admin/client-secrets/" + ClientSecretKeys.Customer;
+        var token = TestContext.Current.CancellationToken;
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(40);
+        Task<HttpResponseMessage> Save(Guid? clientId) => client.PutAsJsonAsync(path,
+            new { clientId, value = "synthetic-private", expiresAt, expectedRevision = Guid.Empty }, token);
+        foreach (var id in new Guid?[] { null, Guid.Empty, Guid.Parse("00000000-0000-0000-0000-000000000002"),
+            Guid.Parse("00000000-0000-0000-0000-000000000004") })
+            Assert.Equal(HttpStatusCode.BadRequest, (await Save(id)).StatusCode);
+        Assert.Equal(0, factory.Validator.Calls);
+        var app = Guid.NewGuid();
+        factory.Validator.Reject = true;
+        Assert.Equal(HttpStatusCode.BadRequest, (await Save(app)).StatusCode);
+        factory.Validator.Reject = false;
+        var result = await Save(app);
+        result.EnsureSuccessStatusCode();
+        var saved = await result.Content.ReadFromJsonAsync<JsonElement>(token);
+        Assert.Equal(Guid.Empty, saved.GetProperty("revision").GetGuid());
+        var row = saved.GetProperty("credentials")[2];
+        Assert.Equal(app, row.GetProperty("clientId").GetGuid());
+        Assert.Equal(HttpStatusCode.Conflict, (await Save(app)).StatusCode);
+        var expectedRevision = row.GetProperty("revision").GetGuid();
+        var removed = await client.PostAsJsonAsync(path + "/installation", new { expectedRevision }, token);
+        removed.EnsureSuccessStatusCode();
+        var after = await removed.Content.ReadFromJsonAsync<JsonElement>(token);
+        Assert.False(after.GetProperty("credentials")[2].GetProperty("configured").GetBoolean());
+        Assert.Equal(2, factory.Validator.Calls);
+        Assert.All(factory.Audit.Operations, op => Assert.Equal(app, op.ClientId));
+        Assert.DoesNotContain("synthetic-private", saved.ToString() + after + JsonSerializer.Serialize(factory.Audit.Operations));
     }
 
     private sealed class CredentialApiFactory : WebApplicationFactory<Program>

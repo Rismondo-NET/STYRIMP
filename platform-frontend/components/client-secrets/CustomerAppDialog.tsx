@@ -1,0 +1,119 @@
+"use client"
+
+import { useRef, useState, type FormEvent } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import Modal from "@/components/ui/modal"
+import { CopyValue } from "@/components/inventory/InventoryTable"
+import { looksLikeSecretId, secretExpiry } from "@/lib/client-secrets/presentation"
+import { sourceLink } from "@/lib/source"
+import type { ClientSecretStatus, ClientSecretsResponse } from "@/types/client-secrets"
+import styles from "./CustomerAppDialog.module.css"
+
+type Props = {
+  app: ClientSecretStatus
+  redirects?: string[]
+  request: typeof fetch
+  close: () => void
+  saved: (status: ClientSecretsResponse) => void
+}
+
+export default function CustomerAppDialog({ app, redirects, request, close, saved }: Props) {
+  const [instructions, showInstructions] = useState(!app.configured)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [secretId, setSecretId] = useState(false)
+  const client = useRef<HTMLInputElement>(null)
+  const guide = useRef<HTMLAnchorElement>(null)
+  const problem = useRef<HTMLParagraphElement>(null)
+  const url = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-REGISTRATION.md#part-3-customer-portal-app-optional"
+
+  function step(first: boolean) {
+    showInstructions(first)
+    requestAnimationFrame(() => (first ? guide : client).current?.focus())
+  }
+
+  function fail(message: string) {
+    setError(message)
+    requestAnimationFrame(() => problem.current?.focus())
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || instructions || secretId) return
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const clientId = String(fields.get("clientId")).trim()
+    const value = String(fields.get("replacement")).trim()
+    const expiresAt = secretExpiry(String(fields.get("expiry")))
+    if (!clientId || !value || looksLikeSecretId(value) || !expiresAt || Date.parse(expiresAt) <= Date.now())
+      return fail("Check the client ID, secret value and future expiry date (DD.MM.YYYY).")
+    setBusy(true)
+    setError("")
+    try {
+      const response = await request("/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET", {
+        method: "PUT", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, value, expiresAt, expectedRevision: app.revision }),
+      })
+      const result = await response.json()
+      if (!response.ok) return fail(result?.message || "The app could not be saved. Check the values and try again.")
+      form.reset()
+      saved(result)
+    } catch {
+      fail("The console could not confirm the change. Reload the page to check before trying again.")
+    } finally { setBusy(false) }
+  }
+
+  return <Modal title={app.configured ? "Manage customer app" : "Set up customer app"} className={styles.dialog}
+    description={instructions ? "1 of 2 · Register the app in Microsoft Entra" : redirects ? "2 of 2 · Enter the details from Entra" : "Check the app in your partner tenant before saving."}
+    onClose={close} isBusy={busy} footer={<>
+      <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
+      {instructions ? <Button onClick={() => step(false)}>Enter app details</Button> : <>
+        {redirects && <Button variant="outline" onClick={() => step(true)} disabled={busy}>{app.configured ? "Guide" : "Back"}</Button>}
+        <Button type="submit" form="customer-app" disabled={busy || secretId}>{busy ? "Checking app…" : "Check and save"}</Button>
+      </>}
+    </>}>
+    {instructions && <div className={styles.steps}>
+      <a className="summary-link" ref={guide} href={url} target="_blank" rel="noreferrer">Open the full guide</a>
+      <ol>
+        <li>In your partner tenant, open <a className="summary-link" href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">Entra app registrations</a>.
+          Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. Choose a name your customers recognize. Copy the application (client) ID.</li>
+        <li>Under <strong>Authentication</strong>, add each redirect URI to the <strong>Web</strong> platform.
+          {redirects?.length ? redirects.map(uri => <div key={uri} className={styles.address}>
+            <code>{uri}</code><CopyValue value={uri} label={uri} />
+          </div>) : <p role="alert">Redirect addresses are unavailable. Check Settings &gt; General and reload this page.</p>}</li>
+        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use STYRIMP” as the display name and “Sign in to STYRIMP and call its API as the signed-in user” as the description. Enable the scope.</li>
+        <li>In <strong>Manifest</strong>, set <code>api.requestedAccessTokenVersion</code> to <code>2</code>. Add these entries to the list <code>optionalClaims.accessToken</code>:
+          <pre><code>{`{ "name": "acct", "essential": false },
+{ "name": "amr", "essential": false },
+{ "name": "email", "essential": false }`}</code></pre>
+          If <code>optionalClaims</code> is <code>null</code>, replace it with <code>{`{ "accessToken": [ … ] }`}</code>. Keep existing entries and do not add <code>idtyp</code>. Choose <strong>Save</strong>.</li>
+        <li>Under <strong>API permissions &gt; My APIs</strong>, add this app’s delegated <code>access_as_user</code> permission. Grant admin consent for your directory.</li>
+        <li>Under <strong>Certificates &amp; secrets</strong>, create a client secret. Copy its <strong>Value</strong> and note its expiry.</li>
+      </ol>
+    </div>}
+    {/* Uncontrolled fields stay mounted across steps and failed checks. Closing unmounts the entire dialog. */}
+    <div hidden={instructions}>
+      <form method="post" id="customer-app" className="modal-form" onSubmit={submit}>
+        {error && <p className="notice-banner notice-banner-error" role="alert" ref={problem} tabIndex={-1}>{error}</p>}
+        <div>
+          <label className="field-label" htmlFor="customer-client-id">Client (application) ID</label>
+          <Input ref={client} name="clientId" id="customer-client-id" required maxLength={36} defaultValue={app.clientId ?? ""} disabled={busy || instructions} />
+          <p className="field-helper-text">Use a separate app from staff and Partner Center. Changing the ID ends customer sessions.</p>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="customer-value">Secret value</label>
+          <Input type="password" autoComplete="new-password" id="customer-value" name="replacement" maxLength={8192} required disabled={busy || instructions}
+            onChange={event => setSecretId(looksLikeSecretId(event.target.value))} aria-invalid={secretId || undefined} />
+          {secretId && <p className="field-error-text" role="alert">This looks like a Secret ID. Paste the secret Value instead.</p>}
+        </div>
+        <div>
+          <label className="field-label" htmlFor="customer-expiry">Expiry date</label>
+          <Input id="customer-expiry" name="expiry" required placeholder="DD.MM.YYYY" disabled={busy || instructions} />
+          <p className="field-helper-text">Enter the date shown in Entra. Reminders start 30 days before expiry.</p>
+        </div>
+        <p>After saving, ask the customer’s administrator for consent. Turn on sign-in for that customer, then approve the first person under Access requests.</p>
+      </form>
+    </div>
+  </Modal>
+}

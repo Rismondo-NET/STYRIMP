@@ -1,6 +1,10 @@
 import { parseDate, viennaTime } from "../datetime.ts"
 import type { ClientSecretStatus } from "../../types/client-secrets"
 
+export function secretProblem(credential: ClientSecretStatus) {
+  return credential.unreadable ? "cannot be read" : credential.expired ? "has expired" : credential.expiresSoon ? "expires within 30 days" : null
+}
+
 export function looksLikeSecretId(value: string) {
   const trimmed = value.trim().replace(/^\{(.+)\}$/, "$1")
   return /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(trimmed)

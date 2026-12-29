@@ -17,8 +17,8 @@ export async function proxyClientSecrets(request: NextRequest, key?: string) {
   }
   if (request.method === "PUT") {
     if (!isSameOriginMutation(request)) return jsonError(403, "The request origin could not be verified. Reload the console and try again.")
-    if (!["AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET"].includes(key ?? "")) {
-      return jsonError(400, "Choose an Entra or Partner Center client secret.")
+    if (!["AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "CUSTOMER_PORTAL_CLIENT_SECRET"].includes(key ?? "")) {
+      return jsonError(400, "Choose a supported application secret.")
     }
     if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
       return jsonError(415, "Send the replacement as JSON.")

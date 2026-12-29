@@ -181,7 +181,7 @@ You need a third registration in your partner directory with its own client ID. 
 
    If Microsoft offers the OAuth 2.1 profile for new apps, you do not need it. STYRIMP uses the v2.0 addresses. Microsoft documents that both issue the same access tokens. Source: [Protocol versions](https://learn.microsoft.com/entra/identity-platform/oauth-oidc-protocol-versions).
 
-4. **Add the optional claims.** In the **Manifest**, add these entries to `optionalClaims.accessToken` and keep entries that are already there:
+4. **Add the optional claims.** In the **Manifest**, add these entries to `optionalClaims.accessToken` and keep entries that are already there. In a new app `optionalClaims` can be `null`. Replace that value. Then choose **Save**:
 
    ```json
    "optionalClaims": {
@@ -201,17 +201,18 @@ You need a third registration in your partner directory with its own client ID. 
 
    `acct` and `amr` are required. When one is missing, nobody gets in. Do not add `idtyp`: STYRIMP then refuses every person. Source: [Optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims).
 
-5. **Add the redirect address.** Under **Authentication**, add a **Web** redirect URI for each name of the console:
+5. **Add the redirect address.** Under **Authentication**, add a **Web** redirect URI for the console and each configured external and customer host. Copy the exact addresses from **Settings > Customer sign-in > Set up customer app**:
 
    `https://<name>/api/customer-auth/callback/customer`
 
 6. **Add the permission.** Under **API permissions > My APIs**, choose this app and its delegated permission `access_as_user`, as in step 7 of part 1. Then grant consent for your own directory.
 
-7. **Create the secret** as in step 9 of part 1. Copy the **Value** and note the expiry date. STYRIMP does not warn before this secret expires.
+7. **Create the secret** as in step 9 of part 1. Copy the **Value** and note the expiry date. STYRIMP warns from 30 days before the expiry you save in Settings.
 
-8. **Enter both values on the server.** Set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` as described in [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in).
+8. **Save the app in STYRIMP.** As a partner administrator open **Settings > Customer sign-in > Set up customer app**. Enter the application (client) ID, the secret **Value** and its expiry date. The app ID must differ from the staff and Partner Center IDs. Choose **Check and save**. STYRIMP checks the pair in your partner tenant and uses it immediately.
+   Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` [on the server](INSTALL.md#optional-customer-organisation-sign-in). The saved app takes precedence.
 
-   You should see **Sign in with your organisation** on the sign-in page. **Settings > Customer sign-in** no longer says that the app is missing.
+   You should see **Sign in with your organisation** on the sign-in page. **Settings > Customer sign-in** shows **Customer app configured** with the client ID.
 
 9. **Ask the customer's administrator for consent.** Send the administrator of the customer this address with your client ID and the tenant ID of the customer:
 
@@ -227,7 +228,7 @@ You need a third registration in your partner directory with its own client ID. 
 
 | What you see | Cause | Solution |
 | --- | --- | --- |
-| No **Sign in with your organisation** button | Only one of the two values is set, or the client ID is the one of the sign-in app | Check both values, then recreate the containers |
+| No **Sign in with your organisation** button | No app is saved, the saved app cannot be read, or the values on the server are incomplete or use the client ID of another app | Open **Settings > Customer sign-in**. It says what is missing. Recreate the containers only after a change on the server |
 | Microsoft shows `AADSTS50011` | The redirect address of this name is missing | Do step 5 for this name |
 | **Administrator approval needed** | The customer's administrator has not given consent | Do step 9 |
 | **Multifactor authentication needed**, also after a second sign-in | The customer does not ask for multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |

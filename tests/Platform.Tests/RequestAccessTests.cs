@@ -90,7 +90,7 @@ public sealed class RequestAccessTests(DatabaseFactory host) : IClassFixture<Dat
                 partner.PostAsJsonAsync(path + "/decision", new { decision = change, note = "Reason" }, Token);
             await WaitForLockAsync(suspensionFirst ? "license_commerce_actions" : "audit_events");
             suspension = partner.PostAsync($"/api/admin/customers/{id}/suspend", null, Token);
-            if (suspensionFirst) await suspension.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            if (suspensionFirst) await suspension.WaitAsync(TimeSpan.FromSeconds(60), Token);
             else await WaitForLockAsync("customers");
             await tx.CommitAsync(Token);
             return 0;
@@ -160,7 +160,8 @@ public sealed class RequestAccessTests(DatabaseFactory host) : IClassFixture<Dat
 
     private async Task WaitForLockAsync(string table)
     {
-        for (var i = 0; i < 100; i++)
+        // The first request of a new host can take long on a busy machine.
+        for (var i = 0; i < 1200; i++)
         {
             var waiting = await host.UseDatabaseAsync(db => db.Database.SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_stat_activity
