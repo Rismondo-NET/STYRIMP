@@ -67,7 +67,7 @@ export function PlanSubscriptions({ userId, plans, request }: { userId: string; 
   const matching = all.filter(({ plan, subscription }) => (!planId || plan.id === planId) &&
     [subscription.friendlyName, subscription.id, planName(plan), plan.id].some(value => value.toLowerCase().includes(needle)))
   const { rows, ...category } = statusCategories(all, matching, row => statusLabel(row.subscription.status), view)
-  return <InventoryTable noun="Azure subscriptions" label="Azure subscriptions" storageKey={`styrimp:inventory:azure:${userId}`}
+  return <InventoryTable noun="Azure subscriptions" label="Azure subscriptions" storageKey={`styrimp:inventory:azure${request ? "" : "-view"}:${userId}`}
     rows={rows} columns={columns} defaults={defaults}
     category={{ ...category, label: "Subscription status", change: setView }}
     filters={plans.length > 1 ? [{ label: "Plan", value: planId, options: { "": "All plans", ...options }, change: setSelected }] : []}
