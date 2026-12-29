@@ -5,6 +5,7 @@ import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
 import { canManagePortalModules } from "@/lib/roles"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Portal modules" }
 
 export default async function PortalModuleSettings() {
   const { me, roles } = await portalAccess()

@@ -15,7 +15,7 @@ const plexMono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: "STYRIMP",
+  title: { default: "STYRIMP", template: "%s · STYRIMP" },
   description: "Your inbox isn't a service portal. Self-service for Microsoft licences, Azure and devices.",
 }
 

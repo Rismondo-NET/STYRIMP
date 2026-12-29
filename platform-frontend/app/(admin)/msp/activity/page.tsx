@@ -6,6 +6,7 @@ import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerShell } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Activity" }
 
 export default async function AdminActivityRoute({ searchParams }: {
   searchParams: Promise<{ customerId?: string | string[] }>

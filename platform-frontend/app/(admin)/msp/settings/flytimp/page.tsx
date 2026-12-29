@@ -6,6 +6,7 @@ import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "FLYTIMP" }
 
 export default async function FlytimpPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

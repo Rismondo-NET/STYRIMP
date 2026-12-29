@@ -10,6 +10,7 @@ import { loadPartnerShell } from "@/lib/partner-scope"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Orders" }
 
 export default async function AdminOrdersRoute(props: {
   searchParams: Promise<{ customerId?: string | string[]; requestId?: string }>

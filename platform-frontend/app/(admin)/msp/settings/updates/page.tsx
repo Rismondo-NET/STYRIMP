@@ -8,6 +8,7 @@ import type { UpdateStatus } from "@/lib/updates"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Platform updates" }
 
 export default async function UpdatesPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

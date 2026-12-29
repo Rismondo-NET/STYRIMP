@@ -8,6 +8,7 @@ import { outsideRole } from "@/lib/roles"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Activity" }
 
 export default async function CustomerActivityRoute() {
   const { me, roles } = await portalAccess()

@@ -5,6 +5,8 @@ import { loginErrorMessage } from "@/lib/login-errors"
 import { returnAddress } from "@/lib/sign-in-return"
 import { redirect } from "next/navigation"
 
+export const metadata = { title: "Sign in" }
+
 type PageProps = {
   searchParams?: Promise<{ error?: string; returnTo?: string }>
 }

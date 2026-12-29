@@ -12,6 +12,7 @@ import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Billing" }
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<CostQuery> }) {
   const { me } = await portalAccess()

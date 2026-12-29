@@ -7,6 +7,7 @@ import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Customers" }
 
 export default async function CustomersAdminPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

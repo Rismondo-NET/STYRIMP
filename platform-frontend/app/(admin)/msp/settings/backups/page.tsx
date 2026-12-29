@@ -8,6 +8,7 @@ import type { BackupStatus } from "@/lib/backups"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Backups" }
 
 export default async function BackupsPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

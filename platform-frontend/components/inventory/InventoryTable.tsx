@@ -310,7 +310,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
-          return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+          return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
             {column.sortable === false ? label : <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
@@ -339,7 +339,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
               }} />}
           </th>
         })}
-        <th aria-label="Details" />
+        <th><span className="sr-only">Details</span></th>
       </tr></thead>
       <InventoryBody bounded={results.length > 3 * pageSize} rows={shown} height={layout.height} span={visible.length + (selectable ? 2 : 1)}>{(row, index) => {
         const name = columns[0].text(row) || "—"

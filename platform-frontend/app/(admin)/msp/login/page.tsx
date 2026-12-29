@@ -4,6 +4,8 @@ import { safeAuth } from "@/lib/auth"
 import { loginErrorMessage } from "@/lib/login-errors"
 import { returnAddress } from "@/lib/sign-in-return"
 
+export const metadata = { title: "Partner sign in" }
+
 export default async function StaffLogin({ searchParams }: { searchParams: Promise<{ error?: string; returnTo?: string }> }) {
   const { error, returnTo } = await searchParams
   const target = returnAddress(returnTo, "admin")

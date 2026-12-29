@@ -6,6 +6,7 @@ import { customerCanView } from "@/lib/roles"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Overview" }
 
 export default async function DashboardPage() {
   const { me } = await portalAccess()

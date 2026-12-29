@@ -3,7 +3,7 @@ import Brand from "@/components/Brand"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
 import { sourceLink } from "@/lib/source"
 
-export const metadata = { title: "License and source · STYRIMP" }
+export const metadata = { title: "License and source" }
 
 export default function LegalPage() {
   const version = process.env.STYRIMP_VERSION!
