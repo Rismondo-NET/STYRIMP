@@ -234,7 +234,8 @@ footer visible. The two header actions open the matching mode. Role and capabili
 remain in force; controls for false capabilities, including move and rename, are absent.
 
 Orders (`/admin/orders`, `/orders`): one list of license and Azure requests, open ones first. Partners see one customer
-or all customers, and decide in the row. Older Licenses links with a requests or history tab lead here.
+or all customers. The row offers the next step only: approve or reject, mark completed, or withdraw. The details drawer
+offers every permitted action. Older Licenses links with a requests or history tab lead here.
 
 Licenses: one header with subscription counts and last sync, then Catalogue and Subscriptions tabs. The request-only
 rule appears once beneath the stats. Sync now and CSV export sit in the header; request mode and sync settings are on
@@ -255,7 +256,7 @@ All enabled switches use the blue primary fill and white thumb in both themes.
 
 ## Inventory lists
 
-Devices and Licenses > Subscriptions in both portals use the shared inventory table.
+Devices, Licenses > Subscriptions, Orders and Azure requests in both portals use the shared inventory table.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
 Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.

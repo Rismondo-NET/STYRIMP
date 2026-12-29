@@ -625,16 +625,6 @@ button, input, select, textarea {
   flex: 0 0 30px; width: 30px; height: 30px; min-width: 30px; padding: 0;
   border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted-foreground);
 }
-.license-console-toolbar-strip {
-  padding: 0; border: 0; background: transparent; box-shadow: none; display: flex;
-  flex-direction: row; flex-wrap: wrap; gap: 16px; align-items: flex-end;
-}
-.license-console-toolbar-search {
-  display: grid; gap: 0.25rem; flex: 1 1 260px; min-width: 0; max-width: 360px;
-}
-.license-console-toolbar-compact {
-  width: 12rem; display: grid; gap: 0.25rem; flex: 0 0 180px;
-}
 .license-console-quantity-control {
   display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; gap: 8px;
   border: 0; border-radius: 0; background: transparent;
@@ -953,13 +943,6 @@ button, input, select, textarea { font-family: inherit; }
   .console-skip-link {
     left: 16px;
   }
-  .license-console-toolbar-search, .license-console-toolbar-compact {
-    flex: none; width: 100%; height: auto; min-height: 0; max-width: none;
-    grid-auto-rows: max-content;
-  }
-  .license-console-toolbar-strip {
-    align-items: stretch;
-  }
 }
 
 /* Customers: a full-width registry with flat customer settings below. */
@@ -1047,18 +1030,14 @@ button, input, select, textarea { font-family: inherit; }
 .license-exports a { display: flex; align-items: center; padding: 8px 12px; color: var(--foreground); text-decoration: none; }
 .license-exports small { padding: 8px 12px; color: var(--muted-foreground); font-size: var(--font-size-label); }
 .license-exports a:hover { background: var(--muted-surface); }
-.license-requests-stack .license-console-toolbar-compact { flex-basis: 224px; }
 @media (max-width: 900px) {
   .license-console-page .autopilot-stats { gap: 4px 12px; margin-top: 4px; }
   .license-console-page .autopilot-page-header { gap: 8px; }
   .license-exports a, .license-console-toast a { display: inline-flex; align-items: center; min-height: 44px; }
   .license-console-toast button { min-width: 44px; min-height: 44px; }
-  .license-console-page .license-console-toolbar-search { flex: 1 1 180px; }
-  .license-console-page .license-console-toolbar-compact { flex: 0 1 224px; }
 }
 @media (max-width: 700px) {
   .license-exports > div { left: 0; right: auto; }
-  .license-console-page .license-console-toolbar-compact { flex: 1 1 100%; }
 }
 .license-requests-stack { display: grid; gap: 24px; }
 :where(.license-requests-stack) > section { display: grid; gap: 12px; min-width: 0; }
@@ -1076,7 +1055,6 @@ button, input, select, textarea { font-family: inherit; }
 :where(.license-draft-list) .license-console-quantity-label { display: none; }
 :where(.license-draft-list) .license-console-quantity-control { min-height: 40px; }
 :where(.license-console-toast) .license-console-inline-link { white-space: nowrap; font-weight: var(--weight-regular); }
-:where(.license-console-page) .license-console-toolbar-search { max-width: none; }
 :where(.license-console-page) .license-console-data-table { table-layout: auto; }
 :where(.license-console-page) .license-console-data-table td { padding: 12px 16px; }
 :where(.license-console-page) .license-console-data-table th { padding: 10px 16px; }
@@ -1589,7 +1567,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
   .license-console-quantity-stepper .license-console-quantity-button { height: 44px; flex-basis: 44px; }
   .license-console-quantity-stepper .license-console-quantity-input { height: 44px; font-size: var(--font-size-heading-card); }
   .license-console-product-details summary, .single-device-requirements summary { min-height: 40px; padding-block: 10px; }
-  .license-console-toolbar-strip { gap: 8px; }
   .autopilot-workspace-tabs { overflow-x: auto; gap: 16px; }
   .autopilot-workspace-tabs button:focus-visible { outline-offset: -3px; }
   .autopilot-page-actions { justify-content: flex-start; }
@@ -1647,7 +1624,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
   .autopilot-workspace-tabs { justify-content: space-between; gap: 8px; }
   .autopilot-page-actions { gap: 8px; }
   .quick-upload-dialog .segmented-control { flex-wrap: wrap; }
-  .license-console-toolbar-search .ui-input { font-size: var(--font-size-heading-card); }
 }
 
 /* Azure subscriptions */

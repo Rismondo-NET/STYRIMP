@@ -31,7 +31,7 @@ export default async function CustomerOrdersRoute({ searchParams }: {
     const requests = await loadOptionalJson<LicenseCommerceActionSummary[]>(
       `/api/v1/customers/${encodeURIComponent(me.customerId)}/azure/actions`)
     return <PortalShell variant="customer" active="azure" {...shell}>
-      <OrdersPage key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data} requestId={requestId} azure />
+      <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data} requestId={requestId} azure />
     </PortalShell>
   }
   if (!customerCanView(me.roles, "licenses") || !access.licensesEnabled) {
@@ -55,7 +55,7 @@ export default async function CustomerOrdersRoute({ searchParams }: {
     roles: me.roles, licensesEnabled: access.licensesEnabled, commerceMode: capabilities.data.commerceMode,
   })
   return <PortalShell variant="customer" active="orders" {...shell}>
-    <OrdersPage key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data}
+    <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data}
       subscriptions={subscriptions.data ?? []} requestId={requestId}
       newOrderHref={canOrder ? buildLinks({ variant: "customer", roles: me.roles }).licenses : undefined} />
   </PortalShell>
