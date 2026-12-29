@@ -170,6 +170,9 @@ test("old /admin page addresses forward to /msp for GET and HEAD only", async ()
   // Next.js may first collapse the double slash; either way the answer is a path on this host.
   for (const path of ["/admin//evil.example", "//evil.example"]) assert.match((await get(path)).location ?? "/msp/", /^\/(?!\/)/)
   assert.notEqual((await get("/admin/orders", { method: "POST", body: "x" })).status, 307)
+  assert.equal((await get("/admin")).location, "/msp")
+  assert.equal((await get("/msp")).location, "/msp/overview")
+  assert.equal((await get("/msp?customerId=a%26b")).location, "/msp/overview?customerId=a%26b")
   assert.notEqual((await get("/administrator")).location?.startsWith("/msp"), true)
 })
 
