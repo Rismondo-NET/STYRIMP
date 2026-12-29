@@ -43,9 +43,9 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 ## Install it
 
-You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations in Microsoft Entra ID.
+You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations: one for sign-in in Microsoft Entra ID and one in Partner Center.
 
-1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures.
+1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures. [Register the two apps](docs/APP-REGISTRATION.md) comes before the installer.
 2. Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:
 
    ```bash
@@ -57,6 +57,7 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
 ## Documentation
 
 - [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
+- [Register the two apps](docs/APP-REGISTRATION.md): Entra sign-in app, app roles and Partner Center app
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
 - [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
 - [Price lists and estimates](docs/PRICE-LISTS.md)

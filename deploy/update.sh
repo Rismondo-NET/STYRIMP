@@ -36,6 +36,7 @@ require_installed
 [ ! -e "$STYRIMP_PRIVATE/backup-journal" ] || die "Recover the backup first. See docs/INSTALL.md."
 [ ! -e "$STYRIMP_PRIVATE/settings-journal" ] || die "Recover general settings first. See docs/INSTALL.md."
 [ ! -e "$STYRIMP_PRIVATE/certificate-journal" ] || die "Recover the certificate change first. See docs/INSTALL.md."
+[ ! -e "$STYRIMP_PRIVATE/restore-journal" ] || die "A restore was interrupted. Run restore.sh --recover first."
 if [ "${STYRIMP_CONSOLE_UPDATE:-}" = 1 ]; then
   [ "$SCRIPT_DIR" = "$STYRIMP_PRIVATE" ] || die "Run the installed host updater."
   SOURCE_DIR="${STYRIMP_PREPARED_TREE:?Missing staged release}"
@@ -47,6 +48,16 @@ old_version="$(env_value STYRIMP_VERSION)"
 for version in "$new_version" "$old_version"; do
   [[ "$version" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-dev\.[0-9a-f]{7,40})?$ ]] || die "Invalid release version."
 done
+# As in updater.newer, a stable release follows development builds of the same version.
+python3 -I - "$new_version" "$old_version" <<'PYTHON' || die "Version $new_version is older than installed version $old_version. Choose the same or a newer release."
+import sys
+
+def order(version):
+    base, suffix, _ = version.partition("-")
+    return (*map(int, base.split(".")), not suffix)
+
+sys.exit(order(sys.argv[1]) < order(sys.argv[2]))
+PYTHON
 if [ "$new_version" = "$old_version" ] && [ "${1:-}" != --force ]; then
   die "Version $new_version is already installed. Use --force to rebuild locally and restart it. This needs internet access."
 fi

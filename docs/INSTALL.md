@@ -13,7 +13,7 @@ ROOT=/opt/styrimp
 
 See [names in older installations](#names-in-older-installations) if you are not sure.
 
-Ask your MSP for an existing, dedicated Linux VM. Run every operation inside
+Use a dedicated Linux VM. Run every operation inside
 that guest. A system container with working local Docker also
 works. If Docker cannot run there, use a dedicated Linux VM.
 The following are supported installer targets and capacity recommendations.
@@ -22,16 +22,16 @@ Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, AlmaLinux 9 and Rocky Linux 9. 
 upgrade from 0.2.0 and the rollback were rehearsed on Ubuntu 24.04 and Rocky Linux 9.
 Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. Test your own Microsoft access after the installation.
 
-| Have this ready | What to check with the administrator |
+| Have this ready | What to check |
 | --- | --- |
 | Guest OS | RHEL, Rocky Linux or AlmaLinux 9, Debian 12 or 13, Ubuntu 22.04, 24.04 or 26.04, on x86-64 or ARM64 |
 | Capacity | At least 2 vCPUs and 4 GiB RAM. Start with 20 GiB disk or more. Leave at least 4 GiB free for Docker and its image store, including the containerd root if separate, and 1 GiB under the installation path. Allow extra for builds, two releases, uploads and backups. |
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
-| Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm intended reachability with your MSP before continuing. PostgreSQL, API and web remain internal. |
+| Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
 | Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both registrations below and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
 
 ### Names in older installations
 
@@ -55,18 +55,7 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Open [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
-directory. Under **App registrations**, select each app and copy **Directory
-(tenant) ID** and **Application (client) ID** from **Overview**. Under
-**Certificates & secrets > Client secrets**, copy each new **Value** once and
-record its expiry securely. The secret ID cannot authenticate the application.
-
-| Registration | Required access and setup |
-| --- | --- |
-| Sign-in and Graph | Under **Authentication > Web** register each exact redirect URI printed by setup. Under **Expose an API** configure `api://<clientId>/access_as_user`. Define app roles `Partner.Admin`, `Partner.DeviceOperator`, `Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` and `Customer.Admin`. See [role rights](API.md). |
-| Partner Center integration | Ask the CSP administrator for the separate app registered for app-only access in [Partner Center](https://partner.microsoft.com/dashboard). Use its own tenant ID, client ID and secret. Keep device changes off for the first walkthrough. |
-
-Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [Register the two apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Permissions by feature
 
@@ -74,8 +63,8 @@ Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md
 | --- | --- |
 | Browser sign-in and session renewal | The sign-in app requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
 | Sign-in and client secret validation | Neither requires a Microsoft Graph application permission. Validation requests a token without reading Graph data. The customer Graph importer remains paused. |
-| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key in section 2. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
-| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. These calls are inferred from the adapter. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication. Leave writes disabled until separately verified. |
+| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key as the Partner Center values in the installer. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
+| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication, which is not confirmed for these calls. Leave writes disabled until verified. |
 
 In **API permissions**, have an administrator review the requested scopes and
 grant admin consent for the approved access. A successful token request alone
@@ -114,16 +103,37 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    makes no changes. It tests guest connectivity to the main build hosts,
    without downloading images or proving access from inside a build. If the
    default ports are busy, choose alternatives in guided setup or supply them
-   in an answers file with the check.
+   in an answers file with the check. Setup names the listening program when
+   available. The check also tests HTTPS to Microsoft for sign-in, Graph and
+   Partner Center. Failures here are warnings, including on offline guests.
+   With `--check --config /root/answers.env`, setup also compares the console
+   DNS record with guest addresses. It sends no app credentials during `--check`.
 3. Run `sudo ./deploy/install.sh`. On a VM missing Docker, use
    `sudo ./deploy/install.sh --install-docker` instead. Review the Docker
    repository, packages and service change before confirming. This step may
    leave packages and a running Docker service after interruption.
 4. Choose the DNS name and ports. Copy the printed Web redirect URI including
    any custom HTTPS port. For an occupied port, enter another or free it and
-   type **check again**. Complete the certificate and two app sections. Enter
+   type **check again**. Choose **pem** or **pfx** for your CA certificate.
+   Choose **internal** only for a lab. Complete the two app sections. Enter
    a review item number to change it, **cancel** to leave the guest unchanged,
    or **install** to approve the listed exposure, files, downloads and services.
+
+Setup warns if the console name does not resolve, points elsewhere or
+resolves only to loopback addresses or entries in `/etc/hosts`.
+A proxy or NAT can explain a different address. Check that the name works
+from a browser on the intended network.
+
+After approval and before changing the guest, setup requests a token from
+`login.microsoftonline.com` for each app. It uses the Graph scope for sign-in
+app validation and the Partner Center scope for the integration app. A token
+does not confirm user roles, admin consent or Partner Center access. If
+Microsoft rejects the tenant, app or secret with a known error, guided setup
+returns to the review menu so you can edit the relevant item or cancel.
+Unattended setup stops. The token check connects directly and ignores proxy
+settings. If Microsoft is unreachable
+or the response is inconclusive, setup reports **Credentials were not checked**
+and continues. Verify both apps when connectivity returns.
 
 ### Unattended installation
 
@@ -134,6 +144,8 @@ settings and defaults without prompting. Adding `--install-docker` also approves
 the Docker repository, packages and service changes. Remove the answers file
 securely after success. Set `STYRIMP_HOSTNAME` explicitly. Setup reads answers
 from the file and ignores exported answer variables. Unknown keys stop setup.
+Set `STYRIMP_TLS_MODE` explicitly. For compatibility, unattended setup warns
+and uses the lab certificate if this setting is missing or empty.
 A shared client ID for both apps raises a warning in unattended mode for
 compatibility with 0.1.1. Guided setup requires separate IDs. Replace expired
 certificates and include both configured DNS names before retrying. At a
@@ -148,10 +160,13 @@ sudo ./deploy/install.sh --config /root/answers.env --non-interactive
 
 ### First sign-in and first task
 
+Save a protected copy of `$ROOT/styrimp.env` off the guest now. If setup
+generated the encryption key, this file holds its only copy.
+
 1. **Installed** means the local stack and helpers were set up. **Local ready**
    means the API checked PostgreSQL and storage and the web login page answered
    from Caddy. **Waiting for Entra setup or verification** remains until you
-   confirm sign-in. These probes cannot verify either Microsoft connection.
+   confirm sign-in. Local readiness does not confirm Microsoft access.
 2. For internal TLS, obtain the public root over a trusted guest session.
    Compare its SHA-256 fingerprint with the installer output before trusting
    the public root on a lab client. Check the browser certificate chain and
@@ -174,6 +189,8 @@ sudo ./deploy/install.sh --config /root/answers.env --non-interactive
    after Partner Center verification. Inspect the customer read-only and
    confirm the expected tenant before considering setup ready. No test order
    or device registration is necessary.
+5. Daily backups start disabled. Turn them on in **Settings > Backups** and
+   arrange secure off-guest copies.
 
 ### Resume, inspect and remove
 
@@ -182,11 +199,17 @@ tail in `$ROOT/.updater/failure-private.log` is root-only and may contain
 sensitive output. A failed start or readiness check includes recent logs from
 migrate, API, web and Caddy when available. Never share this file. A successful installation removes it.
 Rerun the same verified release to resume. Setup ignores new answers on
-resume and reuses the saved configuration, keys and database. After building,
+resume and reuses the saved configuration, keys and database. It rechecks
+both saved app credentials. If Microsoft rejects one, rerun without
+`--non-interactive` to correct the rejected field. For an unknown application,
+check both the tenant ID and the client ID. Type **cancel** to keep the saved
+answers and resume later. When reinstalling over retained data, an invalid or
+expired bootstrap secret produces a warning because the console may hold a
+newer secret. Tenant and app errors still stop installation. After building,
 low build space and unavailable build hosts are warnings. A configured proxy
 or registry mirror may satisfy a download even when the direct check fails.
 
-If an answer was wrong, use the removal command below. Plain removal preserves
+For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
 and both confirmations. This erases live data. Start again with corrected answers.
 For a failed 0.1.1 certificate step, use plain removal to clear the listed
@@ -474,10 +497,15 @@ or replace the name with `--clear`.
 
 ## Operations
 
+> [!WARNING]
+> **Version 0.4.2 and earlier can lose all data during a restore.** Their `restore.sh` deletes the current
+> database before it knows that the backup is complete. Update first, then restore. If you cannot update,
+> follow [Restore with 0.4.2 and earlier](#restore-with-042-and-earlier) before you start.
+
 New backups use `styrimp-` in both layouts. The inventory, collision checks,
 retention and restore accept both prefixes. In each restore example, replace
 the timestamp with the actual UTC timestamp and use `prefix=skye` for older
-archives. Keep the four files from the same run together.
+archives. Keep all files from the same run together.
 
 ```bash
 cd "$ROOT/current/deploy"
@@ -489,6 +517,77 @@ sudo ./restore.sh "$ROOT/backups/$prefix-db-$stamp.dump" "$ROOT/backups/$prefix-
 sudo bash -c '. ./lib.sh; compose ps'
 sudo bash -c '. ./lib.sh; compose logs -f api'
 ```
+
+### Restore safely
+
+A restore replaces the current data for good. If you may need it again, run `backup.sh` first.
+
+`restore.sh` works on a second copy and replaces the current data last:
+
+| Step | STYRIMP is | If it fails |
+| --- | --- | --- |
+| Compare checksums, read every archive to the end, check the free disk space | running | Nothing was changed |
+| Restore the database, files and credentials next to the current ones, bring the copy to the installed version and read the credentials with the current key | running | The copy is removed |
+| Replace the current data and start STYRIMP with the restored data. It is not reachable yet, background jobs and device changes are off | stopped | The previous data returns by itself |
+| STYRIMP answers | running again | The previous data has been removed |
+
+The second copy needs free disk space for the database and the uploaded files. The script estimates it
+first. If the space runs out later, the current data stays in use. After a power cut or a lost server
+connection, finish or undo the restore with one command. Other maintenance waits for it.
+
+```bash
+sudo "$ROOT/current/deploy/restore.sh" --recover
+```
+
+If the console update itself was interrupted while it went back to its backup, the update service
+finishes the restore. By hand, use `update.sh --resume` instead of the command above.
+
+`backup.sh` writes `styrimp-checksums-<time>.sha256` next to each set. Keep the file with the archives
+when you copy them. It finds every changed byte, but it does not protect against a person who can
+change both.
+
+**Backups of version 0.4.2 and earlier have no checksums.** Cut-off files are still found, a changed
+byte may not be. `restore.sh` therefore first copies the current data to
+`backups/before-restore-<time>` and names the folder at the end. Restore from it in the same way if
+something is wrong. Retention never removes these folders. Delete them yourself when STYRIMP works as
+expected, they contain customer data. If the database is already gone,
+the copy holds only the uploaded files and credentials. If the current data cannot be copied at all, add
+`--without-copy`.
+
+If `restore.sh` reports **Data of another restore is still present** and there is no interrupted
+restore, it found a database or `.restore-` entries that it did not create. It never removes them. Find
+out what they contain, move them away and start again.
+
+#### Restore with 0.4.2 and earlier
+
+These versions delete the current database before they know that the backup is complete.
+A damaged backup then leaves STYRIMP without data. Update before you restore. If you cannot update,
+first put the set you want to restore where retention cannot remove it, because `backup.sh` deletes
+old sets. Then back up the current data, copy that set as well, and read every archive to the end:
+
+```bash
+cd "$ROOT/current/deploy"
+keep="$ROOT/keep-$stamp"
+sudo install -d -m 0700 "$keep"
+sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$stamp" "$keep"
+sudo ./backup.sh
+now=20260102-030000   # the time backup.sh printed
+sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$now" "$keep"
+sudo bash -c '. ./lib.sh; set -e
+  for time in "$2" "$3"; do ls "$1"/*-db-"$time".dump "$1"/*-storage-"$time".tar.gz "$1"/*-env-"$time".env "$1"/*-client-secrets-"$time".tar.gz; done
+  for file in "$1"/*.dump; do compose exec -T postgres pg_restore --file=/dev/null < "$file"; done
+  for file in "$1"/*.tar.gz; do tar -tzf "$file" > /dev/null; done
+  echo "Every archive can be read."' bash "$keep" "$stamp" "$now"
+```
+
+Continue only after **Every archive can be read.** and restore from the files in `$keep`.
+A set from before STYRIMP stored client secrets has no `client-secrets` archive. Leave that name out then. This finds a
+cut-off file, but it does not prove that the restore will succeed. Keep the folder until STYRIMP works
+with the restored data.
+
+If a restore with one of these versions already failed, do not start it again with the same file. Leave the
+backups in place and restore the newest set that passes the check. Uploaded files are replaced only after
+the database, so they are usually still complete.
 
 ### Backups
 
@@ -608,6 +707,9 @@ timers stay disabled on upgrade. Manual checks remain available.
    A prepared release pauses automatic checks until installed or discarded.
 
 ### Update manually
+
+The update script refuses older versions, even with `--force`. A stable release
+can replace a development build of the same version.
 
 Extract the new release on the host and use its update script. On the first
 upgrade from a release without the work lock, pause users and confirm no device
@@ -894,7 +996,8 @@ sudo "$ROOT/current/deploy/restore.sh" "$ROOT/backups/$prefix-db-$stamp.dump" \
   --client-secrets "$ROOT/backups/$prefix-client-secrets-$stamp.tar.gz"
 ```
 
-The script stops API/web, restores the selected archives, then starts the stack.
+The script checks and unpacks the selected archives first and replaces the current data last.
+See [Restore safely](#restore-safely).
 Pause administrative changes and do not run recovery commands during restoration.
 Credential archives exclude the lock file; extraction holds the lock and preserves
 its inode, so concurrent writers cannot acquire a different lock.

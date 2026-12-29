@@ -1,4 +1,4 @@
-# The reverse proxy is stopped. Neither trial service may restart on boot.
+# For updates and restores. The reverse proxy is stopped. Neither trial service may restart on boot.
 services:
   migrate:
     environment:
@@ -7,6 +7,7 @@ services:
   api:
     restart: "no"
     environment:
+      STYRIMP_VERSION: update-trial
       Hangfire__ServerEnabled: "false"
       DEVICES_PROVIDER_WRITES_ENABLED: "false"
   web:

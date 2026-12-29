@@ -49,4 +49,61 @@ if failed("zone"):
     zoneinfo.reset_tzpath([])
 if failed("missing"):
     shutil.which = lambda _: None
+
+HOSTS = SYSTEM / "hosts"
+
+def resolve(name, port):
+    if failed("no-dns"):
+        raise socket.gaierror()
+    address = "192.0.2.9" if failed("wrong-dns") else "192.0.2.1"
+    addresses = ["127.0.1.1", "::1"] if failed("loopback") else [address]
+    if failed("mixed"):
+        addresses.append("127.0.0.1")
+    return [(None, None, None, None, (ip, port)) for ip in addresses]
+
+socket.getaddrinfo = resolve
+""")
+    with (source / "deploy/questions.py").open("a") as script:
+        script.write("""
+from urllib.parse import parse_qs
+
+def check_arguments(event, args):
+    if event == "subprocess.Popen":
+        assert "fixture_hidden_value" not in repr(args[1])
+        assert "corrected_secret" not in repr(args[1])
+
+sys.addaudithook(check_arguments)
+
+class HTTPSConnection:
+    def __init__(self, host, timeout):
+        assert host == "login.microsoftonline.com"
+
+    def request(self, method, path, body, headers):
+        assert method == "POST" and path.endswith("/oauth2/v2.0/token")
+        fields = parse_qs(body)
+        assert fields["grant_type"] == ["client_credentials"]
+        assert fields["client_secret"][0] not in Path("/proc/self/cmdline").read_bytes().decode()
+        scope = fields["scope"][0]
+        with open(os.getenv("CALLS", os.devnull), "a") as calls:
+            print("token", path, scope, file=calls)
+        if guest.failed("unreachable"):
+            raise TimeoutError("fixture_hidden_value")
+        self.code = next((int(item) for item in os.getenv("BLOCK", "").split(",") if item.isdigit()), 0)
+        if guest.failed("partner") != ("partnercenter" in scope) or fields["client_secret"] == ["corrected_secret"]:
+            self.code = 0
+        if path.startswith("/20000000-0000-0000-0000-000000000001/"):
+            self.code = 0
+
+    def getresponse(self):
+        self.status = 400 if self.code else 200
+        return self
+
+    def read(self, size):
+        if guest.failed("malformed"):
+            return b"fixture_hidden_value"
+        return json.dumps({"error_codes": [self.code], "error_description": "fixture_hidden_value"}
+                          if self.code else {"access_token": "fixture_hidden_value"}).encode()
+
+    def close(self):
+        pass
 """)

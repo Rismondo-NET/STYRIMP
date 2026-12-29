@@ -8,6 +8,15 @@ public static class ClientSecretCommand
     {
         try
         {
+            if (args is ["--client-secrets", "check"])
+            {
+                // restore.sh asks before it replaces the store. Nothing is written and no value is printed.
+                var candidate = services.GetRequiredService<EncryptedClientSecretStore>();
+                candidate.Read();
+                candidate.ReadPending();
+                Console.WriteLine("The encrypted client secrets can be read.");
+                return 0;
+            }
             if (args.Length < 5 || args[0] != "--client-secrets" || args[1] is not ("replace" or "clear"))
             {
                 throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);

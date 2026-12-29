@@ -46,6 +46,61 @@ public sealed class PartnerCenterAdapterTests
         Assert.True(result.IsTransientError);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_rejected_integration_app_is_not_reported_as_a_passing_problem(HttpStatusCode status)
+    {
+        using var adapter = Create(() => new HttpResponseMessage(status) { Content = new StringContent("private-provider-text-4711") });
+
+        var result = await adapter.GetCustomerByTenantAsync("tenant", Token);
+
+        Assert.True(result.IsCredentialRejected);
+        AssertRejectedMessage(result);
+    }
+
+    [Fact]
+    public async Task A_rejected_token_request_is_reported_as_a_rejected_integration_app()
+    {
+        using var adapter = Create(() => Json("{}"), tokenResponse: () =>
+            new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("private-provider-text-4711") });
+
+        var result = await adapter.GetCustomerByTenantAsync("tenant", Token);
+
+        Assert.True(result.IsCredentialRejected);
+        AssertRejectedMessage(result);
+    }
+
+    [Fact]
+    public async Task A_missing_customer_is_not_reported_as_a_rejected_integration_app()
+    {
+        using var adapter = Create(() => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var result = await adapter.GetCustomerByTenantAsync("tenant", Token);
+
+        Assert.False(result.IsCredentialRejected);
+        Assert.IsType<InvalidOperationException>(Record.Exception(() => CustomerVerification.RequirePartnerCenterId(result)));
+    }
+
+    private static void AssertRejectedMessage(PartnerCenterCustomerResult result)
+    {
+        var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
+        Assert.Contains("rejected the integration app", error.Message);
+        Assert.DoesNotContain("few minutes", error.Message);
+        Assert.DoesNotContain("private-provider-text", error.Message);
+    }
+
+    [Fact]
+    public void A_busy_Partner_Center_still_asks_the_administrator_to_wait()
+    {
+        var result = new PartnerCenterCustomerResult { ProviderErrorRaw = "private", IsTransientError = true };
+
+        var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
+
+        Assert.Contains("few minutes", error.Message);
+        Assert.DoesNotContain("private", error.Message);
+    }
+
     [Fact]
     public async Task Device_inventory_identifies_a_failed_token_read()
     {
