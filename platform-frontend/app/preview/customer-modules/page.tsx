@@ -10,5 +10,6 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   const { state } = await searchParams
   const options = moduleKeys.map(key => ({ key, enabled: state !== "off" && key !== "prices" }))
   return <PortalModules preview me={buildPreviewMe("customer", "approval_required")}
+    fallback={{ licensesEnabled: true, azureEnabled: true, billingEnabled: true, autopilotEnabled: true }}
     initial={state === "error" ? null : state === "empty" ? [] : options} />
 }

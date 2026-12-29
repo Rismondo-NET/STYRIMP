@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
+import * as returns from "../lib/sign-in-return.ts"
 import vm from "node:vm"
 import ts from "typescript"
 
@@ -13,6 +14,7 @@ vm.runInNewContext(outputText, {
   Buffer, exports: {}, process: { env: { AZURE_AD_TENANT_ID: "test", AZURE_AD_CLIENT_ID: "test" } },
   require(name) {
     if (name === "next/headers") return { headers: async () => ({ get: () => guestOnly ? "customer" : null }) }
+    if (name === "./sign-in-return") return returns
     if (name === "./customer-auth") return { customerCookies: () => ({}) }
     if (name === "next-auth") return { __esModule: true, default: factory => { configure = factory; return {} } }
     if (name === "@/lib/client-secrets/store.mjs") return { readCurrentClientSecret: async () => ({ value: "placeholder" }) }

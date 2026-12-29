@@ -4,6 +4,8 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import CustomerAppDialog from "@/components/client-secrets/CustomerAppDialog"
 import appStyles from "@/components/client-secrets/CustomerAppDialog.module.css"
+import { Building2 } from "lucide-react"
+import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { CopyValue } from "@/components/inventory/InventoryTable"
 import { formatDate } from "@/lib/datetime"
 import type { ClientSecretsResponse } from "@/types/client-secrets"
@@ -35,6 +37,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
   const [secrets, setSecrets] = useState(initial)
   const [editing, edit] = useState(false)
   const app = secrets?.credentials.find(row => row.key === "CUSTOMER_PORTAL_CLIENT_SECRET")
+  const consent = `https://login.microsoftonline.com/<customer tenant ID>/adminconsent?client_id=${app?.clientId}`
   const links = buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview })
   const { data, error, refetch } = useSettings(request)
   const [selected, select] = useState<SignInCustomer>()
@@ -61,6 +64,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
     }
   }
   const configured = data?.configured && app?.configured && !app.unreadable
+  const state = (c: SignInCustomer) => c.status !== "active" ? "Suspended" : c.paused ? "Paused" : c.enabled ? "On" : "Off"
   const affected = selected && selected.status === "active" && !selected.paused && data?.configured ? selected.approved : 0
   return <div className={styles.page}>
     <header className="portal-page-title"><h1 className="page-heading">Customer sign-in</h1></header>
@@ -81,7 +85,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
               <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="customer app client ID" />}</div>
               <p>Expiry date · {formatDate(app.expiresAt, "Not recorded")}</p>
               <p>Replace the tenant ID in this address and send it to the customer’s administrator for consent. Then turn on sign-in below and approve the first request.</p>
-              <div><code>https://login.microsoftonline.com/&lt;customer tenant ID&gt;/adminconsent?client_id={app.clientId}</code></div>
+              <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label="consent address" /></div>
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here. Guest access stays unchanged.</p>}
             {secrets?.rotationEnabled ? <div className={styles.actions}>
               <Button onClick={() => edit(true)}>{configured ? "Manage app" : "Set up customer app"}</Button>
@@ -97,13 +101,22 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
           <a className="summary-link" href={links.accessRequests}>Review access requests ({data.pending} pending)</a>
         </div>
         {!data.customers.length && <p className={styles.note}>Add a customer before enabling sign-in.</p>}
-        {data.customers.map(c => <label className={styles.toggle} key={c.id}>
-          <span>{c.name}<small>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"} · {c.enabled ? "On" : "Off"} · {c.pending} pending · {c.approved} approved</small></span>
-          <input type="checkbox" className="customers-switch" role="switch" aria-label={`Customer sign-in for ${c.name}`}
-            disabled={!c.enabled && (!configured || c.status !== "active" || c.paused)}
-            checked={c.enabled} onChange={() => select(c)} />
-        </label>)}
       </section>
+      {!!data.customers.length && <SettingsInventory table="customer-sign-in" noun="customers" label="Sign-in by customer"
+        category="Sign-in state" rows={data.customers} status={state} icon={<Building2 size={20} aria-hidden="true" />}
+        secondary={c => c.status !== "active" && c.paused ? "Suspended · Paused after restore" : state(c)}
+        columns={[
+          { key: "customer", label: "Customer", width: 260, min: 140, max: 500, text: c => c.name },
+          { key: "enabled", label: "Sign-in", width: 145, min: 110, max: 250, text: c => c.enabled ? "On" : "Off",
+            cell: c => <input type="checkbox" className="customers-switch" role="switch" aria-label={`Customer sign-in for ${c.name}`}
+              disabled={busy || (!c.enabled && (!configured || c.status !== "active" || c.paused))}
+              checked={c.enabled} onChange={() => select(c)} /> },
+          { key: "pending", label: "Pending", width: 135, min: 100, max: 250, text: c => String(c.pending), sort: c => c.pending },
+          { key: "approved", label: "Approved", width: 145, min: 110, max: 250, text: c => String(c.approved), sort: c => c.approved },
+        ]}
+        details={c => <><p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
+          <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved</p>
+          <a className="summary-link" href={links.accessRequests}>Review access requests</a></>} />}
     </>}
     {editing && app && <CustomerAppDialog app={app} redirects={redirects} request={request} close={() => edit(false)}
       saved={status => {

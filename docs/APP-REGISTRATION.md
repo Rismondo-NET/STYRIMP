@@ -243,7 +243,18 @@ The console works through one application proxy app as before. If customers with
 | Customer portal | `/` | Passthrough |
 | Administration | `/msp/` | Microsoft Entra ID |
 
-- With passthrough anyone on the internet reaches the sign-in page of STYRIMP. Sign-in to STYRIMP is then the only protection of `/`.
+With one host name, the proxy prompt covers pages under `/msp`, including
+`/msp/login`. Give staff that address. The addresses Microsoft returns to after sign-in and all of
+`/api` remain reachable through the passthrough app at `/`. STYRIMP checks
+sign-in and roles for access to data and actions there.
+
+For a prompt in front of the whole administration, use a
+[separate customer host name](INSTALL.md#optional-customer-host-name). Publish
+the entire console host with pre-authentication and the customer host with
+passthrough. The console host still serves both portals. In one browser only
+one account is signed in per host name. Signing in with another account on
+that name replaces the previous session.
+
 - The other way round does not work: the pages under `/msp` need files under `/_next`, which belong to `/`.
 - Microsoft documents that application proxy uses the app with the most specific path, in its page about [header-based sign-on](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-configure-single-sign-on-with-headers). This combination was not tried. Test it before you invite customers.
 - Set **Translate URLs in headers** to **No** in both apps.

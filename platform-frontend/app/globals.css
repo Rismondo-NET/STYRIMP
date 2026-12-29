@@ -980,6 +980,18 @@ button, input, select, textarea { font-family: inherit; }
 .customers-switch::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--muted-foreground); transition: transform 120ms ease; }
 .customers-switch:checked { background: var(--primary); border-color: var(--primary); }
 .customers-switch:checked::before { transform: translateX(14px); background: var(--primary-foreground); }
+@media (max-width: 700px) {
+  .customers-switch, .customers-switch:checked {
+    width: 44px; height: 44px; padding: 15px 7px; border: 0; background: transparent; position: relative;
+  }
+  .customers-switch::after {
+    content: ""; position: absolute; inset: 12px 4px; background: var(--muted-surface);
+    border: 1px solid var(--input); border-radius: 12px;
+  }
+  .customers-switch:checked::after { background: var(--primary); border-color: var(--primary); }
+  .customers-switch::before { position: relative; z-index: 1; }
+  .customers-switch:checked::before { transform: translateX(16px); }
+}
 .customers-switch:disabled { opacity: 0.5; cursor: wait; }
 .customers-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 @media (max-width: 700px) {
@@ -1847,10 +1859,15 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 
 .login-choices { display: grid; width: 100%; gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .login-choices .ui-button { min-height: 44px; height: auto; white-space: normal; }
-.login-choices .ui-button:first-child, .login-choices .ui-button:nth-child(2):last-of-type { grid-column: 1 / -1; }
+.login-choices .ui-button:first-child, .login-choices .ui-button:nth-child(2):last-child { grid-column: 1 / -1; }
 .customer-access.ui-card { width: min(100%, 480px); min-width: 0; overflow-wrap: anywhere; }
 .customer-access p { margin: 0 0 var(--space-2); }
 @media (max-width: 700px) {
   .customer-access .auth-card-header, .customer-access .auth-card-content { padding-inline: var(--space-3); }
   .customer-access .ui-button { padding-inline: var(--space-2); white-space: normal; }
 }
+
+.session-ended { margin: auto; width: min(390px, 92vw); padding: 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--foreground); box-shadow: var(--console-shadow); }
+.session-ended::backdrop { background: var(--console-overlay); }
+.session-ended p { margin: 0 0 16px; }
+.session-ended div { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -214,12 +214,16 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await key("ArrowUp", 38)
   await wait("document.activeElement === " + entry(998))
   await wait("!" + entry(0))
-  const position = await evaluate("scrollY")
+  // Rows above replace their estimated height first. Then opening and closing must not move the row on screen.
+  const top = `Math.round(${entry(998)}.getBoundingClientRect().top)`
+  const settled = `new Promise(async done => { let last; for (let same = 0; same < 10;) {
+    await new Promise(requestAnimationFrame); const now = ${top}; same = now === last ? same + 1 : 0; last = now } done(last) })`
+  const position = await evaluate(settled)
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
   await wait('document.querySelector("dialog[open]")?.innerText.includes("1 year")')
   await key("Escape", 27)
   await wait("document.activeElement === " + entry(998))
-  assert.equal(await evaluate("scrollY"), position)
+  assert.equal(await evaluate(settled), position)
   await evaluate("scrollTo(0,0)")
   await wait('document.querySelector(`tbody tr[aria-rowindex="2"] input`)?.checked')
   await wait("document.activeElement === " + entry(998))

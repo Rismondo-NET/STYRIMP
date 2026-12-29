@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -14,9 +15,14 @@ public interface IPartnerCenterDeviceDiscoveryService
 public sealed class PartnerCenterDeviceDiscoveryService(
     PlatformDbContext dbContext,
     IPartnerCenterAdapter partnerCenterAdapter,
+    IMemoryCache cache,
     ILogger<PartnerCenterDeviceDiscoveryService> logger) : IPartnerCenterDeviceDiscoveryService
 {
     private const int MaxConcurrentBatchReads = 4;
+    private static readonly TimeSpan ReadLifetime = TimeSpan.FromMinutes(2);
+
+    // The customer is part of the key, so a cursor never opens the devices of another customer.
+    private readonly record struct ReadKey(Guid CustomerId, Guid ReadId);
 
     public async Task<PartnerCenterDeviceBatchesResult?> GetDeviceBatchesAsync(Guid customerId, CancellationToken cancellationToken = default)
     {
@@ -52,7 +58,19 @@ public sealed class PartnerCenterDeviceDiscoveryService(
         }
 
         var sanitizedLimit = Math.Clamp(limit, 1, 200);
-        var offset = DecodeCursor(cursor);
+        var (offset, readId) = DecodeCursor(cursor);
+        // Partner Center only returns whole groups. Later pages use the read of the first page while it is fresh.
+        if (readId is { } id && cache.TryGetValue(new ReadKey(customer.Id, id), out PartnerCenterDiscoveredDevicesResult? held))
+        {
+            var next = PartnerCenterDeviceListBuilder.Page(held!, offset, sanitizedLimit, value => EncodeCursor(value, id));
+            if (!next.HasMore)
+            {
+                cache.Remove(new ReadKey(customer.Id, id));
+            }
+
+            return next;
+        }
+
         var partnerCenterCustomerId = ResolvePartnerCenterCustomerId(customer);
         var batches = await partnerCenterAdapter.GetDeviceBatchesAsync(partnerCenterCustomerId, cancellationToken);
 
@@ -82,7 +100,16 @@ public sealed class PartnerCenterDeviceDiscoveryService(
                 .Where(device => device.CustomerId == customer.Id && unavailableBatchIds.Contains(device.DeviceGroupId))
                 .ToArrayAsync(cancellationToken);
 
-        return PartnerCenterDeviceListBuilder.Build(batchReads, snapshots, offset, sanitizedLimit, EncodeCursor);
+        var newId = Guid.NewGuid();
+        // Hold the finished list. The provider answers also contain the hardware hashes, about 4 KB for each device.
+        var list = PartnerCenterDeviceListBuilder.Build(batchReads, snapshots, 0, int.MaxValue, _ => string.Empty);
+        var page = PartnerCenterDeviceListBuilder.Page(list, offset, sanitizedLimit, value => EncodeCursor(value, newId));
+        if (page.HasMore)
+        {
+            cache.Set(new ReadKey(customer.Id, newId), list, ReadLifetime);
+        }
+
+        return page;
     }
 
     private async Task<PartnerCenterBatchDevicesRead[]> ReadBatchDevicesAsync(
@@ -135,19 +162,19 @@ public sealed class PartnerCenterDeviceDiscoveryService(
             : customer.TenantId;
     }
 
-    private static int DecodeCursor(string? cursor)
+    private static (int Offset, Guid? ReadId) DecodeCursor(string? cursor)
     {
         if (string.IsNullOrWhiteSpace(cursor))
         {
-            return 0;
+            return (0, null);
         }
 
         try
         {
             var raw = Convert.FromBase64String(cursor);
-            var parsed = System.Text.Encoding.UTF8.GetString(raw);
-            return int.TryParse(parsed, out var value) && value >= 0
-                ? value
+            var parts = System.Text.Encoding.UTF8.GetString(raw).Split('.', 2);
+            return int.TryParse(parts[0], out var value) && value >= 0
+                ? (value, parts.Length == 2 && Guid.TryParseExact(parts[1], "N", out var readId) ? readId : null)
                 : throw new ArgumentException("The supplied cursor is invalid.");
         }
         catch (FormatException)
@@ -156,10 +183,8 @@ public sealed class PartnerCenterDeviceDiscoveryService(
         }
     }
 
-    private static string EncodeCursor(int offset)
-    {
-        return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(offset.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-    }
+    private static string EncodeCursor(int offset, Guid readId) =>
+        Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"{offset}.{readId:N}")));
 }
 
 /// <summary>Partner Center devices of one Device Group; <c>Devices</c> is null when Partner Center did not return them.</summary>
@@ -252,23 +277,32 @@ public static class PartnerCenterDeviceListBuilder
             .ThenBy(device => device.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var pageItems = orderedDevices
-            .Skip(offset)
-            .Take(limit)
-            .ToArray();
-
-        var nextOffset = offset + pageItems.Length;
-        return new PartnerCenterDiscoveredDevicesResult
+        return Page(new PartnerCenterDiscoveredDevicesResult
         {
             BatchCount = batchReads.Count,
             TotalCount = orderedDevices.Length,
-            Items = pageItems,
-            HasMore = nextOffset < orderedDevices.Length,
-            NextCursor = nextOffset < orderedDevices.Length ? encodeCursor(nextOffset) : null,
+            Items = orderedDevices,
             UnavailableDeviceGroups = unavailableGroups,
             Message = unavailableGroups.Count > 0
                 ? BuildUnavailableMessage(unavailableGroups)
                 : orderedDevices.Length == 0 ? NoDevicesMessage : null
+        }, offset, limit, encodeCursor);
+    }
+
+    /// <summary>One page of a complete list.</summary>
+    public static PartnerCenterDiscoveredDevicesResult Page(PartnerCenterDiscoveredDevicesResult list, int offset, int limit, Func<int, string> encodeCursor)
+    {
+        var items = list.Items.Skip(offset).Take(limit).ToArray();
+        var nextOffset = offset + items.Length;
+        return new PartnerCenterDiscoveredDevicesResult
+        {
+            BatchCount = list.BatchCount,
+            TotalCount = list.TotalCount,
+            Items = items,
+            HasMore = nextOffset < list.TotalCount,
+            NextCursor = nextOffset < list.TotalCount ? encodeCursor(nextOffset) : null,
+            UnavailableDeviceGroups = list.UnavailableDeviceGroups,
+            Message = list.Message
         };
     }
 

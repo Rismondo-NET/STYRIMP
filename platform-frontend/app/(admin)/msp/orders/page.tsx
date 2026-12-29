@@ -3,7 +3,7 @@ import CustomerUnavailable from "@/components/CustomerUnavailable"
 import PortalShell from "@/components/PortalShell"
 import OrdersPage from "@/components/licenses/OrdersPage"
 import type { RequestItem } from "@/components/licenses/RequestsTable"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { buildLinks, canOrderLicenses } from "@/lib/navigation"
 import { loadOptionalJson } from "@/lib/overview-loader"
 import { loadPartnerShell } from "@/lib/partner-scope"
@@ -14,8 +14,7 @@ export const dynamic = "force-dynamic"
 export default async function AdminOrdersRoute(props: {
   searchParams: Promise<{ customerId?: string | string[]; requestId?: string }>
 }) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
 
   const shell = await loadPartnerShell(props, { allCustomers: true })

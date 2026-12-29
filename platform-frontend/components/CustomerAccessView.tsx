@@ -4,8 +4,12 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 
 const messages = {
   pending: ["Pending approval", "You requested access to the customer portal. Your partner will decide whether to approve your request."],
+  person_suspended: ["Account suspended", "Your access to the customer portal has been suspended. Contact your partner."],
+  organisation_suspended: ["Organisation suspended", "Your organisation’s access to the customer portal has been suspended. Contact your partner."],
+  recovery_hold: ["Sign-in paused", "Sign-in is temporarily paused while your provider verifies access. No new request is needed."],
   refused: ["Access refused", "You cannot open the customer portal. Contact your partner."],
   mfa: ["Multifactor authentication needed", "Sign in again with multifactor authentication to open the customer portal."],
+  account: ["Work or school account needed", "You used a personal Microsoft account. Sign in with the account of your organisation."],
   failed: ["Sign-in not finished", "STYRIMP could not check your access. Try again in a moment."],
   consent: ["Administrator approval needed", "Ask your organisation’s Microsoft administrator to approve this app. Then try signing in again."],
 }
@@ -29,7 +33,7 @@ export default function CustomerAccessView({ state, account, preview = false }: 
           <strong>Organisation (tenant ID)</strong><p>{account?.tid}</p>
         </div>}
         {(state !== "refused" || !account) && <a className="ui-button ui-button-default ui-button-size-default auth-secondary-button"
-          href={preview ? "?state=on" : account ? "/dashboard" : "/login"}>{state === "pending" ? "Check again" : state === "mfa" || state === "refused" ? "Sign in again" : "Try again"}</a>}
+          href={preview ? "?state=on" : account ? "/dashboard" : "/login"}>{state === "pending" ? "Check again" : ["mfa", "refused", "account"].includes(state) ? "Sign in again" : "Try again"}</a>}
         {account && <SignOutButton organisation preview={preview} />}
       </CardContent>
     </Card>

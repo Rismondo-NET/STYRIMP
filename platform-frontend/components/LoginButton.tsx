@@ -1,6 +1,7 @@
 "use client"
 
 import { useCustomerAction } from "@/lib/customer-action"
+import { completionAddress, staffLogin } from "@/lib/sign-in-return"
 import { signIn } from "next-auth/react"
 import { Button } from "@/components/ui/button"
 
@@ -19,19 +20,21 @@ function MicrosoftIcon({ className }: MicrosoftIconProps) {
   )
 }
 
-export default function LoginButton({ preview = false, guestOnly = false, organisation = false }: { preview?: boolean; guestOnly?: boolean; organisation?: boolean }) {
+export default function LoginButton({ staff, returnTo, preview = false, guestOnly = false, organisation = false }: { staff?: boolean; returnTo?: string; preview?: boolean; guestOnly?: boolean; organisation?: boolean }) {
   const { submit, problem } = useCustomerAction()
+  const microsoft = () => {
+    if (!preview) void signIn("azure-ad", { callbackUrl: completionAddress(staff ? "admin" : "customer", returnTo) })
+  }
   if (organisation) {
-    const staff = () => { if (!preview) void signIn("azure-ad", { callbackUrl: "/signed-in" }) }
     return <div className="login-choices">
-      <Button size="lg" onClick={() => { if (!preview) void submit("signin/customer") }}>Sign in with your organisation</Button>
-      <Button variant="outline" onClick={staff}>Guest account</Button>
-      {!guestOnly && <Button variant="outline" onClick={staff}>Partner staff</Button>}
+      <Button size="lg" onClick={() => { if (!preview) void submit("signin/customer", returnTo) }}>Sign in with your organisation</Button>
+      <Button variant="outline" onClick={microsoft}>Guest account</Button>
+      {!guestOnly && <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? undefined : staffLogin}>Partner staff</a>}
       {problem && <p role="alert">{problem}</p>}
     </div>
   }
   return (
-    <Button className="login-button" variant="outline" size="lg" disabled={preview} onClick={() => signIn("azure-ad", { callbackUrl: "/signed-in" })}>
+    <Button className="login-button" variant="outline" size="lg" disabled={preview} onClick={microsoft}>
       <MicrosoftIcon className="auth-provider-icon" />
       <span>Sign in with Microsoft</span>
     </Button>

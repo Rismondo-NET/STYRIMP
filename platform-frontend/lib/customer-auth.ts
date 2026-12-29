@@ -1,3 +1,4 @@
+import { authDestination } from "./sign-in-return.ts"
 import { readCustomerApp } from "./client-secrets/store.mjs"
 import { createHmac, createPublicKey, verify } from "node:crypto"
 import { customFetch } from "@auth/core"
@@ -73,7 +74,7 @@ export function needsConsent(error: unknown, description: unknown) {
 // Supply pinned discovery metadata per callback. Resolve its issuer after the code
 // exchange, before Auth.js checks issuer, audience, lifetime and nonce. Never use
 // token data to select a network destination.
-function customerFetch(send: typeof fetch, consent: () => void) {
+function customerFetch(send: typeof fetch, consent: () => void, personalAccount: () => void) {
   const metadata = { issuer: authority + "/v2.0", token_endpoint: endpoint, userinfo_endpoint: "https://graph.microsoft.com/oidc/userinfo" }
   return async (url: RequestInfo | URL, init?: RequestInit) => {
     if (url.toString() === authority + "/v2.0/.well-known/openid-configuration") {
@@ -90,6 +91,7 @@ function customerFetch(send: typeof fetch, consent: () => void) {
     }
     const { id_token: id, access_token: access } = await result.clone().json()
     const { tid, oid, iss } = payload(id)
+    if (String(tid).toLowerCase() === personal) personalAccount()
     const expected = microsoft + "/" + String(tid).toLowerCase() + "/v2.0"
     if (!guid(tid) || !guid(oid) || tid.toLowerCase() === personal || iss !== expected ||
         payload(access).tid !== tid || payload(access).oid !== oid) throw new Error("Invalid customer identity.")
@@ -125,7 +127,7 @@ export async function customerStatus(access: string, method: "POST" | "GET", sen
   return "failed" as const
 }
 
-export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof customerApp>>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied") => void = () => {}): NextAuthConfig {
+export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof customerApp>>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied" | "failed" | "account") => void = () => {}): NextAuthConfig {
   const root = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET
   if (!root) throw new Error("Missing session secret.")
   const scope = "openid profile email offline_access api://" + app.clientId + "/access_as_user"
@@ -156,7 +158,7 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
     providers: [{
       id: "customer", name: "Customer", type: "oidc", issuer: authority + "/v2.0", ...app,
       client: { token_endpoint_auth_method: "client_secret_post" },
-      checks: ["pkce", "state", "nonce"], [customFetch]: customerFetch(send, () => problem("consent")),
+      checks: ["pkce", "state", "nonce"], [customFetch]: customerFetch(send, () => problem("consent"), () => problem("account")),
       authorization: { url: authority + "/oauth2/v2.0/authorize", params: { scope, prompt: "select_account" } },
       profile(profile) {
         return { id: profile.oid, name: profile.name ?? profile.preferred_username, email: profile.preferred_username ?? profile.email }
@@ -169,17 +171,16 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
     },
     callbacks: {
       redirect({ baseUrl, url }) {
-        return baseUrl + (url === "/login" || url === baseUrl + "/login" ? "/login" : "/dashboard")
+        return baseUrl + authDestination(baseUrl, url, "organisation")
       },
       async jwt({ token, account, user }) {
         if (!account) return refreshCustomer(app.clientId, token, () => renew(String(token.accessToken), String(token.refreshToken)))
         if (!account.access_token || !account.expires_at) throw new Error("Incomplete sign-in.")
         const status = await customerStatus(account.access_token, "POST", send)
-        if (status === "mfa" || status === "denied") {
+        if (status === "mfa" || status === "denied" || status === "failed") {
           problem(status)
-          throw new Error("Customer sign-in refused.")
+          throw new Error("Customer sign-in could not be completed.")
         }
-        if (status === "failed") throw new Error("Access check unavailable.")
         return { name: user.name, email: user.email, accessToken: account.access_token,
           accessTokenExpiresAt: account.expires_at * 1000,
           refreshToken: status === "approved" ? account.refresh_token : undefined }

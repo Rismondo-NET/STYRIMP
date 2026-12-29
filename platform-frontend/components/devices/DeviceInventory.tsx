@@ -104,8 +104,9 @@ function details(device: AutopilotDevice) {
   </div>)
 }
 
-export function DeviceInventory({ inventory, userId, groups, notice, selected, onSelection, actions }: {
+export function DeviceInventory({ inventory, selectable, userId, groups, notice, selected, onSelection, actions }: {
   inventory: Inventory
+  selectable: boolean
   userId: string
   groups: AutopilotDeviceGroup[]
   notice: string | null
@@ -134,7 +135,7 @@ export function DeviceInventory({ inventory, userId, groups, notice, selected, o
       filter("model", "Model", "All models", deviceChoices(devices, "model")),
     ]}
     search={search} placeholder="Serial, model or Device Group" onSearch={search => setFilters(current => ({ ...current, search }))} clear={clear}
-    selection={{ ids: selected, rows: selectedRows, change: onSelection, actions }}
+    selectable={selectable} selection={selectable ? { ids: selected, rows: selectedRows, change: onSelection, actions } : undefined}
     identity={device => ({
       icon: <Laptop size={22} aria-hidden="true" />,
       copy: device.serialNumber,

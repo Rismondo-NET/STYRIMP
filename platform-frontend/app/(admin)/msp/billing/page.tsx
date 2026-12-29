@@ -4,7 +4,7 @@ import AzureUsage, { BillingTabs, type SyncStatus } from "@/components/billing/A
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
 import AdminBilling from "@/components/billing/AdminBilling"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { billing, type AdminLine, type Customer, type Estimate, type Lists } from "@/lib/billing"
 import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { loadPartnerScope } from "@/lib/partner-scope"
@@ -14,8 +14,7 @@ import { ADMIN_PREFIX } from "@/lib/navigation"
 export const dynamic = "force-dynamic"
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<{ customerId?: string; tab?: string; month?: string; subscriptionId?: string }> }) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
   const query = await searchParams
   // Links from before the move to Settings.

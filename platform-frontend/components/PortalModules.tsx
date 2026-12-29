@@ -17,7 +17,8 @@ const descriptions: Record<ModuleKey, string> = {
   prices: "Prices in the license catalogue.",
 }
 
-export default function PortalModules({ me, initial, preview = false }: {
+export default function PortalModules({ me, initial, fallback, preview = false }: {
+  fallback?: { licensesEnabled: boolean; azureEnabled: boolean; billingEnabled: boolean; autopilotEnabled?: boolean }
   me: MeResponse; initial: ModuleOption[] | null; preview?: boolean
 }) {
   const [saved, setSaved] = useState(initial ?? [])
@@ -51,9 +52,10 @@ export default function PortalModules({ me, initial, preview = false }: {
   }
 
   return <PortalShell variant="customer" active="settings" me={me} preview={preview}
-    licensesEnabled={enabled("licenses")} azureEnabled={enabled("azure")} billingEnabled={enabled("costs") || enabled("azure-costs")} autopilotEnabled={enabled("autopilot")}
+    {...(!initial ? fallback : { licensesEnabled: enabled("licenses"), azureEnabled: enabled("azure"),
+      billingEnabled: enabled("costs") || enabled("azure-costs"), autopilotEnabled: enabled("autopilot") })}
     title="Portal modules" subtitle="Turning off a module hides it from everyone in your organisation, including you. Your partner’s services continue unchanged. People still receive decision emails for requests they submitted.">
-    {!initial ? <p role="alert" className="notice-banner notice-banner-error">Portal modules could not be loaded. Reload the page to try again.</p>
+    {!initial ? <p role="alert" className="notice-banner notice-banner-error">Portal modules could not be loaded. <Button variant="outline" onClick={() => window.location.reload()}>Try again</Button></p>
       : !saved.length ? <div className="empty-panel">Your partner has not enabled any modules. Contact your partner to request access.</div>
       : <div className="portal-page-stack">
         <section className="overview-panel">
@@ -72,6 +74,7 @@ export default function PortalModules({ me, initial, preview = false }: {
         </section>
         <div className="customers-section-heading">
           <Button type="button" disabled={!changed || busy || conflict} onClick={save}>{busy ? "Saving modules..." : "Save modules"}</Button>
+          <Button variant="outline" disabled={!changed || busy} onClick={() => { setDraft(saved); if (!conflict) setStatus("idle") }}>Cancel</Button>
           {status === "saved" && <p role="status">Portal modules saved.</p>}
           {conflict && <p role="alert" className="field-error-text">The modules changed in the meantime. Reload the page and choose again.{" "}
             <button type="button" className="summary-link" onClick={() => window.location.reload()}>Reload page</button></p>}

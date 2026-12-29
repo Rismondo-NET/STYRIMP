@@ -1,3 +1,4 @@
+import SessionEnded from "@/components/SessionEnded"
 import type { Metadata } from "next"
 import localFont from "next/font/local"
 import "./globals.css"
@@ -52,7 +53,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body>{children}</body>
+      <body>{children}<SessionEnded /></body>
     </html>
   )
 }

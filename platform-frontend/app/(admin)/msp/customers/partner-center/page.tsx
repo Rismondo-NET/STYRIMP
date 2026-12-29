@@ -1,14 +1,13 @@
 import { redirect } from "next/navigation"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import PortalShell from "@/components/PortalShell"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
 
 export default async function PartnerCenterCustomersPage(props: PartnerPageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
 
   const shell = await loadPartnerShell(props)

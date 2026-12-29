@@ -46,7 +46,7 @@
   table-layout: fixed; width: 100%; border-spacing: 0; border-collapse: separate;
   background: var(--table-row-background); border: 1px solid var(--border); border-radius: var(--corner);
 }
-.root :is(td, th) { text-align: left; overflow-wrap: anywhere; white-space: normal; padding: 5px 8px; border: 0; font: inherit; }
+.root :is(td, th) { text-align: left; overflow-wrap: anywhere; white-space: normal; padding: 5px 16px; border: 0; font: inherit; }
 .root :is(td, th)[data-selection] { width: 44px; padding: 0; }
 .root :is(td, th):last-child { width: 36px; padding: 0; color: var(--muted-foreground); text-align: center; }
 .root th { position: sticky; top: 0; z-index: 2; height: var(--header); padding-block: 0; color: var(--table-header-foreground); background: var(--table-header-background); }
@@ -62,7 +62,7 @@
 .root tbody tr:hover { background: var(--table-row-hover); }
 .root tr[data-selected=true] { background: var(--surface-selected); }
 .root table label { display: grid; place-items: center; height: 44px; }
-.root table input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+.root table input[type=checkbox]:not([role=switch]) { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 .root small { display: block; line-height: 1.4; }
 .root small:empty { display: none; }
 .identity button:first-of-type { scroll-margin-top: var(--header); font-weight: 600; min-width: 0; flex: 1; user-select: text; }
@@ -70,6 +70,7 @@
 .root [data-active]::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted-foreground); }
 .root [data-active=true]::before { background: var(--success-foreground); }
 .folded { margin-top: 4px; }
+.folded [role=switch] { vertical-align: middle; }
 .root .copy { position: relative; min-width: 26px; min-height: 32px; display: grid; place-items: center; color: var(--muted-foreground); }
 .root .copy:hover { color: var(--primary-strong); }
 .copy [role=status]:not(:empty) {
@@ -108,8 +109,8 @@
   .identity > :first-child { display: none; }
   .drawer footer button { padding-inline: 8px; }
 }
-@media (pointer: coarse) {
-  .root :is(button, select, summary, a), .root .copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
+@media (pointer: coarse), (max-width: 700px) {
+  .root :is(button, select, summary, a, input[type=search]), .root .copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
   .root td a { display: inline-flex; align-items: center; }
   .root [role=separator] { width: 44px; right: 0; }
   .root th button { min-height: 44px; max-width: calc(100% - 28px); }

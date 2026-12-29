@@ -64,7 +64,9 @@ The web server calls the status routes below directly. Its general browser proxy
   The API allows 10 attempts per person and 300 per tenant each UTC minute and process. A 429 means to try
   again next minute.
 - Both require the customer scheme and return `{ status, message }`. Status is `pending`, `approved` or
-  `refused`. A refusal does not distinguish an unknown tenant from an unknown person. Missing MFA
+  `refused`. Only approved or suspended identities in a matching tenant may receive an optional
+  `reason` on refusal (`person_suspended`, `organisation_suspended` or `recovery_hold`).
+  Unknown tenants, unknown people and revoked accounts receive the same neutral refusal. Missing MFA
   evidence returns 401 with `code` set to `mfa_required` and a sign-in instruction.
 - Only an approved person of an active customer with sign-in enabled and no access hold can open the
   customer routes, profile, modules and alert preferences. Role and module changes apply on the next request.
@@ -422,6 +424,7 @@ Paging rules:
 - `limit` is clamped to `1..200`
 - Device order is stable: `uploadedDate DESC`, then `deviceGroupId`, then `id`
 - `cursor` is an opaque base64 token derived from that stable order
+- Partner Center only returns complete Device Groups. The first page reads them once, and following pages with its `cursor` use the same read for up to two minutes. A later `cursor` still works and reads again
 
 ### Upload devices to an existing Device Group
 

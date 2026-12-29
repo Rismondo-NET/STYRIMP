@@ -73,7 +73,7 @@ export default function PlatformCertificate({ initial, preview = false, referenc
     {offline && <div role="status" className="notice-banner notice-banner-error">Could not refresh the certificate. Retrying automatically.</div>}
     <section className="overview-panel">
       <div className="update-summary">
-        <h2>{warning || !cert ? <CircleAlert className="state-icon is-attention" /> : <ShieldCheck className="state-icon is-ok" />}Console HTTPS</h2>
+        <h2>{warning || !cert || latest?.state === "failed" ? <CircleAlert className="state-icon is-attention" /> : <ShieldCheck className="state-icon is-ok" />}Console HTTPS · Vienna time</h2>
         <div className="update-actions">
           {cert && !settings.automatic && <Button variant="outline" onClick={() => { setError(""); setDialog("internal") }}
             disabled={offline || installing}>Use internal certificate</Button>}
@@ -94,7 +94,7 @@ export default function PlatformCertificate({ initial, preview = false, referenc
       <div className="certificate-line" role="status">
         <div><strong>Latest deployment</strong>
           <p>{settings ? deploymentText(settings) : "Unavailable"}</p>
-          {latest && <small>{formatDateTime(latest.updatedAt)} · {latest.deploymentId}{latest.code && " · " + latest.code}</small>}
+          {latest && <small>{formatDateTime(latest.updatedAt)} · {latest.deploymentId}</small>}
         </div>
       </div>
     </section>

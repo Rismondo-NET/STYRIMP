@@ -78,7 +78,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
       <div className={styles.summary} role="status">
         <div>Status<strong>{status.stale && status.state === "ok" ? "Out of date" : labels[status.state]}</strong></div>
-        <div>Last successful sync<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
+        <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
         <div>Next attempt<strong>{status.nextAttemptAt ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
       </div>
       {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
@@ -91,11 +91,11 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       <section><h2>Monthly snapshots</h2>
         {!status.months.length ? <div className="empty-panel">No usage yet. Estimates appear after a successful sync with usage.</div> :
           <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
-            <thead><tr><th>Month</th><th>Data through</th><th>Updated</th><th>Lines</th><th>Unknown customers</th></tr></thead>
+            <thead><tr><th>Month</th><th>Data through</th><th>Updated (Vienna time)</th><th>Lines</th><th>Unknown customers</th></tr></thead>
             <tbody>{status.months.map(m => <tr key={m.month}>
               <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}</td>
               <td data-label="Data through">{date(m.dataThrough)}</td>
-              <td data-label="Updated">{date(m.syncedAt, true)}</td>
+              <td data-label="Updated (Vienna time)">{date(m.syncedAt, true)}</td>
               <td data-label="Lines">{count(m.lineCount)}</td>
               <td data-label="Unknown customers">{count(m.unmatchedCustomers)}</td>
             </tr>)}</tbody>

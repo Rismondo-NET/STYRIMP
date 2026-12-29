@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 def include_images(event):
@@ -80,6 +81,16 @@ def inspect(expected, commit):
     return found
 
 
+def settled(expected, commit, ready):
+    # GitHub can list a new or changed release a little later. Only reading is repeated, never a write.
+    for wait in (2, 4, 8, 16, 30, 0):
+        found = inspect(expected, commit)
+        if found.keys() == expected.keys() and ready(found):
+            break
+        time.sleep(wait)
+    return found
+
+
 def publish(tag, commit, images, root=Path(".")):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise SystemExit("Expected a stable tag and commit SHA")
@@ -100,7 +111,7 @@ def publish(tag, commit, images, root=Path(".")):
 
     # Re-read both drafts before either publication and check the companion before exposing stable.
     for name in reversed(expected):
-        found = inspect(expected, commit)
+        found = settled(expected, commit, lambda found: name != tag or not images or not found["images-" + tag]["draft"])
         if found.keys() != expected.keys():
             raise SystemExit("A required release is missing")
         if name == tag and images and found["images-" + tag]["draft"]:
@@ -108,7 +119,8 @@ def publish(tag, commit, images, root=Path(".")):
         if found[name]["draft"]:
             gh("api", "repos/{owner}/{repo}/releases/" + str(found[name]["id"]), "--method", "PATCH",
                "-F", "draft=false", "-f", "make_latest=" + ("true" if name == tag else "false"))
-    if inspect(expected, commit)[tag]["draft"]:
+    found = settled(expected, commit, lambda found: not found[tag]["draft"])
+    if tag not in found or found[tag]["draft"]:
         raise SystemExit("The stable release is still a draft")
 
 

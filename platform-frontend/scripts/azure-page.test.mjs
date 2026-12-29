@@ -246,7 +246,7 @@ function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false,
     "@/components/ModuleAccessHint": accessHint,
     "@/lib/roles": roles,
     "@/lib/navigation": navigation,
-    "@/lib/auth": { safeAuth: async () => ({ user: me }) },
+    "@/lib/page-session": { requirePageSession: async () => ({ user: me }) },
     "@/lib/internal-api": { portalAccess: async () => ({ me, roles: me.roles }) },
     "@/lib/partner-scope": { loadPartnerShell: async (_, options) => {
       assert.equal(options.allCustomers, true)

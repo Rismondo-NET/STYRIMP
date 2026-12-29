@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
 import { PriceLists } from "@/components/billing/PricingSettings"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { billing, type Lists, type Settings } from "@/lib/billing"
 import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { loadOptionalJson } from "@/lib/overview-loader"
@@ -10,8 +10,7 @@ import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 export const dynamic = "force-dynamic"
 
 export default async function PriceListsPage(props: PartnerPageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
   const [shell, settings, lists] = await Promise.all([
     loadPartnerShell(props), loadOptionalJson<Settings>(billing + "/settings"), loadOptionalJson<Lists>(billing + "/lists"),

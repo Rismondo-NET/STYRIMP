@@ -25,14 +25,14 @@ const status = (row: Row) => labels[row.state]
 const columns: Column<Row>[] = [
   { key: "customer", label: "Customer", width: 240, min: 145, max: 440, text: row => row.name },
   { key: "state", label: "Status", width: 158, min: 130, max: 280, text: status,
-    cell: row => <Badge variant={row.state === "ready" ? "success" : row.state === "needs_attention" ? "destructive" : row.state === "unavailable" ? "pending" : "neutral"}>{status(row)}</Badge> },
+    cell: row => <Badge variant={row.state === "ready" ? "success" : row.state === "needs_attention" ? "pending" : row.state === "unavailable" ? "destructive" : "neutral"}>{status(row)}</Badge> },
   { key: "workspace", label: "FLYTIMP customer", width: 185, min: 125, max: 400, text: row => row.flytimpCustomerName },
   { key: "address", label: "Address", width: 240, min: 120, max: 500, text: row => row.baseUrl },
   { key: "expiry", label: "Credential expiry", width: 162, min: 120, max: 300, text: row => formatDate(row.credentialExpiresAt), sort: row => row.credentialExpiresAt },
-  { key: "report", label: "Last report", width: 174, min: 125, max: 300, text: row => formatDateTime(row.summaryAt), sort: row => row.summaryAt },
+  { key: "report", label: "Last report (Vienna time)", width: 224, min: 125, max: 300, text: row => formatDateTime(row.summaryAt), sort: row => row.summaryAt },
   { key: "visible", label: "Shown to customer", width: 178, min: 120, max: 300, text: row => row.showToCustomer ? "Yes" : "No" },
 ]
-const defaults = { keys: columns.map(column => column.key), widths: {}, height: 56 }
+const defaults = { keys: ["customer", "state", "workspace", "report", "visible"], widths: {}, height: 56 }
 
 export default function FlytimpSettings({ userId, request = fetch, preview = false }: { userId: string; request?: typeof fetch; preview?: boolean }) {
   const params = useSearchParams()
@@ -57,11 +57,11 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
     .some(field => field?.toLowerCase().includes(search.trim().toLowerCase())))
   const category = statusCategories(all, matching, status, view)
   return <div className="portal-page-stack">
+    <header className="portal-page-title"><h1 className="page-heading">FLYTIMP</h1></header>
     <SettingsNav active="flytimp" preview={preview} />
-    <header className="portal-page-title"><h1>FLYTIMP</h1></header>
     {list.isError ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
       : !list.data ? <p>Loading FLYTIMP connections...</p>
-      : <InventoryTable key={customer} noun="customers" label="FLYTIMP connections" storageKey={`styrimp:inventory:flytimp:${userId}`}
+      : <InventoryTable selectable={false} key={customer} noun="customers" label="FLYTIMP connections" storageKey={`styrimp:inventory:flytimp:${userId}`}
         rows={category.rows} detailRows={all} columns={columns} defaults={defaults} opened={opened}
         category={{ ...category, label: "Connection status", change: setView }} filters={[]}
         search={search} placeholder="Search customers or addresses" onSearch={setSearch}
@@ -136,7 +136,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
       <div>
         <strong>{status(row)}</strong>
         <p>{row.readyReason || row.userErrorReason}</p>
-        <p className="table-secondary-text">Last report {formatDateTime(row.summaryAt, "unknown")}</p>
+        <p className="table-secondary-text">Last report (Vienna time) {formatDateTime(row.summaryAt, "unknown")}</p>
         <p className="table-secondary-text">Last read attempt {formatDateTime(row.lastAttemptAt, "unknown")}</p>
         <p className="table-secondary-text">Credential expiry {formatDate(row.credentialExpiresAt, "not recorded")}</p>
       </div>

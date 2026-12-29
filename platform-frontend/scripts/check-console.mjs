@@ -1,3 +1,4 @@
+import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
@@ -255,5 +256,36 @@ await withPreview(async newTab => {
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)
+  await checkPortalSettings(tab)
+  await visit("customer-devices?role=viewer")
+  // The fixture has no session. Use the actual 401 from the local data route.
+  const input = 'document.querySelector("input.ui-input")'
+  await wait(input)
+  await evaluate(input + '.focus()')
+  await send("Input.insertText", { text: "unsaved filter" })
+  await wait(input + '.value === "unsaved filter"')
+  await evaluate('Promise.allSettled([fetch("/api/me"), fetch("/api/me")]).then(() => true)')
+  await wait('document.querySelector(".session-ended[open]")')
+  assert.equal(await evaluate('document.querySelectorAll(".session-ended[open]").length'), 1)
+  assert.equal(await evaluate('document.querySelector(".session-ended p").innerText'), "Your sign-in has ended. Reload the page to continue. Copy anything you have typed first.")
+  assert.equal(await evaluate(input + '.value'), "unsaved filter")
+  await evaluate('document.querySelectorAll(".session-ended button")[1].click()')
+  assert.equal(await evaluate('!document.querySelector(".session-ended[open]") && ' + input + '.value'), "unsaved filter")
+  await evaluate('fetch("/api/me").catch(() => true)')
+  await wait('document.querySelector(".session-ended[open]")')
+  await evaluate('window.beforeReload = true; document.querySelector(".session-ended button").click()')
+  await wait('!window.beforeReload && document.querySelector(".portal-nav") && !document.querySelector(".session-ended[open]")')
+  // Simulate the proxy with a real local redirect or an HTML sign-in response.
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const originalFetch = window.fetch
+    window.fetch = (input, init) => originalFetch(input === "/api/me?proxy" ? "/admin/orders" :
+      input === "/api/me?html" ? "/login" : input, init)
+  ` })
+  for (const kind of ["proxy", "html"]) {
+    await visit(overview)
+    await evaluate(`fetch("/api/me?${kind}").catch(() => false)`)
+    await wait('document.querySelector(".session-ended[open]")')
+    assert.equal(await evaluate('document.querySelector(".session-ended button").innerText'), "Reload page")
+  }
   console.log("Console " + reference.version + " passed in Chrome")
 })

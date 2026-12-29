@@ -170,7 +170,7 @@ export default function ApiAccess({ initial, customers, preview = false, referen
     {!rows && <div role="status" className="notice-banner notice-banner-error">Credentials could not be loaded. Reload the page.</div>}
     <section className="overview-panel">
       <div className="update-summary">
-        <div><h2>API credentials</h2><p>Give a service read access or let it replace the console certificate.</p></div>
+        <div><h2>API credentials</h2><p>Give a service read access or let it replace the console certificate. All times are Vienna time.</p></div>
         <Button onClick={() => open("create")} disabled={!rows}><KeyRound size={16} />Create credential</Button>
       </div>
       {rows?.map(row => {

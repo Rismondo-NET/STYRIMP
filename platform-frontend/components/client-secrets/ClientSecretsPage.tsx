@@ -129,7 +129,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         const customer = credential.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
         return <tr key={credential.key} id={customer ? "customer-app-entry" : undefined}>
           <td>{customer ? <a className="summary-link" href={links.customerSignIn + (preview && credential.configured ? "?mode=ready" : "")}>{application}</a> : application}{credential.unreadable ? <p className="field-error-text">Cannot read encrypted settings. Check the storage key or restore a backup.{customer && " You can also remove the app and set it up again."}</p>
-            : !credential.configured ? <p className="table-secondary-text">Not configured{credential.key === "CUSTOMER_PORTAL_CLIENT_SECRET" ? ". See the app registration guide, part 3." : ""}</p> : null}
+            : !credential.configured ? <p className="table-secondary-text">Not configured{credential.key === "CUSTOMER_PORTAL_CLIENT_SECRET" ? ". Choose Set up customer app for instructions." : ""}</p> : null}
             <ApplicationId label="Tenant ID" value={credential.tenantId} application={application} />
             {credential.clientId && <ApplicationId label="Client (application) ID" value={credential.clientId} application={application} />}
           </td>

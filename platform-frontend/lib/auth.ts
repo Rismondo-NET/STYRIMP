@@ -1,3 +1,4 @@
+import { authDestination, staffLogin } from "./sign-in-return"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
@@ -161,9 +162,23 @@ export async function portalMode() {
 
 const splitHost = (mode: string | null) => mode === "customer" || mode === "admin"
 
-export const { handlers, auth, signIn, signOut } = NextAuth(async () => signInConfig(await portalMode()))
+export const { handlers, auth, signIn, signOut } = NextAuth(async request => {
+  const mode = await portalMode()
+  let login = "/login"
+  if (request && mode !== "customer") {
+    const origin = request.nextUrl.origin
+    const callback = request.cookies.get(splitHost(mode) ? "__Host-authjs.callback" :
+      request.nextUrl.protocol === "https:" ? "__Secure-authjs.callback-url" : "authjs.callback-url")?.value
+    // Before Auth.js writes its callback cookie, the initiating page identifies the entry point.
+    const staff = request.method === "POST"
+      ? request.headers.get("referer")?.split("?", 1)[0] === origin + staffLogin
+      : authDestination(origin, callback ?? "", "shared").startsWith("/signed-in?staff=1")
+    if (staff) login = staffLogin
+  }
+  return signInConfig(mode, login)
+})
 
-const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
+const signInConfig = async (mode: string | null, login: string): Promise<NextAuthConfig> => ({
   ...(splitHost(mode) && { cookies: customerCookies(true, "authjs") }),
   trustHost: true,
   providers: [
@@ -193,11 +208,9 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
     },
   ],
   callbacks: {
-    ...(splitHost(mode) && {
-      redirect({ baseUrl, url }: { baseUrl: string; url: string }) {
-        return baseUrl + (url === "/login" || url === baseUrl + "/login" ? "/login" : "/signed-in")
-      },
-    }),
+    redirect({ baseUrl, url }) {
+      return baseUrl + authDestination(baseUrl, url, mode === "customer" ? "guest" : "shared")
+    },
     async jwt({ token, account, profile }: any) {
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
@@ -256,6 +269,6 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
     },
   },
   pages: {
-    signIn: "/login",
+    signIn: login, error: login,
   },
 })

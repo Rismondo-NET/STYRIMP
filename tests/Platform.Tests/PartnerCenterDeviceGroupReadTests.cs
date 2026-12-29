@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
@@ -65,7 +66,7 @@ public sealed class PartnerCenterDeviceGroupReadTests
         var stub = (DeviceReadAdapter)adapter;
         stub.Failure = failure;
         stub.Cancellation = cancellation;
-        var service = new PartnerCenterDeviceDiscoveryService(dbContext, adapter, NullLogger<PartnerCenterDeviceDiscoveryService>.Instance);
+        var service = new PartnerCenterDeviceDiscoveryService(dbContext, adapter, new MemoryCache(new MemoryCacheOptions()), NullLogger<PartnerCenterDeviceDiscoveryService>.Instance);
         var readMethod = typeof(PartnerCenterDeviceDiscoveryService).GetMethod("ReadBatchDevicesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var batches = new[] { new PartnerCenterDeviceBatchResult { Id = "unavailable" }, new PartnerCenterDeviceBatchResult { Id = "live" } };
         var task = (Task<PartnerCenterBatchDevicesRead[]>)readMethod.Invoke(service, new object[] { "example-customer", batches, cancellation?.Token ?? CancellationToken.None })!;

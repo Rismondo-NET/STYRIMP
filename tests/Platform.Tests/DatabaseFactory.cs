@@ -222,6 +222,7 @@ public class FakePartnerCenter : DispatchProxy
     public Dictionary<(string Customer, Guid Subscription), Func<RefundableQuantity?>> SeatReports { get; } = [];
     public Dictionary<(string Customer, Guid Plan), Func<IReadOnlyCollection<PartnerCenterAzureEntitlement>>> AzureEntitlements { get; } = [];
     public Dictionary<string, PartnerCenterDeviceBatchResult> Batches { get; } = [];
+    public Dictionary<string, IReadOnlyCollection<PartnerCenterBatchDeviceResult>> Devices { get; } = [];
     public Dictionary<string, Func<Task>> OnDeviceBatches { get; } = [];
     public List<(string Method, string? CustomerId)> Calls { get; } = [];
 
@@ -235,7 +236,7 @@ public class FakePartnerCenter : DispatchProxy
             nameof(IPartnerCenterAdapter.GetRefundableQuantityAsync) => Task.FromResult(SeatReports[((string)args![0]!, (Guid)args[1]!)]()),
             nameof(IPartnerCenterAdapter.GetAzureEntitlementsAsync) => Task.FromResult(AzureEntitlements[((string)args![0]!, (Guid)args[1]!)]()),
             nameof(IPartnerCenterAdapter.GetDeviceBatchesAsync) => GetDeviceBatchesAsync((string)args![0]!),
-            nameof(IPartnerCenterAdapter.GetBatchDevicesAsync) => Task.FromResult<IReadOnlyCollection<PartnerCenterBatchDeviceResult>>([new() { Id = "device", HardwareHash = "hash" }]),
+            nameof(IPartnerCenterAdapter.GetBatchDevicesAsync) => Task.FromResult(Devices.GetValueOrDefault((string)args![0]!) ?? [new() { Id = "device", HardwareHash = "hash" }]),
             nameof(IPartnerCenterAdapter.GetSubscriptionsAsync) when OnSubscriptions.Remove((string)args![0]!, out var action) => action(),
             nameof(IPartnerCenterAdapter.GetSubscriptionsAsync) => Subscriptions.TryGetValue((string)args![0]!, out var subscriptions)
                 ? Task.FromResult(subscriptions)

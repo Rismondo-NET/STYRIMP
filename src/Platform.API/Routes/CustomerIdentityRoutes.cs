@@ -33,6 +33,14 @@ internal static class CustomerIdentityRoutes
                 return Results.Ok(new { status = "approved", message = "You can open the customer portal." });
             if (facts is { State: IdentityState.Pending, SameTenant: true, CustomerActive: true, SignInEnabled: true, Hold: false })
                 return Results.Ok(new { status = "pending", message = "Your partner is reviewing your request." });
+            if (facts is { SameTenant: true, State: IdentityState.Approved or IdentityState.Suspended })
+            {
+                var reason = facts.State == IdentityState.Suspended ? "person_suspended"
+                    : !facts.CustomerActive ? "organisation_suspended"
+                    : facts.Hold && facts.SignInEnabled ? "recovery_hold" : null;
+                if (reason != null)
+                    return Results.Ok(new { status = "refused", message = "Access was refused. Contact your partner.", reason });
+            }
             return Results.Ok(new { status = "refused", message = "Access was refused. Contact your partner." });
         }
 
