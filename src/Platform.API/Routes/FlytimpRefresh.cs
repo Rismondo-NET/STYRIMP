@@ -41,7 +41,13 @@ internal sealed class FlytimpRefresh(IServiceScopeFactory scopes, FlytimpClient 
         retries.TryRemove(link.CustomerId, out _);
         try
         {
-            var result = await client.Read(link.BaseUrl, credential ?? store.Read(link), tenant,
+            string secret;
+            try { secret = credential ?? store.Read(link); }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException)
+            {
+                return FlytimpHealth.Encryption;
+            }
+            var result = await client.Read(link.BaseUrl, secret, tenant,
                 credential == null ? link.FlytimpCustomerId : null, token);
             link.FlytimpCustomerId = result.Id;
             link.FlytimpCustomerName = result.Name;
@@ -57,7 +63,7 @@ internal sealed class FlytimpRefresh(IServiceScopeFactory scopes, FlytimpClient 
         }
         catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
         {
-            return "The FLYTIMP credential could not be secured. Check the encryption key and replace the credential.";
+            return FlytimpHealth.Encryption;
         }
         catch (Exception)
         {

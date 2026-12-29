@@ -19,4 +19,6 @@ test("settings are found by group, name and description", () => {
   assert.equal(filterSettings("").flatMap(group => group.items).length, items.length)
   assert.deepEqual(filterSettings("nothing like this"), [])
   assert.equal(settingGroup("api").label, "Access")
+  assert.equal(settingGroup("flytimp").label, "Integrations")
+  assert.equal(filterSettings("software deployment")[0].items[0].key, "flytimp")
 })
