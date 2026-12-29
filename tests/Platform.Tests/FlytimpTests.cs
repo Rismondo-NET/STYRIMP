@@ -353,6 +353,32 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         await CheckState("needs_attention", false, false);
     }
 
+    [Theory]
+    [InlineData("The FLYTIMP credential has expired or was revoked. Replace it.")]
+    [InlineData("FLYTIMP must have exactly one matching customer. Check the directory and credential scope.")]
+    [InlineData("The FLYTIMP credential could not be secured. Check the encryption key and replace the credential.")]
+    public async Task Failures_saved_by_earlier_releases_still_block_enabling(string saved)
+    {
+        await Setup();
+        await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.UserErrorReason, saved), Token));
+        await CheckState("needs_attention", false, false);
+        Assert.Equal(HttpStatusCode.Conflict, (await Show()).StatusCode);
+    }
+
+    [Fact]
+    public async Task Testing_a_connected_customer_saves_nothing()
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        Task<string> Saved() => host.UseDatabaseAsync(async db =>
+            JsonSerializer.Serialize(await db.FlytimpLinks.AsNoTracking().SingleAsync(l => l.CustomerId == id, Token)));
+        var before = await Saved();
+        fake.CustomerId = "changed";
+        (await admin.PostAsJsonAsync(path + "/test", new { baseUrl = "https://new.example.test", credential = "another-secret" }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(before, await Saved());
+    }
+
     [Fact]
     public async Task Temporary_failure_preserves_access_and_defers_test_and_save()
     {
@@ -397,13 +423,16 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
     public async Task Visibility_cannot_cross_a_concurrent_replacement_in_either_order()
     {
         await Setup();
+        (await Show()).EnsureSuccessStatusCode();
         fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
         fake.CustomerId = "changed";
         var replacement = admin.PutAsJsonAsync(path, input, Token);
         await fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
-        (await Show()).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Show()).StatusCode);
         fake.Pause.SetResult();
-        (await replacement).EnsureSuccessStatusCode();
+        var saved = await replacement;
+        saved.EnsureSuccessStatusCode();
+        Assert.Contains("Portal visibility was turned off", await saved.Content.ReadAsStringAsync(Token));
         await CheckState("ready", true, false);
         await host.UseDatabaseAsync(async db =>
         {

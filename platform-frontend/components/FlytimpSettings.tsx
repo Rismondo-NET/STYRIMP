@@ -106,7 +106,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
       setMatch(undefined)
       setEditing(false)
       setConfirm(false)
-      setNotice(method === "PUT" ? "Connection saved." : result.message || "Connection checked.")
+      setNotice(result.message || "Connection checked.")
       await reload()
     } catch {
       setMatch(undefined)
@@ -156,7 +156,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
         </div>
       </>}
     </>}
-    {!suspended && (!row.linked || editing) && <form className="customer-column" onSubmit={submit} onInput={() => setMatch(undefined)}>
+    {!suspended && (!row.linked || editing) && <form className="customer-column" onSubmit={submit} onInput={event => { if ((event.target as HTMLInputElement).name !== "expiry") setMatch(undefined) }}>
       <p className="table-secondary-text">In FLYTIMP under Automation &gt; API access &amp; reviews, create a credential for this customer only with reporting:read and update-health:read.</p>
       <label className="customer-field"><span className="field-label">FLYTIMP address</span>
         <input className="ui-input" name="address" type="url" required disabled={busy} list="flytimp-addresses" value={address}

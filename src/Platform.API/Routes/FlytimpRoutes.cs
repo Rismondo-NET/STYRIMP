@@ -134,13 +134,18 @@ public static class FlytimpRoutes
             link.UpdatedAt = DateTimeOffset.UtcNow;
             await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
                 adding ? "flytimp.linked" : "flytimp.credential.replaced", "customer", customerId, "success", Detail(link, hidden), token);
-            return Results.Ok(new { message = "Connection saved." });
+            return Results.Ok(new { message = hidden
+                ? "Connection saved. Portal visibility was turned off. Turn it on again in Portal access."
+                : "Connection saved." });
         }
 
         admin.MapPut("/flytimp/visibility", async (Guid customerId, Visibility input, HttpContext http,
-            PlatformDbContext db, IAuditService audit, CancellationToken token) =>
+            PlatformDbContext db, FlytimpRefresh refresh, IAuditService audit, CancellationToken token) =>
         {
             if (input.ShowToCustomer is not bool show) return jsonMessage(400, "Choose whether to show software reporting.");
+            // Showing waits for a running read or replacement, so its result is part of the check. Hiding never waits.
+            using var reservation = show ? refresh.Reserve(customerId) : null;
+            if (show && reservation == null) return jsonMessage(409, "A FLYTIMP read is in progress. Try again shortly.");
             var link = await db.FlytimpLinks.FindAsync([customerId], token);
             var health = FlytimpHealth.Check(link != null, link?.SummaryAt, link?.CredentialExpiresAt, link?.UserErrorReason);
             if (show && !health.Ready) return jsonMessage(409, health.ReadyReason!);
