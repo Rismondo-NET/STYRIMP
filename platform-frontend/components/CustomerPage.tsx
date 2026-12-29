@@ -1,7 +1,7 @@
 "use client"
 
-import { SoftwareSettings } from "@/components/Software"
-import { useState, useTransition, type ReactNode } from "react"
+import { SoftwareSummary, useSoftware } from "@/components/Software"
+import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ChevronLeft } from "lucide-react"
 import { CustomerPriceForm, pricesKey } from "@/components/billing/PricingSettings"
@@ -88,6 +88,21 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const base = `/api/admin/customers/${id}`
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: customer.id, preview })
   const suspended = customer.status === "suspended"
+  const software = useSoftware(customer.id, true, request)
+  const status = software.isError ? null : software.data
+  useEffect(() => {
+    if (status?.linked && window.location.hash === "#software") document.getElementById("software")?.scrollIntoView()
+  }, [status?.linked, customer.id])
+  const settings = links.flytimp + "&setup=1"
+  const changeSoftware = (showToCustomer?: boolean) => run("software", async () => {
+    try {
+      if (showToCustomer === undefined) await send(software.path + "/refresh", "POST")
+      else await send(software.path + "/visibility", "PUT", { showToCustomer })
+    } finally {
+      await software.refetch()
+    }
+    return showToCustomer === undefined ? "Software check finished." : "Software access updated."
+  })
   const accessLabel = suspended ? "Reactivate customer" : "Suspend customer"
   const mode = orderModes[customer.licensesCommerceMode]
   const modules = visibleModules(customer.allowedModules)
@@ -164,9 +179,25 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       <div className="customer-column">
         <Panel id="portal-access" title="Portal access" note="Modules permitted by the partner">
           <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
-            checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}</div>
+            checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}
+            <div className="customers-toggle-row">
+              <span><span className="customers-toggle-title">Software deployment</span>
+                <span className="table-secondary-text">{!status
+                  ? software.isError ? "Could not load software access. Reload the page." : "Checking software access..."
+                  : status.readyReason || status.userErrorReason || "Show software deployment reports in the portal."}
+                  {status && !status.ready && <> <a className="summary-link" href={settings}>Set up in Settings</a></>}
+                </span>
+              </span>
+              {status ? <input className="customers-switch" type="checkbox" role="switch" aria-label="Software deployment access"
+                checked={!!status.showToCustomer} disabled={busy || (!status.showToCustomer && !status.ready)}
+                onChange={event => void changeSoftware(event.target.checked)} />
+                : <button type="button" disabled className="ui-button ui-button-outline" aria-label="Software deployment access">Unknown</button>}
+            </div>
+          </div>
         </Panel>
-        <Panel id="software" title="Software deployment"><SoftwareSettings id={customer.id} request={request} suspended={suspended} /></Panel>
+        {status?.linked && <Panel id="software" title="Software deployment">
+          <SoftwareSummary data={status} settings={settings} disabled={busy || suspended} refresh={() => void changeSoftware()} />
+        </Panel>}
       </div>
       <div className="customer-column">
         <Panel title="Ordering and prices">

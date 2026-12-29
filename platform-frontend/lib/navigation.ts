@@ -21,7 +21,7 @@ const pageDescriptions: Record<NavKey, string> = {
   activity: "Who changed what, and when",
   customers: "Access, modules and users",
   billing: "Estimated charges and renewals",
-  settings: "Pricing, access, notifications and platform",
+  settings: "Pricing, access, integrations, operations and platform",
 }
 
 export type NavigationInput = {
@@ -41,6 +41,9 @@ export type NavigationInput = {
   preview?: boolean
 }
 
+/** Where the partner console pages live. Every link to one of them starts with this. */
+export const ADMIN_PREFIX = "/msp"
+
 function withQuery(path: string, query: Record<string, string | null | undefined>) {
   const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])))
   return params.size ? `${path}?${params}` : path
@@ -51,34 +54,35 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
   const customer = admin ? { customerId: customerId ?? unavailableId } : {}
   const paths = preview
     ? { overview: admin ? "/preview/admin-overview" : "/preview/dashboard", licenses: `/preview/${variant}-licenses`, devices: `/preview/${variant}-devices`, customers: "/preview/customers", customer: "/preview/customer", settings: "/preview/settings" }
-    : { overview: admin ? "/admin/overview" : "/dashboard", licenses: admin ? "/admin/licenses" : "/licenses", devices: admin ? "/admin/devices/autopilot" : "/devices/autopilot/devices", customers: "/admin/customers", customer: "/admin/customer", settings: "/admin/settings" }
+    : { overview: admin ? `${ADMIN_PREFIX}/overview` : "/dashboard", licenses: admin ? `${ADMIN_PREFIX}/licenses` : "/licenses", devices: admin ? `${ADMIN_PREFIX}/devices/autopilot` : "/devices/autopilot/devices", customers: `${ADMIN_PREFIX}/customers`, customer: `${ADMIN_PREFIX}/customer`, settings: `${ADMIN_PREFIX}/settings` }
   return {
     overview: withQuery(paths.overview, customer),
     attention: `${withQuery(paths.overview, customer)}#attention`,
     licenses: withQuery(paths.licenses, customer),
-    azure: withQuery(preview ? `/preview/${variant}-azure` : admin ? "/admin/azure" : "/azure", customer),
-    billing: withQuery(preview ? `/preview/${variant}-billing` : admin ? "/admin/billing" : "/billing", customer),
+    azure: withQuery(preview ? `/preview/${variant}-azure` : admin ? `${ADMIN_PREFIX}/azure` : "/azure", customer),
+    billing: withQuery(preview ? `/preview/${variant}-billing` : admin ? `${ADMIN_PREFIX}/billing` : "/billing", customer),
     subscriptions: withQuery(paths.licenses, { ...customer, tab: "subscriptions" }),
-    activity: preview ? withQuery("/preview/activity", { variant, ...customer }) : withQuery(admin ? "/admin/activity" : "/activity", customer),
-    orders: withQuery(preview ? `/preview/${variant}-orders` : admin ? "/admin/orders" : "/orders", customer),
+    activity: preview ? withQuery("/preview/activity", { variant, ...customer }) : withQuery(admin ? `${ADMIN_PREFIX}/activity` : "/activity", customer),
+    orders: withQuery(preview ? `/preview/${variant}-orders` : admin ? `${ADMIN_PREFIX}/orders` : "/orders", customer),
     devices: withQuery(paths.devices, customer),
     registerDevice: withQuery(paths.devices, { ...customer, upload: "single" }),
-    priceLists: preview ? "/preview/price-lists" : "/admin/settings/price-lists",
-    markup: preview ? "/preview/pricing" : "/admin/settings/pricing",
+    priceLists: preview ? "/preview/price-lists" : `${ADMIN_PREFIX}/settings/price-lists`,
+    markup: preview ? "/preview/pricing" : `${ADMIN_PREFIX}/settings/pricing`,
     customers: paths.customers,
     accessRequests: withQuery(preview ? "/preview/access-requests" : `${paths.customers}/access-requests`, { customerId: customerId ?? "all" }),
     customerSignIn: preview ? "/preview/customer-sign-in" : `${paths.settings}/customer-sign-in`,
     recovery: preview ? "/preview/access-recovery" : `${paths.settings}/customer-sign-in/recovery`,
     customer: withQuery(paths.customer, customer),
     settings: admin ? paths.settings : preview ? "/preview/customer-modules" : "/settings/modules",
-    clientSecrets: preview ? "/preview/client-secrets" : "/admin/settings/client-secrets",
-    general: preview ? "/preview/general" : "/admin/settings/general",
-    region: preview ? "/preview/region" : "/admin/settings/region",
-    notifications: preview ? "/preview/notifications" : "/admin/settings/notifications",
-    backups: preview ? "/preview/backups" : "/admin/settings/backups",
-    updates: preview ? "/preview/platform-updates" : "/admin/settings/updates",
-    api: preview ? "/preview/api-access" : "/admin/settings/api",
-    certificate: preview ? "/preview/platform-certificate" : "/admin/settings/certificate",
+    clientSecrets: preview ? "/preview/client-secrets" : `${ADMIN_PREFIX}/settings/client-secrets`,
+    flytimp: preview ? "/preview/flytimp" : `${ADMIN_PREFIX}/settings/flytimp`,
+    general: preview ? "/preview/general" : `${ADMIN_PREFIX}/settings/general`,
+    region: preview ? "/preview/region" : `${ADMIN_PREFIX}/settings/region`,
+    notifications: preview ? "/preview/notifications" : `${ADMIN_PREFIX}/settings/notifications`,
+    backups: preview ? "/preview/backups" : `${ADMIN_PREFIX}/settings/backups`,
+    updates: preview ? "/preview/platform-updates" : `${ADMIN_PREFIX}/settings/updates`,
+    api: preview ? "/preview/api-access" : `${ADMIN_PREFIX}/settings/api`,
+    certificate: preview ? "/preview/platform-certificate" : `${ADMIN_PREFIX}/settings/certificate`,
   }
 }
 
@@ -87,7 +91,7 @@ export function buildConsoleLinks(input: NavigationInput) {
   const links = buildLinks(input)
   const customerId = input.customerId ?? input.unavailableId
   if (input.variant === "admin" && customerId) {
-    for (const key of ["customers", "settings", "customerSignIn", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
+    for (const key of ["customers", "settings", "customerSignIn", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
       links[key] = withQuery(links[key], { customerId })
   }
   return links

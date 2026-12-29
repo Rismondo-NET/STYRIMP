@@ -43,7 +43,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         using var admin = await db.AddPartnerAsync();
         using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
         var path = $"{Settings}/{customer.Customer.Id}";
-        var off = new { expectedEnabled = true, enabled = false };
+        var off = new { expectedEnabled = true, enabled = false, expectedApproved = 0 };
         foreach (var client in new[] { customer.Client, devices })
         {
             foreach (var url in new[] { Settings, Settings + "/requests", path + "/guests" })

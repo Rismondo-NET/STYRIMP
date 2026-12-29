@@ -861,9 +861,10 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 
 ## License frontend routes
 
-- Admin license console page: `/admin/licenses`
+- Partner console pages live under `/msp/…`. Old `/admin/…` page addresses answer GET and HEAD with a temporary redirect (307) to the same path under `/msp`, query kept; other methods are not forwarded. `/api/v1/admin/…` is unchanged.
+- Admin license console page: `/msp/licenses`
 - Customer license page: `/licenses`
-- Partner administrators can open `/admin/orders?customerId=all` or `/admin/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
+- Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
 - `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
 - `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
 - Admin customer proxies:
@@ -1679,20 +1680,44 @@ the token, PFX, password or key.
 
 ## Software deployment
 
-All responses use `Cache-Control: no-store`. Partner routes start at
+All responses use `Cache-Control: no-store`. Only exact `Partner.Admin` can list or test connections.
+`GET /api/v1/admin/flytimp` returns an array of all customers, including suspended customers,
+without contacting FLYTIMP or starting a refresh. Each row has `customerId`, `name`, `tenantId`,
+`status`, `linked`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`, `showToCustomer`,
+`summaryAt`, `lastAttemptAt`, `userErrorReason`, `state`, `ready` and `readyReason`.
+Unlinked customers have null connection details and visibility off.
+
+The list and partner status share the same readiness rules. A successful report is required.
+A rejected or unreadable credential, a customer mismatch or an expiry date before today in
+Vienna blocks enabling visibility. The state is `not_configured` without a link,
+`needs_attention` for these definite failures, `unavailable` for a temporary read failure or
+missing report, and `ready` otherwise. A temporary outage with a saved report still has
+`ready:true`. When false, `readyReason` explains what to do. Read failures never hide a report.
+
+Per-customer partner routes start at
 `/api/v1/admin/customers/{customerId}/flytimp`. Partner administrators and partner
 device operators can read and refresh. Only exact `Partner.Admin` can change the connection.
 The console checks the origin of writes.
 
-- `GET` returns `{linked:false, baseUrl}` with the most recently linked address or null.
+- `GET` includes `state`, `ready` and `readyReason`. When unlinked, `linked:false` and
+  `baseUrl` give the most recently linked address or null.
   A linked response has `linked:true`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`,
   `showToCustomer`, `lastAttemptAt`, `userErrorReason` and the software status below.
-- `PUT` takes `{baseUrl, credential, credentialExpiresAt}`. Use an HTTPS origin and a new
+- `POST /test` takes `{baseUrl, credential}` and runs the same checks as saving, including
+  read reservations and throttling. It returns `{flytimpCustomerId, flytimpCustomerName, tenantId}`
+  without saving the credential, link or report.
+- `PUT` takes `{baseUrl, credential, credentialExpiresAt, flytimpCustomerId}`. Use an HTTPS origin and a new
   bearer credential scoped to one customer with only `reporting:read` and `update-health:read`.
   The expiry is an optional calendar date. STYRIMP reads the scoped customer list and requires
-  exactly one matching directory, then reads reporting and update health before saving.
+  exactly one entry with the matching directory, then reads reporting and update health again
+  before saving. STYRIMP cannot inspect permissions or distinguish a selector that currently
+  returns one customer. Existing links with broader lists can still refresh if the saved
+  customer remains the only match. The optional `flytimpCustomerId` confirms the tested match.
+  A different match returns 409 without saving. Changing origin or FLYTIMP customer turns
+  visibility off and records that change in Activity. Rotating a credential alone keeps visibility.
   An invalid connection returns 400 and leaves the previous link unchanged. New links start hidden.
-- `PUT /visibility` takes `{showToCustomer:true|false}`. `DELETE` removes the link, report and
+- `PUT /visibility` takes `{showToCustomer:true|false}`. Enabling before readiness returns 409.
+  A linked customer can always be hidden. `DELETE` removes the link, report and
   encrypted credential. Revoke the credential in FLYTIMP too. These changes and linking return
   `{message}` and record partner-only Activity with the address and customer name.
 - `POST /refresh` waits for a read and returns the current linked response. A failed read
@@ -1702,7 +1727,7 @@ The console checks the origin of writes.
   It returns 404 unless linked and visible. It returns only `summary`, `summaryAt` (last successful
   read), `unavailable` (last read failed) and `refreshing`. No connection settings are exposed.
 
-Opening either view starts a background read if the last attempt was over 15 minutes ago.
+Opening partner status or visible portal software starts a background read if the last attempt was over 15 minutes ago.
 Concurrent refreshes share one read. Suspended customers are skipped. The nullable summary contains
 `total`, `healthy`, `attention`, `unknown`, `openIssues`, `newestReportAt` and at most 20
 `apps` with `name`, `state` and a locally generated `issue`. Missing counts are null.

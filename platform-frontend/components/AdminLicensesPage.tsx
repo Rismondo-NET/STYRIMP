@@ -9,6 +9,7 @@ import { request as billingRequest, type Customer as BillingCustomer } from "@/l
 import { submitLicenseRequests, type RequestNotice } from "@/lib/license-requests"
 import type { CustomerLicenseSubscriptionsSummary, CustomerListItem, LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 type Props = {
   me: MeResponse
@@ -79,13 +80,13 @@ export default function AdminLicensesPage({ me, customer, subscriptions }: Props
     subscriptions={subscriptions ?? []}
     canManageActions={customer.status === "active"}
     userId={me.userId}
-    azureHref={`/admin/azure?customerId=${encodeURIComponent(customer.id)}`}
+    azureHref={`${ADMIN_PREFIX}/azure?customerId=${encodeURIComponent(customer.id)}`}
     lastSyncAt={customer.licensesLastSyncSuccessAt}
     exportCustomerId={customer.id}
     isSubmitting={busy}
     catalogCustomerId={customer.id}
     priceCustomerId={customer.id}
-    shopNotice={withoutMarkup ? <MissingMarkup href={`/admin/customer?customerId=${encodeURIComponent(customer.id)}`} /> : null}
+    shopNotice={withoutMarkup ? <MissingMarkup href={`${ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customer.id)}`} /> : null}
     notice={notice}
     error={subscriptions ? null : "Could not load subscriptions right now."}
     headerActions={<Button type="button" variant="outline" onClick={() => void handleRunSync()} disabled={busy || customer.status !== "active"}>{syncing || refreshing ? "Syncing licenses..." : "Sync now"}</Button>}

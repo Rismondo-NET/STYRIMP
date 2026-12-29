@@ -1,7 +1,7 @@
 import type { buildLinks } from "./navigation.ts"
 
 type Links = ReturnType<typeof buildLinks>
-export type SettingKey = "customerSignIn" | "customerPricing" | "priceLists" | "region" | "clientSecrets" | "api" | "notifications" | "backups" | "general" | "certificate" | "updates"
+export type SettingKey = "customerSignIn" | "flytimp" | "customerPricing" | "priceLists" | "region" | "clientSecrets" | "api" | "notifications" | "backups" | "general" | "certificate" | "updates"
 export type Setting = { key: SettingKey; label: string; detail: string }
 
 /** One catalogue for the start page, the tabs inside a setting and the search. */
@@ -15,6 +15,9 @@ export const settingGroups: readonly { label: string; items: readonly Setting[] 
     { key: "customerSignIn", label: "Customer sign-in", detail: "Entra accounts and access requests" },
     { key: "clientSecrets", label: "Client secrets", detail: "Microsoft Entra and Partner Center, with expiry dates" },
     { key: "api", label: "API access", detail: "Credentials for other services" },
+  ] },
+  { label: "Integrations", items: [
+    { key: "flytimp", label: "FLYTIMP", detail: "Connect customers for software deployment reports" },
   ] },
   { label: "Operations", items: [
     { key: "notifications", label: "Notifications", detail: "Mail server and who hears about new requests" },
