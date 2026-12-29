@@ -53,13 +53,17 @@ app, called by this same app, with `access_as_user`, tenant membership and MFA e
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
 Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
 
+The web service enables its internal `/api/customer-auth` routes only with a customer client ID and secret.
+They serve CSRF, sign-in, sign-out and the `/api/customer-auth/callback/customer` callback.
+The web server calls the status routes below directly. Its general browser proxy does not expose them.
+
 - `GET /api/v1/customer-sign-in` checks access without saving anything.
 - `POST /api/v1/customer-sign-in` takes no body. It requests access or refreshes the last sign-in time.
   The API allows 10 attempts per person and 300 per tenant each UTC minute and process. A 429 means to try
   again next minute.
 - Both require the customer scheme and return `{ status, message }`. Status is `pending`, `approved` or
   `refused`. A refusal does not distinguish an unknown tenant from an unknown person. Missing MFA
-  evidence returns 401 with a sign-in instruction.
+  evidence returns 401 with `code` set to `mfa_required` and a sign-in instruction.
 - Only an approved person of an active customer with sign-in enabled and no access hold can open the
   customer routes, profile, modules and alert preferences. Role and module changes apply on the next request.
 

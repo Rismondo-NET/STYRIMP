@@ -20,6 +20,7 @@ type PortalShellProps = {
   variant: "customer" | "admin"
   active: NavKey
   me: {
+    organisationAccount?: boolean
     userId?: string
     displayName?: string | null
     customerId?: string | null
@@ -94,7 +95,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
         <div className="topbar-actions">
           <AttentionPanel key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
             unavailable={isAdmin && !scopeId && (Boolean(unavailableId) || (!allCustomers && ["overview", "devices", "licenses", "azure", "orders", "billing"].includes(active))) && !preview} overview={attention} />
-          <AccountMenu name={me.displayName || "Signed-in user"} role={role ? roleLabels[role] : "No role"} preview={preview} />
+          <AccountMenu organisation={me.organisationAccount} name={me.displayName || "Signed-in user"} role={role ? roleLabels[role] : "No role"} preview={preview} />
         </div>
       </header>
       <main id="portal-content" className="portal-content" tabIndex={-1}>

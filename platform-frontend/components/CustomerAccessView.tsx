@@ -1,0 +1,37 @@
+import Brand from "@/components/Brand"
+import SignOutButton from "@/components/SignOutButton"
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
+
+const messages = {
+  pending: ["Pending approval", "You requested access to the customer portal. Your partner will decide whether to approve your request."],
+  refused: ["Access refused", "You cannot open the customer portal. Contact your partner."],
+  mfa: ["Multifactor authentication needed", "Sign in again with multifactor authentication to open the customer portal."],
+  failed: ["Sign-in not finished", "STYRIMP could not check your access. Try again in a moment."],
+  consent: ["Administrator approval needed", "Ask your organisation’s Microsoft administrator to approve this app. Then try signing in again."],
+}
+
+export default function CustomerAccessView({ state, account, preview = false }: {
+  state: keyof typeof messages
+  account?: { email?: string | null; name?: string | null; tid?: string }
+  preview?: boolean
+}) {
+  const [title, message] = messages[state]
+  return <main className="auth-shell">
+    <Card className="auth-card customer-access">
+      <CardHeader className="auth-card-header">
+        <Brand />
+        <h1 className="auth-card-title">{title}</h1>
+        <CardDescription>{message}</CardDescription>
+      </CardHeader>
+      <CardContent className="auth-card-content">
+        {state === "pending" && <div>
+          <strong>Account</strong><p>{account?.email || account?.name || "Name unavailable"}</p>
+          <strong>Organisation (tenant ID)</strong><p>{account?.tid}</p>
+        </div>}
+        {(state !== "refused" || !account) && <a className="ui-button ui-button-default ui-button-size-default auth-secondary-button"
+          href={preview ? "?state=on" : account ? "/dashboard" : "/login"}>{state === "pending" ? "Check again" : state === "mfa" || state === "refused" ? "Sign in again" : "Try again"}</a>}
+        {account && <SignOutButton organisation preview={preview} />}
+      </CardContent>
+    </Card>
+  </main>
+}

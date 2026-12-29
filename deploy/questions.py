@@ -29,6 +29,8 @@ CERT = "STYRIMP_TLS_CERT_FILE"
 PRIVATE = "STYRIMP_TLS_KEY_FILE"
 PFX = "STYRIMP_TLS_PFX_FILE"
 PASS = "STYRIMP_TLS_PFX_PASSWORD"
+PORTAL = "CUSTOMER_PORTAL_CLIENT_ID"
+PORTAL_SECRET = "CUSTOMER_PORTAL_CLIENT_SECRET"
 FIELDS = {
     HOST: ("Console DNS name", "Ask your DNS administrator for the guest name, e.g. portal.example.org."),
     HTTPS: ("HTTPS port", "The browser connects here. Use 443 unless already taken.", "443"),
@@ -50,12 +52,14 @@ FIELDS = {
     "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for releases. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
     "UPDATE_GITHUB_TOKEN": ("GitHub token", "Leave blank for public releases. For a private fork, use a fine-grained token with Contents read only.", ""),
     KEY: ("Encryption key", "Enter generates a key for stored credentials. Or supply 32 bytes in base64.", ""),
+    PORTAL: ("Customer portal client ID", "Optional separate app for customer organisations. Leave both fields blank to disable.", ""),
+    PORTAL_SECRET: ("Customer portal secret", "Enter the customer app secret value only if using organisation sign-in.", ""),
 }
 SECTIONS = {HOST: "Console and network",
             TENANT: "1. Sign-in app | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
             "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Partner Center > Settings > Account settings > App management\nA separate app, not the sign-in app. Example client ID format\n22222222-2222-2222-2222-222222222222",
             "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
-SECRET = {KEY, PASS, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
+SECRET = {KEY, PASS, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
 
 
 class Problem(Exception):
@@ -93,6 +97,10 @@ def redirects(a):
     print(address(a) + "/api/auth/callback/azure-ad")
     if a.get(EXTERNAL):
         print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
+    if a.get(PORTAL) and a.get(PORTAL_SECRET):
+        print("Customer portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
+        if a.get(EXTERNAL):
+            print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
 
 
 def relevant(key, a):
@@ -138,6 +146,8 @@ def check_names(chain, a):
 def validate(key, value, a):
     if "'" in value or not value.isprintable():
         return "Remove single quotes and control characters."
+    if key == PORTAL_SECRET and value and not value.strip():
+        return "Enter the customer app secret or leave it empty."
     if key in (HOST, EXTERNAL):
         if len(value) > 253 or "." not in value or not all(
                 re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
@@ -160,6 +170,8 @@ def validate(key, value, a):
     elif key.endswith("_ID"):
         if not re.fullmatch("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
             return "Copy the complete GUID including hyphens from Overview."
+        if key == PORTAL and value.lower() in (a.get(CLIENT, "").lower(), a.get(PARTNER, "").lower(), "00000000-0000-0000-0000-000000000000"):
+            return "Use a separate customer app client ID."
         if key in (CLIENT, PARTNER) and value.lower() == a.get(PARTNER if key == CLIENT else CLIENT, "").lower():
             return "Use separate client IDs for the two apps."
     elif key.endswith("_ENABLED") and value not in ("true", "false"):
@@ -186,7 +198,7 @@ def ask(key, a, unattended, edit=False, correcting=False):
     while True:
         if value is None and not unattended:
             print(reason)
-            clearable = key in (EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
+            clearable = key in (PORTAL, PORTAL_SECRET, EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
             if correcting:
                 prompt = label + " (enter a replacement or type cancel): "
             elif edit and clearable:
@@ -350,6 +362,8 @@ def review(a, root, version, adding, bundle=None):
             value = "entered" if value else "generate" if key == KEY else "skipped"
         print(textwrap.fill(f"{i:2}. {FIELDS[key][0]}  {value or 'none'}", width=79))
     redirects(a)
+    if bool(a[PORTAL]) != bool(a[PORTAL_SECRET]):
+        print(f"Customer sign-in stays off. Set both {PORTAL} and {PORTAL_SECRET}.")
     return keys
 
 

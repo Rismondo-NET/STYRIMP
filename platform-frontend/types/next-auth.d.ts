@@ -15,6 +15,9 @@ type DebugClaims = {
 
 declare module "next-auth" {
   interface Session {
+    kind?: "partner" | "customer"
+    accessToken?: string
+    error?: unknown
     user: {
       name?: string | null
       email?: string | null

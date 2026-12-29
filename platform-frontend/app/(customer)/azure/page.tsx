@@ -2,20 +2,14 @@ import { redirect } from "next/navigation"
 import { azureBillingUrl, type CostQuery } from "@/lib/azure-costs"
 import AzurePage from "@/components/azure/AzurePage"
 import PortalShell from "@/components/PortalShell"
-import { safeAuth } from "@/lib/auth"
-import { loadMe } from "@/lib/internal-api"
+import { portalAccess } from "@/lib/internal-api"
 import { loadModuleAccess } from "@/lib/overview-loader"
-import { hasOnlyKnownRoles } from "@/lib/roles"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
 export default async function CustomerAzureRoute({ searchParams }: { searchParams: Promise<CostQuery> }) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
-  if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
-
-  const me = await loadMe()
+  const { me } = await portalAccess()
   if (!me.customerId) redirect(me.roles.some((role) => role.startsWith("Partner.")) ? `${ADMIN_PREFIX}/azure` : "/role-required")
 
   const query = await searchParams

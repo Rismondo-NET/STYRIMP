@@ -1,6 +1,7 @@
 // Regression tests against the built console (npm run build) and a fake local API. No external service is called.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { generateKeyPairSync, sign } from "node:crypto"
 import { once } from "node:events"
 import { readdirSync, readFileSync } from "node:fs"
 import http from "node:http"
@@ -30,7 +31,11 @@ function answer(request, response) {
   if (state.hold) return state.hold(request, response)
   const send = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)) }
   if (url.pathname === "/health/ready") return send(200, { status: "ready", checks: { postgres: "ok", storage: "ok" } })
+  if (url.pathname === "/organizations/oauth2/v2.0/token") return send(200, state.exchange)
+  if (url.pathname === "/common/discovery/v2.0/keys") return send(200, { keys: [state.key] })
   if (url.pathname.endsWith("/oauth2/v2.0/token")) return state.refreshError ? send(400, state.refreshError) : send(200, { access_token: `x.${Buffer.from(JSON.stringify(state.claims)).toString("base64url")}.x`, expires_in: 3600 })
+  if (url.pathname === "/api/v1/customer-sign-in") return send(state.signInStatus ?? 200, { status: state.access, code: state.signInCode })
+  if (url.pathname === "/api/me" && state.nonJson) return response.end("unavailable")
   if (url.pathname === "/api/me" && state.meStatus) return send(state.meStatus, {})
   if (url.pathname === "/api/auth/sync-login" && state.syncReady) return send(200, { userId: "u" })
   if (state.refusal) return send(403, { message: state.refusal })
@@ -86,16 +91,20 @@ before(async () => {
   web = `http://127.0.0.1:${webPort}`
   reservation.close()
   await once(reservation, "close")
+  await startConsole()
+})
+
+async function startConsole(extra = {}) {
   next = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload())}`, "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(webPort)], { stdio: "ignore", env: {
     PATH: process.env.PATH, PORT: String(webPort), NEXT_TELEMETRY_DISABLED: "1", PLATFORM_API_URL: `http://127.0.0.1:${apiPort}`, AUTH_SECRET: secret,
-    AZURE_AD_TENANT_ID: tenant, AZURE_AD_CLIENT_ID: "00000000-0000-4000-8000-000000000002", AZURE_AD_CLIENT_SECRET: "placeholder" } })
+    AZURE_AD_TENANT_ID: tenant, AZURE_AD_CLIENT_ID: "00000000-0000-4000-8000-000000000002", AZURE_AD_CLIENT_SECRET: "placeholder", ...extra } })
   for (let i = 0; i < 300; i++) {
     if (next.exitCode !== null) throw new Error("Next exited before startup. Run npm run build first.")
     if (await fetch(web + "/login").then(r => r.ok, () => false)) return
     await new Promise(done => setTimeout(done, 100))
   }
   throw new Error("The console did not start.")
-})
+}
 after(async () => {
   api?.close()
   api?.closeAllConnections()
@@ -513,4 +522,113 @@ test("portal settings stay open with all modules off and only accept same-origin
     assert.equal((await get(path, put)).status, 403)
     assert.deepEqual(calls, [])
   }
+})
+
+test("optional organisation login, portal access withdrawal and console separation", async () => {
+  const page = (path, cookie = "") => fetch(web + path, { redirect: "manual", headers: { cookie } })
+  assert.doesNotMatch(await (await page("/login")).text(), /Sign in with your organisation/)
+  for (const path of ["/api/customer-auth/csrf", "/api/customer-auth/callback/customer", "/customer-access"])
+    assert.equal((await page(path)).status, 404)
+  const exited = once(next, "exit")
+  next.kill()
+  await exited
+  const app = { clientId: crypto.randomUUID(), clientSecret: crypto.randomUUID() }
+  await startConsole({ CUSTOMER_PORTAL_CLIENT_ID: app.clientId, CUSTOMER_PORTAL_CLIENT_SECRET: app.clientSecret })
+  const login = await (await page("/login")).text()
+  for (const text of ["Sign in with your organisation", "Guest account", "Partner staff"]) assert.ok(login.includes(text))
+  assert.equal((await page("/api/customer-auth/csrf")).status, 200)
+  const consent = await page("/api/customer-auth/callback/customer?error=consent_required")
+  assert.equal(new URL(consent.headers.get("location")).search, "?error=consent")
+  assert.match(await (await page("/customer-access?error=consent")).text(), /Microsoft administrator/)
+  // An administrator who approved the app for an organisation returns without a sign-in.
+  const approved = await page("/api/customer-auth/callback/customer?admin_consent=True&tenant=" + crypto.randomUUID())
+  assert.equal(new URL(approved.headers.get("location")).pathname, "/login")
+  // Follow the real web callback with a locally signed identity and the fake API.
+  const jar = new Map([["authjs.session-token.0", "previous"]])
+  const cookies = () => [...jar].map(([key, value]) => key + "=" + value).join("; ")
+  async function action(path, form) {
+    const response = await fetch(web + "/api/customer-auth/" + path, { redirect: "manual",
+      headers: { cookie: cookies(), "x-forwarded-host": "portal.example.test", "x-forwarded-proto": "http" }, ...(form && { method: "POST", body: new URLSearchParams(form) }) })
+    for (const header of response.headers.getSetCookie()) {
+      const [name, value] = header.split(";", 1)[0].split("=")
+      if (value) jar.set(name, value)
+      else jar.delete(name)
+    }
+    return response
+  }
+  const { csrfToken } = await (await action("csrf")).json()
+  const start = await action("signin/customer", { csrfToken, callbackUrl: "https://other.example.test/msp" })
+  const params = new URL(start.headers.get("location")).searchParams
+  assert.equal(params.get("redirect_uri"), "http://portal.example.test/api/customer-auth/callback/customer")
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  const part = value => Buffer.from(JSON.stringify(value)).toString("base64url")
+  const identity = { tid: tenant, oid: customer }
+  const iat = Math.floor(Date.now() / 1000)
+  const issuer = "https://login.microsoftonline.com/" + tenant + "/v2.0"
+  const input = part({ alg: "RS256", kid: "local" }) + "." + part({ ...identity, sub: "member", iss: issuer,
+    aud: app.clientId, iat, exp: iat + 3600, nonce: params.get("nonce"), email: "member@example.test" })
+  state = { roles: ["Customer.Viewer"], modules: [], access: "approved",
+    key: { ...publicKey.export({ format: "jwk" }), kid: "local", use: "sig", issuer },
+    exchange: { id_token: input + "." + sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url"),
+      access_token: ("x." + part({ ...identity, roles: ["Partner.Admin"] }) + ".").padEnd(4096, "x"),
+      refresh_token: "r".repeat(2048), token_type: "Bearer", expires_in: 3600 } }
+  calls.length = 0
+  const before = new Map(jar)
+  const callback = await action("callback/customer?code=local&state=" + params.get("state"))
+  assert.equal(callback.headers.get("location"), "http://portal.example.test/dashboard")
+  assert.equal(calls.filter(path => path === "POST /api/v1/customer-sign-in").length, 1)
+  assert.ok(!jar.has("authjs.session-token.0"))
+  const cookie = cookies()
+  assert.ok(cookie.length > 8192 && cookie.length < 12288)
+  assert.equal((await page("/dashboard", cookie)).status, 200)
+  for (const [status, code, error, text] of [[401, "mfa_required", "mfa", "multifactor authentication"],
+    [401, undefined, "denied", "You cannot open the customer portal"], [429, undefined, null, "Sign-in not finished"]]) {
+    jar.clear()
+    for (const [key, value] of before) jar.set(key, value)
+    state.signInStatus = status
+    state.signInCode = code
+    const failed = await action("callback/customer?code=local&state=" + params.get("state"))
+    assert.ok(![...jar.keys()].some(name => name.startsWith("customer.session")))
+    const target = new URL(failed.headers.get("location"))
+    assert.equal(target.pathname, "/customer-access")
+    if (error) assert.equal(target.searchParams.get("error"), error)
+    const body = await (await page(target.pathname + target.search, cookie)).text()
+    assert.ok(body.includes(text))
+    assert.ok(body.includes('href="/login"'))
+  }
+  state.signInStatus = undefined
+  assert.ok((await (await page("/customer-access?error=consent", cookie)).text()).includes('href="/login"'))
+  assert.ok((await (await page("/customer-access?error=check", cookie)).text()).includes('href="/dashboard"'))
+  assert.equal((await page("/login", cookie)).status, 200)
+  for (const name of ["state", "pkce", "nonce"])
+    assert.ok(consent.headers.getSetCookie().some(line => line.startsWith("customer." + name + "=;")))
+  assert.equal((await page("/msp/overview", cookie)).headers.get("location"), "/dashboard")
+  assert.equal((await page("/api/v1/admin/customers", cookie)).status, 403)
+  const modules = "/api/v1/customers/" + customer + "/modules"
+  assert.equal((await page(modules, cookie)).status, 403)
+  state.roles = ["Customer.Admin"]
+  assert.equal((await page(modules, cookie)).status, 200)
+  for (const status of [401, 403, 502, 429]) {
+    state.meStatus = status
+    const result = await page(modules, cookie)
+    assert.equal(result.status, [401, 403].includes(status) ? status : 503)
+    assert.equal(result.headers.get("cache-control"), "no-store")
+  }
+  state.nonJson = true
+  assert.equal((await page(modules, cookie)).status, 503)
+  state.nonJson = false
+  state.meStatus = 403
+  for (const path of ["/dashboard", "/orders", "/activity", "/licenses", "/azure", "/billing", "/settings/modules", "/devices/autopilot/devices"])
+    assert.equal((await page(path, cookie)).headers.get("location"), "/customer-access", path)
+  for (const [access, message] of [["pending", "Pending approval"], ["refused", "Access refused"], ["approved", "Sign-in not finished"]]) {
+    state.access = access
+    const response = await page("/customer-access", cookie)
+    assert.equal(response.status, 200)
+    assert.ok((await response.text()).includes(message))
+  }
+  state = { roles: ["Partner.Admin"], partner: true, modules: [] }
+  const both = cookie + "; authjs.session-token=" + await encode({ salt: "authjs.session-token", secret,
+    token: { roles: state.roles, accessToken: "staff", accessTokenExpiresAt: Date.now() + 3600000 } })
+  assert.equal((await page("/api/v1/admin/customers", both)).status, 200)
+  assert.equal((await page("/dashboard", both)).headers.get("location"), "/msp/overview")
 })

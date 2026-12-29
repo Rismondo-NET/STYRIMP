@@ -55,7 +55,41 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Follow [Register the two apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+
+### Optional customer organisation sign-in
+
+Leave `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` empty to keep
+only staff and guest sign-in. Both values are required to enable the additional
+option. The installer stores them in the protected environment file. Only the web
+service receives the customer secret. The API receives the ID as
+`CustomerPortal__ClientId` when both values are present. The console cannot replace
+this secret.
+
+On an installed server, open the environment file with
+`sudoedit /opt/styrimp/styrimp.env` (or `/opt/skye/skye.env` on an upgraded
+installation). Add both lines, each value in single quotes:
+
+```text
+CUSTOMER_PORTAL_CLIENT_ID='<client ID>'
+CUSTOMER_PORTAL_CLIENT_SECRET='<secret value>'
+```
+
+Then restart the two services from the installed release:
+
+```bash
+cd /opt/styrimp/current/deploy   # /opt/skye/current/deploy on an upgraded installation
+sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
+```
+
+The console is unavailable for a few seconds. To turn the option off again, empty both
+values and repeat the restart. People, roles and decisions stay stored.
+
+Use a separate web app for accounts in any organisational directory. [Part 3 of the app
+guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
+the redirect address for each console host, the token settings and the consent of the
+customer's administrator. Keep the existing staff and guest callback.
+Each customer also needs sign-in enabled and each user needs partner approval.
 
 ### Permissions by feature
 

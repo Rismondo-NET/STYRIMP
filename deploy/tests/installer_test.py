@@ -20,7 +20,7 @@ CLIENT = "10000000-0000-0000-0000-000000000002"
 PARTNER = "10000000-0000-0000-0000-000000000003"
 SECRET = "fixture_hidden_value"
 GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "internal", "bad", TENANT, CLIENT,
-          SECRET, "", PARTNER, SECRET, "", "", "", SECRET, "", "3", "8080"]
+          SECRET, "", PARTNER, SECRET, "", "", "", SECRET, "", "", "", "3", "8080"]
 AUTO = ["--config", "answers", "--non-interactive"]
 
 
@@ -107,6 +107,31 @@ esac
         self.assertNotIn(SECRET, result.stdout)
         self.assertEqual(result.returncode == 0, ok, result.stdout)
         return result.stdout
+
+    def test_customer_app(self):
+        portal = "10000000-0000-0000-0000-000000000004"
+        with (self.base / "answers").open("a") as file:
+            file.write(f"CUSTOMER_PORTAL_CLIENT_ID={portal}\nCUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
+        out = self.invoke(args=AUTO)
+        self.assertIn("/api/customer-auth/callback/customer", out)
+        self.assertIn(portal, out)
+        self.assertIn("/api/customer-auth/callback/customer", out.split("Installed. Local API")[-1])
+        self.assertIn(f"CUSTOMER_PORTAL_CLIENT_SECRET='{SECRET}'", self.env.read_text())
+
+    def test_customer_secret_cannot_be_spaces(self):
+        with (self.base / "answers").open("a") as file:
+            file.write("CUSTOMER_PORTAL_CLIENT_SECRET='   '\n")
+        self.assertIn("Enter the customer app secret", self.invoke(args=AUTO, ok=False))
+
+    def test_partial_customer_app(self):
+        with (self.base / "answers").open("a") as file:
+            file.write(f"CUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
+        self.assertIn("Customer sign-in stays off", self.invoke(args=AUTO))
+        self.assertIn("CUSTOMER_PORTAL_CLIENT_ID=''", self.env.read_text())
+
+    def test_without_customer_app(self):
+        self.assertNotIn("/api/customer-auth/", self.invoke(args=AUTO))
+        self.assertIn("CUSTOMER_PORTAL_CLIENT_SECRET=''", self.env.read_text())
 
     def test_preflight(self):
         self.assertIn("passed", self.invoke(args=["--check"]))

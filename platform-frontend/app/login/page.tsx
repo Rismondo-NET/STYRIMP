@@ -1,3 +1,4 @@
+import { customerApp } from "@/lib/customer-auth"
 import LoginView from "@/components/LoginView"
 import { safeAuth } from "@/lib/auth"
 import { loginErrorMessage } from "@/lib/login-errors"
@@ -11,7 +12,7 @@ export default async function LoginPage({ searchParams }: PageProps) {
   const session = await safeAuth()
 
   // When the last refresh failed the user can still choose to sign in again.
-  if (session && !(session as { error?: string }).error) {
+  if (session && session.kind !== "customer" && !(session as { error?: string }).error) {
     redirect("/dashboard")
   }
 
@@ -19,5 +20,5 @@ export default async function LoginPage({ searchParams }: PageProps) {
   const errorCode = resolvedSearchParams?.error || ""
   const errorMessage = loginErrorMessage(errorCode)
 
-  return <LoginView errorMessage={errorMessage} />
+  return <LoginView organisation={!!customerApp()} errorMessage={errorMessage} />
 }

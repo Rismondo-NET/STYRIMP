@@ -5,20 +5,15 @@ import ModuleAccessHint from "@/components/ModuleAccessHint"
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
 import EstimateView from "@/components/billing/EstimateView"
-import { safeAuth } from "@/lib/auth"
 import type { Estimate } from "@/lib/billing"
-import { loadMe } from "@/lib/internal-api"
+import { portalAccess } from "@/lib/internal-api"
 import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
-import { hasOnlyKnownRoles } from "@/lib/roles"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<CostQuery> }) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
-  if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
-  const me = await loadMe()
+  const { me } = await portalAccess()
   if (!me.customerId) redirect(me.roles.some(role => role.startsWith("Partner.")) ? `${ADMIN_PREFIX}/billing` : "/dashboard")
   const [access, query] = await Promise.all([loadModuleAccess(), searchParams])
   const azure = access.azureBilling && (!access.licenseBilling || query.tab === "azure")

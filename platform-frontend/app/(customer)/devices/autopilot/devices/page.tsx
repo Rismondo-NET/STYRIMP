@@ -1,9 +1,8 @@
 import ModuleAccessHint from "@/components/ModuleAccessHint"
 import PortalShell from "@/components/PortalShell"
 import AutopilotDevicesPage from "@/components/AutopilotDevicesPage"
-import { safeAuth } from "@/lib/auth"
-import { loadMe } from "@/lib/internal-api"
-import { customerCanView, hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
+import { portalAccess } from "@/lib/internal-api"
+import { customerCanView, outsideRole } from "@/lib/roles"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { redirect } from "next/navigation"
 import { ADMIN_PREFIX } from "@/lib/navigation"
@@ -11,18 +10,7 @@ import { ADMIN_PREFIX } from "@/lib/navigation"
 export const dynamic = "force-dynamic"
 
 export default async function CustomerAutopilotDevicesPage() {
-  const session = await safeAuth()
-
-  if (!session) {
-    redirect("/login")
-  }
-
-  const sessionRoles = session.user?.roles || []
-  if (!hasOnlyKnownRoles(sessionRoles)) {
-    redirect("/role-required")
-  }
-
-  const me = await loadMe()
+  const { me, roles: sessionRoles } = await portalAccess()
   const access = await loadModuleAccess()
 
   if (!me.customerId) {

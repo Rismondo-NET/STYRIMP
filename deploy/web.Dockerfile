@@ -30,4 +30,5 @@ COPY --from=build --chown=node:node /app/public ./public
 COPY LICENSE THIRD-PARTY-NOTICES.md platform-frontend/app/fonts/LICENSE.txt ./
 USER node
 EXPOSE 3000
-CMD ["node", "server.js"]
+# A partner and a customer session cookie can meet in one request while a browser changes sides.
+CMD ["node", "--max-http-header-size=24576", "server.js"]

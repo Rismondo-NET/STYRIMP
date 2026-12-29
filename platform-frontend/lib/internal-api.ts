@@ -1,3 +1,5 @@
+import { hasOnlyKnownRoles } from "./roles"
+import { safeAuth } from "./auth"
 import { redirect } from "next/navigation"
 import type { MeResponse } from "@/types/modules"
 import { headers } from "next/headers"
@@ -63,4 +65,23 @@ export async function loadMe() {
   const me = await readMe()
   if (!me) redirect("/signed-in")
   return me
+}
+
+
+// Existing guests and staff still need valid token roles. Organisation accounts
+// get their rights only from the same API record used to render the page.
+export async function portalAccess() {
+  const session = await safeAuth()
+  if (!session) redirect("/login")
+  if (session.kind !== "customer") {
+    const roles = session.user?.roles ?? []
+    if (!hasOnlyKnownRoles(roles)) redirect("/role-required")
+    return { me: await loadMe(), roles }
+  }
+  const me = await readMe().catch(() => undefined)
+  if (me === undefined || session.error) redirect("/customer-access?error=check")
+  if (!me) redirect("/customer-access")
+  if (!me.customerId || !hasOnlyKnownRoles(me.roles) || me.roles.some(role => role.startsWith("Partner.")))
+    redirect("/customer-access?error=check")
+  return { me: { ...me, organisationAccount: true }, roles: me.roles }
 }
