@@ -17,7 +17,6 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   const dialogRef = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  const previous = useRef<HTMLElement | null>(null)
   const listId = useId()
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
@@ -38,7 +37,6 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   }, [])
 
   const open = useCallback(() => {
-    previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     updateQuery("")
     setOpened(true)
     dialogRef.current?.showModal()
@@ -93,7 +91,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
     <button type="button" className="command-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" disabled={busy} onClick={open}>
       <Search aria-hidden="true" /><span className="command-trigger-label">Search or run an action</span><kbd>Ctrl K</kbd>
     </button>
-    <dialog ref={dialogRef} onClose={() => { setOpened(false); previous.current?.focus({ preventScroll: true }) }} className="command-dialog" aria-label="Search or run an action" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+    <dialog ref={dialogRef} onClose={() => setOpened(false)} className="command-dialog" aria-label="Search or run an action" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
       <div>
         <div className="command-search">
           <Search aria-hidden="true" />

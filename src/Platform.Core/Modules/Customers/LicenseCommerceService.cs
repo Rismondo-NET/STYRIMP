@@ -24,29 +24,31 @@ public sealed partial class LicenseCommerceService(
             .OrderByDescending(item => item.LastSeenAt)
             .ThenBy(item => item.FriendlyName)
             .ToListAsync(cancellationToken);
-        return rows.Select(item =>
+        return rows.Select(SubscriptionSummary).ToArray();
+    }
+
+    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item)
+    {
+        var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
+        return new LicenseSubscriptionSummaryItem
         {
-            var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
-            return new LicenseSubscriptionSummaryItem
-            {
-                TermEnd = dates.TermEnd,
-                NoEndDate = dates.NoEndDate,
-                CancellationAllowedUntilDate = dates.CancellationAllowedUntilDate,
-                Id = item.Id,
-                PartnerCenterSubscriptionId = item.PartnerCenterSubscriptionId,
-                FriendlyName = item.FriendlyName,
-                SkuPartNumber = item.SkuPartNumber,
-                OfferId = item.OfferId,
-                Quantity = item.Quantity,
-                Status = item.Status,
-                TermDuration = item.TermDuration,
-                BillingCycle = item.BillingCycle,
-                AutoRenewEnabled = item.AutoRenewEnabled,
-                IsAzurePlan = item.IsAzurePlan,
-                IsUsageBased = LicenseRequestPolicy.IsUsageBased(item),
-                LastSeenAt = item.LastSeenAt
-            };
-        }).ToArray();
+            TermEnd = dates.TermEnd,
+            NoEndDate = dates.NoEndDate,
+            CancellationAllowedUntilDate = dates.CancellationAllowedUntilDate,
+            Id = item.Id,
+            PartnerCenterSubscriptionId = item.PartnerCenterSubscriptionId,
+            FriendlyName = item.FriendlyName,
+            SkuPartNumber = item.SkuPartNumber,
+            OfferId = item.OfferId,
+            Quantity = item.Quantity,
+            Status = item.Status,
+            TermDuration = item.TermDuration,
+            BillingCycle = item.BillingCycle,
+            AutoRenewEnabled = item.AutoRenewEnabled,
+            IsAzurePlan = item.IsAzurePlan,
+            IsUsageBased = LicenseRequestPolicy.IsUsageBased(item),
+            LastSeenAt = item.LastSeenAt
+        };
     }
 
     public async Task<CustomerLicenseSubscriptionsSummary> SyncSubscriptionsAsync(Guid customerId, AuthenticatedUserContext? actor, CancellationToken cancellationToken = default, string trigger = "scheduled")

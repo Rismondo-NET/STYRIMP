@@ -9,10 +9,11 @@ using Platform.Core.Services;
 
 namespace Platform.API.Routes;
 
-public static class LicenseRoutes
+public static partial class LicenseRoutes
 {
     public static IEndpointRouteBuilder MapLicenseRoutes(this IEndpointRouteBuilder app)
     {
+        MapSubscriptionReads(app);
         app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/catalog",
             (Guid customerId, HttpContext context, PlatformDbContext db, LicenseCatalog catalog) =>
             {

@@ -5,6 +5,23 @@ namespace Platform.Tests;
 public sealed class SubscriptionDatesTests
 {
     [Theory]
+    [InlineData("2027-03-27T23:00:00Z", "2027-03-28")]
+    [InlineData("2027-10-30T22:00:00Z", "2027-10-31")]
+    public void Windows_include_the_last_Vienna_day_across_clock_changes(string instant, string day)
+    {
+        var today = SubscriptionDates.LocalDate(DateTimeOffset.Parse(instant));
+        Assert.Equal(DateOnly.Parse(day), today);
+        foreach (var window in new[] { 30, 60, 90 })
+        {
+            var dates = SubscriptionDates.Read(null, new DateTimeOffset(today.AddDays(window).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero));
+            Assert.True(dates.Matches(window.ToString(), true, "P1Y", today));
+            Assert.False(dates.Matches(window.ToString(), true, "P1Y", today.AddDays(-1)));
+            Assert.False(SubscriptionDates.Read(null).Matches(window.ToString(), true, "P1Y", today));
+            Assert.False(SubscriptionDates.Read(null, DateTimeOffset.MaxValue).Matches(window.ToString(), true, "P1Y", today));
+        }
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("{")]
     [InlineData("[]")]

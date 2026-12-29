@@ -1,5 +1,7 @@
 "use client"
 
+import { useSubscriptionPages } from "./useSubscriptionPages"
+import type { SubscriptionSender } from "./subscription-lookup"
 import InventoryUpdate from "@/components/InventoryUpdate"
 import { reductionSize, seatNotice, type SeatReport } from "@/lib/reducible-seats"
 import { useReducibleSeats } from "./useReducibleSeats"
@@ -56,11 +58,14 @@ export type SubmitBasketResult = {
   submittedDraftIds: string[]
 }
 
+const noSubscriptions: LicenseSubscriptionSummaryItem[] = []
+
 type LicenseWorkbenchProps = {
   audience: "admin" | "customer"
   tenantId: string
   commerceMode: string
-  subscriptions: LicenseSubscriptionSummaryItem[]
+  subscriptions?: LicenseSubscriptionSummaryItem[]
+  previewSender?: SubscriptionSender
   canManageActions: boolean
   userId: string
   lastSyncAt?: string | null
@@ -325,7 +330,8 @@ export default function LicenseWorkbench({
   audience,
   tenantId,
   commerceMode,
-  subscriptions,
+  subscriptions = noSubscriptions,
+  previewSender,
   canManageActions,
   lastSyncAt,
   userId,
@@ -368,17 +374,6 @@ export default function LicenseWorkbench({
   const filter = searchParams.get("renewal")
   const renewal = filter && Object.hasOwn(renewalFilters, filter) ? filter as RenewalFilter : ""
   const [now, setNow] = useState(previewTime ?? Date.now)
-  useEffect(() => {
-    if (preview) return
-    // Refresh at the next cancellation deadline, and at least once a minute for the calendar filter.
-    const next = subscriptions.reduce((at, item) => {
-      const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
-      return deadline > now ? Math.min(at, deadline) : at
-    }, now + 60_000)
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [subscriptions, now, preview])
-
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
   const [isHydrated, setIsHydrated] = useState(false)
@@ -417,6 +412,18 @@ export default function LicenseWorkbench({
   const restrictions = [mode === "view_only" && "View only", syncEnabled === false && "Auto-sync is off"].filter(Boolean).join(" · ")
   const effectiveCanManageActions = canManageActions && !moduleDisabled && mode !== "view_only"
 
+  const seatBase = !preview && catalogCustomerId && !moduleDisabled
+    ? `/api/v1/${audience === "admin" ? "admin/" : ""}customers/${encodeURIComponent(catalogCustomerId)}/licenses/subscriptions` : null
+  const base = previewSender ? "/preview/subscriptions" : seatBase
+  const draftIds = drafts.filter(d => d.source === "subscription").map(d => d.partnerCenterSubscriptionId)
+  const pages = useSubscriptionPages(base, activeTab === "subscriptions",
+    { search: subscriptionSearch, status: subscriptionFilter, renewal }, draftIds, lastSyncAt, previewSender)
+  const page = pages.server.page
+  const checked = base ? pages.lookup.data ?? noSubscriptions : subscriptions
+  const checking = !!base && draftIds.length > 0 && !pages.lookup.data
+  const current = base ? activeTab === "subscriptions" ? pages.current : pages.ownership.data?.total
+    : subscriptions.filter(item => !isDeletedStatus(item.status)).length
+  const unavailable = error || (activeTab === "subscriptions" ? pages.server.failure && !page : pages.ownership.data === null)
   const hasFilters = subscriptionSearch || renewal || subscriptionFilter !== DEFAULT_SUBSCRIPTION_FILTER
   const matchingSubscriptions = useMemo(() => {
     const needle = normalize(subscriptionSearch)
@@ -433,6 +440,18 @@ export default function LicenseWorkbench({
       })
   }, [subscriptionSearch, subscriptions, renewal, now])
   const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
+
+  const rows = base ? page?.items ?? noSubscriptions : filteredSubscriptions
+  useEffect(() => {
+    if (preview) return
+    // Refresh at the next cancellation deadline, and at least once a minute for the calendar filter.
+    const next = [...rows, ...checked].reduce((at, item) => {
+      const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
+      return deadline > now ? Math.min(at, deadline) : at
+    }, now + 60_000)
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [rows, checked, now, preview])
 
   function setTab(nextTab: TabKey) {
     const next = new URLSearchParams(searchParams.toString())
@@ -472,24 +491,22 @@ export default function LicenseWorkbench({
 
   // A saved change can outlive the subscription state that allowed it. Never silently change the request.
   const outdated = drafts.filter(draft => {
-    if (draft.source !== "subscription" || isLoading) return false
-    const item = subscriptions.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
+    if (draft.source !== "subscription" || isLoading || checking) return false
+    const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     return !item || item.isAzurePlan || !subscriptionChanges(item.status, item.isUsageBased).includes(draft.actionType)
   })
   const reductions = new Map<string, { item: LicenseSubscriptionSummaryItem; count: number }>()
   for (const draft of drafts) {
     if (draft.source !== "subscription" || outdated.includes(draft) || isLoading) continue
-    const item = subscriptions.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
+    const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     const count = reductionSize(draft.actionType, draft.requestedQuantity, item?.quantity)
     if (item && count) reductions.set(draft.id, { item, count })
   }
-  const seatBase = !preview && catalogCustomerId && !moduleDisabled
-    ? `/api/v1/${audience === "admin" ? "admin/" : ""}customers/${encodeURIComponent(catalogCustomerId)}/licenses/subscriptions` : null
   const reportFor = useReducibleSeats(seatBase, Array.from(reductions.values(), entry => entry.item))
 
   function timing(draft: LicenseBasketDraft) {
     if (draft.source !== "subscription") return null
-    const item = subscriptions.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
+    const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     const deadline = item ? changeNotice(item, draft.actionType, draft.requestedQuantity, now) : null
     const reduction = reductions.get(draft.id)
     if (!reduction) return deadline
@@ -501,7 +518,7 @@ export default function LicenseWorkbench({
   }
 
   const invalidQuantity = drafts.some(draft => isDraftQuantityEditable(draft) && !validQuantity(Number(draft.requestedQuantity)))
-  const cannotSubmit = !effectiveCanManageActions || !drafts.length || isLoading || isSubmitting || outdated.length > 0 || invalidQuantity
+  const cannotSubmit = !effectiveCanManageActions || !drafts.length || checking || isLoading || isSubmitting || outdated.length > 0 || invalidQuantity
 
   async function submitDrafts() {
     if (!onSubmitBasket || cannotSubmit) return
@@ -540,6 +557,7 @@ export default function LicenseWorkbench({
 
   function renderShopTab() {
     if (moduleDisabled) return null
+    if (base && pages.ownership.data === undefined) return <LicenseWorkbenchSkeleton activeTab="shop" />
     if (catalog === undefined) return <LicenseWorkbenchSkeleton activeTab="shop" />
     if (catalog === null) return <div className="empty-panel" role="alert">
       <p className="empty-panel-title">Could not load the license catalogue</p>
@@ -552,7 +570,8 @@ export default function LicenseWorkbench({
         ? <><a className="summary-link" href={catalogCustomerId ? `${ADMIN_PREFIX}/settings/price-lists?customerId=${encodeURIComponent(catalogCustomerId)}` : "/preview/price-lists"}>Upload the price list for {countryName(catalog.market)}</a> to fill the shop.</>
         : <>Ask your partner to upload the price list for {countryName(catalog.market)}.</>}</p>
     </div>
-    return <>{shopNotice}<LicenseShop catalog={catalog} subscriptions={subscriptions} priceCustomerId={priceCustomerId} previewPrices={previewPrices}
+    return <>{shopNotice}{base && pages.ownership.data === null
+      ? <p role="alert">Could not check which licenses you already have. <Button variant="outline" onClick={pages.ownership.retry}>Retry</Button></p> : null}<LicenseShop catalog={catalog} subscriptions={pages.ownership.data?.items ?? subscriptions} priceCustomerId={priceCustomerId} previewPrices={previewPrices}
       canRequest={effectiveCanManageActions} disabled={Boolean(isSubmitting)} onAdd={addDraft} /></>
   }
 
@@ -571,9 +590,10 @@ export default function LicenseWorkbench({
   }
 
   function renderSubscriptionsTab() {
-    if (error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
-    const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : subscriptions.length ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : subscriptions.length ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
-    return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={filteredSubscriptions}
+    if (!base && error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
+    const hasSubscriptions = base ? page?.counts.all : subscriptions.length
+    const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : hasSubscriptions ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : hasSubscriptions ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
+    return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
       status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
       canRequest={effectiveCanManageActions} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
   }
@@ -589,7 +609,7 @@ export default function LicenseWorkbench({
         <div>
           <h1 className="page-heading">Licenses</h1>
           <div className="autopilot-stats" aria-live="polite">
-            {isLoading ? <span>Loading licenses...</span> : error ? <span>Subscriptions unavailable</span> : <span><b>{subscriptions.filter((item) => !isDeletedStatus(item.status)).length}</b> subscriptions</span>}
+            {unavailable ? <span>Subscriptions unavailable</span> : isLoading || current == null ? <span>Loading licenses...</span> : <span><b>{current}</b> subscriptions</span>}
             <span>Last sync {formatDateTime(lastSyncAt, "not recorded")}{lastSyncAt && now - Date.parse(lastSyncAt) > 48 * 60 * 60 * 1000 ? " · Data may be out of date" : null}<InventoryUpdate area="licenses" customerId={catalogCustomerId} admin={audience === "admin"} at={lastSyncAt} preview={preview} /></span>
           </div>
         </div>
@@ -636,7 +656,7 @@ export default function LicenseWorkbench({
       </div>
       <div className="license-workspace-with-cart">
         <section id={`license-panel-${activeTab}`} role="tabpanel" aria-labelledby={`license-tab-${activeTab}`} className="autopilot-table-region">
-          {!isLoading && !error && activeTab === "subscriptions" ? <span className="sr-only" role="status">{filteredSubscriptions.length} subscriptions</span> : null}
+          {!isLoading && !error && activeTab === "subscriptions" ? <span className="sr-only" role="status">{page?.total ?? filteredSubscriptions.length} subscriptions</span> : null}
           {isLoading ? <LicenseWorkbenchSkeleton activeTab={activeTab} /> : <>
             {activeTab === "shop" ? renderShopTab() : null}
             {activeTab === "subscriptions" ? renderSubscriptionsTab() : null}
@@ -644,6 +664,9 @@ export default function LicenseWorkbench({
         </section>
         {effectiveCanManageActions && <aside id="request-cart" tabIndex={-1} className="license-request-cart" aria-labelledby="license-cart-title">
           <div className="license-cart-heading"><h2 id="license-cart-title">Request cart <span>({drafts.length})</span></h2></div>
+          {checking && (pages.lookup.data === null
+            ? <p role="alert">Could not check saved requests. <Button onClick={pages.lookup.retry}>Retry</Button></p>
+            : <p role="status">Checking saved requests...</p>)}
           {drafts.length === 0 ? <p className="license-cart-empty">Add a product or subscription change.</p> : <div className="license-cart-lines">
             {drafts.map((draft) => outdated.includes(draft) ? <article key={draft.id} className="license-cart-line">
               <strong>{draft.title}</strong>

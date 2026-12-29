@@ -2,6 +2,7 @@ import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } fro
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
 import { isDeletedStatus } from "./subscription-status.ts"
 
+export type OwnershipItem = Pick<LicenseSubscriptionSummaryItem, "offerId" | "skuPartNumber" | "friendlyName" | "status" | "quantity" | "isAzurePlan">
 export type CatalogTerm = { termDuration: string; billingPlan: string }
 export type CatalogOffer = {
   productId: string
@@ -92,7 +93,7 @@ export function findCatalogOfferByAction(action: LicenseCommerceActionSummary, c
   return title ? { title } : action.actionType === "buy" && identifier ? { title: identifier } : undefined
 }
 
-export function resolveCatalogOwnership(offer: CatalogOffer, subscriptions: readonly LicenseSubscriptionSummaryItem[]) {
+export function resolveCatalogOwnership(offer: CatalogOffer, subscriptions: readonly OwnershipItem[]) {
   let related = false
   for (const sub of subscriptions) {
     if (isDeletedStatus(sub.status)) continue
@@ -109,7 +110,7 @@ export function resolveCatalogOwnership(offer: CatalogOffer, subscriptions: read
   return { state: related ? "related" as const : "not_owned" as const }
 }
 
-function rank(offer: CatalogOffer, subscriptions: readonly LicenseSubscriptionSummaryItem[]) {
+function rank(offer: CatalogOffer, subscriptions: readonly OwnershipItem[]) {
   const ownership = resolveCatalogOwnership(offer, subscriptions)
   if (ownership.state === "owned") return 0
   if (ownership.state === "related") return 1
@@ -117,7 +118,7 @@ function rank(offer: CatalogOffer, subscriptions: readonly LicenseSubscriptionSu
     && offer.category === "Microsoft 365 & Office" ? 2 : 3
 }
 
-export function catalogResults(offers: readonly CatalogOffer[], subscriptions: readonly LicenseSubscriptionSummaryItem[],
+export function catalogResults(offers: readonly CatalogOffer[], subscriptions: readonly OwnershipItem[],
   filters: CatalogFilters) {
   const words = normalized(filters.search).split(/\s+/).filter(Boolean)
   const matches = offers.filter(offer => {

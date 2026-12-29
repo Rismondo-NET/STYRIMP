@@ -1,3 +1,4 @@
+import type { useSubscriptionPages } from "./useSubscriptionPages"
 import type { ReactNode } from "react"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
@@ -18,6 +19,7 @@ function statusLabel(item: Item) {
 const statuses = { all: "All", active: "Active", suspended: "Suspended", deleted: "Deleted or unlisted" }
 
 type Props = {
+  pages?: ReturnType<typeof useSubscriptionPages>
   userId: string
   matching: Item[]
   rows: Item[]
@@ -32,8 +34,8 @@ type Props = {
   requestLabel: (item: Item) => string | null
 }
 
-export function SubscriptionInventory({ userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
-  const counts = Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
+export function SubscriptionInventory({ pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
+  const counts = pages ? pages.server.page?.counts ?? {} : Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
   const columns: Column<Item>[] = [
     { key: "name", label: "Subscription", width: 260, min: 180, max: 600, text: item => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId },
@@ -54,6 +56,7 @@ export function SubscriptionInventory({ userId, matching, rows, status, renewal,
     { key: "seen", label: "Last seen", width: 170, min: 110, max: 360, text: item => formatDateTime(item.lastSeenAt), sort: item => Date.parse(item.lastSeenAt ?? "") },
   ]
   return <InventoryTable selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${canRequest ? "" : "-view"}:${userId}`}
+    server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages}
     rows={rows} columns={canRequest ? columns : columns.filter(c => c.key !== "request")}
     defaults={canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
     category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,

@@ -7,17 +7,16 @@ import LicenseWorkbench, { type LicenseBasketDraft, type SubmitBasketResult } fr
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
 import { request as billingRequest, type Customer as BillingCustomer } from "@/lib/billing"
 import { submitLicenseRequests, type RequestNotice } from "@/lib/license-requests"
-import type { CustomerLicenseSubscriptionsSummary, CustomerListItem, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { CustomerLicenseSubscriptionsSummary, CustomerListItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 type Props = {
   me: MeResponse
   customer: CustomerListItem
-  subscriptions: LicenseSubscriptionSummaryItem[] | null
 }
 
-export default function AdminLicensesPage({ me, customer, subscriptions }: Props) {
+export default function AdminLicensesPage({ me, customer }: Props) {
   const router = useRouter()
   const [refreshing, startRefresh] = useTransition()
   const [syncing, setSyncing] = useState(false)
@@ -77,7 +76,6 @@ export default function AdminLicensesPage({ me, customer, subscriptions }: Props
     tenantId={customer.tenantId}
     commerceMode={customer.licensesCommerceMode}
     syncEnabled={customer.licensesSyncEnabled}
-    subscriptions={subscriptions ?? []}
     canManageActions={customer.status === "active"}
     userId={me.userId}
     azureHref={`${ADMIN_PREFIX}/azure?customerId=${encodeURIComponent(customer.id)}`}
@@ -88,7 +86,6 @@ export default function AdminLicensesPage({ me, customer, subscriptions }: Props
     priceCustomerId={customer.id}
     shopNotice={withoutMarkup ? <MissingMarkup href={`${ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customer.id)}`} /> : null}
     notice={notice}
-    error={subscriptions ? null : "Could not load subscriptions right now."}
     headerActions={<Button type="button" variant="outline" onClick={() => void handleRunSync()} disabled={busy || customer.status !== "active"}>{syncing || refreshing ? "Syncing licenses..." : "Sync now"}</Button>}
     onSubmitBasket={handleSubmitBasket}
   />

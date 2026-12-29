@@ -5,7 +5,6 @@ import { fetchInternalJson, InternalApiError, portalAccess } from "@/lib/interna
 import { customerCanView, outsideRole } from "@/lib/roles"
 import type {
   CustomerLicenseCapabilities,
-  LicenseSubscriptionSummaryItem,
 } from "@/types/customers"
 import { legacyOrdersHref } from "@/lib/navigation"
 import { loadModuleAccess } from "@/lib/overview-loader"
@@ -63,10 +62,9 @@ export default async function CustomerLicensesRoute({ searchParams }: PageProps)
     redirect("/dashboard")
   }
 
-  const [access, capabilitiesResult, subscriptionsResult] = await Promise.all([
+  const [access, capabilitiesResult] = await Promise.all([
     loadModuleAccess(),
     loadOptionalJson<CustomerLicenseCapabilities>(`/api/v1/customers/${me.customerId}/licenses/capabilities`),
-    loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`/api/v1/customers/${me.customerId}/licenses/subscriptions`),
   ])
 
   const inRole = customerCanView(me.roles, "licenses")
@@ -89,8 +87,7 @@ export default async function CustomerLicensesRoute({ searchParams }: PageProps)
         azureEnabled={access.azureEnabled}
         moduleDisabledMessage={<>Licenses are not enabled for this organisation. <ModuleAccessHint roles={me.roles} /></>}
         initialCapabilities={capabilitiesResult.data}
-        initialSubscriptions={subscriptionsResult.data ?? []}
-        initialError={moduleDisabled ? null : subscriptionsResult.error ?? capabilitiesResult.error}
+        initialError={moduleDisabled ? null : capabilitiesResult.error}
       />}
     </PortalShell>
   )

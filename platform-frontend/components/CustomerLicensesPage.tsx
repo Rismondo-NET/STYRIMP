@@ -4,7 +4,6 @@ import { useState } from "react"
 import LicenseWorkbench, { type LicenseBasketDraft, type SubmitBasketResult } from "@/components/licenses/LicenseWorkbench"
 import type {
   CustomerLicenseCapabilities,
-  LicenseSubscriptionSummaryItem,
 } from "@/types/customers"
 import { submitLicenseRequests, type RequestNotice } from "@/lib/license-requests"
 import type { MeResponse } from "@/types/modules"
@@ -16,7 +15,6 @@ type Props = {
   azureEnabled: boolean
   moduleDisabledMessage: React.ReactNode
   initialCapabilities: CustomerLicenseCapabilities | null
-  initialSubscriptions: LicenseSubscriptionSummaryItem[]
   initialError: string | null
 }
 
@@ -27,7 +25,6 @@ export default function CustomerLicensesPage({
   azureEnabled,
   moduleDisabledMessage,
   initialCapabilities: capabilities,
-  initialSubscriptions: subscriptions,
   initialError,
 }: Props) {
   const [notice, setNotice] = useState<RequestNotice | null>(null)
@@ -52,7 +49,6 @@ export default function CustomerLicensesPage({
       audience="customer"
       tenantId={me.customer?.tenantId || me.homeTenantId || "Tenant not available"}
       commerceMode={capabilities?.commerceMode || "approval_required"}
-      subscriptions={subscriptions}
       canManageActions={moduleDisabled ? false : (capabilities?.canManageActions ?? false)}
       key={`${me.userId}:${me.customer?.tenantId}`}
       userId={me.userId}
