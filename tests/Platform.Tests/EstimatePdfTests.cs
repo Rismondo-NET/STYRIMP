@@ -126,6 +126,7 @@ public sealed class EstimatePdfDatabaseTests(DatabaseFactory host) : IClassFixtu
         {
             c.BillingMarket = "AT";
             c.BillingMarkupPercent = 25.25m;
+            c.AzureMarkupPercent = 0;
             c.AllowedModules = ["prices"];
         });
         await BillingDatabaseTests.Import(admin, BillingTests.Header.Replace("Extra", "SkuTitle,PricingTierRangeMin") +

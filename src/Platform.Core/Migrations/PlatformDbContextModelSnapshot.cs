@@ -513,6 +513,11 @@ namespace Platform.Core.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
+                    b.Property<decimal?>("AzureMarkupPercent")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)")
+                        .HasColumnName("azure_markup_percent");
+
                     b.Property<string>("Currency")
                         .IsRequired()
                         .HasColumnType("text")
@@ -707,6 +712,11 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
                         .HasColumnName("autopilot_partner_center_sync_enabled");
+
+                    b.Property<decimal?>("AzureMarkupPercent")
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)")
+                        .HasColumnName("azure_markup_percent");
 
                     b.Property<string>("BillingMarket")
                         .HasColumnType("text")

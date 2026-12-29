@@ -34,6 +34,18 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
+    public async Task Stale_partner_switch_cannot_restore_withdrawn_billing_access()
+    {
+        var (customer, _) = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["costs"]);
+        var partner = await host.AddPartnerAsync();
+        var path = $"/api/admin/customers/{customer.Id}/modules";
+        var stale = new { originalAllowedModules = new[] { "costs", "azure-costs" }, allowedModules = new[] { "azure-costs" } };
+        Assert.Equal(HttpStatusCode.Conflict, (await partner.PatchAsJsonAsync(path, stale, Token)).StatusCode);
+        Assert.Equal(["costs"], await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == customer.Id)
+            .Select(c => c.AllowedModules).SingleAsync(Token)));
+    }
+
+    [Fact]
     public async Task A_partner_change_waits_for_the_customer_and_returns_the_stored_choice()
     {
         var id = (await host.AddCustomerAsync(configure: c => c.AllowedModules = ["licenses"])).Customer.Id;
@@ -54,7 +66,7 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
     [Fact]
     public async Task All_off_applies_immediately_but_leaves_settings_partner_access_and_sync_available()
     {
-        var (customer, client) = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["autopilot", "licenses", "azure", "costs", "prices"]);
+        var (customer, client) = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["autopilot", "licenses", "azure", "costs", "azure-costs", "prices"]);
         var root = $"/api/v1/customers/{customer.Id}";
         var settings = root + "/modules";
         var off = new { enabledModules = Array.Empty<string>(), original = await client.GetFromJsonAsync<Option[]>(settings, Token) };
@@ -65,21 +77,21 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
         (await client.PutAsJsonAsync(settings, off, Token)).EnsureSuccessStatusCode();
         var options = await client.GetFromJsonAsync<Option[]>(settings, Token);
         (await client.PutAsJsonAsync(settings, new { off.enabledModules, original = options }, Token)).EnsureSuccessStatusCode();
-        Assert.Equal(5, options!.Length);
+        Assert.Equal(6, options!.Length);
         Assert.All(options, option => Assert.False(option.Enabled));
         var manifest = await client.GetFromJsonAsync<Option[]>("/api/v1/modules", Token);
         Assert.All(manifest!, option => Assert.False(option.Enabled));
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(subscriptions, Token)).StatusCode);
-        foreach (var route in new[] { "/billing/estimate", "/billing/prices", "/devices/overview", "/azure/actions" })
+        foreach (var route in new[] { "/billing/estimate", "/azure/costs", "/billing/prices", "/devices/overview", "/azure/actions" })
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + route, Token)).StatusCode);
         var partner = await host.AddPartnerAsync();
         Assert.Equal(HttpStatusCode.OK, (await partner.GetAsync(subscriptions, Token)).StatusCode);
         var detail = await partner.GetFromJsonAsync<JsonElement>($"/api/admin/customers/{customer.Id}", Token);
-        Assert.Equal(5, detail.GetProperty("customer").GetProperty("disabledModules").GetArrayLength());
+        Assert.Equal(6, detail.GetProperty("customer").GetProperty("disabledModules").GetArrayLength());
         var audit = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(e => e.CustomerId == customer.Id && e.Action == "customer.disabled_modules.changed", Token));
         using var change = JsonDocument.Parse(audit.Detail!);
         Assert.Equal(0, change.RootElement.GetProperty("before").GetArrayLength());
-        Assert.Equal(5, change.RootElement.GetProperty("after").GetArrayLength());
+        Assert.Equal(6, change.RootElement.GetProperty("after").GetArrayLength());
         host.PartnerCenter.Subscriptions[customer.PartnerCenterId] = [];
         var refresh = host.Factory.Services.GetRequiredService<InventoryRefresh>();
         Assert.Equal("synced", (await refresh.RunAsync(customer.Id, false, RefreshReason.Scheduled, token: Token)).Outcome);
@@ -127,6 +139,33 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
         (await client.PutAsJsonAsync(path, new { original, enabledModules }, Token)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path, new { original, enabledModules = new[] { "azure" } }, Token)).StatusCode);
         Assert.Single(await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.CustomerId == customer.Id && e.Action == "customer.disabled_modules.changed").ToListAsync(Token)));
+    }
+
+    [Fact]
+    public async Task Azure_markup_round_trip_preserves_license_rates_and_portal_access()
+    {
+        var (customer, _) = await host.AddCustomerAsync(configure: c =>
+        {
+            c.AllowedModules = ["azure", "costs"];
+            c.BillingMarkupPercent = 12.34m;
+            c.AzureMarkupPercent = 0;
+        });
+        await host.UseDatabaseAsync(async db =>
+        {
+            Assert.False(db.Database.HasPendingModelChanges());
+            await db.BillingSettings.ExecuteUpdateAsync(s => s.SetProperty(x => x.MarkupPercent, 23m)
+                .SetProperty(x => x.AzureMarkupPercent, 19m), Token);
+            await db.Database.MigrateAsync("20261229061106_AddAzureCosts", Token);
+            await db.Database.MigrateAsync(Token);
+            var upgraded = await db.Customers.SingleAsync(c => c.Id == customer.Id, Token);
+            var settings = await db.BillingSettings.SingleAsync(Token);
+            Assert.Equal(customer.AllowedModules, upgraded.AllowedModules);
+            Assert.Equal(12.34m, upgraded.BillingMarkupPercent);
+            Assert.Equal(23m, settings.MarkupPercent);
+            Assert.Null(settings.AzureMarkupPercent);
+            Assert.Null(upgraded.AzureMarkupPercent);
+            return true;
+        });
     }
 
     [Fact]

@@ -1,18 +1,10 @@
-import { canLoadCosts, type Usage } from "@/lib/azure-costs"
-import { loadOptionalJson } from "@/lib/overview-loader"
-import AzureCosts, { AzureTabs } from "./AzureCosts"
+import { azureBillingUrl } from "@/lib/azure-costs"
 import AzureSubscriptionsPage from "./AzureSubscriptionsPage"
 import type { WorkspaceProps } from "./AzureWorkspace"
 
-export default async function AzurePage({ tab, month, billingEnabled, ...props }: WorkspaceProps & {
-  tab?: string; month?: string; billingEnabled?: boolean
-}) {
+export default function AzurePage({ azureBilling, ...props }: WorkspaceProps & { azureBilling?: boolean }) {
   const admin = !!props.customers
-  const allowed = canLoadCosts(props.roles, props.access === "enabled", !!billingEnabled)
-  if (allowed && tab === "costs") {
-    const path = `/api/v1/${admin ? "admin/" : ""}customers/${encodeURIComponent(props.customerId)}/azure/costs`
-    const { data } = await loadOptionalJson<Usage>(path + (month ? "?month=" + encodeURIComponent(month) : ""))
-    return <AzureCosts admin={admin} data={data} />
-  }
-  return <AzureSubscriptionsPage {...props} tabs={allowed && <AzureTabs costs={false} />} />
+  const link = (admin || azureBilling) && <a className="summary-link"
+    href={azureBillingUrl(admin, { customerId: admin ? props.customerId : undefined })}>View costs</a>
+  return <AzureSubscriptionsPage {...props} tabs={link} />
 }

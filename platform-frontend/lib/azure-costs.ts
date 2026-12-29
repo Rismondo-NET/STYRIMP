@@ -4,13 +4,24 @@ export type Amount = { name: string; id?: string | null; total: number | null; c
 export type Usage = {
   month: string | null; months: string[]; dataThrough: string; lastSyncedAt: string; stale: boolean; currency: string
   total: number | null; previousTotal: number | null; days: Amount[]; subscriptions: Amount[]; services: Amount[]
+  subscriptionId?: string | null; portalVisible?: boolean
   markupPercent?: number | null; cost?: number; previousCost?: number | null
 }
 
-export function canLoadCosts(roles: readonly string[], azure: boolean, billing: boolean) {
-  return roles.includes("Partner.Admin") || (azure && billing && (roles.includes("Customer.Admin") ||
-    (roles.includes("Customer.BillingReader") && (roles.includes("Customer.Viewer") || roles.includes("Customer.LicenseManager")))))
+export type CostQuery = { customerId?: string | string[]; tab?: string; month?: string; subscriptionId?: string }
+
+export function azureBillingUrl(admin: boolean, query: CostQuery, preview = false) {
+  const params = new URLSearchParams({ tab: "azure" })
+  const ids = query.customerId
+  if (ids !== undefined) for (const id of Array.isArray(ids) ? ids : [ids]) params.append("customerId", id)
+  if (query.month) params.set("month", query.month)
+  if (query.subscriptionId) params.set("subscriptionId", query.subscriptionId)
+  const path = preview ? `/preview/${admin ? "admin" : "customer"}-billing` : admin ? "/admin/billing" : "/billing"
+  return path + "?" + params
 }
+
+export const reportSubscriptions = (data: Usage) =>
+  data.subscriptionId ? data.subscriptions.filter(item => item.id === data.subscriptionId) : data.subscriptions
 
 export function dailyBars(values: number[]) {
   const high = Math.max(0, ...values)
@@ -24,7 +35,7 @@ export function usageCsv(data: Usage, admin: boolean) {
   const rows: (string | number)[][] = [["Month", "Data through", "State", "Updated", "Currency", "Group", "Name", "Subscription ID",
     ...(admin ? ["Microsoft cost", "Markup (%)"] : []), "Estimated price before tax"]]
   for (const [group, items] of [["Month", [{ name: data.month!, total: data.total, cost: data.cost }]], ["Day", data.days],
-    ["Subscription", data.subscriptions], ["Service", data.services]] as [string, Amount[]][]) {
+    ["Subscription", reportSubscriptions(data)], ["Service", data.services]] as [string, Amount[]][]) {
     for (const item of items) rows.push([data.month!, data.dataThrough, "Provisional", data.lastSyncedAt.slice(0, 10), data.currency,
       group, item.name, item.id ?? "", ...(admin ? [item.cost ?? "", data.markupPercent ?? ""] : []), item.total ?? ""])
   }

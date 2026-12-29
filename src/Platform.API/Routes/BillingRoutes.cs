@@ -15,9 +15,23 @@ namespace Platform.API.Routes;
 public static class BillingRoutes
 {
     private sealed record Replacement([property: JsonRequired] Guid ActiveId);
-    private sealed record Markup([property: JsonRequired] decimal? MarkupPercent);
-    private sealed record Overrides([property: JsonRequired] decimal? MarkupPercent,
-        [property: JsonRequired] string? Market, bool? Enabled, bool? ShowPrices);
+    private record Markup([property: JsonRequired] decimal? MarkupPercent)
+    {
+        // Older clients omit the field. Only an explicit null restores inheritance.
+        [JsonIgnore] public bool HasAzureMarkup { get; private init; }
+        public decimal? AzureMarkupPercent
+        {
+            get;
+            init { field = value; HasAzureMarkup = true; }
+        }
+        /// <summary>The values the sender started from. When given, a change made in the meantime is refused, not overwritten.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Starting? Original { get; init; }
+    }
+    private sealed record Starting([property: JsonRequired] decimal? MarkupPercent,
+        [property: JsonRequired] decimal? AzureMarkupPercent, string? Market = null);
+    private const string PricesChanged = "These prices were changed in the meantime. Reload the page, then make your change again.";
+    private sealed record Overrides(decimal? MarkupPercent,
+        [property: JsonRequired] string? Market, bool? Enabled, bool? ShowPrices, bool? AzureEnabled = null) : Markup(MarkupPercent);
     private sealed record Change(string Market, string Currency, int? Customers, int? Products);
     private sealed record Impact(int Customers, int Products);
 
@@ -48,7 +62,7 @@ public static class BillingRoutes
         admin.MapGet("/settings", async (PlatformDbContext db, CancellationToken token) =>
         {
             var s = await db.BillingSettings.AsNoTracking().SingleAsync(token);
-            return Results.Ok(new { s.Market, s.Currency, s.MarkupPercent, countries = Regions.Countries, month = Regions.Month });
+            return Results.Ok(new { s.Market, s.Currency, s.MarkupPercent, s.AzureMarkupPercent, countries = Regions.Countries, month = Regions.Month });
         });
         admin.MapGet("/customers", async (PlatformDbContext db, CancellationToken token) =>
         {
@@ -59,6 +73,8 @@ public static class BillingRoutes
                 c.Id, c.Name, market = c.BillingMarket, markupPercent = c.BillingMarkupPercent,
                 effectiveMarket = c.BillingMarket ?? defaults.Market, effectiveCurrency = defaults.Currency,
                 effectiveMarkup = c.BillingMarkupPercent ?? defaults.MarkupPercent,
+                c.AzureMarkupPercent, effectiveAzureMarkup = Pricing.AzureMarkup(c, defaults),
+                azureEnabled = HasModule(c, "azure-costs"),
                 enabled = HasModule(c, "costs"), showPrices = HasModule(c, "prices"), c.LicensesCommerceMode
             }));
         });
@@ -236,36 +252,49 @@ public static class BillingRoutes
 
     private static async Task<IResult> MarkupAsync(HttpContext http, PlatformDbContext db, IAuditService audit, CancellationToken token)
     {
-        var value = (await ReadAsync<Markup>(http, token)).MarkupPercent;
+        var input = await ReadAsync<Markup>(http, token);
+        var value = input.MarkupPercent;
+        Validate(input.AzureMarkupPercent, null, null);
         Validate(value, null, null);
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var settings = await LockSettingsAsync(db, token);
         var previous = settings.MarkupPercent;
+        var previousAzure = settings.AzureMarkupPercent;
+        if (input.Original is { } start && (start.MarkupPercent != previous || start.AzureMarkupPercent != previousAzure))
+            return Error(409, PricesChanged);
         settings.MarkupPercent = value;
+        if (input.HasAzureMarkup) settings.AzureMarkupPercent = input.AzureMarkupPercent;
         await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "billing.markup.changed",
-            "billing_settings", null, "success", new { previous, value }, token);
+            "billing_settings", null, "success", new { previous, value, previousAzure, settings.AzureMarkupPercent }, token);
         await tx.CommitAsync(token);
-        return Results.Ok(new { markupPercent = value });
+        return Results.Ok(new { markupPercent = value, settings.AzureMarkupPercent });
     }
 
     private static async Task<IResult> CustomerAsync(Guid customerId, HttpContext http, PlatformDbContext db, IAuditService audit, CancellationToken token)
     {
         var input = await ReadAsync<Overrides>(http, token);
         Validate(input.MarkupPercent, input.Market, null);
+        Validate(input.AzureMarkupPercent, null, null);
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await LockSettingsAsync(db, token);
         await db.Database.ExecuteSqlAsync($"SELECT 1 FROM customers WHERE id = {customerId} FOR NO KEY UPDATE", token);
         var c = await db.Customers.SingleOrDefaultAsync(c => c.Id == customerId, token);
         if (c == null) return Error(404, "Customer not found. Choose another customer.");
+        if (input.Original is { } start && (start.MarkupPercent != c.BillingMarkupPercent
+            || start.AzureMarkupPercent != c.AzureMarkupPercent || start.Market != c.BillingMarket)) return Error(409, PricesChanged);
         var previous = new Overrides(c.BillingMarkupPercent, c.BillingMarket,
-            HasModule(c, "costs"), HasModule(c, "prices"));
+            HasModule(c, "costs"), HasModule(c, "prices"), HasModule(c, "azure-costs")) { AzureMarkupPercent = c.AzureMarkupPercent };
+        if (input.HasAzureMarkup) c.AzureMarkupPercent = input.AzureMarkupPercent;
+        input = input with { AzureMarkupPercent = c.AzureMarkupPercent, Original = null };
         c.BillingMarkupPercent = input.MarkupPercent;
         c.BillingMarket = input.Market;
         SetModule(c, "costs", input.Enabled);
+        SetModule(c, "azure-costs", input.AzureEnabled);
         SetModule(c, "prices", input.ShowPrices);
         c.UpdatedAt = DateTimeOffset.UtcNow;
         await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId, "billing.customer.changed", "customer",
-            customerId, "success", new { previous, value = input with { Enabled = input.Enabled ?? previous.Enabled, ShowPrices = input.ShowPrices ?? previous.ShowPrices } }, token);
+            customerId, "success", new { previous, value = input with { Enabled = input.Enabled ?? previous.Enabled,
+                AzureEnabled = input.AzureEnabled ?? previous.AzureEnabled, ShowPrices = input.ShowPrices ?? previous.ShowPrices } }, token);
         await tx.CommitAsync(token);
         return Results.Ok(input);
     }

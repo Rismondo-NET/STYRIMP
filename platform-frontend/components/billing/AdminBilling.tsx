@@ -22,7 +22,7 @@ export default function AdminBilling({ customers, lists, customer, unavailableId
       <span>The {month(lists.month)} price list is missing for {missing}. Prices are on request until it is uploaded.</span>
       <a className="summary-link" href={links.priceLists}>Upload price list</a>
     </div>}
-    {customer && <p className="autopilot-stats"><span>{customer.effectiveMarket} · {customer.effectiveCurrency}</span><span>Markup {percent(customer.effectiveMarkup)}</span>
+    {customer && <p className="autopilot-stats"><span>{customer.effectiveMarket} · {customer.effectiveCurrency}</span><span>License markup {percent(customer.effectiveMarkup)}</span>
       <a className="summary-link" href={links.customer}>Change pricing</a></p>}
     {customer && customer.effectiveMarkup === null && <div className="notice-banner notice-banner-info">
       <span>Selling prices need a default or customer markup.</span>

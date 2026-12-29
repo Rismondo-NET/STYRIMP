@@ -28,7 +28,7 @@ export function createCustomerFixtureRequest(
       const customer: CustomerListItem = {
         id: `cust-preview-${customers.length + 1}`, name: body.name, tenantId: body.tenantId,
         status: "active", userCount: 0,
-        allowedModules: ["autopilot"], autopilotPartnerCenterSyncEnabled: false,
+        allowedModules: ["autopilot", ...(body.licenseBilling ? ["costs"] : []), ...(body.azureBilling ? ["azure-costs"] : [])], autopilotPartnerCenterSyncEnabled: false,
         autopilotPartnerCenterDeviceCount: 0, autopilotPartnerCenterSyncEligibleDeviceCount: 0,
         licensesSyncEnabled: false, licensesCommerceMode: "view_only",
       }

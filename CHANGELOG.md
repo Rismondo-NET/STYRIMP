@@ -7,7 +7,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### New
 
 - Public platform updates work without a GitHub token. Private forks can still use a read token in Settings > Platform updates.
-- Partner administrators can enable automatic Azure costs sync in Billing. Azure > Costs shows provisional monthly estimates by day, subscription and service, with a CSV export. Customers with access see only their own selling prices.
+- Partner administrators can enable automatic Azure costs sync in Billing. Billing > Azure shows provisional monthly estimates with a subscription filter and CSV export. License and Azure billing have independent portal switches and markups. Azure billing starts off for existing customers. Customers with access see only their own selling prices.
 - Partner administrators can send signed activity events to webhook receivers from Settings > Notifications.
 - Partner administrators can link FLYTIMP to see software deployment status on Overview and choose whether customers see it too.
 - The sign-in page has new artwork that keeps its details visible across screen sizes.

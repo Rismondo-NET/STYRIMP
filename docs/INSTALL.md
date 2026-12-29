@@ -89,7 +89,7 @@ and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/g
 
 This grants read-only billing access for the entire partner account. The sync uses its own
 Graph token, separate from the Partner Center token. The browser sign-in app stays unchanged.
-After consent, a partner administrator enables sync under **Billing > Azure costs sync**.
+After consent, a partner administrator enables sync under **Billing > Azure sync**.
 Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has not been verified.
 
 ## Install

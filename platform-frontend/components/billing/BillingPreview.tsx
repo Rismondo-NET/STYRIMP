@@ -1,5 +1,6 @@
-import AzureUsage from "./AzureUsage"
-import { syncDemo } from "../preview/azure-costs"
+import AzureCosts from "../azure/AzureCosts"
+import AzureUsage, { BillingTabs } from "./AzureUsage"
+import { syncDemo, usageDemo } from "../preview/azure-costs"
 import { notFound } from "next/navigation"
 import { autopilotCustomers, previewScope } from "@/components/preview/fixtures"
 import { selectCustomer } from "@/lib/customer-selection"
@@ -11,14 +12,14 @@ import RegionSettings from "./RegionSettings"
 import type { Change } from "@/lib/price-list-changes"
 import type { Customer, Line, Lists, Settings } from "@/lib/billing"
 
-export type PreviewQuery = { tab?: string; state?: string; customerId?: string }
+export type PreviewQuery = { tab?: string; month?: string; subscriptionId?: string; state?: string; customerId?: string }
 
 export default function BillingPreview({ area, query }: { area: "admin" | "customer" | "region" | "pricing" | "price-lists"; query: PreviewQuery }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   const empty = query.state === "empty"
   const asOf = "2026-12-27T09:00:00Z"
   const month = "2026-12-01"
-  const settings: Settings = { market: "AT", currency: "EUR", markupPercent: empty ? null : 12.5, month,
+  const settings: Settings = { market: "AT", currency: "EUR", azureMarkupPercent: 10, markupPercent: empty ? null : 12.5, month,
     countries: { AT: "Austria", DE: "Germany", FR: "France", DK: "Denmark" } }
   const noInventory = empty || query.state === "unsynced"
   const lines: Line[] = noInventory ? [] : [
@@ -31,15 +32,17 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
     lastSyncStatus: query.state === "failed" ? "failed" : query.state === "unsynced" ? null : "success",
     totals: noInventory ? [] : [{ currency: "EUR", billingCycle: "MONTHLY", amount: 270 }, { currency: "EUR", billingCycle: "ANNUAL", amount: 810 }] }
   const me = { displayName: "Robin Example", customer: { name: "Fictional Signals" }, roles: [area === "customer" ? "Customer.BillingReader" : "Partner.Admin"] }
+  const usage = usageDemo(query.month ?? null, area === "admin", empty, query.state === "stale", query.subscriptionId, query.customerId === autopilotCustomers[1].id ? 0 : 10)
   if (area === "customer") return <PortalShell preview variant="customer" active="billing" me={me} billingEnabled>
-    <section className="billing-page"><h1 className="page-heading">Billing</h1><EstimateView estimate={estimate} /></section>
+    {query.tab === "azure" ? <AzureCosts data={usage} admin={false} preview both /> :
+      <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs admin={false} /><EstimateView estimate={estimate} /></section>}
   </PortalShell>
   if (area === "region") return <PortalShell preview variant="admin" active="settings" me={me} {...previewScope(query.customerId)}>
     <RegionSettings settings={settings} preview={{ customers: empty ? 0 : 1, products: empty ? 0 : 437 }} />
   </PortalShell>
   const customers: Customer[] = empty ? [] : [
-    { id: autopilotCustomers[0].id, name: autopilotCustomers[0].name, market: null, markupPercent: null, enabled: true, showPrices: true, effectiveMarket: "AT", effectiveCurrency: "EUR", effectiveMarkup: 12.5 },
-    { id: autopilotCustomers[1].id, name: autopilotCustomers[1].name, market: "DE", markupPercent: 0, enabled: false, showPrices: false, effectiveMarket: "DE", effectiveCurrency: "EUR", effectiveMarkup: 0 },
+    { id: autopilotCustomers[0].id, name: autopilotCustomers[0].name, market: null, markupPercent: null, enabled: true, showPrices: true, effectiveMarket: "AT", effectiveCurrency: "EUR", effectiveMarkup: 12.5, effectiveAzureMarkup: 10, azureEnabled: true },
+    { id: autopilotCustomers[1].id, name: autopilotCustomers[1].name, market: "DE", markupPercent: 0, enabled: false, showPrices: false, effectiveMarket: "DE", effectiveCurrency: "EUR", effectiveMarkup: 0, effectiveAzureMarkup: 0, azureMarkupPercent: 0, azureEnabled: false },
   ]
   const customer = selectCustomer(customers, query.customerId).customer ?? undefined
   const uploads = empty ? [] : ["AT", "DE"].map(market => ({ id: market, fileName: `Fictional-${market}-202612.csv`, uploadedAt: "2026-12-23T12:15:00Z", market, month, rowCount: 123450, status: "completed", active: true, userErrorReason: null }))
@@ -68,6 +71,7 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    {query.tab === "usage" ? <AzureUsage preview initial={syncDemo(query.state)} /> : <AdminBilling preview lists={lists} customers={customers} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />}
+    {query.tab === "azure" ? <AzureCosts admin preview customerId={customer?.id} data={{ ...usage, portalVisible: customer?.azureEnabled }} /> :
+      query.tab === "usage" ? <AzureUsage preview initial={syncDemo(query.state)} /> : <AdminBilling preview lists={lists} customers={customers} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />}
   </PortalShell>
 }

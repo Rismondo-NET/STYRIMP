@@ -731,12 +731,22 @@ var modulesHandler = (HttpContext context) =>
         new
         {
             key = "costs",
-            title = "Billing",
+            title = "License billing",
             description = "Price estimates and renewal dates",
             href = "/billing",
             enabled = billingEnabled,
             comingSoon = false,
             summary = new { label = "Subscriptions", value = (int?)null }
+        },
+        new
+        {
+            key = "azure-costs",
+            title = "Azure billing",
+            description = "Azure usage estimates",
+            href = "/billing?tab=azure",
+            enabled = requestContext.CanOpen("azure-costs"),
+            comingSoon = false,
+            summary = new { label = "Azure usage", value = (int?)null }
         },
         new
         {
@@ -1000,7 +1010,7 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
 
     try
     {
-        var customer = await customerAdminService.CreateCustomerAsync(request.Name, request.TenantId, null, ToActorContext(requestContext), cancellationToken);
+        var customer = await customerAdminService.CreateCustomerAsync(request.Name, request.TenantId, null, ToActorContext(requestContext), cancellationToken, request.LicenseBilling, request.AzureBilling);
         return Results.Ok(customer);
     }
     catch (InvalidOperationException ex)
@@ -1065,7 +1075,7 @@ app.MapPatch("/api/admin/customers/{customerId:guid}/modules", async (Guid custo
 
     try
     {
-        var customer = await customerAdminService.UpdateAllowedModulesAsync(customerId, request.AllowedModules, ToActorContext(requestContext), cancellationToken);
+        var customer = await customerAdminService.UpdateAllowedModulesAsync(customerId, request.AllowedModules, ToActorContext(requestContext), cancellationToken, request.OriginalAllowedModules);
         if (customer is null)
         {
             return Results.NotFound(new { message = "Customer not found." });
@@ -1076,6 +1086,10 @@ app.MapPatch("/api/admin/customers/{customerId:guid}/modules", async (Guid custo
     catch (InvalidOperationException ex)
     {
         return JsonMessage(StatusCodes.Status400BadRequest, ex.Message);
+    }
+    catch (DbUpdateConcurrencyException)
+    {
+        return JsonMessage(StatusCodes.Status409Conflict, "Portal access changed. Reload the page and choose again.");
     }
     catch
     {

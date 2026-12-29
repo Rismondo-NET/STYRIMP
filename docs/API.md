@@ -66,7 +66,7 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 - PUT requires the original GET result and the complete new selection, for example
   `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
   An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
-  `costs`, `prices`). Unknown or unpermitted keys return 400 without changes.
+  `costs`, `azure-costs`, `prices`). Unknown or unpermitted keys return 400 without changes.
   Under a row lock the API checks active status again (403 for suspension), then compares the
   original keys and switches with current settings. A difference returns 409 and changes nothing.
   Reload the page before editing again. Success returns the updated GET representation.
@@ -76,7 +76,9 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 On every customer request the API subtracts the disabled keys from the partner’s permitted list
 before applying role restrictions. Withdrawing permission retains the choice for a later grant.
 Partner customer summaries may include `disabledModules`, limited to currently permitted keys.
-Only partner staff change `allowedModules` through the existing partner route. Portal choices leave
+Partner administrators change `allowedModules` through
+`PATCH /api/admin/customers/{customerId}/modules`. Optional `originalAllowedModules` guards
+against stale edits. A different set under the row lock returns 409 without changing access. Portal choices leave
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
 People still receive decision emails for requests they submitted.
 
@@ -621,7 +623,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
 | POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), or when the organisation is unknown or suspended, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
-| POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. A later sign-in verification uses the Partner Center name when available |
+| POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
 | GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
 | POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
@@ -1263,7 +1265,12 @@ updater, audit or database. No raw provider or host error is exposed.
 | PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
 | POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
-| GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer with Azure and Costs enabled and both viewing rights |
+| GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer with `azure-costs` enabled and `Customer.BillingReader` or `Customer.Admin` |
+
+License billing (`costs`) and Azure billing (`azure-costs`) are independent. Existing customers
+start with Azure billing off, including customers with both `azure` and `costs`. The Azure
+subscription inventory permission is independent of both reports. Partner reports ignore
+the portal switches and include `portalVisible` after applying the customer’s own choices.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
 (distinct count) and `keptEarlierData`. Times are nullable UTC timestamps. Only administrators
@@ -1280,7 +1287,11 @@ lines for the previous period retain existing data. Last success requires both p
 to answer. Live behaviour has not been verified.
 
 Both reports accept optional `?month=yyyy-MM`, defaulting to the latest available month
-for this customer. They return `month`, `months` (descending), `currency`, `billed` (always
+for this customer. Optional `subscriptionId` (GUID) filters totals, previous month, days
+and services. The response includes the selected `subscriptionId` and keeps the full
+subscription list for the month. Only the matching line belongs in the filtered breakdown
+and CSV. An unknown subscription, one outside this customer or one without usage that
+month returns the same 404. Both reports return `month`, `months` (descending), `currency`, `billed` (always
 false for these provisional snapshots), `dataThrough` (ISO date), `lastSyncedAt`, `stale`,
 `total`, `previousTotal`, `days`, `subscriptions` and `services`. Stale means the earlier
 snapshot was kept or no complete sync succeeded in the last 48 hours. Breakdown entries
@@ -1292,8 +1303,8 @@ same currency.
 
 Amounts are provisional estimates before tax. Reservations and savings plan purchases
 are excluded. Costs include negative credits and are summed before storage at 12 decimal
-places. Selling price uses the current customer markup or partner default for both months.
-With neither, prices are null. Round to cents with midpoint ties away from zero. Each
+places. Both months use the first configured markup in this order — customer Azure,
+partner Azure, customer license, partner license. Without a markup, prices are null. Round to cents with midpoint ties away from zero. Each
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
 
@@ -1303,15 +1314,20 @@ All routes require authentication. All partner
 routes, including the impact preview, require exactly `Partner.Admin`. The console checks
 same-origin requests. Error bodies have a plain `message`. Settings changes
 and imports include an audit event. Amounts are decimal, excl. VAT.
+On both markup writes, omitting `azureMarkupPercent` preserves its stored value. Explicit
+null clears it and zero means no markup. Both accept an optional `original` with the values
+the sender started from: `markupPercent` and `azureMarkupPercent`, and for a customer also
+`market`. If the stored values differ, nothing is saved and the answer is 409. License estimates, PDFs and store prices use only
+the license rate.
 
 | Method | Under `/api/v1/admin/billing` | Contract |
 | --- | --- | --- |
-| GET | `/settings` | `market`, `currency`, nullable `markupPercent`, `countries` (ISO code to English name) and current `month` |
-| POST | `/markup` | Required `markupPercent`, null to unset, otherwise 0 through 1000 with at most two decimal places. Returns the saved value |
+| GET | `/settings` | `market`, `currency`, nullable `markupPercent` and `azureMarkupPercent`, `countries` (ISO code to English name) and current `month` |
+| POST | `/markup` | Required `markupPercent`, null to unset, otherwise 0 through 1000 with at most two decimal places. Optional `azureMarkupPercent` follows the same rules. Returns both saved values |
 | POST | `/region/impact` | Given default `market`, partner billing `currency`, returns counts `customers`, `products` for affected customers and the union of distinct priced product/SKU pairs in their old and new monthly lists |
 | POST | `/region` | Same input plus both reviewed counts. Returns counts, or 409 if the impact changed |
-| GET | `/customers` | Array of `id`, `name`, nullable overrides `market`, `markupPercent`, resolved `effectiveMarket`, `effectiveCurrency` (partner billing currency), `effectiveMarkup`, `enabled` (costs entitlement) `showPrices` (prices entitlement) and `licensesCommerceMode` |
-| POST | `/customers/{customerId}` | Both override keys required. Each null independently restores its default. Optional `enabled` changes only the costs entitlement, optional `showPrices` only the prices entitlement. Returns the submitted values |
+| GET | `/customers` | Array of `id`, `name`, nullable overrides `market`, `markupPercent`, `azureMarkupPercent`, resolved `effectiveMarket`, `effectiveCurrency` (partner billing currency), `effectiveMarkup`, `effectiveAzureMarkup`, `enabled` (license billing), `azureEnabled` (Azure billing), `showPrices` (prices entitlement) and `licensesCommerceMode` |
+| POST | `/customers/{customerId}` | `market` and `markupPercent` required. Optional `azureMarkupPercent` follows the same markup rules. Each null independently restores inheritance. Optional `enabled` changes only license billing, `azureEnabled` only Azure billing, optional `showPrices` only the prices entitlement. Returns the submitted values |
 | POST | `/uploads?market=AT&month=2026-12` | Raw binary CSV or ZIP body and percent-encoded `X-File-Name` header. See [upload limits and columns](PRICE-LISTS.md). Returns 202 with `id`, or 200 when job hosting is off and the import ran inline. Poll lists for publication or failure |
 | GET | `/lists` | `asOf`, UTC `month`, `countries` (market, latest non-future active list, available and needed currencies, current-month flag), last 50 `uploads` with id, market, month, fileName, sha256, uploadedBy, uploadedAt, rowCount, active, status (pending/completed/failed), userErrorReason, automatic and lastCheckedAt. A failed list never replaces the active one. Manual imports with fewer than half the rows or any lost currency for the same market and month remain completed and inactive with a warning in `userErrorReason` |
 | GET | `/lists/{id}/review` | For a completed inactive list, return `activeId`, `activeFile`, `activeRows` and nullable `warning` compared with the current list for that market and month |

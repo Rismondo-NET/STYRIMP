@@ -10,6 +10,7 @@ public sealed class BillingSettings
     [Column("market")] public string Market { get; set; } = "AT";
     [Column("currency")] public string Currency { get; set; } = "EUR";
     [Column("markup_percent"), Precision(6, 2)] public decimal? MarkupPercent { get; set; }
+    [Column("azure_markup_percent"), Precision(6, 2)] public decimal? AzureMarkupPercent { get; set; }
     [Column("sync_status")] public string? SyncStatus { get; set; }
     [Column("sync_warning")] public string? SyncWarning { get; set; }
     [Column("last_success_at")] public DateTimeOffset? LastSuccessAt { get; set; }

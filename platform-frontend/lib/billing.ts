@@ -1,8 +1,9 @@
 import { formatDate, formatDateTime } from "./datetime.ts"
 
-export type Settings = { market: string; currency: string; markupPercent: number | null; countries: Record<string, string>; month: string }
+export type Settings = { market: string; currency: string; markupPercent: number | null; azureMarkupPercent?: number | null; countries: Record<string, string>; month: string }
 export type Customer = {
   id: string; name: string; enabled: boolean; showPrices: boolean; licensesCommerceMode?: string; market: string | null; markupPercent: number | null
+  azureMarkupPercent?: number | null; effectiveAzureMarkup?: number | null; azureEnabled?: boolean
   effectiveMarket: string; effectiveCurrency: string; effectiveMarkup: number | null
 }
 export type Upload = { id: string; fileName: string; uploadedAt: string; market: string; month: string; rowCount: number; status: string; active: boolean; userErrorReason: string | null }

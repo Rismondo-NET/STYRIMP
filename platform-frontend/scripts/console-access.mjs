@@ -19,6 +19,7 @@ let state, api, next
 
 const views = {
   autopilot: ["Customer.Viewer", "Customer.DeviceOperator", "Customer.Admin"], licenses: ["Customer.Viewer", "Customer.LicenseManager", "Customer.Admin"],
+  "azure-costs": ["Customer.BillingReader", "Customer.Admin"],
   azure: ["Customer.Viewer", "Customer.LicenseManager", "Customer.Admin"], costs: ["Customer.BillingReader", "Customer.Admin"], prices: ["Customer.Viewer", "Customer.LicenseManager", "Customer.Admin"],
 }
 const opens = key => state.modules.includes(key) && state.roles.some(role => views[key].includes(role))
@@ -40,6 +41,9 @@ function answer(request, response) {
   if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
     return send(503, {})
   if (url.pathname.endsWith("/modules")) return send(200, Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })))
+  if (state.noSubscription && url.searchParams.has("subscriptionId")) return send(404, { message: "This subscription has no usage in this month." })
+  if (url.pathname.endsWith("/azure/costs")) return state.partner || opens("azure-costs")
+    ? send(200, { month: null }) : send(403, { message: "This module is not enabled for your customer." })
   for (const [part, key] of [["/licenses/", "licenses"], ["/azure/", "azure"], ["/billing/", "costs"], ["/devices/", "autopilot"]])
     if (url.pathname.includes("/customers/") && url.pathname.includes(part) && !state.partner && !opens(key)) return send(403, { message: "This module is not enabled for your customer." })
   if (url.pathname.endsWith("/devices/overview")) return send(200, { items: [], totalCount: 0, syncedAt: new Date().toISOString() })
@@ -155,6 +159,36 @@ for (const [claims, expected] of [[{ roles: ["Customer.Viewer"] }, ["Customer.Vi
     assert.equal(session.error, undefined)
     assert.deepEqual(session.user.roles, expected)
   })
+
+test("old Azure costs links keep customer and month in Billing", async () => {
+  for (const partner of [false, true]) {
+    const base = partner ? "/admin" : ""
+    state = { partner, roles: [partner ? "Partner.Admin" : "Customer.BillingReader"], modules: ["azure-costs"] }
+    const query = `&customerId=${customer}&month=2026-11`
+    assert.equal((await get(base + "/azure?tab=costs" + query)).location, base + "/billing?tab=azure" + query)
+  }
+})
+
+test("billing loads only the selected permitted report", async () => {
+  for (const modules of [["costs"], ["azure-costs"], ["costs", "azure-costs"]]) {
+    state = { roles: ["Customer.BillingReader"], modules }
+    calls.length = 0
+    const reply = await get("/billing?tab=azure&month=2026-11&subscriptionId=sample")
+    const azure = opens("azure-costs")
+    assert.equal(calls.some(path => path.endsWith("/azure/costs?month=2026-11&subscriptionId=sample")), azure)
+    assert.equal(calls.some(path => path.endsWith("/billing/estimate")), !azure)
+    assert.equal(reply.body.includes('aria-label="Billing"'), modules.length === 2)
+  }
+})
+
+test("a month without the selected subscription explains itself and keeps the month", async () => {
+  state = { roles: ["Customer.BillingReader"], modules: ["costs", "azure-costs"], noSubscription: true }
+  const { body } = await get("/billing?tab=azure&month=2026-10&subscriptionId=sample")
+  assert.match(body, /This subscription has no usage in this month/)
+  assert.match(body, /href="\?tab=azure&amp;month=2026-10"[^>]*>Show all subscriptions/)
+  assert.match(body, /href="\?tab=azure"[^>]*>Show the latest month/)
+  assert.match(body, /href="\?month=2026-10&amp;subscriptionId=sample&amp;tab=licenses"/)
+})
 
 test("a customer with Azure but without Licenses finds its requests on Orders", async () => {
   state = { roles: ["Customer.Admin"], modules: ["azure"] }
@@ -350,12 +384,12 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
 test("customer pages agree with the menu and search for every role and module combination", async () => {
   const paths = { licenses: "/licenses", azure: "/azure", devices: "/devices/autopilot/devices", orders: "/orders", activity: "/activity", billing: "/billing" }
   for (const role of new Set(Object.values(views).flat())) {
-    // Prices changes the catalogue detail only. The other four modules open pages.
-    for (let mask = 0; mask < 16; mask++) {
-      const modules = ["autopilot", "licenses", "azure", "costs"].filter((_, i) => mask & (1 << i))
+    // Prices changes the catalogue detail only. The other five modules open pages.
+    for (let mask = 0; mask < 32; mask++) {
+      const modules = ["autopilot", "licenses", "azure", "costs", "azure-costs"].filter((_, i) => mask & (1 << i))
       state = { roles: [role], modules }
       const input = { variant: "customer", roles: state.roles, licensesEnabled: opens("licenses"), azureEnabled: opens("azure"),
-        autopilotEnabled: opens("autopilot"), billingEnabled: opens("costs") }
+        autopilotEnabled: opens("autopilot"), billingEnabled: opens("costs") || opens("azure-costs") }
       const home = await get("/dashboard")
       assert.equal(home.status, 200, `${role} ${modules}`)
       const nav = home.body.match(/<nav[\s\S]*?<\/nav>/g)?.join("") ?? ""

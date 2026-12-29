@@ -322,7 +322,7 @@ export const previewCustomers: CustomerListItem[] = [
     emailDomain: "contoso.example",
     status: "active",
     userCount: 4,
-    allowedModules: ["autopilot", "licenses"],
+    allowedModules: ["autopilot", "licenses", "costs", "azure-costs"],
     autopilotPartnerCenterSyncEnabled: true,
     autopilotPartnerCenterLastSyncedAt: iso(-2),
     autopilotPartnerCenterDeviceCount: 16,

@@ -9,8 +9,8 @@ const next = createRequire(import.meta.url).resolve("next/dist/bin/next")
 
 console.log(`STYRIMP demo with fictional data
   Partner console   http://127.0.0.1:${port}/preview/admin-overview
-  Azure costs       http://127.0.0.1:${port}/preview/admin-azure?tab=costs
-  Azure costs sync  http://127.0.0.1:${port}/preview/admin-billing?tab=usage
+  Azure costs       http://127.0.0.1:${port}/preview/admin-billing?tab=azure
+  Azure sync        http://127.0.0.1:${port}/preview/admin-billing?tab=usage
   Customer portal   http://127.0.0.1:${port}/preview/dashboard
   Sign-in page      http://127.0.0.1:${port}/preview/login
 Stop it with Ctrl+C.`)

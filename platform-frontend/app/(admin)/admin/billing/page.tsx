@@ -1,4 +1,6 @@
-import AzureUsage, { type SyncStatus } from "@/components/billing/AzureUsage"
+import AzureReport from "@/components/billing/AzureReport"
+import CustomerUnavailable from "@/components/CustomerUnavailable"
+import AzureUsage, { BillingTabs, type SyncStatus } from "@/components/billing/AzureUsage"
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
 import AdminBilling from "@/components/billing/AdminBilling"
@@ -10,7 +12,7 @@ import { loadOptionalJson } from "@/lib/overview-loader"
 
 export const dynamic = "force-dynamic"
 
-export default async function BillingPage({ searchParams }: { searchParams: Promise<{ customerId?: string; tab?: string }> }) {
+export default async function BillingPage({ searchParams }: { searchParams: Promise<{ customerId?: string; tab?: string; month?: string; subscriptionId?: string }> }) {
   const session = await safeAuth()
   if (!session) redirect("/login")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
@@ -18,6 +20,14 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   // Links from before the move to Settings.
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
   if (moved) redirect(`/admin/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
+  if (query.tab === "azure") {
+    const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
+    return <PortalShell variant="admin" active="billing" me={me} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>
+      {customer ? <AzureReport admin customerId={customer.id} query={query} /> :
+        <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab="azure" />
+          <CustomerUnavailable problem={problem} canAdd /></section>}
+    </PortalShell>
+  }
   if (query.tab === "usage") {
     const [scope, sync] = await Promise.all([loadPartnerScope(query.customerId), loadOptionalJson<SyncStatus>(billing + "/azure-costs/sync")])
     return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>

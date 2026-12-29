@@ -1,15 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { canLoadCosts, dailyBars, usageCsv } from "./azure-costs.ts"
+import { dailyBars, usageCsv } from "./azure-costs.ts"
 
-test("usage needs both permissions and both enabled areas", () => {
-  const roles = ["Customer.Viewer", "Customer.BillingReader"]
-  assert.ok(canLoadCosts(roles, true, true))
-  for (const role of roles) assert.equal(canLoadCosts([role], true, true), false)
-  assert.equal(canLoadCosts(roles, true, false), false)
-  assert.equal(canLoadCosts(["Customer.Admin"], false, true), false)
-  assert.ok(canLoadCosts(["Partner.Admin"], false, false))
-  assert.equal(canLoadCosts(["Partner.DeviceOperator"], true, true), false)
+test("the CSV exports just the filtered subscription while the chooser retains both", () => {
+  const data = { subscriptionId: "a", month: "2026-11", lastSyncedAt: "2026-11-20", dataThrough: "2026-11-19", currency: "EUR", total: 3,
+    subscriptions: [{ id: "a", name: "First", total: 3 }, { id: "b", name: "Second", total: 4 }], days: [], services: [] }
+  const csv = usageCsv(data, false)
+  assert.match(csv, /First/)
+  assert.doesNotMatch(csv, /Second/)
+  assert.equal(data.subscriptions.length, 2)
 })
 
 test("credits extend below zero and free days have no bar", () => {

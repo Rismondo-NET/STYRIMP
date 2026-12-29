@@ -1,7 +1,7 @@
 # Azure costs
 
-**Azure > Costs** shows a customer's provisional monthly Azure estimate before tax.
-Choose a month to compare days, subscriptions and services. The daily chart has a table
+**Billing > Azure** shows a customer's provisional monthly Azure estimate before tax.
+Choose a month and optionally a subscription to compare days and services. The daily chart has a table
 with the same amounts. **Download CSV** exports the selected report with its snapshot date.
 Partner administrators see Microsoft cost, markup and customer price. Customer users see
 only their own prices.
@@ -42,10 +42,10 @@ Use only the permission named above for this feature.
 
 1. Check the partner currency in **Settings > Region** and enable background jobs in
    **Settings > General**. Allow the [outgoing connections](INSTALL.md) from the API.
-2. Open **Billing > Azure costs sync**, turn on **Sync Azure costs daily** and choose
+2. Open **Billing > Azure sync**, turn on **Sync Azure costs daily** and choose
    **Sync now**. If the scheduled worker has already started, let it finish.
 3. Check **Last successful sync** and the dates and unknown customer counts in **Monthly
-   snapshots**. Choose a customer, then open **Azure > Costs**.
+   snapshots**. Choose a customer, then open **Billing > Azure**.
 
 The worker checks for due work every five minutes. After both periods answer, the next
 daily check is at 03:00 UTC. Microsoft prepares the current and preceding months separately.
@@ -77,7 +77,11 @@ A past month keeps its last snapshot when it disappears from the source.
 The charge start determines the month. Negative credits and corrections reduce the total.
 Reservations and savings plan purchases are excluded. Compare the same number of days in
 the previous month when available in the same currency. This estimate is separate from invoices.
-The current customer markup overrides the partner default. Without either, prices are on
+Set **Azure markup** in **Settings > Markup and customers** or on the customer page.
+The customer Azure rate takes precedence, followed by the partner Azure rate, the
+customer license rate and the partner license rate. Zero means no markup. Clearing
+a field restores inheritance. Both `customers` and `billing_settings` store the optional
+Azure rate in `azure_markup_percent` (nullable numeric(6,2)). With no rate, prices are on
 request. The [API contract](API.md#azure-usage-estimates) explains rounding.
 
 STYRIMP matches tenant IDs on every sync and stores aggregated amounts only for known
@@ -86,7 +90,10 @@ Older periods that Microsoft no longer returns cannot be reconstructed.
 
 ## Customer users
 
-Open **Azure > Costs** with both Azure and Billing enabled. A customer administrator can
-view the tab. Other users need Billing reader together with Viewer or License manager.
+A partner administrator turns on **Azure billing** under the customer’s **Portal access**.
+It starts off for existing customers, even when **Azure** and **License billing** are on.
+A customer administrator can turn it off again under **Portal modules**. Billing readers
+and customer administrators open **Billing > Azure** without needing subscription access.
+With only one billing area enabled, Billing opens its report directly.
 Ask your administrator about missing access and your partner about missing prices or
 outdated estimates. The CSV has the same scope as the report.
