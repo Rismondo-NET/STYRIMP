@@ -386,6 +386,7 @@ class Publication(unittest.TestCase):
             archive.with_name(name + ".sha256").write_text(hashlib.sha256(b"fixture").hexdigest() + "  " + name + "\n")
         self.reset()
         self.enterContext(patch.object(publish, "gh", self.gh))
+        self.sleep = self.enterContext(patch.object(publish.time, "sleep"))
 
     def reset(self):
         self.refs = {self.tag: self.commit}
@@ -481,6 +482,34 @@ class Publication(unittest.TestCase):
 
         with patch.object(publish, "gh", gh), self.assertRaises(SystemExit):
             self.run_release()
+        self.assertEqual(self.writes, ["draft v1.2.3"])
+
+    def test_waits_until_github_lists_each_write(self):
+        def delayed(reads):
+            def gh(*args):
+                if "--slurp" not in args:
+                    before = json.dumps([list(self.releases.values())])
+                    result = self.gh(*args)
+                    if args[0] == "release" or "PATCH" in args:
+                        stale.append([before, reads])
+                    return result
+                if stale and stale[-1][1]:
+                    stale[-1][1] -= 1
+                    return stale[-1][0]
+                return self.gh(*args)
+            return gh
+
+        for private in (False, True):
+            self.reset()
+            stale = []
+            with patch.object(publish, "gh", delayed(3)):
+                self.run_release(private)
+            self.assertEqual(self.writes[-1], "publish v1.2.3")
+            self.assertEqual(len(self.writes), len(set(self.writes)))
+        self.reset()
+        stale = []
+        with patch.object(publish, "gh", delayed(99)), self.assertRaisesRegex(SystemExit, "missing"):
+            self.run_release(False)
         self.assertEqual(self.writes, ["draft v1.2.3"])
 
     def test_a_newer_prerelease_does_not_block(self):
