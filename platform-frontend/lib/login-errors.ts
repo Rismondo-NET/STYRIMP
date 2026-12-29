@@ -10,5 +10,5 @@ const fallback =
 /** Returns the text for an Auth.js error code, or null when the page was opened without one. */
 export function loginErrorMessage(code: string | undefined): string | null {
   if (!code) return null
-  return messages[code] ?? fallback
+  return Object.hasOwn(messages, code) ? messages[code] : fallback
 }

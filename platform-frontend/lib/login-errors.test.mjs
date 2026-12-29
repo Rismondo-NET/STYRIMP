@@ -12,8 +12,9 @@ test("a known code keeps its own message", () => {
 })
 
 test("an unknown code gets a message with the next step and never echoes the code", () => {
-  for (const code of ["OAuthCallbackError", "Callback", "<script>x</script>"]) {
+  for (const code of ["OAuthCallbackError", "Callback", "<script>x</script>", "constructor", "toString", "__proto__", "hasOwnProperty"]) {
     const message = loginErrorMessage(code)
+    assert.equal(typeof message, "string")
     assert.match(message, /try again/)
     assert.match(message, /administrator/)
     assert.ok(!message.includes(code))
