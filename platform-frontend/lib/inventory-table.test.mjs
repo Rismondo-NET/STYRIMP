@@ -9,7 +9,8 @@ test("fits the identity even on phones, folds labelled columns in order and shar
   const phone = fitColumns(columns, {}, 190)
   assert.deepEqual(phone.visible, [{ column: columns[0], width: 190 }])
   assert.deepEqual(phone.folded, columns.slice(1))
-  assert.deepEqual(fitColumns(columns, {}, 400).folded, [columns[1]])
+  // The narrow last column would fit, but must not overtake the folded one.
+  assert.deepEqual(fitColumns(columns, {}, 400).folded, [columns[1], columns[2]])
   assert.deepEqual(fitColumns(columns, {}, 900).visible.map(v => v.width), [400, 300, 200])
   assert.deepEqual(fitColumns(columns, { status: 150 }, 651).visible.map(v => v.width), [350, 150, 151])
 })

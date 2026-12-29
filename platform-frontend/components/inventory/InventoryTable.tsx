@@ -183,11 +183,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const selectedRows = rows.filter(row => selected.has(row.id))
   if (query !== previous) {
     setPrevious(query)
-    setSelected(new Set())
-    setOnly(false)
     setLimit(pageSize)
-    setActive(undefined)
-  } else if (selectedRows.length !== selected.size) {
+  }
+  if (selectedRows.length !== selected.size) {
     setSelected(new Set(selectedRows.map(row => row.id)))
     if (!selectedRows.length) setOnly(false)
   }
@@ -197,9 +195,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     onSelectedView(only)
     return () => onSelectedView(false)
   }, [only, onSelectedView])
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setSpace(Math.floor(entry.contentRect.width)))
-    observer.observe(surface.current!)
+  useLayoutEffect(() => {
+    const node = surface.current!
+    setSpace(node.clientWidth)
+    const observer = new ResizeObserver(() => setSpace(node.clientWidth))
+    observer.observe(node)
     return () => observer.disconnect()
   }, [])
   function apply(next: Layout) {
@@ -225,7 +225,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     if (!next.size) setOnly(false)
   }
   useEffect(() => {
-    if (limit >= results.length) return
+    if (!space || limit >= results.length) return
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         observer.disconnect()
@@ -234,9 +234,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     }, { rootMargin: "400px" })
     observer.observe(end.current!)
     return () => observer.disconnect()
-  }, [limit, results.length, query])
+  }, [limit, results.length, query, space])
 
   const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, space - 82)
+  // A column may grow only as far as the others keep their place in the table.
+  const spare = space - 82 - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
   const close = () => setActive(undefined)
   return <div className={styles.root} ref={surface}>
@@ -246,13 +248,14 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       <Button variant="outline" onClick={() => setOnly(!only)}>{only ? "Show all results" : "Show selected"}</Button>
       <Button variant="ghost" onClick={() => select(selectedRows, false)}>Clear selection</Button>
     </div>}
-    <table aria-label={props.label} data-height={layout.height}>
+    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} data-height={layout.height}>
       <thead><tr>
         <th><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
           ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
           onChange={() => select(shown, !all)} /></label></th>
         {visible.map(({ column, width }) => {
-          const { key, label, min, max } = column
+          const { key, label, min } = column
+          const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
           return <th scope="col" key={key} style={{ width: width || undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
@@ -309,9 +312,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           <td><ChevronRight size={16} /></td>
         </tr>
       })}</tbody>
-    </table>
+    </table>}
     {!shown.length && props.empty}
-    <div ref={end} role="status">{shown.length} of {results.length} {noun}</div>
+    <div ref={end} role="status" hidden={!space}>{shown.length} of {results.length} {noun}</div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
       <Button variant="outline" onClick={close}>Close</Button>{props.actions(item, close)}

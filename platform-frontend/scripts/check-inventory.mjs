@@ -18,6 +18,8 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   })()`)
   await resize(1280)
   await visit(page)
+  // Before the width is known, the page must not draw every field below the name.
+  assert.ok(!(await evaluate("fetch(location.href).then(response => response.text())")).includes("<tbody"))
   await count(50)
   await button("Seats / units")
   await wait(`${first}.querySelector("small").textContent === "BUSINESS_1"`)
@@ -69,9 +71,17 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait(`${first}.innerText.includes("monthly")`)
   assert.ok(await evaluate(`${first}.innerText.indexOf("monthly") < ${first}.innerText.indexOf("Request change")`))
   await click("tbody input")
+  await button("Seats / units")
+  await wait(`${rows}[0].querySelector("small").textContent === "BUSINESS_1"`)
   await button("Show selected")
   await count(1)
   await wait('document.querySelector(".license-exports").textContent.includes("Selection does not change")')
+  // The widest a column may grow still leaves every other column in place.
+  await resize(1280)
+  const headers = 'document.querySelectorAll("thead th").length'
+  const before = await evaluate(headers)
+  for (let i = 0; i < 40; i++) await evaluate(`document.querySelector("[role=separator]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))`)
+  assert.equal(await evaluate(headers), before)
   await click(".customer-switcher-trigger")
   await click('.customer-switcher-option[aria-selected="false"]')
   await wait('location.search.includes("customerId=")')

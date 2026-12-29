@@ -31,13 +31,14 @@ export function moveColumn(keys: string[], from: number, to: number) {
 }
 
 // Reserve the checkbox and chevron before fitting. The first column always stays in the table.
+// Everything after the first column without room is folded too, so the chosen order holds.
 export function fitColumns<T extends ColumnSize>(columns: T[], widths: Layout["widths"], available: number) {
   const visible: { column: T; width: number }[] = []
   const folded: T[] = []
   let free = Math.max(0, available)
   for (const column of columns) {
     const width = widths[column.key] ?? column.width
-    if (visible.length && width > free) folded.push(column)
+    if (folded.length || (visible.length && width > free)) folded.push(column)
     else {
       visible.push({ column, width: Math.min(width, free) })
       free -= Math.min(width, free)
