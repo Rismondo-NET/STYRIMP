@@ -1,9 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import { useRequestPages } from "./useRequestPages"
 import { useRequestList } from "@/lib/use-request-list"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { keepInAddress } from "@/lib/address"
 import { awaitsApproval } from "@/lib/dashboard-data"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
@@ -22,6 +22,8 @@ type Props = {
 }
 
 export default function OrdersPage({ userId, audience, initialActions, subscriptions, requestId, newOrderHref, azure, allCustomers, send }: Props) {
+  const router = useRouter()
+  const [retrying, startRetry] = useTransition()
   const [actions, setActions, loaded] = useRequestList(initialActions, allCustomers ? null : undefined)
   const [exportTarget, setExportTarget] = useState<HTMLDivElement | null>(null)
   const params = useSearchParams()
@@ -46,6 +48,10 @@ export default function OrdersPage({ userId, audience, initialActions, subscript
       : "Your partner places the order after approval. Check the request for updates."}</p>
     {loaded || server ? <RequestsTable userId={userId} azure={azure} audience={audience} actions={server?.items ?? actions} updateRequests={setActions} subscriptions={subscriptions}
       server={server} exportTarget={exportTarget} requestId={requestId} view={{ ...view, keep: next => { setView(requestView(next)); keepInAddress(next) } }} allCustomers={allCustomers} send={send} />
-      : <div className="notice-banner notice-banner-error" role="alert">Requests could not be loaded. Reload the page to try again.</div>}
+      : <div className="notice-banner notice-banner-error orders-retry" role="alert"><span>Requests could not be loaded.</span>
+        <button type="button" className="ui-button ui-button-outline" disabled={retrying} onClick={() => startRetry(() => router.refresh())}>
+          {retrying ? "Loading orders…" : "Try again"}
+        </button>
+      </div>}
   </div>
 }

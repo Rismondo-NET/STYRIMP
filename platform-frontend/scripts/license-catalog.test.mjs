@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildDraftFromCatalog, catalogPage, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
+import { buildDraftFromCatalog, catalogResults, catalogBatch, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
 import { productIcon } from "../components/licenses/product-icons.ts"
 import { offerPriceLabel, offerPricePath } from "../lib/billing.ts"
 import { submitLicenseRequests } from "../lib/license-requests.ts"
@@ -14,7 +14,10 @@ const offer = {
   productId: "FICT", skuId: "1", productTitle: "Fictional cloud", title: "Signals", category: "Other",
   description: "Search the daily inventory", trial: false, terms,
 }
-const page = (items, changes = {}, index = 1, subs = []) => catalogPage(items, subs, { ...defaultFilters, ...changes }, index)
+const page = (items, changes = {}, index = 1, subs = []) => {
+  const results = catalogResults(items, subs, { ...defaultFilters, ...changes })
+  return { total: results.length, items: catalogBatch(results, index - 1) }
+}
 
 test("search includes SKU and product names, description and identifiers, with trials opt-in", () => {
   const items = [offer, { ...offer, trial: true, skuId: "2" }]
@@ -32,9 +35,9 @@ test("only the current page needs price keys, even for a large list", () => {
   const first = page(catalog)
   assert.equal(first.total, 491)
   assert.equal(first.items.length, 50)
-  assert.equal(first.pages, 10)
-  const last = page(catalog, {}, 11)
-  assert.equal(last.page, 10)
+  const last = page(catalog, {}, 10)
+  const batches = Array.from({ length: 10 }, (_, index) => page(catalog, {}, index + 1).items)
+  assert.deepEqual(batches.flat(), catalogResults(catalog, [], defaultFilters))
   assert.equal(last.items.length, 41)
   const keys = last.items.map(item => priceKey(item, selectedTerm(item)))
   const url = new URL(offerPricePath("customer", keys), "https://example.test")

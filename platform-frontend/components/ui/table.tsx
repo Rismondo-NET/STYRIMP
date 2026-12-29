@@ -1,8 +1,24 @@
+"use client"
+
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
 export function TableWrap({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("table-wrap", className)} {...props} />
+  const ref = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    const wrap = ref.current!
+    // Only create a horizontal scroll container when necessary. Otherwise sticky
+    // table headers must follow the document viewport.
+    const observer = new ResizeObserver(() => {
+      const wide = wrap.scrollWidth > wrap.clientWidth
+      wrap.toggleAttribute("data-wide", wide)
+      wrap.toggleAttribute("data-fits", !wide)
+    })
+    observer.observe(wrap)
+    if (wrap.firstElementChild) observer.observe(wrap.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
+  return <div ref={ref} className={cn("table-wrap", className)} {...props} />
 }
 
 export const Table = React.forwardRef<HTMLTableElement, React.TableHTMLAttributes<HTMLTableElement>>(

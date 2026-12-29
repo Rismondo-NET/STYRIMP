@@ -5,6 +5,10 @@
 .page > header a { color: var(--primary-strong); }
 .page > header > div { margin-block: 4px; flex-wrap: wrap; }
 .page h2, .page h3 { font-weight: 600; font-size: 16px; }
+.page dialog > header h2, .page :global(.modal-title) { font-size: 20px; font-weight: 600; }
+.difference { margin: 12px 0 0; }
+.difference dt { font-weight: 600; }
+.difference dd { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .notice, .panel { padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
 .notice { background: color-mix(in srgb, var(--console-warning-surface) 55%, var(--card)); border-inline-start: 4px solid var(--console-warning-foreground); }
 .notice:has(.ok) { background: var(--card); border-inline-start-color: var(--success-foreground); }

@@ -379,7 +379,6 @@ export default function LicenseWorkbench({
     return () => window.clearTimeout(timer)
   }, [subscriptions, now, preview])
 
-  const [selectedView, setSelectedView] = useState(false)
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
   const [isHydrated, setIsHydrated] = useState(false)
@@ -554,7 +553,7 @@ export default function LicenseWorkbench({
         : <>Ask your partner to upload the price list for {countryName(catalog.market)}.</>}</p>
     </div>
     return <>{shopNotice}<LicenseShop catalog={catalog} subscriptions={subscriptions} priceCustomerId={priceCustomerId} previewPrices={previewPrices}
-      disabled={!effectiveCanManageActions || Boolean(isSubmitting)} onAdd={addDraft} /></>
+      canRequest={effectiveCanManageActions} disabled={Boolean(isSubmitting)} onAdd={addDraft} /></>
   }
 
   function requestLabel(item: LicenseSubscriptionSummaryItem) {
@@ -576,7 +575,7 @@ export default function LicenseWorkbench({
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : subscriptions.length ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : subscriptions.length ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
     return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={filteredSubscriptions}
       status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
-      onSelectedView={setSelectedView} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
+      canRequest={effectiveCanManageActions} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
   }
 
   const tabs: Array<[TabKey, string]> = [["shop", "Catalogue"], ["subscriptions", "Subscriptions"]]
@@ -590,7 +589,7 @@ export default function LicenseWorkbench({
         <div>
           <h1 className="page-heading">Licenses</h1>
           <div className="autopilot-stats" aria-live="polite">
-            {isLoading ? <span>Loading licenses...</span> : <span><b>{error ? "Unavailable" : subscriptions.filter((item) => !isDeletedStatus(item.status)).length}</b> subscriptions</span>}
+            {isLoading ? <span>Loading licenses...</span> : error ? <span>Subscriptions unavailable</span> : <span><b>{subscriptions.filter((item) => !isDeletedStatus(item.status)).length}</b> subscriptions</span>}
             <span>Last sync {formatDateTime(lastSyncAt, "not recorded")}{lastSyncAt && now - Date.parse(lastSyncAt) > 48 * 60 * 60 * 1000 ? " · Data may be out of date" : null}<InventoryUpdate area="licenses" customerId={catalogCustomerId} admin={audience === "admin"} at={lastSyncAt} preview={preview} /></span>
           </div>
         </div>
@@ -607,11 +606,10 @@ export default function LicenseWorkbench({
             <div>
               <a download href={previewExport ? `${previewExport}#${customerExport}` : customerExport}>This customer{activeTab === "subscriptions" && ", current filters"}</a>
               <a download href={previewExport ?? "/api/v1/admin/licenses/export"}>All customers</a>
-              {selectedView && <small>Selection does not change the export.</small>}
             </div>
           </details>}
           {headerActions}
-          {drafts.length > 0 ? <a className="ui-button ui-button-outline cart-jump" href="#request-cart"><ShoppingCart aria-hidden="true" />View cart ({drafts.length})</a> : null}
+          {effectiveCanManageActions && drafts.length > 0 ? <a className="ui-button ui-button-outline cart-jump" href="#request-cart"><ShoppingCart aria-hidden="true" />View cart ({drafts.length})</a> : null}
         </div>
       </header>
       {restrictions && !moduleDisabled && <p className="license-console-operational-note">{restrictions}
@@ -644,7 +642,7 @@ export default function LicenseWorkbench({
             {activeTab === "subscriptions" ? renderSubscriptionsTab() : null}
           </>}
         </section>
-        <aside id="request-cart" tabIndex={-1} className="license-request-cart" aria-labelledby="license-cart-title">
+        {effectiveCanManageActions && <aside id="request-cart" tabIndex={-1} className="license-request-cart" aria-labelledby="license-cart-title">
           <div className="license-cart-heading"><h2 id="license-cart-title">Request cart <span>({drafts.length})</span></h2></div>
           {drafts.length === 0 ? <p className="license-cart-empty">Add a product or subscription change.</p> : <div className="license-cart-lines">
             {drafts.map((draft) => outdated.includes(draft) ? <article key={draft.id} className="license-cart-line">
@@ -660,9 +658,9 @@ export default function LicenseWorkbench({
             {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => setDrafts([])} disabled={isSubmitting}>Clear drafts</Button> : null}
             <Button onClick={() => setIsReviewOpen(true)} disabled={cannotSubmit}>Review and submit</Button>
           </div>
-        </aside>
+        </aside>}
       </div>
-      {isReviewOpen ? <RequestReviewDialog isSubmitting={Boolean(isSubmitting)} onClose={() => setIsReviewOpen(false)}>
+      {effectiveCanManageActions && isReviewOpen ? <RequestReviewDialog isSubmitting={Boolean(isSubmitting)} onClose={() => setIsReviewOpen(false)}>
         <div className="modal-header"><div><h2 id="license-review-title" className="modal-title">Review requests</h2><p className="modal-description">Check {drafts.length} item{drafts.length === 1 ? "" : "s"} and add any context for the reviewer.</p></div></div>
         <div className="modal-content">
           <div className="license-draft-list">

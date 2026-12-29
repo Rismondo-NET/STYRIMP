@@ -57,13 +57,13 @@ choice if this key is missing. It sets `data-theme` for Light or Dark and remove
 | `--destructive` | `#b42336` | `#ff8f8f` |
 | `--destructive-fill` | `#b42336` | `#b42336` |
 | `--destructive-foreground` | `#ffffff` | `#ffffff` |
-| `--border` | `#bdc9d5` | `#20262e` |
+| `--border` | `#b9c9d6` | `#394757` |
 | `--input` | `#7b8793` | `#626e7c` |
 | `--ring` | `#0078d4` | `#93c0ff` |
-| `--table-header-background` | `#f7f9fb` | `#181d23` |
+| `--table-header-background` | `#f6f8fa` | `#191f26` |
 | `--table-header-foreground` | `#596875` | `#98a2ad` |
 | `--table-row-background` | `#ffffff` | `#12161b` |
-| `--table-row-border` | `#e8edf2` | `#20262e` |
+| `--table-row-border` | `#d6dfe6` | `#28313b` |
 | `--table-row-hover` | `#f7f9fb` | `#171c22` |
 | `--table-sort-indicator` | `#596875` | `#98a2ad` |
 | `--surface-selected` | `#e9eef3` | `#1a2027` |
@@ -136,14 +136,15 @@ The `--font-size-*` tokens use rem units relative to a 14px body at default brow
 IBM Plex Mono loads locally at 400 and 500 for serials, IDs and GUIDs,
 with system monospace fallbacks. The files are unchanged from IBM (SIL Open Font License),
 so neither a build nor a browser contacts a font service.
-Use at most two weights per surface; current operational surfaces use 400 and 600.
+Use regular text and semibold headings with medium-weight buttons.
 
 | Role | Size | Weight |
 | --- | --- | --- |
 | Page title, `.page-heading` | 26px, line height 1.3 | 600 |
 | Dialog title | 20px | 600 |
 | Section title | 16px | 600 |
-| Body, controls | 14px, line height 1.5 | 400 |
+| Body | 14px, line height 1.5 | 400 |
+| Buttons | 14px | 500 |
 | Table cells | 14px | 400 |
 | Table headers | 14px, sentence case | 400 |
 | Secondary text, identifiers | 13px | 400 |
@@ -151,19 +152,20 @@ Use at most two weights per surface; current operational surfaces use 400 and 60
 
 Use 4px spacing steps. The variables `--space-1/2/3/4/5/6/8/12` are
 4/8/12/16/20/24/32/48px. Controls and panels have a 6px radius (`--radius`), dialogs 8px. Default controls are 36–40px high; compact buttons are 32px.
+Sections have a 16px gap. Phone content uses 16px vertical and 12px horizontal padding.
 Desktop content has 32px side padding and uses the full width beside the sidebar, without a
 content maximum-width. Table rows are about 48px high; multiple lines can expand a row.
 
 ## Shell
 
-`PortalShell` has a 232px sidebar and a 60px top bar. The sidebar is defined once, in `lib/navigation.ts`; a page only
+`PortalShell` has a 232px sidebar and a 56px top bar. The sidebar is defined once, in `lib/navigation.ts`; a page only
 says which entry is active.
 
 - **Sidebar:** logo, Overview, then Services, Operations and Administration, and the version at the bottom. A role sees
   only pages it can open. Modules that are not built yet stay visible with “Soon” and have no link.
 - **Top bar, left:** “Search or run an action” (Ctrl K) lists pages, actions the role may run and, for partners,
-  customers. Beside it stands the customer: a switcher on the partner Overview, the name in the customer portal, and
-  “Partner console” on other partner pages.
+  customers. Beside it, show the selected customer in the portal and the customer switcher on scoped partner pages.
+  Settings and Billing’s Azure sync show “MSP settings”. Keep the chosen customer in navigation links.
 - **Top bar, right:** the bell opens a right-hand panel with the same attention rules as Overview. It counts
   current issues and groups them by urgency. Show the scope, read time, recovery links and any unavailable data.
   Partner admins reach Settings under Administration. The account menu holds the name, role, Microsoft Entra,
@@ -175,7 +177,7 @@ says which entry is active.
 - Each page has one header with its title, stats and actions, in the page content.
 - Above 1000px use 232px, at 901–1000px use 224px, at 701–900px use the labelled 88px rail.
   The corresponding variables are `--nav-desktop`, `--nav-compact` and `--nav-rail`. At 700px and below
-  the menu opens under the brand bar. Navigation rows are at least 40px, or 44px on touch screens.
+  the menu opens in a modal drawer. Navigation rows are at least 40px, or 44px on touch screens.
 - At 901px and above the collapse button switches to the rail. The startup script applies `styrimp-nav=rail`
   before paint. Open tabs follow changes. Narrower layouts leave the preference intact.
   Escape and link selection close the drawer and focus its button. When resizing hides the button,
@@ -197,6 +199,9 @@ Overview (`OverviewView`, data in `lib/overview.ts`) is the same page for custom
 partners (`/msp/overview`): title and “New order...”; one strip with Licenses, Azure, Autopilot and Orders; “Needs your
 attention”; Your services and Recent activity; Quick actions. It shows only what was loaded. Green means loaded completely
 and in order. Failed data says “Unavailable” and an incomplete inventory says how many devices were loaded, never a total.
+Show urgent failures first, include software issues in the alerts and list upcoming deadlines separately.
+If a device sync fails, show the last known total and how many customers are out of date. Without a saved count for
+each eligible customer the total is unavailable.
 Orders are “recorded”, never placed or delivered, while provider writes are off.
 
 Autopilot: header → customer context → tabs → toolbar → inventory table.
@@ -204,7 +209,7 @@ The header contains one title, inline device/Device Group/assigned counts and la
 with actions on the right. No eyebrow, metric tiles or repeated description.
 The counts describe the loaded inventory; filters affect the table and category counts.
 
-The customer is chosen in one place on every partner page: the switcher in the top bar. It keeps the open page and tab.
+On customer-scoped partner pages, choose the customer in the top bar. It keeps the open page and tab.
 Activity and Orders also offer “All customers”. No page adds a second customer select.
 The customer page (`/msp/customer`) holds everything set for one customer: portal access, request mode, country and
 markup, both syncs, users and suspension. Customers and Settings > Markup compare customers and link to it.
@@ -213,7 +218,7 @@ The sidebar can be collapsed to icons with short labels; the choice is kept per 
 
 Devices and Device Groups use underline tabs with arrow/Home/End navigation.
 Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded surface.
-All, Assigned, Hash / key and OEM tuple count the devices matching the search and other filters.
+All, Assigned, Hardware hash or product ID, and Serial, manufacturer and model count devices matching the filters.
 Add filter offers Device Group, Manufacturer and Model. Show serials in mono with the model and
 manufacturer below. Keep Device Groups as small neutral tags with a muted surface, secondary text
 and a hairline border. Keep Saved copy visible even when the user removes the Source column.
@@ -243,7 +248,8 @@ Older Licenses links with a requests or history tab lead here.
 Licenses: one header with subscription counts and last sync, then Catalogue and Subscriptions tabs. The request-only
 rule appears once beneath the stats. Sync now and CSV export sit in the header; request mode and sync settings are on
 the customer page.
-Catalogue shows 50 SKUs per page, with search, category, sort and Show trials controls.
+Catalogue loads 50 SKUs at a time as the document scrolls, with search, category, sort and Show trials controls.
+Without request permission the table uses the full width and omits the request column and cart.
 Trials start hidden. The term defaults to one year billed monthly where available, and seats
 start at one. Different terms or billing plans for one SKU have separate cart lines.
 Catalogue and Subscriptions pair the product table with a sticky 360px Request cart on the right
@@ -281,9 +287,9 @@ per user and table. The first column stays visible. Fields that do not fit appea
 Headers stay in view as the document scrolls. A row opens its details on the right. Escape returns
 to the name. Seats / units shows the purchased quantity only.
 
-The table displays 50 more rows at a time from the filtered inventory. The header checkbox selects
-loaded rows. For subscriptions in the partner console, Export CSV covers all matching rows for this customer or all
-customers, regardless of selection or how far the user has scrolled.
+The table displays 50 more rows at a time from the filtered inventory. Offer checkboxes only when users can act on
+the selection. For subscriptions in the partner console, Export CSV covers all matching rows for this customer or all
+customers, regardless of how far the user has scrolled.
 
 Device selection survives filters and sorting. The selection bar counts devices outside the view.
 Show selected includes them. Move selected and Remove selected apply to the entire selection.
@@ -291,7 +297,7 @@ Export CSV offers all filtered devices or all selected devices in the current so
 source and snapshot information and spreadsheet formula protection.
 
 Activity keeps its server filters and day groups. It loads older events near the bottom and announces
-the loaded count. Keyboard users can also focus Load older events. After a failure, Try again resumes
+the loaded count and “End of results” after the last page. Keyboard users can also focus Load older events. After a failure, Try again resumes
 at the same cursor.
 
 ## Components

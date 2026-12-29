@@ -117,27 +117,20 @@ async function drawer(tab) {
   }
   await checkIcon(tab, "menu")
   await open()
-  await checkIcon(tab, "close", ".portal-menu-toggle")
+  await checkIcon(tab, "close", ".portal-drawer .portal-menu-toggle")
   await evaluate('document.querySelector(".command-trigger").focus()')
+  assert.ok(await evaluate('document.querySelector(".portal-drawer:modal").contains(document.activeElement)'), "background is inert")
+  assert.equal(await evaluate('getComputedStyle(document.documentElement).overflowY'), "hidden")
   await escape(tab)
   await closed()
-  // Escape closes only the overlay on top and returns focus to its own button.
+  // With the drawer dismissed, the other overlays return focus independently.
   for (const [trigger, overlay] of [["[popovertarget=account-menu]", "#account-menu:popover-open"], [".command-trigger", ".command-dialog[open]"]]) {
-    await open()
     await evaluate(`{ const button = document.querySelector("${trigger}"); button.focus(); button.click() }`)
     await wait(`document.querySelector("${overlay}")`)
-    // The search returns focus in its close event, which arrives after the dialog has closed.
-    await evaluate(`{
-      const dialog = document.querySelector("dialog[open]")
-      window.overlayDone = !dialog
-      dialog?.addEventListener("close", () => { window.overlayDone = true }, { once: true })
-    }`)
+    if (trigger.includes("account")) await wait(`document.querySelector("${trigger}").ariaExpanded === "true"`)
     await escape(tab)
-    await wait(`window.overlayDone && !document.querySelector("${overlay}")`)
-    assert.ok(await evaluate('document.querySelector(".portal-menu").offsetWidth'), trigger + " Escape keeps the menu open")
-    assert.ok(await evaluate(`document.activeElement === document.querySelector("${trigger}")`), trigger + " focus return")
-    await escape(tab)
-    await closed()
+    await wait(`!document.querySelector("${overlay}") && document.activeElement === document.querySelector("${trigger}")`)
+    if (trigger.includes("account")) await wait(`document.querySelector("${trigger}").ariaExpanded === "false"`)
   }
   await open()
   // Keep the document alive long enough to inspect focus before navigation.
@@ -151,7 +144,7 @@ async function drawer(tab) {
   await open()
   await resize(701)
   await wait('document.querySelector(".portal-menu-toggle").getAttribute("aria-expanded") === "false"')
-  assert.equal(await evaluate('document.activeElement.getAttribute("aria-current")'), "page", "resize focus return")
+  await wait('document.activeElement.getAttribute("aria-current") === "page"')
 }
 
 await withPreview(async newTab => {
@@ -251,6 +244,32 @@ await withPreview(async newTab => {
     assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px dialog overflow")
   }
   await other.send("Page.bringToFront")
+  await other.resize(390)
+  for (const page of ["admin-overview?role=operator", "admin-overview?customerId=cust-1", "dashboard"]) {
+    await other.visit(page)
+    await other.wait('document.querySelector("#attention")?.innerText.includes("Software updates need attention")')
+    assert.ok(await other.evaluate('[...document.querySelectorAll(".overview-standing a")].every(a => a.ariaLabel && a.offsetHeight >= 44)'))
+    assert.ok(await other.evaluate('!document.body.innerText.includes("Nothing needs your attention")'))
+  }
+  await other.visit("admin-billing?tab=usage&customerId=cust-1")
+  assert.equal(await other.evaluate('document.querySelector(".portal-context").innerText'), "MSP settings")
+  await other.visit("client-secrets?state=expired")
+  assert.ok(await other.evaluate('!document.body.innerText.includes("Review client secrets")'))
+  await other.visit("dashboard?state=error")
+  await other.wait('document.querySelector("#attention li .is-error")')
+  assert.ok(await other.evaluate('document.querySelector("#attention li:first-child .is-error") !== null'))
+  await other.visit("access-requests?mode=stale")
+  await other.wait('document.querySelector("tbody button[aria-haspopup=dialog]")')
+  await other.evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").click()')
+  const approve = 'document.querySelector("dialog footer .ui-button-default")'
+  await other.wait(approve + "?.disabled")
+  assert.ok(await other.evaluate('document.querySelector("dialog footer").innerText.includes("Reject")'))
+  await other.evaluate('document.querySelector("dialog input[name=role]").click()')
+  assert.ok(await other.evaluate(approve + ".disabled"))
+  await other.evaluate('document.querySelector("dialog input[name=account]").click()')
+  await other.wait("!" + approve + ".disabled")
+  await other.evaluate(approve + ".click()")
+  await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkInventory(other)
   await checkCustomerApp(other)
   await send("Page.bringToFront")

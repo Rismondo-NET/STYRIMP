@@ -9,6 +9,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Staff sign in at `/msp/login`.** With one host name and two application proxy apps, the proxy prompt now comes first. `/login` stays for customers and guests.
 - **Sign-in leads back to the page you wanted.** Bookmarks and links from emails open that page instead of the overview.
 - **Settings lists you can search.** Customer pricing, customer sign-in and the people of a customer have search, categories and columns like every other list. Prices are edited in a drawer.
+- **The license catalogue loads as you scroll.** Read-only users see the list at full width without a cart.
 
 ### Fixed
 
@@ -19,6 +20,9 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **An ended sign-in is no longer mistaken for missing data.** When a background request finds that the sign-in or the proxy session has ended, the console says so. What you typed stays on the page so that you can copy it.
 - **Personal Microsoft accounts get a clear answer** when they try to open the customer portal.
 - **Long device lists read Partner Center once.** The console loads devices in pages of 200 and read the whole list from Partner Center for every page. With 1,000 devices that was five full reads. All pages now come from the same read, so no device is missing or doubled when the list changes while it loads.
+- **Overview shows software problems** and says when device totals are out of date.
+- **Orders shows subscription names** instead of IDs, for every customer. A failed read can be retried.
+- **The phone menu keeps the keyboard focus inside.** Approve and Reject stay visible while you review an access request.
 
 ## 0.4.6 · 29.12.2026
 

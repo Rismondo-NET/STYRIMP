@@ -1,5 +1,6 @@
 "use client"
 
+import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
 import { secretProblem } from "@/lib/client-secrets/presentation"
 import { formatDate } from "@/lib/datetime"
@@ -7,6 +8,12 @@ import { CLIENT_SECRET_LABELS, type ClientSecretsResponse } from "@/types/client
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export default function ClientSecretExpiryWarning({ initialStatus, preview = false }: { initialStatus?: ClientSecretsResponse; preview?: boolean }) {
+  const path = usePathname()
+  if (path === "/preview/client-secrets" || path === `${ADMIN_PREFIX}/settings/client-secrets`) return null
+  return <ExpiryWarning initialStatus={initialStatus} preview={preview} />
+}
+
+function ExpiryWarning({ initialStatus, preview }: { initialStatus?: ClientSecretsResponse; preview: boolean }) {
   const [status, setStatus] = useState<ClientSecretsResponse | null>(initialStatus ?? null)
   const [failed, setFailed] = useState(false)
 

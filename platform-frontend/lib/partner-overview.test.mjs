@@ -44,7 +44,11 @@ test("failures precede approvals and deadlines, with links scoped to each custom
   const failed = { ...customers[1], autopilotPartnerCenterLastFailedAt: "2026-04-20T18:16:00Z" }
   const data = { readAt, customers: [{ ...rows[0], oldestPendingAt: readAt, licenses: { ...rows[0].licenses, renewingKeys: ["id:2026-05-01"] } }, rows[1]] }
   const result = partnerSummary([customers[0], failed], data, scope)
-  assert.equal(result.registered, null)
+  assert.equal(result.registered, 4)
+  assert.equal(result.outdated, 1)
+  for (const count of [undefined, null, NaN]) {
+    assert.equal(partnerSummary([customers[0], { ...failed, autopilotPartnerCenterDeviceCount: count }], data, scope).registered, null)
+  }
   const [failure, approval, renewal] = result.snapshot.items
   assert.equal(failure.customer, failed.name)
   assert.match(failure.href, /customerId=b#sync$/)

@@ -45,7 +45,7 @@ internal static class CustomerDiscoveryRoutes
             }
             catch (Exception) when (!token.IsCancellationRequested)
             {
-                return jsonMessage(502, "Could not read the full customer list from Partner Center. Try again later.");
+                return jsonMessage(502, "Could not read the full customer list from Partner Center.");
             }
 
             var local = (await db.Customers.AsNoTracking().Select(c => new { c.TenantId, c.Id, c.Status }).ToListAsync(token))

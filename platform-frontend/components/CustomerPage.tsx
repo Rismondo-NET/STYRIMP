@@ -111,7 +111,9 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       .catch(() => { throw new Error("Could not reach STYRIMP. Reload the page before trying again.") })
     const data = await response.json().catch(() => null)
     if (response.status === 409 && path === `${base}/modules`) throw new Error("Someone changed these settings. Refresh this customer and review the saved values before trying again.")
-    if (!response.ok || !data) throw new Error(data?.message || "The result could not be confirmed. Reload the page before trying again.")
+    if (!response.ok || !data) throw new Error(data?.message || (path === `${base}/modules`
+      ? "Could not confirm portal permissions. Refresh this customer before trying again."
+      : "The result could not be confirmed. Reload the page before trying again."))
     return data
   }
 
@@ -123,7 +125,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       setNotice(typeof result === "string" ? { tone: "success", message: result } : result)
     } catch (error) {
       const message = (error as Error).message
-      setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message: name === "modules" ? `Could not confirm portal permissions. ${message}` : message })
+      setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message })
     } finally {
       setWorking(null)
       // The top bar and the other pages show these values too.

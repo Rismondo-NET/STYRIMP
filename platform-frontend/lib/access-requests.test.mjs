@@ -25,7 +25,9 @@ test("only an approved, transferred guest can return and a hold prevents grants"
 test("access alerts give administrators the customer, age and exact request scope", () => {
   const admin = { variant: "admin", roles: ["Partner.Admin"] }
   const [item] = accessAttention(customer, admin, "2026-05-01T10:24:00Z")
-  assert.match(item.text, /Example customer.*24 min/)
+  assert.equal(item.customer, "Example customer")
+  assert.match(item.text, /24 min/)
+  assert.doesNotMatch(item.text, /Example customer/)
   assert.match(item.href, /access-requests\?customerId=example$/)
   assert.deepEqual(accessAttention(customer, { ...admin, variant: "customer" }), [])
   assert.deepEqual(accessAttention(customer, { ...admin, roles: ["Partner.DeviceOperator"] }), [])

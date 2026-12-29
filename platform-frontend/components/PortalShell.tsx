@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { navIcons } from "@/components/nav-icons"
-import AlertProvider from "@/components/AlertProvider"
+import AlertProvider, { type OverviewSoftware } from "@/components/AlertProvider"
 import AttentionPanel from "@/components/AttentionPanel"
 import type { AttentionSnapshot } from "@/lib/overview-attention"
 import AccountMenu from "@/components/AccountMenu"
@@ -39,6 +39,7 @@ type PortalShellProps = {
   allCustomers?: boolean
   /** Reuse Overview results, including errors and incomplete inventory. */
   attention?: AttentionSnapshot
+  software?: OverviewSoftware
   /** Pages with their own header leave these out. */
   title?: string
   subtitle?: string
@@ -57,7 +58,7 @@ const roleLabels: Record<string, string> = {
   "Customer.Viewer": "Viewer",
 }
 
-export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, autopilotEnabled, customerId, unavailableId, customers, allCustomers, attention, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
+export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, autopilotEnabled, customerId, unavailableId, customers, allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
   const isAdmin = variant === "admin"
   const canManageSecrets = isAdmin && hasPartnerAdminRole(me.roles)
   const commerceMode = (isAdmin ? customers?.find((customer) => customer.id === customerId) : me.customer)?.licensesCommerceMode
@@ -85,12 +86,13 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
         </div>)}
       </nav>
     </SidebarFrame>
-    <AlertProvider key={me.userId} userId={me.userId} preview={preview}>
+    <AlertProvider software={software} key={me.userId} userId={me.userId} preview={preview}>
     <div className="portal-main">
       <header className="portal-topbar">
         <CommandPalette commands={buildCommands(input, customers)} preview={preview} deviceCapabilitiesPath={deviceCapabilitiesPath({ variant, customerId: isAdmin ? customerId : me.customerId })} />
         <div className="portal-context">{!isAdmin ? me.customer?.name || "Customer portal"
-          : customers?.length ? <ConsoleCustomerSwitcher customers={customers} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
+          : active === "settings" ? "MSP settings"
+          : customers?.length || active === "billing" ? <ConsoleCustomerSwitcher billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
           : unavailableId ? "Customer unavailable" : "Partner console"}</div>
         <div className="topbar-actions">
           <AttentionPanel key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
@@ -100,6 +102,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
       </header>
       <main id="portal-content" className="portal-content" tabIndex={-1}>
         {canManageSecrets ? <ClientSecretExpiryWarning preview={preview} initialStatus={preview ? previewClientSecrets : undefined} /> : null}
+        {isAdmin && active === "settings" && <p className="overview-note">These settings apply to all customers.</p>}
         {title ? <div className="portal-page-title"><div><h1>{title}</h1>{subtitle ? <p>{subtitle}</p> : null}</div></div> : null}
         {children}
       </main>

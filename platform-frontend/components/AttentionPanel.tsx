@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import { Bell, CircleCheck, RefreshCw, X } from "lucide-react"
+import { useSoftwareAlerts } from "./Software"
 import { buildLinks, type NavigationInput } from "@/lib/navigation"
 import { AttentionRows, SilencedRows } from "@/components/AttentionList"
 import { splitSilenced, useSilencedAlerts } from "@/lib/silenced-alerts"
@@ -29,7 +30,8 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
   const snapshot = overview ?? result
   const failed = blocked || snapshot === null || (preview && !overview)
   const { silenced, silence, restore, loading: pending, error } = useSilencedAlerts()
-  const { shown: items, hidden } = splitSilenced(pending ? [] : snapshot?.items ?? [], silenced)
+  const alerts = useSoftwareAlerts(snapshot?.items ?? [])
+  const { shown: items, hidden } = splitSilenced(pending ? [] : alerts, silenced)
   const count = items.length
   const urgent = items.some(item => item.state === "error")
   const links = buildLinks(scope)
@@ -113,7 +115,7 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
               </section>
             })}
             {snapshot?.missingInventory ? <p role="status">Some device inventory has no saved copy. Open Devices to check the inventory.</p>
-              : !count ? <p role="status"><CircleCheck className="state-icon is-ok" aria-hidden="true" />Nothing needs your attention</p> : null}
+              : !count && !hidden.length ? <p role="status"><CircleCheck className="state-icon is-ok" aria-hidden="true" />Nothing needs your attention</p> : null}
             <SilencedRows items={hidden} named={!customerId} silenced={silenced} restore={restore} />
           </>}
       </div>

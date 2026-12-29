@@ -13,6 +13,51 @@ public sealed class RequestPageTests(DatabaseFactory host) : IClassFixture<Datab
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Subscription_titles_are_scoped_sorted_searchable_and_preserved_after_a_rename()
+    {
+        var owner = await host.AddCustomerAsync("Customer.LicenseManager");
+        var other = await host.AddCustomerAsync();
+        var admin = await host.AddPartnerAsync();
+        var now = DateTimeOffset.UtcNow;
+        LicenseSubscription Subscription(Customer c, string title) => new()
+        {
+            Id = Guid.NewGuid(), CustomerId = c.Id, PartnerCenterSubscriptionId = "shared", FriendlyName = title,
+            Status = "active", Quantity = 10, CreatedAt = now, UpdatedAt = now, LastSeenAt = now
+        };
+        var sub = Subscription(owner.Customer, "Example Bravo");
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.AddRange(sub, Subscription(other.Customer, "Example Alpha"));
+            db.LicenseCommerceActions.Add(new LicenseCommerceAction
+            {
+                Id = Guid.NewGuid(), CustomerId = other.Customer.Id, PartnerCenterSubscriptionId = "shared",
+                TargetSkuId = "ZZZ", ActionType = "suspend", Status = "pending_approval", CreatedAt = now, UpdatedAt = now
+            });
+            return db.SaveChangesAsync(Token);
+        });
+        var path = $"/api/v1/customers/{owner.Customer.Id}/licenses/actions";
+        var response = await owner.Client.PostAsJsonAsync(path,
+            new { actionType = "change_quantity", partnerCenterSubscriptionId = "shared", requestedQuantity = 12, productTitle = "Wrong" }, Token);
+        response.EnsureSuccessStatusCode();
+        var suspend = await owner.Client.PostAsJsonAsync(path,
+            new { actionType = "suspend", partnerCenterSubscriptionId = "shared" }, Token);
+        suspend.EnsureSuccessStatusCode();
+        Assert.Equal("Example Bravo", (await suspend.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("productTitle").GetString());
+        await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == sub.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.FriendlyName, "Renamed"), Token));
+        const string filter = "?search=Example&sort=request&direction=asc";
+        var page = await admin.GetFromJsonAsync<JsonElement>(Page + filter, Token);
+        var rows = page.GetProperty("items");
+        Assert.Equal(3, rows.GetArrayLength());
+        Assert.Equal(other.Customer.Id, rows[0].GetProperty("customerId").GetGuid());
+        Assert.Equal("Example Alpha", rows[0].GetProperty("productTitle").GetString());
+        Assert.Equal("Example Bravo", rows[1].GetProperty("productTitle").GetString());
+        var csv = await admin.GetStringAsync(Export + filter + "&columns=request", Token);
+        Assert.Equal("request\nExample Alpha\nExample Bravo\nExample Bravo", csv.ReplaceLineEndings("\n").Trim());
+        Assert.Equal("Example Bravo", (await owner.Client.GetFromJsonAsync<JsonElement>(path, Token))[0].GetProperty("productTitle").GetString());
+    }
+
+    [Fact]
     public async Task Large_history_is_pageable_but_oversized_exports_are_refused_in_full()
     {
         var customer = await host.AddCustomerAsync(configure: c => c.Name = "Large inventory");

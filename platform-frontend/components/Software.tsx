@@ -1,5 +1,7 @@
 "use client"
 
+import { createContext, useContext, type ReactNode } from "react"
+import type { AttentionItem } from "@/lib/overview-attention"
 import { useQuery } from "@tanstack/react-query"
 import { CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -51,8 +53,31 @@ function counts(summary: Summary) {
   return `${summary.healthy ?? "Unknown"} healthy · ${summary.attention ?? "Unknown"} ${summary.attention === 1 ? "needs" : "need"} attention${summary.unknown === 0 ? "" : ` · ${summary.unknown ?? "Unknown"} unconfirmed`}`
 }
 
-export function SoftwareTopic({ id, partner, href, fixture }: { id: string; partner: boolean; href?: string; fixture?: SoftwareStatus }) {
+const SoftwareContext = createContext<{ data?: SoftwareStatus | null; isError: boolean; href?: string; issue?: AttentionItem }>({ isError: false })
+
+export function SoftwareOverview({ id, partner, href, fixture, children }: {
+  id: string; partner: boolean; href?: string; fixture?: SoftwareStatus; children: ReactNode
+}) {
   const { data, isError } = useSoftware(id, partner, fetch, fixture, partner)
+  const report = data?.summary
+  const failed = isError || data?.unavailable
+  const issue: AttentionItem | undefined = id && (isError || data?.linked !== false) && (failed || report?.attention || report?.openIssues) ? {
+    id: `${id}:software:${failed ? "unavailable" : data?.summaryAt}`, state: failed ? "error" : "attention",
+    transient: failed ? true : undefined,
+    text: failed ? "Software reporting is unavailable. Try again later." : "Software updates need attention.",
+    href: href ?? "#software", action: href ? "Review software" : "View software status",
+  } : undefined
+  return <SoftwareContext.Provider value={{ data, isError, href, issue }}>{children}</SoftwareContext.Provider>
+}
+
+export function useSoftwareAlerts(items: AttentionItem[]) {
+  const { issue } = useContext(SoftwareContext)
+  if (!issue) return items
+  return issue.state === "error" ? [issue, ...items] : [...items, issue]
+}
+
+export function SoftwareTopic() {
+  const { data, isError, href } = useContext(SoftwareContext)
   if (!isError && (!data || data.linked === false)) return null
   const report = data?.summary
   const failed = isError || data?.unavailable
@@ -61,10 +86,10 @@ export function SoftwareTopic({ id, partner, href, fixture }: { id: string; part
   const [Icon, title, tone] = failed ? [CircleX, "Report unavailable", "is-error"] as const
     : attention ? [CircleAlert, "Needs attention", "is-attention"] as const
     : healthy ? [CircleCheck, "Healthy", "is-ok"] as const : [CircleMinus, report && report.total !== 0 ? "Not confirmed" : "No data yet", ""] as const
-  return <li>
+  return <li id="software" tabIndex={-1}>
     <Icon className={`state-icon ${tone}`} aria-hidden="true" />
     <span>Software</span>
-    {href ? <a href={href}>{title}</a> : <strong>{title}</strong>}
+    {href ? <a href={href} aria-label={`Software: ${title}`}>{title}</a> : <strong>{title}</strong>}
     <span>{report ? counts(report) : failed ? "Try again later." : "Waiting for a report."}
       {report?.openIssues ? <> · {report.openIssues} open update {report.openIssues === 1 ? "issue" : "issues"}</> : null}
       {report ? <> · Reported {formatDateTime(report.newestReportAt, "at an unknown time")}</> : null}

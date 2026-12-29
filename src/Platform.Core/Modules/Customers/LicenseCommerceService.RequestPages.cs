@@ -42,12 +42,16 @@ public sealed partial class LicenseCommerceService
                     CASE WHEN a.action_type = 'azure_plan_create' THEN 'Azure plan'
                          WHEN a.action_type = 'azure_subscription_create' OR a.metadata->>'azureSubscription' = 'true'
                            THEN coalesce(a.target_azure_subscription_name, a.partner_center_subscription_id, 'Azure subscription')
-                         ELSE coalesce(a.metadata->>'productTitle', a.target_sku_id, a.target_offer_id, a.partner_center_subscription_id, 'Subscription') END AS title,
+                         ELSE coalesce(nullif(btrim(a.metadata->>'productTitle'), ''), nullif(btrim(s.friendly_name), ''),
+                             a.target_sku_id, a.target_offer_id, a.partner_center_subscription_id, 'Subscription') END AS title,
                     CASE a.action_type WHEN 'buy' THEN 'New licenses' WHEN 'change_quantity' THEN 'Change seat count'
                          WHEN 'suspend' THEN 'Suspend subscription' WHEN 'cancel' THEN 'Cancel subscription'
                          WHEN 'reactivate' THEN 'Reactivate subscription' WHEN 'azure_plan_create' THEN 'New Azure plan'
                          WHEN 'azure_subscription_create' THEN 'New Azure subscription' ELSE 'Subscription request' END AS kind
                 FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id AND c.status = 'active'
+                LEFT JOIN license_subscriptions s ON s.customer_id = a.customer_id
+                    AND s.partner_center_subscription_id = a.partner_center_subscription_id
+                    AND a.action_type IN ('change_quantity', 'suspend', 'reactivate', 'cancel')
                 LEFT JOIN users u ON u.id = a.created_by_user_id
                 WHERE ({filter.Type} = '' OR a.action_type = {filter.Type})
             ) r
@@ -78,12 +82,14 @@ public sealed partial class LicenseCommerceService
                           select new
                           {
                               action, customer.Name,
+                              title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == action.CustomerId &&
+                                  s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                                   .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
                           }).ToListAsync(token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
-            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator);
+            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title);
             item.CustomerName = r.Name;
             return item;
         });

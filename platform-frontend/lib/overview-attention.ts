@@ -118,7 +118,7 @@ export function accessAttention(customer: { id: string; name: string; oldestPend
   const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
   const age = minutes < 1 ? "less than a minute" : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`
   return [{ id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
-    text: `${customer.name} · Oldest access request received ${age} ago.`,
+    customer: customer.name, text: `Oldest access request received ${age} ago.`,
     href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
 }
 

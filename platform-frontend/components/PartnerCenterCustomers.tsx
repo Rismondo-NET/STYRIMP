@@ -29,7 +29,7 @@ function useDiscovery(userId: string, preview: boolean | undefined, request: typ
         .catch(() => { throw new Error("Could not reach STYRIMP. Check your connection and try again.") })
       const result = await response.json().catch(() => null)
       if (response.status === 403) throw new Error("You need partner administrator access to list customers. Check your account.")
-      if (!response.ok || !Array.isArray(result?.items)) throw new Error(result?.message || "Could not load Partner Center customers. Try again later.")
+      if (!response.ok || !Array.isArray(result?.items)) throw new Error(result?.message || "Could not load Partner Center customers.")
       return result
     },
   })

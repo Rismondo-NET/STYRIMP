@@ -40,7 +40,7 @@ const labels: Record<string, string> = {
   rejected: "Rejected", cancelled: "Withdrawn", failed: "Failed", executing: "In progress",
 }
 const customerLabels: Record<string, string> = {
-  ...labels, approved: "Approved, waiting for your partner to order", executing: "Awaiting an update",
+  ...labels, approved: "Awaiting order", executing: "Awaiting an update",
 }
 const nextSteps: Record<string, string> = {
   pending_approval: "Your partner will review the request.",
@@ -138,7 +138,7 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     if (row.actionType === "azure_subscription_create" || row.azureSubscription)
       return row.targetAzureSubscriptionName || row.partnerCenterSubscriptionId || "Azure subscription"
     const subscription = row.partnerCenterSubscriptionId && subscriptions.find(item => item.partnerCenterSubscriptionId === row.partnerCenterSubscriptionId)
-    return (subscription && subscription.friendlyName) || row.productTitle || (!allCustomers && findCatalogOfferByAction(row)?.title) ||
+    return row.productTitle || (subscription && subscription.friendlyName) || (!allCustomers && findCatalogOfferByAction(row)?.title) ||
       row.targetSkuId || row.targetOfferId || row.partnerCenterSubscriptionId || "Subscription"
   }
   const actionText = (row: RequestItem) => types[row.actionType] || "Subscription request"
@@ -233,8 +233,8 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     return <>
       {row.canCancel && (close || !(row.canDecide || row.canComplete)) && <Button size="sm" variant="outline" disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
       {row.canDecide && <><Button size="sm" variant="outline" disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
-        <Button size="sm" disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button></>}
-      {row.canComplete && <Button size="sm" disabled={disabled} onClick={() => open("complete")}>Mark completed...</Button>}
+        <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button></>}
+      {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => open("complete")}>Mark completed...</Button>}
     </>
   }
 
@@ -264,7 +264,7 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
       {azure && !view ? <div className="license-requests-heading"><h2 id={id}>Requests</h2></div> : <h2 className="sr-only" id={id}>Submitted requests</h2>}
       {requestId && !filtered && !linked && !server?.loading && !server?.failure && <p role="status">This request is no longer available. Check the list below.</p>}
       {notice && <div role={notice.error ? "alert" : "status"} className={notice.error ? "notice-banner notice-banner-error" : "notice-banner notice-banner-success"}>{notice.message}</div>}
-      <InventoryTable noun="requests" label={azure ? "Azure requests" : "Submitted requests"}
+      <InventoryTable selectable={false} noun="requests" label={azure ? "Azure requests" : "Submitted requests"}
         storageKey={`styrimp:inventory:requests${allCustomers ? "-all" : azure ? "-azure" : ""}:${userId}`}
         server={server && { ...server, exportControl: keys => exportTarget && createPortal(<div className={styles.export}>
           {server.exportError && <span role="alert">{server.exportError}</span>}

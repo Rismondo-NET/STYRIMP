@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { CircleAlert, CircleCheck, Copy } from "lucide-react"
-import { Drawer } from "@/components/inventory/InventoryTable"
+import { CopyValue, Drawer } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { recoveryActions, serviceTitle, roleTitle, statusTitle, type Recovery, type RecoveryCustomer } from "@/lib/access-recovery"
@@ -17,11 +17,25 @@ const stale = "Access changed during review. No pause was lifted. Check the curr
 const writeFailed = "The change was saved, but the access record could not be written. Customers are still paused. Check disk space and permissions on the server."
 const preserved = "Suspensions, revoked access and disabled sign-in stay in place."
 
+function Difference({ entry }: { entry: string }) {
+  const [tenant, ...parts] = entry.split(" ")
+  const detail = parts.join(" ")
+  const person = /^person (\S+) guest (.*)$/.exec(detail)
+  const customer = /^customer (absent from record )?(\S+)$/.exec(detail)
+  const field = (label: string, value: string) => <div><dt>{label}</dt><dd>{value}<CopyValue label={label} value={value} /></dd></div>
+  return <dl className={styles.difference}>
+    {field("Tenant ID", tenant)}
+    {person ? <>{field("Person object ID", person[1])}{person[2] && field("Guest ID", person[2])}</>
+      : customer ? <>{field("Customer ID", customer[2])}<div><dt>Missing from</dt><dd>{customer[1] ? "Access record" : "Restored customers"}</dd></div></>
+      : <div><dt>Difference</dt><dd>{detail}</dd></div>}
+  </dl>
+}
+
 function Evidence({ customer: c, unmatched }: { customer: RecoveryCustomer; unmatched: string[] }) {
   const [copy, setCopy] = useState("")
   return <section className={styles.evidence}>
     {unmatched.length > 0 && <aside className={styles.notice}><strong>Check these differences against your records</strong>
-      {unmatched.map(entry => <p key={entry}>{entry}</p>)}</aside>}
+      {unmatched.map(entry => <Difference key={entry} entry={entry} />)}</aside>}
     <div><span>Tenant ID<small>{c.tenantId}</small></span><Button variant="ghost" aria-label="Copy tenant ID" onClick={async () => {
       try { await navigator.clipboard.writeText(c.tenantId); setCopy("Copied") } catch { setCopy("Select the tenant ID and copy it manually.") }
     }}><Copy size={16} /></Button></div>
@@ -146,7 +160,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
               count ? "Review every customer before lifting all pauses." : "The record allows you to lift the general pause."}</small></div>
             <Button variant="ghost" onClick={() => setHelp(true)}>How to check</Button>
           </div>
-          {data.unmatched.length > 0 && <details><summary>Entries to check</summary>{data.unmatched.map(x => <p key={x}>{x}</p>)}</details>}
+          {data.unmatched.length > 0 && <details><summary>Entries to check</summary>{data.unmatched.map(x => <Difference key={x} entry={x} />)}</details>}
           {data.needsCheck && <div><Button onClick={() => setConfirm("check")}>{waiting ? "Retry write" : "Check record"}</Button></div>}
         </section>
         <section className={styles.panel}>
@@ -174,7 +188,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
       }}>Mark reviewed</Button>}
       <Button disabled={!verified} onClick={() => { setConfirm(selected); close() }}>Lift pause…</Button>
     </>}>
-      <Evidence customer={selected} unmatched={data?.unmatched ?? []} />
+      <Evidence customer={selected} unmatched={differences(selected)} />
       <label className={styles.verify}><input type="checkbox" checked={verified} onChange={e => {
         setVerified(e.target.checked)
         if (!e.target.checked) setReviewed(reviewed.filter(x => x !== selected.fingerprint))
