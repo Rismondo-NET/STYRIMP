@@ -1,5 +1,6 @@
 "use client"
 
+import { SoftwareSettings } from "@/components/Software"
 import { useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ChevronLeft } from "lucide-react"
@@ -159,10 +160,13 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
     {suspended ? <p className="notice-banner notice-banner-warning">Users of this customer cannot sign in. Settings can still be changed.</p> : null}
 
     <div className="customer-grid">
-      <Panel title="Portal access" note="Modules permitted by the partner">
-        <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
-          checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}</div>
-      </Panel>
+      <div className="customer-column">
+        <Panel title="Portal access" note="Modules permitted by the partner">
+          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
+            checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}</div>
+        </Panel>
+        <Panel id="software" title="Software deployment"><SoftwareSettings id={customer.id} request={request} suspended={suspended} /></Panel>
+      </div>
       <div className="customer-column">
         <Panel title="Ordering and prices">
           <label className="customer-field"><span className="field-label">License requests</span>

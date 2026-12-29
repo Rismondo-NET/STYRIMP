@@ -26,3 +26,7 @@ export function isApiPath(path: string) {
 export function isCustomerModulesPath(path: string) {
   return /^\/api\/v1\/customers\/[^/]+\/modules\/?$/i.test(path.split("?", 1)[0])
 }
+
+export function isFlytimpPath(path: string) {
+  return /^\/api\/v1\/admin\/customers\/[^/]+\/flytimp(?:\/visibility)?\/?$/i.test(path.split("?", 1)[0])
+}
