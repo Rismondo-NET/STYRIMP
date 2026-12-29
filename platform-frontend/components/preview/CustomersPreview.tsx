@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import AdminCustomersPage from "@/components/AdminCustomersPage"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import CustomerPage from "@/components/CustomerPage"
@@ -9,6 +9,7 @@ import type { CustomerListItem } from "@/types/customers"
 import { buildLinks } from "@/lib/navigation"
 import type { Customer, Settings } from "@/lib/billing"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
+import { discoveryPage } from "./discovery-page"
 import { createCustomerFixtureRequest } from "./customer-request"
 import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
 
@@ -20,22 +21,36 @@ const pricing: Customer[] = softwareCustomers.map(({ id, name }, index) => {
 
 export default function CustomersPreview({ customerId, state, single, discovery }: { discovery?: boolean; customerId?: string; state?: string; single?: boolean }) {
   const [created, setCreated] = useState<CustomerListItem>()
-  const [request] = useState(() => createCustomerFixtureRequest(state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers, customerUsers))
+  const [rows] = useState(() => state === "inventory" && !single ? Array.from({ length: 125 }, (_, i) => ({
+    ...autopilotCustomers[i % 2], id: `company-${i}`, name: `Company ${String(i).padStart(3, "0")}`,
+  })) : state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers)
+  const [request] = useState(() => createCustomerFixtureRequest(rows, customerUsers, pricing))
+  // The third page of the long list fails once, to check that the loaded rows stay.
+  const failed = useRef(false)
   const send: typeof fetch = async (input, init) => {
+    if (state === "error" && String(input).startsWith("/api/v1/admin/customers/page?")) return Response.json({}, { status: 503 })
     if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
-    if (input === "/api/v1/admin/customers/partner-center") {
+    if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
+      performance.mark(String(input))
       if (state === "error" || state === "down" || state === "denied") return Response.json({}, { status: state === "denied" ? 403 : 502 })
+      const params = new URL(String(input), "http://preview.invalid").searchParams
+      if (state === "inventory" && params.get("cursor") === "100" && !failed.current) {
+        failed.current = true
+        return Response.json({}, { status: 503 })
+      }
+      if (state === "inventory" && params.get("search") === "expired" && params.has("readAt"))
+        return Response.json({ message: "This list has expired. Try again to read it from Partner Center." }, { status: 410 })
       if (state === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
       const duplicateReason = "Another tenant has the same name."
       const items = autopilotCustomers.map(({ name, id, tenantId, status, emailDomain }, index) => ({
-        name, tenantId, domain: emailDomain, customerId: id, status, relationship: "reseller",
+        name, tenantId, domain: emailDomain ?? null, customerId: id, status, relationship: "reseller",
         possibleDuplicate: index === 1, duplicateReason: index === 1 ? duplicateReason : null,
       }))
       const other = { customerId: null, status: null, relationship: "advisor" }
-      return Response.json({ readAt: "2026-04-21T02:30:00Z", items: state === "empty" ? [] : [...items,
+      return Response.json(discoveryPage(String(input), state === "empty" ? [] : [...items,
         { ...other, tenantId: "00000000-0000-0000-0000-000000000004", name: "Fabrikam Services", domain: "fabrikam-east.example", possibleDuplicate: true, duplicateReason },
         { ...other, tenantId: "00000000-0000-0000-0000-000000000005", name: "Cedar Logistics", domain: "cedar.example", possibleDuplicate: false, duplicateReason: null },
-      ] })
+      ], state === "inventory"))
     }
     return request(input, init)
   }
@@ -48,13 +63,13 @@ export default function CustomersPreview({ customerId, state, single, discovery 
     ...users[index % users.length], userId: `person-${index}`, displayName: `Person ${index}`, email: `person${index}@example.test`,
   })) : users
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
-  return <PortalShell preview variant="admin" active="customers" me={me} {...scope}>
+  return <PortalShell preview variant="admin" active="customers" me={me} {...scope} customers={state === "inventory" && !single ? rows : scope.customers}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />
       : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
       pricing={state === "no-prices" || !price ? null : { settings, customer: price }}
       schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
       : single ? <p role="status">{customerId ? "This customer is no longer available." : "Choose a customer."}{" "}
         <a href={buildLinks({ variant: "admin", roles: [], preview: true }).customers}>Open Customers</a></p>
-      : <AdminCustomersPage userId={me.userId} customerId={scope.customerId} preview request={send} onAdded={setCreated} customers={state === "empty" || state === "error" ? [] : autopilotCustomers} customersUnavailable={state === "error"} pricing={pricing} />}
+      : <AdminCustomersPage userId={me.userId} customerId={scope.customerId} preview request={send} onAdded={setCreated} />}
   </PortalShell>
 }

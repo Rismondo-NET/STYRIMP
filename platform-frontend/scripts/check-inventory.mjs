@@ -174,9 +174,9 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
 
   await resize(1280)
   await visit("admin-orders?customerId=cust-1&state=error")
-  await evaluate("performance.clearResourceTimings(); window.ordersPage = true")
+  await evaluate("window.ordersPage = true")
   await button("Try again")
-  await wait('performance.getEntriesByType("resource").some(r => r.name.includes("/preview/admin-orders") && r.initiatorType === "fetch")')
+  await wait('performance.getEntriesByType("mark").filter(r => r.name.includes("/actions/page?")).length === 2')
   assert.ok(await evaluate("window.ordersPage"))
   await visit("admin-orders?customerId=all")
   await wait('document.querySelector("tbody")?.innerText.includes("Microsoft 365 E3")')
@@ -226,11 +226,12 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   const key = (key, windowsVirtualKeyCode) => send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode })
   await wait('document.querySelector("table")?.getAttribute("aria-rowcount") === "1001"')
   assert.equal(await evaluate('document.querySelectorAll("tbody input[type=checkbox]").length'), 0)
-  // The result grows by 50 at the document end. Only a viewport plus overscan stays mounted.
+  // The table virtualizes after three loaded pages, as in the all-customer list.
   for (let loaded = 100; loaded <= 1000; loaded += 50) {
     await evaluate("scrollTo(0, document.body.scrollHeight)")
     await wait(`document.body.innerText.includes("${loaded} of 1000 requests")`)
-    assert.ok(await evaluate(rows + ".length < 60"))
+    if (loaded <= 150) await count(loaded)
+    else assert.ok(await evaluate(rows + ".length < 60"))
   }
   await evaluate("scrollTo(0, document.body.scrollHeight)")
   await wait(entry(999))

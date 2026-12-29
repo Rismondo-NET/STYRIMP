@@ -30,8 +30,13 @@ const interruptedWrite: typeof fetch = (input, init) => init?.method && init.met
 
 // The preview builds its rows again on every address change. Keep the first ones, so decisions survive a new filter.
 function PreviewOrders(props: ComponentProps<typeof OrdersPage>) {
-  const [{ initialActions, send }] = useState(props)
-  return <OrdersPage {...props} initialActions={initialActions} send={send} />
+  const [{ send }] = useState(props)
+  return <OrdersPage {...props} send={send} />
+}
+
+function PreviewAzure(props: ComponentProps<typeof AzureWorkspace>) {
+  const [{ send }] = useState(props)
+  return <AzureWorkspace {...props} send={send} />
 }
 
 export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { page: string; mode?: string; mixedBasket: boolean }) {
@@ -77,7 +82,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     const azure = row.actionType.startsWith("azure_") || row.azureSubscription
     return azure ? !licensesOnly : !azureOnly
   }).map(row => previewRights({ ...row, customerId: selectedCustomer }, admin, viewer))
-  const sender = commercePreview(visibleRequests, selectedCustomer, admin, mode)
   const deviceCustomerId = selection.customer?.id ?? selectedCustomer
   async function submitPreviewBasket(drafts: LicenseBasketDraft[]) {
     const now = new Date().toISOString()
@@ -140,9 +144,10 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       }) } : azureInventory
     return <PortalShell preview attention={attention} variant={audience} active="azure"
       licensesEnabled azureEnabled billingEnabled={!viewer} me={me} customerId={selectedCustomer} customers={switcherCustomers}>
-      <AzureWorkspace userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
-        customers={admin ? switcherCustomers : undefined} send={sender}
-        initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
+      <PreviewAzure userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
+        customers={admin ? switcherCustomers : undefined}
+        send={commercePreview(visibleRequests.filter(row => row.actionType.startsWith("azure_") || row.azureSubscription),
+          selectedCustomer, admin, mode)}
         inventory={inventory} />
     </PortalShell>
   }
@@ -157,10 +162,9 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     return <PortalShell preview attention={attention} variant={audience} active="orders" allCustomers={admin}
       licensesEnabled={!azureOnly} azureEnabled={!licensesOnly} me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
       <PreviewOrders userId={me.userId} key={`${showAll}:${selectedCustomer}:${requestId}:${azureOnly}:${licensesOnly}`} audience={audience} allCustomers={showAll} requestId={requestId}
-        initialActions={state === "error" || (!showAll && customer.status !== "active") ? null : rows}
+        customerId={showAll ? undefined : selectedCustomer}
         azure={azureOnly}
-        subscriptions={showAll ? undefined : previewSubscriptions}
-        newOrderHref={!showAll && !azureOnly && canOrder ? links.licenses : undefined} send={commercePreview(rows, selectedCustomer, admin, mode, state)} />
+        newOrderHref={!showAll && !azureOnly && canOrder ? links.licenses : undefined} send={commercePreview(rows, selectedCustomer, admin, mode, !showAll && customer.status !== "active" ? "error" : state)} />
     </PortalShell>
   }
   const isLicenses = page.endsWith("licenses")
@@ -178,6 +182,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
         initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
-      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
+      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
   </PortalShell>
 }

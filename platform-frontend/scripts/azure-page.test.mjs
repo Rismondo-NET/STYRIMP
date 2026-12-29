@@ -46,6 +46,15 @@ const table = component("licenses/RequestsTable", {
   "./RequestDialog": requestDialog,
   "./Requests.module.css": { __esModule: true, default: {} },
 })
+
+function PagedRequests({ actions, requestId, view, ...props }) {
+  const chosen = table.requestView(view)
+  const open = actions.filter(row => awaitsApproval(row) || row.status === "approved")
+  const items = chosen.search ? [] : chosen.status === "open" ? open : actions
+  const server = { items, counts: { open: open.length, all: actions.length }, linked: actions.find(row => row.id === requestId) }
+  return createElement(table.default, { ...props, requestId, server, view: chosen })
+}
+
 const controls = component("azure/AzureControls", {
   "@/components/ui/button": component("ui/button", ui),
   "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
@@ -63,7 +72,8 @@ async function render(read, scope = { access: "enabled" }, requests = []) {
     "./AzureWorkspace": component("azure/AzureWorkspace", {
       "@/components/ModuleAccessHint": accessHint, "@/lib/navigation": navigation,
       "@/lib/roles": roles,
-      "@/lib/use-request-list": { useRequestList: rows => [rows ?? [], () => {}, rows != null] },
+      "@/lib/use-request-list": { useRequestList: () => ({ view: table.requestView({}, "all"),
+        server: { items: requests, counts: { all: requests.length } } }) },
       "./AzureControls": controls, "./Azure.module.css": { __esModule: true, default: {} },
       "@/components/ui/button": component("ui/button", ui),
       "@/components/ui/badge": component("ui/badge", ui),
@@ -71,7 +81,7 @@ async function render(read, scope = { access: "enabled" }, requests = []) {
       "@/components/licenses/RequestDialog": requestDialog,
       "@/lib/datetime": { formatDateTime },
     }),
-    "@/lib/internal-api": { fetchInternalJson: async path => path.endsWith("/actions") ? requests : read(path), InternalApiError: class extends Error {} },
+    "@/lib/internal-api": { fetchInternalJson: async path => read(path), InternalApiError: class extends Error {} },
   })
   const stream = await renderToReadableStream(createElement(page.default, { customerId: "a/b", roles: ["Customer.Viewer"], commerceMode: "approval_required", ...scope }))
   await stream.allReady
@@ -159,10 +169,10 @@ test("only partners see the manual check note for an unchecked offer", async () 
   for (const audience of ["admin", "customer"]) {
     for (const offerChecked of [false, true, null, undefined]) {
       const row = { id: "linked", actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z", offerChecked }
-      const stream = await renderToReadableStream(createElement(table.default, { audience, requestId: row.id, actions: [row] }))
+      const stream = await renderToReadableStream(createElement(PagedRequests, { audience, requestId: row.id, actions: [row] }))
       const html = await new Response(stream).text()
       assert.equal(html.includes("Check the offer before ordering."), audience === "admin" && offerChecked === false)
-      const closed = await new Response(await renderToReadableStream(createElement(table.default, { audience, actions: [row] }))).text()
+      const closed = await new Response(await renderToReadableStream(createElement(PagedRequests, { audience, actions: [row] }))).text()
       assert.equal(closed.includes("Offer not checked"), audience === "admin" && offerChecked === false)
     }
   }
@@ -170,7 +180,7 @@ test("only partners see the manual check note for an unchecked offer", async () 
 
 test("a request link expands only the named row from the scoped list", async () => {
   const row = { actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z" }
-  const stream = await renderToReadableStream(createElement(table.default, {
+  const stream = await renderToReadableStream(createElement(PagedRequests, {
     audience: "admin", requestId: "linked", actions: [
       { ...row, id: "other", confirmationNote: "Other note" },
       { ...row, id: "linked", confirmationNote: "Selected note" },
@@ -188,7 +198,7 @@ test("Orders defaults to open work, shows customer names and keeps finished dire
     { ...request, id: "ready", status: "approved", productTitle: "Accounts" },
     { ...request, id: "done", status: "executed", productTitle: "Office", confirmationNote: "Delivered" },
   ]
-  const renderOrders = async (rows, requestId) => new Response(await renderToReadableStream(createElement(table.default, {
+  const renderOrders = async (rows, requestId) => new Response(await renderToReadableStream(createElement(PagedRequests, {
     audience: "admin", actions: rows, allCustomers: true, requestId,
   }))).text()
   const html = await renderOrders(actions)
@@ -212,11 +222,11 @@ test("a decision counts only while the request is unchanged and the right remain
 test("unknown filters in the address fall back to the open requests", async () => {
   for (const value of ["__proto__", "constructor", "nothing"]) {
     const done = { id: "done", customerId: "a", actionType: "buy", status: "executed", confirmationNote: "Delivered", updatedAt: "2026-12-19T08:13:00Z" }
-    const linked = await renderToReadableStream(createElement(table.default, {
+    const linked = await renderToReadableStream(createElement(PagedRequests, {
       audience: "admin", actions: [done], requestId: "done", view: { status: value, type: value, keep() {} },
     }))
     assert.match(await new Response(linked).text(), /Delivered/)
-    const stream = await renderToReadableStream(createElement(table.default, { audience: "admin", actions: [], view: { status: value, type: value, keep() {} } }))
+    const stream = await renderToReadableStream(createElement(PagedRequests, { audience: "admin", actions: [], view: { status: value, type: value, keep() {} } }))
     assert.match((await new Response(stream).text()).replaceAll("<!-- -->", ""), /data-current="true">Open \(0\)/)
   }
 })
@@ -226,7 +236,7 @@ test("customer decisions distinguish approval from completion and show only reco
     ["cancelled", "Withdrawn"], ["failed", "Failure reason"], ["executed", "Completed"]]) {
     const row = { id: "linked", status, customerName: "Hidden customer", actionType: "buy", createdAt: "2026-07-12T08:13:00Z",
       decidedAt: "2026-12-19T08:13:00Z", decidedByDisplayName: "Your partner", decisionNote: "Note from partner", failureReason: "Check request" }
-    const html = await new Response(await renderToReadableStream(createElement(table.default, {
+    const html = await new Response(await renderToReadableStream(createElement(PagedRequests, {
       audience: "customer", requestId: row.id, actions: [row], view: { status: "all", search: "unrelated" },
     }))).text()
     assert.ok(html.includes(message))
@@ -250,7 +260,7 @@ function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false,
     "@/lib/internal-api": { portalAccess: async () => ({ me, roles: me.roles }) },
     "@/lib/partner-scope": { loadPartnerShell: async (_, options) => {
       assert.equal(options.allCustomers, true)
-      return { me, ...shell }
+      return { me, hasCustomers: true, ...shell }
     } },
     "@/lib/overview-loader": {
       loadModuleAccess: async () => ({ licensesEnabled: enabled, azureEnabled }),
@@ -275,7 +285,7 @@ test("partner Orders refuses device operators and unavailable selections before 
     assert.equal(page.props.title, "Orders")
   }
   assert.deepEqual(paths, [])
-  const all = await ordersRoute({ ...actor, shell: { customers } })
+  const all = await ordersRoute({ ...actor, shell: { customers: [] } })
   assert.equal(all.props.active, "orders")
   assert.equal(all.props.allCustomers, true)
   assert.equal(all.props.children.props.newOrderHref, undefined)
@@ -286,7 +296,8 @@ test("partner Orders refuses device operators and unavailable selections before 
   assert.deepEqual(paths, [])
   const one = await ordersRoute({ ...actor, shell: { customers, customerId: "c" } })
   assert.equal(one.props.children.props.newOrderHref, "/msp/licenses?customerId=c")
-  assert.deepEqual(paths, ["/api/v1/admin/customers/c/licenses/actions", "/api/v1/admin/customers/c/licenses/subscriptions"])
+  assert.equal(one.props.children.props.customerId, "c")
+  assert.deepEqual(paths, [])
 })
 
 test("customer Orders uses the signed-in customer and requires module and role access", async () => {
@@ -300,7 +311,8 @@ test("customer Orders uses the signed-in customer and requires module and role a
   assert.equal(view.props.children.props.requestId, "r&2")
   const manager = await ordersRoute({ ...viewer, role: "Customer.LicenseManager" })
   assert.equal(manager.props.children.props.newOrderHref, "/licenses")
-  assert.ok(paths.includes("/api/v1/customers/own/licenses/actions"))
+  assert.equal(view.props.children.props.customerId, "own")
+  assert.ok(paths.every(path => path.endsWith("/capabilities")))
   assert.ok(paths.every(path => path.startsWith("/api/v1/customers/own/")))
 })
 
@@ -310,12 +322,12 @@ test("customer mail links open finished Azure requests for Azure-only customers"
   await ordersRoute({ ...viewer, role: "Customer.DeviceOperator" })
   assert.deepEqual(paths, [])
   const page = await ordersRoute(viewer)
-  assert.deepEqual(paths, ["/api/v1/customers/own/azure/actions"])
+  assert.deepEqual(paths, [])
   const props = page.props.children.props
   assert.equal(page.props.active, "orders")
   assert.equal(props.azure, true)
   assert.equal(props.requestId, "r&2")
-  const html = await new Response(await renderToReadableStream(createElement(table.default, {
+  const html = await new Response(await renderToReadableStream(createElement(PagedRequests, {
     ...props, actions: [{ customerId: "own", id: props.requestId, actionType: "azure_plan_create", status: "executed",
       updatedAt: "2026-12-19T08:13:00Z", decisionNote: "Finished the request" }],
   }))).text()

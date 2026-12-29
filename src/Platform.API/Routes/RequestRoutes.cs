@@ -23,20 +23,27 @@ public static class RequestRoutes
         app.MapGet("/api/v1/admin/requests/page", async Task<IResult> (HttpContext context) => await ReadPage(context, false)).RequireAuthorization();
         app.MapGet("/api/v1/admin/requests/export", async Task<IResult> (HttpContext context) => await ReadPage(context, true)).RequireAuthorization();
 
-        async Task<IResult> ReadPage(HttpContext context, bool export)
+        async Task<IResult> ReadPage(HttpContext context, bool export, Guid? customerId = null, bool partner = true, bool azure = false)
         {
             var actor = Actor(context);
-            if (!LicenseRequestPolicy.IsAdmin(actor)) return Forbidden();
-            return await HandleAsync(context, null, async (service, token) =>
+            if (partner ? !LicenseRequestPolicy.IsAdmin(actor) : !CanRead(actor, false)) return Forbidden();
+            var scope = customerId is Guid id ? new RequestScope(id, partner, actor.IsPartnerUser,
+                context.GetRequiredResolvedRequestContext().CanOpen("licenses"), actor.CanOpenAzure, azure) : null;
+            return await HandleAsync(context, customerId, async (service, token) =>
             {
-                var query = RequestPageQuery.Parse(context.Request.Query, export);
+                var query = RequestPageQuery.Parse(context.Request.Query, export, scope);
                 if (export)
                     return Results.File(await service.ExportRequestsAsync(actor, query.Filter, query.Columns, token),
                         "text/csv; charset=utf-8", "requests.csv");
                 var page = await service.PageRequestsAsync(actor, query.Filter, query.After, query.RequestId, token);
+                var total = page.Counts[query.Filter.Status];
+                var nextCursor = query.Cursor(page.Next);
+                if (scope != null)
+                    return Results.Ok(new { page.Items, page.Counts, page.Linked, total, nextCursor, page.Types, page.HasActions, page.Standing });
                 return Results.Ok(new
                 {
-                    page.Items, page.Counts, page.Linked, total = page.Counts[query.Filter.Status], nextCursor = query.Cursor(page.Next)
+                    items = page.Items.Cast<PartnerRequestSummary>(), page.Counts,
+                    linked = (PartnerRequestSummary?)page.Linked, total, nextCursor, page.Standing
                 });
             });
         }
@@ -46,6 +53,13 @@ public static class RequestRoutes
             var azure = module == "azure";
             var admin = "/api/v1/admin/customers/{customerId:guid}/" + module + "/actions";
             var customer = "/api/v1/customers/{customerId:guid}/" + module + "/actions";
+
+            app.MapGet(admin + "/page", (Guid customerId, HttpContext context) => ReadPage(context, false, customerId, true, azure))
+                .RequireAuthorization();
+            app.MapGet(admin + "/export", (Guid customerId, HttpContext context) => ReadPage(context, true, customerId, true, azure))
+                .RequireAuthorization();
+            app.MapGet(customer + "/page", (Guid customerId, HttpContext context) => ReadPage(context, false, customerId, false, azure))
+                .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(module);
 
             app.MapGet(admin, (Guid customerId, HttpContext context) => ListAsync(context, customerId, true)).RequireAuthorization();
             app.MapPost(admin, (Guid customerId, CreateLicenseCommerceActionInput input, HttpContext context) =>

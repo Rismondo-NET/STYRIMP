@@ -1,8 +1,12 @@
+import { checkCustomers } from "./check-customers.mjs"
+import { checkConnections } from "./check-connections.mjs"
+import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { withPreview } from "./console-browser.mjs"
 
@@ -272,6 +276,10 @@ await withPreview(async newTab => {
   await other.evaluate(approve + ".click()")
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkInventory(other)
+  await checkCustomerRequests(other)
+  await checkCustomers(other)
+  await checkDiscovery(other)
+  await checkConnections(other)
   await checkCustomerApp(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")

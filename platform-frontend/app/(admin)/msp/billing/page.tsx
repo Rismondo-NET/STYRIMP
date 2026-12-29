@@ -22,8 +22,8 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
   if (moved) redirect(`${ADMIN_PREFIX}/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
   if (query.tab === "azure") {
-    const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
-    return <PortalShell variant="admin" active="billing" me={me} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>
+    const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
+    return <PortalShell variant="admin" active="billing" me={me} hasCustomers={hasCustomers} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>
       {customer ? <AzureReport admin customerId={customer.id} query={query} /> :
         <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab="azure" />
           <CustomerUnavailable problem={problem} canAdd /></section>}
@@ -31,19 +31,20 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   }
   if (query.tab === "usage") {
     const [scope, sync] = await Promise.all([loadPartnerScope(query.customerId), loadOptionalJson<SyncStatus>(billing + "/azure-costs/sync")])
-    return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
+    return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
       <AzureUsage initial={sync.data} />
     </PortalShell>
   }
-  const [{ me, customers: all, customer: selected, unavailableId }, customers, lists] = await Promise.all([
+  const [{ me, customers, hasCustomers, customer: selected, problem, unavailableId }, lists] = await Promise.all([
     loadPartnerScope(query.customerId),
-    loadOptionalJson<Customer[]>(billing + "/customers"),
     loadOptionalJson<Lists>(billing + "/lists"),
   ])
-  const customer = customers.data?.find((item) => item.id === selected?.id)
-  const estimate = customer ? (await loadOptionalJson<Estimate<AdminLine>>(`${billing}/customers/${customer.id}/estimate`)).data : null
-  return <PortalShell variant="admin" active="billing" me={me} customers={all} customerId={customer?.id} unavailableId={unavailableId}>
-    {customers.data ? <AdminBilling customers={customers.data} lists={lists.data} customer={customer} unavailableId={unavailableId} estimate={estimate} />
+  const [price, estimate] = selected ? await Promise.all([
+    loadOptionalJson<Customer>(billing + "/customers/" + selected.id),
+    loadOptionalJson<Estimate<AdminLine>>(`${billing}/customers/${selected.id}/estimate`),
+  ]) : []
+  return <PortalShell variant="admin" active="billing" me={me} customers={customers} hasCustomers={hasCustomers} customerId={selected?.id} unavailableId={unavailableId}>
+    {problem !== "failed" && (!selected || price?.data) ? <AdminBilling hasCustomers={hasCustomers} lists={lists.data} customer={price?.data ?? undefined} unavailableId={unavailableId} estimate={estimate?.data} />
       : <div className="empty-panel" role="alert">Billing could not be loaded. Reload this page to try again.</div>}
   </PortalShell>
 }

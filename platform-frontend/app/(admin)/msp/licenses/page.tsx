@@ -43,7 +43,7 @@ export default async function AdminLicensesRoute({ searchParams }: PageProps) {
     redirect("/dashboard")
   }
 
-  const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(resolvedSearchParams?.customerId)
+  const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(resolvedSearchParams?.customerId)
   const subscriptions = customer
     ? await loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`/api/v1/admin/customers/${encodeURIComponent(customer.id)}/licenses/subscriptions`)
     : null
@@ -54,7 +54,7 @@ export default async function AdminLicensesRoute({ searchParams }: PageProps) {
       active="licenses"
       me={me}
       customerId={customer?.id}
-      customers={customers} unavailableId={unavailableId}
+      customers={customers} hasCustomers={hasCustomers} unavailableId={unavailableId}
       title={customer ? undefined : "Licenses"}
     >
       {customer ? <AdminLicensesPage key={customer.id} me={me} customer={customer} subscriptions={subscriptions?.data ?? null} />

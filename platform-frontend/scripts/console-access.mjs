@@ -41,6 +41,18 @@ function answer(request, response) {
   if (state.refusal) return send(403, { message: state.refusal })
   if (url.pathname === "/api/me") return send(200, { userId: "u", customerId: state.partner ? null : customer, oid: "o", homeTenantId: tenant, displayName: "Test", email: null, roles: state.roles,
     customer: state.partner ? null : { id: customer, name: "Fictional", tenantId: tenant, status: "active", licensesSyncEnabled: false, licensesCommerceMode: "approval_required" } })
+  if (url.pathname === "/api/v1/admin/customers/selection") {
+    const id = url.searchParams.get("customerId")
+    return send(200, { hasCustomers: true, customer: id && id !== customer ? null : {
+      id: customer, name: "Fictional", tenantId: tenant, status: "active", allowedModules: [], licensesCommerceMode: "approval_required",
+    } })
+  }
+  if (url.pathname === "/api/v1/admin/customers/overview") return send(200, { groups: [], active: 0, registered: null, failures: [] })
+  if (url.pathname === "/api/v1/admin/customers/picker") {
+    response.setHeader("Cache-Control", "no-store")
+    return send(200, { items: [], total: 0, counts: { all: 0 }, nextCursor: null })
+  }
+  if (url.pathname === `/api/v1/admin/billing/customers/${customer}`) return send(503, {})
   if (url.pathname === "/api/v1/admin/billing/lists") return send(200, { uploads: [], countries: [], month: "2026-01" })
   if (url.pathname === "/api/v1/admin/client-secrets") return send(200, { credentials: [], rotationEnabled: false, revision: "test" })
   if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
@@ -275,9 +287,11 @@ test("a month without the selected subscription explains itself and keeps the mo
 test("a customer with Azure but without Licenses finds its requests on Orders", async () => {
   state = { roles: ["Customer.Admin"], modules: ["azure"] }
   calls.length = 0
-  assert.equal((await get("/orders")).status, 200)
-  assert.ok(calls.some(call => call.includes("/azure/actions")))
-  assert.ok(!calls.some(call => call.includes("/licenses/actions")))
+  const page = await get("/orders")
+  assert.equal(page.status, 200)
+  // The browser reads the list. The page only has to ask for the Azure one.
+  assert.match(page.body, /\\"audience\\":\\"customer\\"[^}]*\\"azure\\":true/)
+  assert.ok(!calls.some(call => call.includes("/actions")))
 })
 test("a billing reader that opens /activity reads that the role does not include it", async () => {
   state = { roles: ["Customer.BillingReader"], modules: ["costs"] }
@@ -473,10 +487,21 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
   assert.deepEqual(buildCommands(input).filter(item => item.hint === "Page").map(item => item.href), pages)
   for (const path of adminPages) {
     const url = "/msp/" + path
+    calls.length = 0
     const reply = await get(url)
+    assert.ok(!calls.includes("GET /api/admin/customers"), url)
+    assert.ok(!calls.some(call => call.startsWith("GET /api/v1/admin/customers/picker")), url)
+    if (path !== "settings/pricing") assert.ok(!calls.includes("GET /api/v1/admin/billing/customers"), url)
     const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path.startsWith("customers/") || path.startsWith("settings/")))
     assert.equal(reply.status, allowed ? 200 : 307, url)
   }
+})
+
+test("customer picker responses preserve no-store through the console", async () => {
+  state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
+  const reply = await get("/api/v1/admin/customers/picker?search=example")
+  assert.equal(reply.status, 200)
+  assert.equal(reply.cache, "no-store")
 })
 
 test("customer pages agree with the menu and search for every role and module combination", async () => {

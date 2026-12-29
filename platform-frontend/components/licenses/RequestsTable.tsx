@@ -10,7 +10,7 @@ import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
 import { awaitsApproval } from "@/lib/dashboard-data"
 import { formatDateTime } from "@/lib/datetime"
-import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { LicenseCommerceActionSummary } from "@/types/customers"
 import { findCatalogOfferByAction } from "./catalog"
 import { ProductMark } from "./ProductMark"
 import RequestDialog from "./RequestDialog"
@@ -18,21 +18,19 @@ import styles from "./Requests.module.css"
 
 export type RequestSender = (path: string, init?: RequestInit) => Promise<Response>
 export type RequestItem = LicenseCommerceActionSummary & { customerName?: string }
-type UpdateRequests = (update: (rows: RequestItem[]) => RequestItem[]) => void
 export type View = { status: string; search: string; type: string }
 type Props = {
   userId: string
   audience: "admin" | "customer"
-  actions: RequestItem[]
   requestId?: string | null
-  updateRequests: UpdateRequests
-  subscriptions?: LicenseSubscriptionSummaryItem[]
+  onChange?: () => void
   allCustomers?: boolean
   exportTarget?: HTMLDivElement | null
-  server?: ReturnType<typeof useRequestPages>
+  server: ReturnType<typeof useRequestPages>
   azure?: boolean
-  /** The filter from the address, and where a change is kept, so it stays when the customer changes. */
-  view?: { [key in keyof View]?: string | null } & { keep: (view: View) => void }
+  view: View
+  onView: (view: View) => void
+  embedded?: boolean
   send?: RequestSender
 }
 const labels: Record<string, string> = {
@@ -110,21 +108,20 @@ export function stillOpen(actions: RequestItem[], read: RequestItem, decision: D
   return Boolean({ approve: row.canDecide, reject: row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
 }
 
-export default function RequestsTable({ userId, audience, requestId, actions, subscriptions = [], allCustomers, updateRequests, azure, view, server, exportTarget, send = fetch }: Props) {
+export default function RequestsTable({ userId, audience, requestId, allCustomers, onChange, azure, view: chosen, onView, embedded, server, exportTarget, send = fetch }: Props) {
   const id = useId()
   const origin = useRef<number>(-1)
   const section = useRef<HTMLElement>(null)
-  const initial = { status: azure && !view ? "all" : "open", search: "", type: "" }
-  const [chosen, setChosen] = useState<View>(() => requestView(view, initial.status))
+  const initial = { status: embedded ? "all" : "open", search: "", type: "" }
+  const { items: rows, counts } = server
   const [filtered, setFiltered] = useState(false)
   function show(change: Partial<View>) {
     const next = { ...chosen, ...change }
-    setChosen(next)
+    onView(next)
     setFiltered(true)
-    view?.keep({ ...next, status: next.status === initial.status ? "" : next.status })
   }
-  const linked = actions.find(row => row.id === requestId) ?? server?.linked
-  const available = linked && !actions.includes(linked) ? [...actions, linked] : actions
+  const linked = rows.find(row => row.id === requestId) ?? server.linked
+  const available = linked && !rows.includes(linked) ? [...rows, linked] : rows
   const [busy, setBusy] = useState<string[]>([])
   useBusy(busy.length > 0)
   const [dialog, setDialog] = useState<{ row: RequestItem; decision: Decision } | null>(null)
@@ -137,19 +134,12 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     if (row.actionType === "azure_plan_create") return "Azure plan"
     if (row.actionType === "azure_subscription_create" || row.azureSubscription)
       return row.targetAzureSubscriptionName || row.partnerCenterSubscriptionId || "Azure subscription"
-    const subscription = row.partnerCenterSubscriptionId && subscriptions.find(item => item.partnerCenterSubscriptionId === row.partnerCenterSubscriptionId)
-    return row.productTitle || (subscription && subscription.friendlyName) || (!allCustomers && findCatalogOfferByAction(row)?.title) ||
+    return row.productTitle || (!allCustomers && findCatalogOfferByAction(row)?.title) ||
       row.targetSkuId || row.targetOfferId || row.partnerCenterSubscriptionId || "Subscription"
   }
   const actionText = (row: RequestItem) => types[row.actionType] || "Subscription request"
   const needle = chosen.search.trim().toLowerCase()
-  const matching = server ? actions : actions.filter(row => (!chosen.type || row.actionType === chosen.type) &&
-    (!needle || [row.customerName, title(row), actionText(row), creator(row), row.partnerCenterSubscriptionId,
-      row.targetOfferId, row.targetSkuId, row.confirmationNote, row.decisionNote].join(" ").toLowerCase().includes(needle)))
-  const inStatus = (row: RequestItem, key: string) => key === "all" || (key === "open" ? isOpen(row) : status(row) === key)
-  const counts = server?.counts ?? Object.fromEntries(Object.keys(statuses).map(key => [key, matching.filter(row => inStatus(row, key)).length]))
-  const rows = server ? actions : matching.filter(row => inStatus(row, chosen.status))
-  const showActions = allCustomers || rows.some(row => row.canCancel || row.canDecide || row.canComplete)
+  const showActions = allCustomers || server.hasActions
 
   // One change per customer at a time, so a slow answer never puts an older list over a newer decision.
   const held = new Set(available.filter(row => busy.includes(row.id)).map(row => row.customerId))
@@ -188,22 +178,16 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
           body: JSON.stringify({ decision, note: decision === "complete" || decision === "reject" ? note.trim() || null : null }) })
       const data = await response.json().catch(() => null)
       if (response.status === 409 || response.status === 404) {
-        if (server) await server.refresh()
-        else {
-          const fresh = await send(path, { cache: "no-store" })
-          const list = fresh.ok ? await fresh.json() : null
-          if (!Array.isArray(list) || list.some(item => item.customerId !== row.customerId)) throw new Error()
-          updateRequests(() => list)
-        }
+        onChange?.()
+        await server.refresh()
         setNotice({ message: "This request changed. Check its current status before trying again.", error: true })
       } else if (!response.ok) {
         setNotice({ message: data?.message || "The change could not be saved. Check the request and try again.", error: true })
         return
       } else {
         if (data?.id !== row.id || (decision !== "delete" && (data.customerId !== row.customerId || !data.status))) throw new Error()
-        if (server) await server.refresh()
-        else updateRequests(current => decision === "delete" ? current.filter(item => item.id !== row.id)
-          : current.map(item => item.id === row.id ? { ...data, customerName: item.customerName } : item))
+        onChange?.()
+        await server.refresh()
         setNotice({ message: decisions[decision].result })
       }
       window.dispatchEvent(new Event("requests-changed"))
@@ -255,32 +239,32 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
       cell: row => row.canCancel || row.canDecide || row.canComplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
   ]
-  const present = new Set(actions.map(row => row.actionType))
   const kept = ["request", ...(allCustomers ? ["customer"] : []), "status", ...(azure || allCustomers ? [] : ["quantity"]),
     ...(showActions ? ["actions"] : ["creator"]), "updated"]
 
   return <div className={`license-requests-stack license-console-page ${styles.requests}`} id="requests">
     <section ref={section} aria-labelledby={id}>
-      {azure && !view ? <div className="license-requests-heading"><h2 id={id}>Requests</h2></div> : <h2 className="sr-only" id={id}>Submitted requests</h2>}
-      {requestId && !filtered && !linked && !server?.loading && !server?.failure && <p role="status">This request is no longer available. Check the list below.</p>}
+      {embedded ? <div className="license-requests-heading"><h2 id={id}>Requests</h2></div> : <h2 className="sr-only" id={id}>Submitted requests</h2>}
+      {requestId && !filtered && !linked && !server.loading && !server.failure && <p role="status">This request is no longer available. Check the list below.</p>}
       {notice && <div role={notice.error ? "alert" : "status"} className={notice.error ? "notice-banner notice-banner-error" : "notice-banner notice-banner-success"}>{notice.message}</div>}
       <InventoryTable selectable={false} noun="requests" label={azure ? "Azure requests" : "Submitted requests"}
         storageKey={`styrimp:inventory:requests${allCustomers ? "-all" : azure ? "-azure" : ""}:${userId}`}
-        server={server && { ...server, exportControl: keys => exportTarget && createPortal(<div className={styles.export}>
+        server={{ ...server, exportControl: keys => exportTarget && createPortal(<div className={styles.export}>
           {server.exportError && <span role="alert">{server.exportError}</span>}
           <Button variant="outline" disabled={server.loading || server.exporting || !server.total || server.total > 10000}
             onClick={() => void server.download(keys)}>{server.exporting ? "Exporting requests..." : `Export all matching (${server.total})`}</Button>
           <span>{server.total > 10000 ? "Narrow the filters to 10,000 requests or fewer." : "CSV with chosen columns · Limit 10,000"}</span>
         </div>, exportTarget) }}
-        order={server?.order} total={server && server.counts.all != null ? server.total : undefined}
+        order={server.order} total={server.counts.all != null ? server.total : undefined}
         rows={rows} detailRows={available} columns={columns} defaults={{ keys: kept, widths: {}, height: 56 }}
         initialSort={{ key: "updated", descending: true }} opened={filtered ? undefined : linked?.id}
         search={chosen.search} onSearch={search => show({ search: search.slice(0, 256) })} placeholder={allCustomers ? "Search requests" : "Item, person or note"}
         category={{ label: "Request status", options: categories, counts, value: chosen.status, initial: initial.status, change: status => show({ status }) }}
         filters={[{ label: "Request type", value: chosen.type, change: type => show({ type }),
-          options: { "": "All request types", ...Object.fromEntries(Object.entries(types).filter(([key]) => server || present.has(key) || key === chosen.type)) } }]}
+          options: { "": "All request types", ...Object.fromEntries(Object.entries(types)
+            .filter(([key]) => !server.types || server.types.includes(key) || key === chosen.type)) } }]}
         clear={() => show(initial)}
-        empty={<div className="empty-panel" role="status">{!(server ? server.counts.all || needle || chosen.type : actions.length)
+        empty={<div className="empty-panel" role="status">{!(counts.all || needle || chosen.type)
           ? (azure ? "No Azure requests yet. Submitted requests will appear here." : "No requests yet. Submitted requests will appear here.")
           : !needle && !chosen.type && chosen.status === "open" ? <>No open requests. <Button variant="outline" onClick={() => show({ status: "all" })}>Show all requests</Button></>
           : "No requests match. Try another status or clear the filters."}</div>}

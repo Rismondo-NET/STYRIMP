@@ -4,9 +4,11 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import { Building2, Check, ChevronDown, Search, X } from "lucide-react"
 import { Match } from "@/components/ui/search"
 import { Badge } from "@/components/ui/badge"
-import { customerSearchEnabled, filterSwitcherCustomers, type SwitcherCustomer } from "@/lib/customer-switcher"
+import { customerSearchEnabled, type SwitcherCustomer } from "@/lib/customer-switcher"
+import { useCustomerPicker } from "./useCustomerPicker"
 
 type Props = {
+  preview: boolean
   customers: readonly SwitcherCustomer[]
   customerId: string | null
   onSelect: (customerId: string) => void
@@ -17,7 +19,7 @@ type Props = {
   unavailable?: boolean
 }
 
-export default function CustomerSwitcher({ customers, customerId, onSelect, disabled = false, onSelectAll, unavailable }: Props) {
+export default function CustomerSwitcher({ customers, preview, customerId, onSelect, disabled = false, onSelectAll, unavailable }: Props) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
   const [focusedId, setFocusedId] = useState<string | null>(customerId)
@@ -29,8 +31,12 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
   const customer = customers.find((item) => item.id === customerId)
   const everyone = Boolean(onSelectAll) && !customerId && !unavailable
   const name = customer?.name || (everyone ? "All customers" : "Choose customer")
-  const searchable = customerSearchEnabled(customers)
-  const visibleCustomers = filterSwitcherCustomers(customers, search)
+  const picker = useCustomerPicker(open, search, preview ? customers : undefined)
+  const visibleCustomers = picker.items
+  // Keep the search field mounted while the query changes, including when clearing it.
+  const [searchable, setSearchable] = useState(false)
+  if (open && !searchable && customerSearchEnabled(visibleCustomers)) setSearchable(true)
+  const ready = visibleCustomers.length > 0 || !!picker.failure
   const tabStopId = visibleCustomers.some((item) => item.id === focusedId) ? focusedId : visibleCustomers[0]?.id
 
   useEffect(() => {
@@ -50,8 +56,10 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
       menu.style.setProperty("--customer-switcher-space", `${Math.max(0, side === "above" ? above : below)}px`)
     }
     positionMenu()
-    if (searchRef.current) searchRef.current.focus()
-    else menuRef.current?.querySelector<HTMLButtonElement>('[role="option"][tabindex="0"]')?.focus()
+    if (!rootRef.current?.contains(document.activeElement) || document.activeElement === triggerRef.current) {
+      const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="option"][tabindex="0"], button[data-retry]')
+      if (ready) (searchRef.current ?? first)?.focus()
+    }
     function closeOutside(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
@@ -63,9 +71,10 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
       window.removeEventListener("resize", positionMenu)
       window.removeEventListener("scroll", positionMenu, true)
     }
-  }, [open])
+  }, [open, ready, searchable])
 
   function openMenu() {
+    setSearchable(false)
     setSearch("")
     setFocusedId(customerId)
     setOpen(true)
@@ -118,7 +127,7 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
   }}>
     <button type="button" className="customer-switcher-trigger" data-customer-switcher-trigger ref={triggerRef}
       aria-label={name === "Choose customer" ? name : `Change customer, ${name}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
-      disabled={disabled || customers.length === 0} onClick={() => open ? closeMenu() : openMenu()}
+      disabled={disabled} onClick={() => open ? closeMenu() : openMenu()}
       onKeyDown={(event) => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); openMenu() }
       }}>
@@ -132,7 +141,7 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
           onChange={(event) => { setSearch(event.target.value); setFocusedId(null) }} />
         {search ? <button className="search-clear" type="button" aria-label="Clear search" onClick={() => { setSearch(""); searchRef.current?.focus() }}><X size={16} aria-hidden="true" /></button> : null}
       </div> : null}
-      <div className="customer-switcher-options" role="listbox" aria-label="Customers">
+      <div className="customer-switcher-options" onScroll={picker.scroll} role="listbox" aria-label="Customers">
         {onSelectAll && !search ? <button type="button" className="customer-switcher-option" role="option" aria-selected={everyone}
           tabIndex={customerId ? -1 : 0} onFocus={() => setFocusedId(null)} onClick={() => choose(onSelectAll)}>
           <span className="autopilot-context-avatar" aria-hidden="true"><Building2 size={18} /></span>
@@ -150,7 +159,9 @@ export default function CustomerSwitcher({ customers, customerId, onSelect, disa
           {item.id === customerId ? <Check size={16} aria-hidden="true" /> : null}
         </button>)}
       </div>
-      {visibleCustomers.length === 0 ? <p className="customer-switcher-empty" role="status">No customers match your search. Try another name or tenant ID.</p> : null}
+      {picker.failure ? <p role="alert">Could not load customers. <button data-retry type="button" onClick={picker.retry}>Retry loading</button></p>
+        : picker.loading ? <p className="customer-switcher-empty" role="status">Loading customers...</p>
+        : visibleCustomers.length === 0 ? <p className="customer-switcher-empty" role="status">No customers match your search. Try another name or tenant ID.</p> : null}
     </div> : null}
   </div>
 }

@@ -2,6 +2,13 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.9 · 29.12.2026
+
+### New
+
+- **Long lists open faster.** **Customers**, **Partner Center customers**, **FLYTIMP**, the **Orders** of a customer and the requests under **Azure subscriptions** load 50 rows at a time while you scroll. Search, filters, counts and order cover the full list. Partner Center is read once, not again for every search. If a page fails, your rows, search and filters stay.
+- **Partner pages load only the customer you work on.** The customer menu and the search with Ctrl K look up customers when you open them.
+
 ## 0.4.8 · 29.12.2026
 
 ### Before you update

@@ -1,5 +1,4 @@
 [
-  [1, "components/AutopilotDevicesPage.tsx", 1, "@typescript-eslint/no-unused-vars", "'customers' is assigned a value but never used."],
   [1, "components/AutopilotDevicesPage.tsx", 2, "react-hooks/set-state-in-effect", "Error: Calling setState synchronously within an effect can trigger cascading renders | void loadData(selectedCustomerId)"],
   [1, "components/licenses/LicenseWorkbench.tsx", 2, "react-hooks/set-state-in-effect", "Error: Calling setState synchronously within an effect can trigger cascading renders | if (saved.length) setDrafts(saved)"],
   [4, "lib/auth.ts", 2, "@typescript-eslint/no-explicit-any", "Unexpected any. Specify a different type."],

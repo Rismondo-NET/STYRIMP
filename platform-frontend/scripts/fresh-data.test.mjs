@@ -48,33 +48,25 @@ test("Overview reads the live device list once per minute, and never without acc
 test("an older list answer never replaces a request that was just saved", async () => {
   const state = []
   let slot = 0
-  let effect
-  let answer
-  let refreshes = 0
-  const target = { addEventListener: (name, run) => { if (name === "focus") target.focus = run }, removeEventListener() {}, setInterval() {}, clearInterval() {} }
+  const effects = []
+  const answers = []
   const react = {
-    useState: initial => { const at = slot++; state[at] ??= { value: initial }; return [state[at].value, next => { state[at].value = typeof next === "function" ? next(state[at].value) : next }] },
+    useState: initial => { const at = slot++; state[at] ??= { value: initial }; return [state[at].value, next => { state[at].value = next }] },
     useRef: initial => { const at = slot++; return state[at] ??= { current: initial } },
     useCallback: run => run,
-    useEffect: run => { effect = run },
+    useEffect: run => effects.push(run),
   }
-  const router = { refresh: () => { refreshes++ } }
-  const { useRequestList: requestList } = load("use-request-list", { react, "next/navigation": { usePathname: () => "/azure", useRouter: () => router } },
-    { window: target, document: { hidden: false, addEventListener() {}, removeEventListener() {} }, AbortController,
-      fetch: () => new Promise(resolve => { answer = rows => resolve({ ok: true, json: async () => rows }) }) })
-  const render = path => { slot = 0; return requestList(state[0]?.value ?? [{ id: "old" }], path) }
-  const [, change] = render("/actions")
-  effect()
-  const poll = target.focus()
-  change(rows => [{ id: "new" }, ...rows])
-  answer([{ id: "old" }])
-  await poll
-  assert.deepEqual(Array.from(render("/actions")[0], row => row.id), ["new", "old"])
-  const next = target.focus()
-  answer([{ id: "newest" }])
-  await next
-  assert.deepEqual(Array.from(render("/actions")[0], row => row.id), ["newest"])
-  assert.equal(refreshes, 0)
-  render(undefined)[1](rows => rows)
-  assert.equal(refreshes, 1)
+  const target = { addEventListener() {}, removeEventListener() {} }
+  const { useServerPages: serverPages } = load("../components/inventory/useServerPages", { react },
+    { window: target, document: target, AbortController, URLSearchParams, setTimeout: run => run(), clearTimeout() {}, setInterval() {}, clearInterval() {} })
+  const send = () => new Promise(resolve => answers.push(id => resolve({ ok: true, json: async () => ({ items: [{ id }] }) })))
+  const render = () => { slot = 0; return serverPages("/actions/page", "", send) }
+  const list = render()
+  effects[0]()
+  const refresh = list.refresh()
+  answers[1]("new")
+  await refresh
+  answers[0]("old")
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(Array.from(render().page.items, row => row.id), ["new"])
 })

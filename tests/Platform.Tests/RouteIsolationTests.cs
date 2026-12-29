@@ -54,6 +54,7 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     public void Partner_device_operators_are_let_into_device_routes_and_the_shared_summaries_only()
     {
         string[] shared = ["/api/v1/admin/customers/{customerId:guid}/devices/refresh", "/api/me", "/api/v1/me", "/api/modules", "/api/v1/modules", "/api/admin/customers", "/api/v1/admin/attention",
+            "/api/v1/admin/customers/selection", "/api/v1/admin/customers/picker",
             "/api/v1/admin/customers/{customerId:guid}/flytimp", "/api/v1/admin/customers/{customerId:guid}/flytimp/refresh",
             "/api/v1/attention/silenced", "/api/v1/admin/activity", "/api/admin/customers/{customerId:guid}/autopilot-partner-center-sync/run", .. RoutesForEveryRole];
         var open = _endpoints.Where(endpoint => endpoint.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>() is not null).ToList();
