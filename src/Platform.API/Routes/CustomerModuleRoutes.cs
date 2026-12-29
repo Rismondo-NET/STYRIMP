@@ -61,6 +61,11 @@ public static class CustomerModuleRoutes
         });
     }
 
+    // Only choices that the caller can see and the customer can still reverse.
+    internal static string[] CustomerDisabled(string[] allowed, string[] disabled, IReadOnlyCollection<string> roles) =>
+        disabled.Intersect(allowed, StringComparer.OrdinalIgnoreCase)
+            .Where(key => CustomerRoles.CanView(roles, key)).Select(key => key.ToLowerInvariant()).ToArray();
+
     private static Option[] Options(Customer customer) => CustomerAdminService.PermittedModules(customer)
         .Select(key => new Option(key, !customer.DisabledModules.Contains(key, StringComparer.OrdinalIgnoreCase))).ToArray();
 }

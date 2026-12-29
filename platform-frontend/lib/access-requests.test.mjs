@@ -1,7 +1,16 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { availableActions } from "./access-requests.ts"
+import { consentAddress, availableActions } from "./access-requests.ts"
 import { accessAttention } from "./overview-attention.ts"
+
+test("consent uses only a known tenant and configured app", () => {
+  const tenant = "00000000-0000-0000-0000-000000000001"
+  const app = "00000000-0000-0000-0000-000000000002"
+  assert.equal(consentAddress(tenant, app), `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${app}`)
+  assert.equal(consentAddress(undefined, app), null)
+  assert.equal(consentAddress(tenant, null), null)
+  assert.equal(consentAddress("common", app), null)
+})
 
 const customer = { id: "example", name: "Example customer", status: "active", oldestPendingAt: "2026-05-01T10:00:00Z" }
 for (const [status, expected] of Object.entries({
@@ -25,7 +34,9 @@ test("only an approved, transferred guest can return and a hold prevents grants"
 test("access alerts give administrators the customer, age and exact request scope", () => {
   const admin = { variant: "admin", roles: ["Partner.Admin"] }
   const [item] = accessAttention(customer, admin, "2026-05-01T10:24:00Z")
-  assert.match(item.text, /Example customer.*24 min/)
+  assert.equal(item.customer, "Example customer")
+  assert.match(item.text, /24 min/)
+  assert.doesNotMatch(item.text, /Example customer/)
   assert.match(item.href, /access-requests\?customerId=example$/)
   assert.deepEqual(accessAttention(customer, { ...admin, variant: "customer" }), [])
   assert.deepEqual(accessAttention(customer, { ...admin, roles: ["Partner.DeviceOperator"] }), [])

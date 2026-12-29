@@ -148,8 +148,8 @@ set_env_value() {
 wait_ready() {
   local release_dir="$1" timeout="${2:-240}" waited=0
   while [ "$waited" -lt "$timeout" ]; do
-    if compose_in "$release_dir" exec -T caddy wget -qO- http://api:8080/health/ready >/dev/null 2>&1 \
-      && compose_in "$release_dir" exec -T caddy wget -qO /dev/null http://web:3000/login >/dev/null 2>&1; then
+    if compose_in "$release_dir" exec -T caddy wget -qO- http://api:8080/health/ready >/dev/null 2>"${3:-/dev/null}" \
+      && compose_in "$release_dir" exec -T caddy wget -qO /dev/null http://web:3000/login >/dev/null 2>"${3:-/dev/null}"; then
       return 0
     fi
     sleep 5

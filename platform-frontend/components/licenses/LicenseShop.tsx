@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState } from "react"
-import { ChevronLeft, ChevronRight } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { month, validQuantity } from "@/lib/billing"
-import { buildDraftFromCatalog, catalogPage, defaultFilters, offerId, priceKey, selectedTerm, termId, termLabel,
+import { buildDraftFromCatalog, catalogResults, catalogBatch, pageSize, defaultFilters, offerId, priceKey, selectedTerm, termId, termLabel,
   type CatalogFilters, type LicenseCatalog } from "./catalog"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
@@ -44,6 +44,7 @@ export function CatalogQuantityControl({
 }
 
 type ShopProps = {
+  canRequest: boolean
   catalog: LicenseCatalog
   subscriptions: LicenseSubscriptionSummaryItem[]
   priceCustomerId?: string | null
@@ -56,37 +57,35 @@ export function countryName(market: string) {
   return new Intl.DisplayNames(["en"], { type: "region" }).of(market) ?? market
 }
 
-export function LicenseShop({ catalog, subscriptions, priceCustomerId, previewPrices, disabled, onAdd }: ShopProps) {
-  const toolbar = useRef<HTMLDivElement>(null)
+export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerId, previewPrices, disabled, onAdd }: ShopProps) {
+  const end = useRef<HTMLDivElement>(null)
   const [filters, setFilters] = useState(defaultFilters)
-  const [page, setPage] = useState(1)
+  const [batches, setBatches] = useState(1)
   const [terms, setTerms] = useState<Record<string, string>>({})
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const categories = useMemo(() => [...new Set(catalog.items.map(item => item.category))].sort(), [catalog])
-  const result = useMemo(() => catalogPage(catalog.items, subscriptions, filters, page), [catalog, subscriptions, filters, page])
-  const rows = result.items.map(offer => {
-    const id = offerId(offer)
-    const term = selectedTerm(offer, terms[id])
-    const key = priceKey(offer, term)
-    return { offer, id, key, term, quantity: quantities[key] ?? "1" }
-  })
-  const products = rows.filter(row => !row.offer.trial && row.term.termDuration && row.term.billingPlan).map(row => ({ product: row.key, quantity: Number(row.quantity) }))
-  const { label: priceOf } = useOfferPrices(priceCustomerId, products, previewPrices)
+  const results = useMemo(() => catalogResults(catalog.items, subscriptions, filters), [catalog, subscriptions, filters])
+  const loaded = Math.min(batches * pageSize, results.length)
+  useEffect(() => {
+    if (!end.current || loaded >= results.length) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        setBatches(batches + 1)
+      }
+    }, { rootMargin: "300px" })
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [batches, loaded, results])
   const filtered = Boolean(filters.search || filters.category || filters.trials)
 
   function update(patch: Partial<CatalogFilters>) {
     setFilters(current => ({ ...current, ...patch }))
-    setPage(1)
-  }
-
-  function goTo(next: number) {
-    setPage(next)
-    toolbar.current?.focus({ preventScroll: true })
-    toolbar.current?.scrollIntoView({ block: "start" })
+    setBatches(1)
   }
 
   return <>
-    <div className="license-catalog-filters" ref={toolbar} tabIndex={-1}>
+    <div className="license-catalog-filters">
       <SearchField label="Search catalogue" placeholder="Search licenses" value={filters.search} onChange={search => update({ search })} />
       <select className="ui-input" aria-label="Category" value={filters.category} onChange={event => update({ category: event.target.value })}>
         <option value="">All categories</option>
@@ -99,66 +98,82 @@ export function LicenseShop({ catalog, subscriptions, priceCustomerId, previewPr
         onChange={event => update({ trials: event.target.checked })} />Show trials</label>
     </div>
     <div className="license-catalog-count">
-      <span role="status">{result.total} {result.total === 1 ? "license" : "licenses"} · {countryName(catalog.market)} · {catalog.listMonth && `${month(catalog.listMonth)} (UTC)`}
+      <span role="status">{results.length} {results.length === 1 ? "license" : "licenses"} · {countryName(catalog.market)} · {catalog.listMonth && `${month(catalog.listMonth)} (UTC)`}
         {priceCustomerId || previewPrices ? " · Prices excl. VAT" : ""}</span>
       {filtered ? <Button variant="ghost" size="sm" onClick={() => update(defaultFilters)}>Clear filters</Button> : null}
     </div>
-    {!result.total ? <div className="empty-panel">
+    {!results.length ? <div className="empty-panel">
       <p className="empty-panel-title">{filtered ? "No licenses match your filters" : "No licenses available"}</p>
       <p className="empty-panel-copy">{filtered ? "Clear the filters or try a different search." : "This list has no current commercial licenses to show."}</p>
     </div> : <>
-      <div key={result.page} className="table-wrap autopilot-table-wrap">
+      <TableWrap className="autopilot-table-wrap">
         <table className="ui-table license-console-data-table license-catalog-table" aria-label="License catalogue">
-          <thead><tr><th scope="col">Product</th><th scope="col">Term and billing</th><th scope="col">Seats</th><th scope="col">Request</th></tr></thead>
-          <tbody>{rows.map(({ offer, id, key, term, quantity }) => {
-            const price = offer.trial ? "Free trial" : priceOf(key, Number(quantity))
-            const setQuantity = (value: string) => setQuantities(current => ({ ...current, [key]: value.replace(/\D/g, "") }))
-            return <tr key={id}>
-              <td>
-                <div className="license-console-table-product">
-                  <ProductMark title={`${offer.title} ${offer.productTitle}`} category={offer.category} />
-                  <div>
-                    <strong><Match text={offer.title} query={filters.search} /></strong>
-                    {!offer.title.toLowerCase().includes(offer.productTitle.toLowerCase()) &&
-                      <span className="license-console-muted-copy"><Match text={offer.productTitle} query={filters.search} /></span>}
-                    {price && <span className="license-console-muted-copy license-catalog-price">{price}</span>}
-                    <details className="license-console-product-details">
-                      <summary>{offer.category}</summary>
-                      {offer.description && <p><Match text={offer.description} query={filters.search} /></p>}
-                      <span className="detail-mono"><Match text={id} query={filters.search} /></span>
-                    </details>
-                  </div>
-                </div>
-              </td>
-              <td data-label="Term and billing">
-                <div className="license-catalog-term">
-                  {offer.terms.length > 1 ? <select className="ui-input" aria-label={`Term and billing for ${offer.title}`} value={termId(term)}
-                    onChange={event => setTerms({ ...terms, [id]: event.target.value })}>
-                    {offer.terms.map(option => <option key={termId(option)} value={termId(option)}>{termLabel(option)}</option>)}
-                  </select> : <span>{termLabel(term)}</span>}
-                  {price && <span className="license-console-muted-copy">{price}</span>}
-                </div>
-              </td>
-              <td data-label="Seats">
-                <CatalogQuantityControl quantity={quantity} disabled={disabled}
-                  onDecrease={() => setQuantity(String(Math.max(1, Number(quantity) - 1)))}
-                  onIncrease={() => setQuantity(String(Number(quantity) + 1))}
-                  onChange={setQuantity} />
-              </td>
-              <td><Button type="button" variant="outline" size="sm" disabled={disabled || !validQuantity(Number(quantity))}
-                onClick={() => onAdd(buildDraftFromCatalog(offer, term, quantity))}>Add to request</Button></td>
-            </tr>
-          })}</tbody>
+          <thead><tr><th scope="col">Product</th><th scope="col">Term and billing</th>{canRequest && <><th scope="col">Seats</th><th scope="col">Request</th></>}</tr></thead>
+          {Array.from({ length: Math.ceil(loaded / pageSize) }, (_, index) =>
+            <CatalogRows key={index} items={catalogBatch(results, index)} search={filters.search} terms={terms} setTerms={setTerms}
+              quantities={quantities} setQuantities={setQuantities} canRequest={canRequest} disabled={disabled}
+              priceCustomerId={priceCustomerId} previewPrices={previewPrices} onAdd={onAdd} />)}
         </table>
+      </TableWrap>
+      <div ref={end} role="status" className="table-secondary-text">
+        {loaded} of {results.length} licenses{loaded === results.length && " · End of results"}
       </div>
-      {result.pages > 1 && <div className="table-pagination-row">
-        <span>{result.start + 1}–{result.start + rows.length} of {result.total} licenses</span>
-        <div className="table-pagination-actions">
-          <Button variant="outline" size="sm" disabled={result.page === 1} aria-label="Previous page" onClick={() => goTo(result.page - 1)}><ChevronLeft aria-hidden="true" /></Button>
-          <span>Page {result.page} of {result.pages}</span>
-          <Button variant="outline" size="sm" disabled={result.page === result.pages} aria-label="Next page" onClick={() => goTo(result.page + 1)}><ChevronRight aria-hidden="true" /></Button>
-        </div>
-      </div>}
     </>}
   </>
+}
+
+// Keep each independently priced batch within the offer endpoint's request limit.
+type Choices = Record<string, string>
+function CatalogRows({ items, search, terms, setTerms, quantities, setQuantities, canRequest, disabled, priceCustomerId, previewPrices, onAdd }:
+  Omit<ShopProps, "catalog" | "subscriptions"> & {
+    items: LicenseCatalog["items"]; search: string; terms: Choices; quantities: Choices
+    setTerms: Dispatch<SetStateAction<Choices>>; setQuantities: Dispatch<SetStateAction<Choices>>
+  }) {
+  const rows = items.map(offer => {
+    const id = offerId(offer)
+    const term = selectedTerm(offer, terms[id])
+    const key = priceKey(offer, term)
+    return { offer, id, key, term, quantity: quantities[key] ?? "1" }
+  })
+  const products = rows.filter(row => !row.offer.trial && row.term.termDuration && row.term.billingPlan).map(row => ({ product: row.key, quantity: Number(row.quantity) }))
+  const { label: priceOf } = useOfferPrices(priceCustomerId, products, previewPrices)
+  return <tbody>{rows.map(({ offer, id, key, term, quantity }) => {
+    const price = offer.trial ? "Free trial" : priceOf(key, Number(quantity))
+    const setQuantity = (value: string) => setQuantities(current => ({ ...current, [key]: value.replace(/\D/g, "") }))
+    return <tr key={id}>
+      <td>
+        <div className="license-console-table-product">
+          <ProductMark title={`${offer.title} ${offer.productTitle}`} category={offer.category} />
+          <div>
+            <strong><Match text={offer.title} query={search} /></strong>
+            {!offer.title.toLowerCase().includes(offer.productTitle.toLowerCase()) &&
+              <span className="license-console-muted-copy"><Match text={offer.productTitle} query={search} /></span>}
+            {price && <span className="license-console-muted-copy license-catalog-price">{price}</span>}
+            <details className="license-console-product-details">
+              <summary>{offer.category}</summary>
+              {offer.description && <p><Match text={offer.description} query={search} /></p>}
+              <span className="detail-mono"><Match text={id} query={search} /></span>
+            </details>
+          </div>
+        </div>
+      </td>
+      <td data-label="Term and billing">
+        <div className="license-catalog-term">
+          {offer.terms.length > 1 ? <select className="ui-input" aria-label={`Term and billing for ${offer.title}`} value={termId(term)}
+            onChange={event => setTerms(current => ({ ...current, [id]: event.target.value }))}>
+            {offer.terms.map(option => <option key={termId(option)} value={termId(option)}>{termLabel(option)}</option>)}
+          </select> : <span>{termLabel(term)}</span>}
+          {price && <span className="license-console-muted-copy">{price}</span>}
+        </div>
+      </td>
+      {canRequest && <><td data-label="Seats">
+        <CatalogQuantityControl quantity={quantity} disabled={disabled}
+          onDecrease={() => setQuantity(String(Math.max(1, Number(quantity) - 1)))}
+          onIncrease={() => setQuantity(String(Number(quantity) + 1))}
+          onChange={setQuantity} />
+      </td>
+      <td><Button type="button" variant="outline" size="sm" disabled={disabled || !validQuantity(Number(quantity))}
+        onClick={() => onAdd(buildDraftFromCatalog(offer, term, quantity))}>Add to request</Button></td></>}
+    </tr>
+  })}</tbody>
 }

@@ -9,6 +9,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Staff sign in at `/msp/login`.** With one host name and two application proxy apps, the proxy prompt now comes first. `/login` stays for customers and guests.
 - **Sign-in leads back to the page you wanted.** Bookmarks and links from emails open that page instead of the overview.
 - **Settings lists you can search.** Customer pricing, customer sign-in and the people of a customer have search, categories and columns like every other list. Prices are edited in a drawer.
+- **The license catalogue loads as you scroll.** Read-only users see the list at full width without a cart.
 
 ### Fixed
 
@@ -19,6 +20,14 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **An ended sign-in is no longer mistaken for missing data.** When a background request finds that the sign-in or the proxy session has ended, the console says so. What you typed stays on the page so that you can copy it.
 - **Personal Microsoft accounts get a clear answer** when they try to open the customer portal.
 - **Long device lists read Partner Center once.** The console loads devices in pages of 200 and read the whole list from Partner Center for every page. With 1,000 devices that was five full reads. All pages now come from the same read, so no device is missing or doubled when the list changes while it loads.
+- **Overview shows software problems** and says when device totals are out of date.
+- **Orders shows subscription names** instead of IDs, for every customer. A failed read can be retried.
+- **The phone menu keeps the keyboard focus inside.** Approve and Reject stay visible while you review an access request.
+- **A restore shows its progress and nothing else.** Database and check output goes to a private log and appears only if a step fails. The guide now says that customers stay paused until you lift the pause.
+- **The first installation leaves fewer questions open.** The installer explains Docker in a container, how to check the credentials later and how to fetch the root certificate. `status.sh` lists each service. The guide covers outbound access, starting over and backup names in UTC.
+- **Backups show the UTC stamp of their files** next to the Vienna time.
+- **Setup goes straight to the right place.** **Find customers** opens the Partner Center list, the customer app dialog names the wrong field, and each customer has a finished consent link.
+- **Overview asks the right person.** Customers are sent to their partner for services that only the partner can turn on. Partners no longer see a first sync for services that are not permitted.
 
 ## 0.4.6 · 29.12.2026
 

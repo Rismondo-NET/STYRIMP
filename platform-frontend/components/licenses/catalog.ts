@@ -117,8 +117,8 @@ function rank(offer: CatalogOffer, subscriptions: readonly LicenseSubscriptionSu
     && offer.category === "Microsoft 365 & Office" ? 2 : 3
 }
 
-export function catalogPage(offers: readonly CatalogOffer[], subscriptions: readonly LicenseSubscriptionSummaryItem[],
-  filters: CatalogFilters, requestedPage: number) {
+export function catalogResults(offers: readonly CatalogOffer[], subscriptions: readonly LicenseSubscriptionSummaryItem[],
+  filters: CatalogFilters) {
   const words = normalized(filters.search).split(/\s+/).filter(Boolean)
   const matches = offers.filter(offer => {
     if ((!filters.trials && offer.trial) || (filters.category && offer.category !== filters.category)) return false
@@ -127,11 +127,11 @@ export function catalogPage(offers: readonly CatalogOffer[], subscriptions: read
   }).map(offer => ({ offer, rank: filters.sort === "name" ? 0 : rank(offer, subscriptions) }))
   matches.sort((a, b) => a.rank - b.rank || a.offer.title.localeCompare(b.offer.title, "en") ||
     offerId(a.offer).localeCompare(offerId(b.offer), "en"))
-  const total = matches.length
-  const pages = Math.max(1, Math.ceil(total / pageSize))
-  const page = Math.min(requestedPage, pages)
-  const start = (page - 1) * pageSize
-  return { page, pages, total, start, items: matches.slice(start, start + pageSize).map(row => row.offer) }
+  return matches.map(row => row.offer)
+}
+
+export function catalogBatch(items: readonly CatalogOffer[], index: number) {
+  return items.slice(index * pageSize, (index + 1) * pageSize)
 }
 
 export const offerId = (offer: CatalogOffer) => `${offer.productId}:${offer.skuId}`

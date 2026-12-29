@@ -32,6 +32,7 @@ export default function AccessRequests({ userId, customerId, unavailable, previe
   const [state, setState] = useState("Pending")
   const [search, setSearch] = useState("")
   const [busy, setBusy] = useState(false)
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   const [updated, setUpdated] = useState<Person>()
   const end = useRef<HTMLDivElement>(null)
   const params = new URLSearchParams({ state })
@@ -89,7 +90,8 @@ export default function AccessRequests({ userId, customerId, unavailable, previe
           identity={p => ({ icon: <UserRound size={20} />, secondary: p.email || "No email supplied" })}
           empty={list.isPending || list.error ? null : search || customer ? <p>No matching requests. <button className="summary-link" onClick={clear}>Clear filters</button></p>
             : <p>{state === "Pending" ? "No pending requests. New requests will appear here after customers sign in." : "No accounts in this category. Choose another status."}</p>}
-          details={person => <Review key={person.id} person={person} settings={data} busy={busy} setBusy={setBusy} refresh={refresh} request={request} />} />
+          actions={() => <div className={styles.actions} ref={setFooter} />}
+          details={person => <Review footer={footer} key={person.id} person={person} settings={data} busy={busy} setBusy={setBusy} refresh={refresh} request={request} />} />
         <div ref={end} className={styles.more} role="status">
           {list.error ? <ReadProblem error={list.error} retry={() => list.isFetchNextPageError ? fetchNextPage() : list.refetch()} />
             : isFetching ? "Loading access requests…" : !hasNextPage && rows.length ? "End of access requests" : null}

@@ -17,6 +17,8 @@ flowchart LR
 | You need | Details |
 | --- | --- |
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
+| Guest tools | systemd, OpenSSL 3, Python 3.9+ with Europe/Vienna time zone data, Bash and standard Linux tools |
+| Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. While it runs, STYRIMP needs login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com, and GitHub for updates. See [network requirements](INSTALL.md#start-here) |
 | A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: the sign-in app needs the redirect address built from it |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
@@ -51,13 +53,13 @@ Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with 
    ```
 
    Stop if the first command does not say `OK`.
-2. Check the VM. This changes nothing. Fix every line that starts with `blocked`. If only Docker is missing, go on: step 3 can install it. Do not install the Docker package of the distribution.
+2. Check the VM. This changes nothing. Fix every line that starts with `blocked`. On a VM, step 3 can install Docker if that is all that is missing. In a system container, install Docker Engine and the Compose plugin yourself from download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the check again. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
 
    ```bash
    sudo ./deploy/install.sh --check
    ```
 
-3. Start the guided setup. Add `--install-docker` if Docker is missing.
+3. Start the guided setup. Use `--install-docker` only on a VM missing Docker.
 
    ```bash
    sudo ./deploy/install.sh
@@ -71,7 +73,7 @@ If setup stops halfway, run the same command again. It continues where it stoppe
 
 ## 4. Sign in
 
-Open the address printed by setup and choose **Sign in with Microsoft**.
+Open the console address printed by setup at `/msp/login` and choose **Sign in with Microsoft**. If the customer sign-in page offers **Partner staff**, that button takes you to the same staff page.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/sign-in-dark.png">
@@ -86,7 +88,7 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the apps](APP-REGISTRATION.md#errors-in-part-1) |
 
-On **Overview**, partner administrators see **Finish setup**. Open **Customers > Add customer** to read the Partner Center list. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
+On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
 
 The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. **Settings > Price lists** and **Settings > Customer sign-in** remain available for optional steps.
 
@@ -111,17 +113,20 @@ Copy the file to a protected place, for example with `scp`, and then delete it o
 
 ### Test a restore
 
-Do this before you add real customers. STYRIMP is unavailable for a few minutes, and everything entered after the backup is lost.
+Test on the original server before adding real customers. STYRIMP is unavailable for a few minutes. Run `backup.sh` first to keep a copy of the current data. Restoring replaces it with the selected backup. File names use UTC, one or two hours behind Vienna time. Match the stamp under **Settings > Backups**.
+
+**Customers stay paused after a restore.** Sign in as a partner administrator, open **Settings > Customer sign-in > Access recovery**, review each customer and choose **Lift pause**. Suspensions and revocations made after the backup stay in place if the access record contains them. STYRIMP keeps the stricter restrictions from the backup and the access record. For another server, follow [Restore safely](INSTALL.md#restore-safely) first.
 
 ```bash
-sudo ls /opt/styrimp/backups          # note the date and time in the newest file names
+sudo /opt/styrimp/current/deploy/backup.sh
+sudo ls /opt/styrimp/backups          # note the UTC stamp in the newest file names
 stamp=20260101-030000                 # replace with that date and time
 sudo /opt/styrimp/current/deploy/restore.sh "/opt/styrimp/backups/styrimp-db-$stamp.dump" \
   "/opt/styrimp/backups/styrimp-storage-$stamp.tar.gz" \
   --client-secrets "/opt/styrimp/backups/styrimp-client-secrets-$stamp.tar.gz"
 ```
 
-Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goes back to the current data. If only the very last step fails, the restored data stays and the script asks you to run `sudo /opt/styrimp/current/deploy/restore.sh --recover`. [Restore safely](INSTALL.md#restore-safely) explains every step.
+Type `restore` when asked. When the restore finishes, review access as described above. If the restore fails, STYRIMP goes back to the current data. If only the very last step fails, the restored data stays and the script asks you to run `sudo /opt/styrimp/current/deploy/restore.sh --recover`. [Restore safely](INSTALL.md#restore-safely) explains every step.
 
 ## 6. Add the first customer
 
@@ -152,14 +157,14 @@ A new customer starts with **Devices** and the billing reports you chose. The st
 1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
 2. Download the license price list for the customer's country from Partner Center (**Pricing**, new commerce, license-based) and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
 3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup.
-4. In **Customers**, choose **Open customer** for the customer. Under **Portal access** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
+4. In **Customers**, choose **Open customer** for the customer. Under **Portal permissions** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">
 </picture>
 
-For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal access**. Without an Azure markup, the license markup applies.
+For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
 
 ### Optional software reporting
 
@@ -173,7 +178,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ## 8. Let customer staff in
 
-Customer access is optional. If you have configured the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional), open **Settings > Customer sign-in** and enable sign-in for the intended customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
+Customer access is optional. If you have configured the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional), open **Settings > Customer sign-in** and open the intended customer. Copy the consent link and send it to the customer’s administrator. After consent, turn on sign-in for that customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
 
 For existing guest access, customer staff sign in to the staff app as guests of your partner directory. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
 
@@ -181,7 +186,7 @@ For existing guest access, customer staff sign in to the staff app as guests of 
 2. For each guest, work through [Prepare the guest before sending the invitation](GUEST-ISOLATION.md#prepare-the-guest-before-sending-the-invitation). It covers MFA, the invitation without a message, the group and the direct assignment of one customer role (`Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` or `Customer.Admin`), and the direct link.
 3. Run [Test, then enforce](GUEST-ISOLATION.md#test-then-enforce) before you repeat this for further customers.
 
-A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organization, not from the e-mail domain. Then:
+A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organisation, not from the e-mail domain. Then:
 
 | Situation | What happens |
 | --- | --- |
@@ -208,6 +213,7 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 | Update | **Settings > Platform updates**. STYRIMP backs up the database, tries the new version and goes back by itself if it does not start. [Details and updates without internet](INSTALL.md#platform-updates) |
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
+| Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
 | Replace a client secret | **Settings > Client secrets**. The console warns 30 days before one expires, but only for secrets saved there with an expiry date |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |

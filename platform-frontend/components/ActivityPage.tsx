@@ -238,7 +238,7 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
       <p className="empty-panel-copy">{filters ? "Try a wider date range or clear the filters." : "Check back after someone makes a change."}</p>
     </div>}
     <div className="table-pagination-row" ref={end}>
-      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count : ""}</span>
+      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count + (!nextCursor && !error ? " · End of results" : "") : ""}</span>
       {error ? <Button variant="outline" onClick={load}>Try again</Button>
         : nextCursor && <Button className={"IntersectionObserver" in window ? "activity-older" : undefined} variant="outline" aria-disabled={!!pending} onClick={load}>Load older events</Button>}
     </div>

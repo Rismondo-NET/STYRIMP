@@ -14,12 +14,12 @@ export default function PartnerOverview({ me, customers, setup, data, accessPaus
 }) {
   const scope = { variant: "admin" as const, roles: me.roles, preview }
   const links = buildLinks(scope)
-  const { active, registered, orders, snapshot } = partnerSummary(customers, data, scope, accessPaused)
+  const { active, registered, outdated, orders, snapshot } = partnerSummary(customers, data, scope, accessPaused)
   const starting = setup && needsSetup(setup)
   const showAlerts = snapshot.items.length > 0 || (setup && !starting && customers.length > 0)
   const figures = [
     { label: "Customers", value: active, detail: "Active tenants", Icon: Building2, href: links.customers },
-    { label: "Devices", value: registered ?? "Unavailable", detail: "Registered at last sync", Icon: Monitor, href: links.customers },
+    { label: "Devices", value: registered ?? "Unavailable", detail: registered !== null && outdated ? `${outdated} customer${outdated === 1 ? "" : "s"} out of date` : "Registered at last sync", Icon: Monitor, href: links.customers },
     { label: "Orders", value: orders ?? "Unavailable", detail: "To approve or order", Icon: ShoppingCart, href: buildLinks({ ...scope, customerId: "all" }).orders },
   ]
   return <PortalShell variant="admin" active="overview" allCustomers me={me} customers={customers} preview={preview} attention={snapshot}>
@@ -35,7 +35,7 @@ export default function PartnerOverview({ me, customers, setup, data, accessPaus
       {(!starting || setup?.synced) && customers.length > 0 && <ul className={`overview-standing ${styles.figures}`} aria-label="Services at a glance">
         {figures.map(({ label, value, detail, Icon, href }) => <li key={label}>
           <Icon className="state-icon" aria-hidden="true" /><span>{label}</span>
-          <a href={href}>{value}</a><span>{detail}</span>
+          <a href={href} aria-label={`${label}: ${value}`}>{value}</a><span>{detail}</span>
         </li>)}
       </ul>}
     </div>

@@ -65,28 +65,28 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
 
   const starting = partnerAdmin && setup && needsSetup(setup)
   const scope = { variant, roles: me.roles, customerId, preview }
-  if (variant === "admin") {
-    if (partnerCustomer) attention.push(...deviceIssue(partnerCustomer, scope))
-    for (const item of attention) {
-      if ((item.id.startsWith(scopeId + ":") && !item.id.includes(":access:")) || item.id === "access-unavailable")
-        item.customer = customers?.find(c => c.id === customerId)?.name
-    }
-    prioritize(attention, readAt)
-  }
+  if (variant === "admin" && partnerCustomer) attention.push(...deviceIssue(partnerCustomer, scope))
+  prioritize(attention, readAt)
+  const customerName = customers?.find(c => c.id === scopeId)?.name
+  const software = scopeId && (!preview || softwareFixture) && (!starting || setup?.synced) ? scopeId : undefined
   const actions = overview.actions.filter(item => !partnerAdmin || starting || item.href !== links.licenses)
-  return <PortalShell allCustomers={partnerAdmin} variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
+  return <PortalShell software={software ? { id: software, partner: variant === "admin", fixture: softwareFixture,
+    href: partnerAdmin ? links.customer + "#software" : undefined } : undefined}
+     allCustomers={partnerAdmin} variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
     <div className="overview">
       <div className="portal-page-title">
-        <div><h1>Overview</h1></div>
+        <div><h1>Overview</h1>
+          {variant === "admin" && customerName && <p>{customerName}{!partnerAdmin && " · Device operator"}</p>}
+        </div>
         {canOrder && !starting ? <a className="ui-button ui-button-default ui-button-size-default" href={links.licenses}>New order...</a> : null}
       </div>
       {partnerAdmin && setup !== undefined && <FinishSetup setup={setup} scope={scope} customers={customers ?? []} />}
-      {variant === "admin" && (attention.length > 0 || (!starting && setup !== null)) && <OverviewAttention items={attention} named />}
+      {variant === "admin" && <OverviewAttention items={attention} hideEmpty={Boolean(starting || setup === null)} />}
       {(!starting || setup?.synced) && <ul className="overview-standing" aria-label="Services at a glance">
         {overview.standing.map((item) => <li key={item.topic}>
           <StateIcon state={item.state} />
           <span>{item.topic}</span>
-          {item.href ? <a href={item.href}>{item.headline}</a> : <strong>{item.headline}</strong>}
+          {item.href ? <a href={item.href} aria-label={`${item.topic}: ${item.headline}`}>{item.headline}</a> : <strong>{item.headline}</strong>}
           <span>{item.proof}
             {variant === "customer" && item.topic === "Licenses" && data.licensesEnabled && <InventoryUpdate customerId={scopeId} area="licenses" at={data.licenseSync?.licensesLastSyncSuccessAt} preview={preview} />}
             {item.topic === "Autopilot" && data.autopilotEnabled !== false && <>
@@ -95,8 +95,7 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
             </>}
           </span>
         </li>)}
-        {scopeId && (!preview || softwareFixture) ? <SoftwareTopic id={scopeId} partner={variant === "admin"} fixture={softwareFixture}
-          href={variant === "admin" && me.roles.includes("Partner.Admin") ? links.customer + "#software" : undefined} /> : null}
+        <SoftwareTopic />
       </ul>}
       {variant === "customer" && <OverviewAttention items={attention} />}
       {!partnerAdmin && (overview.show.services || overview.show.activity) ? <div className="overview-columns">

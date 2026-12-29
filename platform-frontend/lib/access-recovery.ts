@@ -32,3 +32,10 @@ export function recoveryActions(data: Recovery, reviewed: string[]) {
   const count = data.customers.filter(c => reviewed.includes(c.fingerprint)).length
   return { individual, bulk, count, openAll: bulk && count === data.customers.length }
 }
+
+/** Entries name the tenant in the access record. After an ID conflict only the customer ID still fits. */
+export function concerns(entry: string, customer: Pick<RecoveryCustomer, "id" | "tenantId">) {
+  const text = entry.toLowerCase()
+  return text.startsWith(customer.tenantId.toLowerCase() + " ") ||
+    / customer (absent from record )?/.test(text) && text.endsWith(" " + customer.id.toLowerCase())
+}

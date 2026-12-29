@@ -32,15 +32,15 @@ export function deviceIssue(customer: CustomerListItem, scope: NavigationInput):
     href: admin ? links.customer + "#sync" : links.devices, action: admin ? "Review device sync" : "Open devices" }]
 }
 
-export function partnerSummary(customers: CustomerListItem[], data: StoredOverview | null, scope: NavigationInput, accessPaused: boolean | null = false): { active: number; registered: number | null; orders: number | null; snapshot: AttentionSnapshot } {
+export function partnerSummary(customers: CustomerListItem[], data: StoredOverview | null, scope: NavigationInput, accessPaused: boolean | null = false): { active: number; registered: number | null; outdated: number; orders: number | null; snapshot: AttentionSnapshot } {
   const active = customers.filter(c => c.status === "active")
   const devices = active.filter(c => c.allowedModules.includes("autopilot"))
-  const registered = devices.length && devices.every(c => !deviceSyncFailed(c) && c.autopilotPartnerCenterLastSyncedAt && Number.isInteger(c.autopilotPartnerCenterDeviceCount))
+  const registered = devices.length && devices.every(c => c.autopilotPartnerCenterLastSyncedAt && Number.isInteger(c.autopilotPartnerCenterDeviceCount))
     ? devices.reduce((sum, c) => sum + c.autopilotPartnerCenterDeviceCount, 0) : null
   // The pause has its own read, so it stays on top even when the other alerts are unavailable.
   const paused = accessPaused === false ? [] : [recoveryAttention(buildLinks(scope), accessPaused)]
   const issues = customers.flatMap(c => deviceIssue(c, scope))
-  const figures = { active: active.length, registered }
+  const figures = { active: active.length, registered, outdated: devices.filter(deviceSyncFailed).length }
   try {
     if (!data) throw new Error("Missing alerts")
     const rows = new Map(data.customers.map(c => [c.id, c]))

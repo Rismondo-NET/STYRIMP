@@ -1,7 +1,18 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { expiryStatus, looksLikeSecretId, secretExpiry, secretProblem } from "./presentation.ts"
+import { customerAppProblem, expiryStatus, looksLikeSecretId, secretExpiry, secretProblem } from "./presentation.ts"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "../../components/preview/client-secrets-request.ts"
+
+test("customer app validation names one field without echoing credentials", () => {
+  const id = "00000000-0000-0000-0000-000000000001"
+  const value = "synthetic-private-value"
+  assert.match(customerAppProblem("bad", value, null), /client/)
+  assert.match(customerAppProblem(id, "", null), /secret value/)
+  assert.match(customerAppProblem(id, id, null), /Secret ID/)
+  assert.equal(customerAppProblem(id, value, secretExpiry("2027-06-30")), "Enter the expiry date as DD.MM.YYYY.")
+  assert.match(customerAppProblem(id, value, secretExpiry("01.01.2000")), /future expiry/)
+  assert.equal(customerAppProblem(id, value, secretExpiry("31.12.2099")), null)
+})
 
 test("expiry badges handle unknown, expired, soon and future credentials", () => {
   const now = Date.parse("2026-10-01T12:00:00Z")

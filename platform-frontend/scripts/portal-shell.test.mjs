@@ -25,7 +25,7 @@ function load(path, modules, globals = {}) {
 const stub = (attribute) => ({ __esModule: true, default: () => createElement("div", { [attribute]: true }) })
 const utils = require("../lib/utils.ts")
 const accountMenu = load("../components/AccountMenu.tsx", { "@/components/SignOutButton": stub("data-sign-out"), "@/components/ThemeToggle": stub("data-theme-toggle") })
-const attentionModules = { "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
+const attentionModules = { "./Software": { useSoftwareAlerts: items => items }, "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
 const attentionPanel = load("../components/AttentionPanel.tsx", {
   ...attentionModules, "@/components/AttentionList": load("../components/AttentionList.tsx", attentionModules),
   "@/lib/navigation": navigation,
@@ -87,12 +87,17 @@ test("customer scope stays in the partner shell on global pages and only validat
   for (const active of ["settings", "customers", "activity"]) {
     const options = { me, active, customers: [{ id: "c2", name: "Example tenant" }] }
     const selected = shell(me.roles, { ...options, customerId: "c2" })
-    assert.match(selected, /portal-context"><button data-switcher="Example tenant"/)
+    if (active === "settings") {
+      assert.match(selected, /portal-context">MSP settings/)
+      assert.match(selected, /MSP settings · All customers/)
+      assert.doesNotMatch(selected, /data-switcher/)
+    } else assert.match(selected, /portal-context"><button data-switcher="Example tenant"/)
     assert.match(selected, /data-remember-customer/)
     for (const path of ["overview", "devices/autopilot", "customers", "settings"])
       assert.ok(selected.includes(`href="/msp/${path}?customerId=c2"`))
     const invalid = shell(me.roles, { ...options, unavailableId: "absent" })
     assert.doesNotMatch(invalid, /data-remember-customer/)
+    if (active === "settings") continue
     assert.match(invalid, /data-switcher="none"/)
     assert.match(shell(me.roles, { me, active, customers: [], unavailableId: "absent" }), /Customer unavailable/)
     assert.match(shell(me.roles, { ...options, allCustomers: true }), /data-switcher="All customers"/)

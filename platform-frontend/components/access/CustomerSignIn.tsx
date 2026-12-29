@@ -13,7 +13,7 @@ import SettingsNav from "@/components/SettingsNav"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { buildLinks } from "@/lib/navigation"
-import { signInPath, read, post, type SignInCustomer, type SignInSettings } from "@/lib/access-requests"
+import { consentAddress, signInPath, read, post, type SignInCustomer, type SignInSettings } from "@/lib/access-requests"
 import styles from "@/components/GeneralSettings.module.css"
 
 export function useSettings(request: typeof fetch) {
@@ -31,13 +31,14 @@ export function ReadProblem({ error, retry }: { error: Error; retry: () => void 
     : <>Could not load customer access. Check your connection. <Button variant="outline" onClick={retry}>Try again</Button></>}</div>
 }
 
-export default function CustomerSignIn({ request = fetch, preview = false, initial, redirects }: {
+export default function CustomerSignIn({ request = fetch, preview = false, initial, redirects, customers }: {
+  customers: readonly { id: string; tenantId: string }[]
   request?: typeof fetch; preview?: boolean; initial: ClientSecretsResponse | null; redirects: string[]
 }) {
   const [secrets, setSecrets] = useState(initial)
   const [editing, edit] = useState(false)
   const app = secrets?.credentials.find(row => row.key === "CUSTOMER_PORTAL_CLIENT_SECRET")
-  const consent = `https://login.microsoftonline.com/<customer tenant ID>/adminconsent?client_id=${app?.clientId}`
+  const tenants = new Map(customers.map(c => [c.id, c.tenantId]))
   const links = buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview })
   const { data, error, refetch } = useSettings(request)
   const [selected, select] = useState<SignInCustomer>()
@@ -84,8 +85,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             {configured ? <>
               <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="customer app client ID" />}</div>
               <p>Expiry date · {formatDate(app.expiresAt, "Not recorded")}</p>
-              <p>Replace the tenant ID in this address and send it to the customer’s administrator for consent. Then turn on sign-in below and approve the first request.</p>
-              <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label="consent address" /></div>
+              <p>Open a customer below and send the consent link to their administrator. Then turn on sign-in and approve the first request.</p>
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here. Guest access stays unchanged.</p>}
             {secrets?.rotationEnabled ? <div className={styles.actions}>
               <Button onClick={() => edit(true)}>{configured ? "Manage app" : "Set up customer app"}</Button>
@@ -114,9 +114,18 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
           { key: "pending", label: "Pending", width: 135, min: 100, max: 250, text: c => String(c.pending), sort: c => c.pending },
           { key: "approved", label: "Approved", width: 145, min: 110, max: 250, text: c => String(c.approved), sort: c => c.approved },
         ]}
-        details={c => <><p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
-          <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved</p>
-          <a className="summary-link" href={links.accessRequests}>Review access requests</a></>} />}
+        details={c => {
+          const consent = configured && consentAddress(tenants.get(c.id), app?.clientId)
+          return <>
+            <p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
+            <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved</p>
+            {configured && (consent ? <>
+              <p>Administrator consent link</p>
+              <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label={`consent link for ${c.name}`} /></div>
+            </> : <p>Consent link unavailable. Check the tenant ID and reload this page.</p>)}
+            <a className="summary-link" href={links.accessRequests}>Review access requests</a>
+          </>
+        }} />}
     </>}
     {editing && app && <CustomerAppDialog app={app} redirects={redirects} request={request} close={() => edit(false)}
       saved={status => {

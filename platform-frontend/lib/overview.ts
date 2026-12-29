@@ -18,6 +18,7 @@ export type OverviewInput = {
   azureEnabled?: boolean
   partnerAdmin?: boolean
   moduleSettings?: string
+  disabledModules?: string[]
   autopilotEnabled?: boolean
   billingEnabled?: boolean
   /** Areas the role includes. An area outside it is left out, not reported as turned off. */
@@ -157,33 +158,37 @@ export function buildOverview(input: OverviewInput): Overview {
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
     newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)) }
 
-  const off = (module: string) => ({
-    headline: "Not enabled", state: "neutral" as const, href: input.moduleSettings,
-    proof: partner ? `Turn on ${module} for this customer` : input.moduleSettings ? "Check Portal modules" : "Ask your organisation’s administrator",
-  })
+  const off = (module: string, ...keys: string[]) => {
+    const local = keys.some(key => input.disabledModules?.includes(key))
+    return {
+      headline: "Not enabled", state: "neutral" as const, href: local ? input.moduleSettings : undefined,
+      proof: partner ? `Turn on ${module} for this customer` : !local ? "Ask your partner"
+        : input.moduleSettings ? "Check Portal modules" : "Ask your organisation’s administrator",
+    }
+  }
   const unavailable = { headline: "Unavailable", proof: "Could not be loaded", state: "error" as const }
-  const licensesOff = input.moduleError ? unavailable : off("Licenses")
+  const licensesOff = input.moduleError ? unavailable : off("Licenses", "licenses")
   const unsynced = { headline: "Not synced yet", proof: partner ? "Open Licenses to run the first sync" : "Your partner has not synced licenses yet", state: "neutral" as const, href: links.subscriptions }
   const topics: Overview["standing"] = [
-    { topic: "Licenses", ...(!licensesEnabled ? licensesOff : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
+    { topic: "Licenses", ...(!licensesEnabled || (neverSynced && !input.licensesEnabled) ? licensesOff : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
       headline: seated.length && !counted.length ? "Seats unavailable" : `${unknownSeats ? "At least " : ""}${count(seats, "seat")}`, href: links.subscriptions,
       proof: [`in ${count(seated.length, "active subscription")}`, suspendedSeated ? `${suspendedSeated} suspended` : "", unknownSeats ? `${unknownSeats} without a seat count` : ""].filter(Boolean).join(", "),
       state: suspendedSeated ? "attention" as const : seated.length && !unknownSeats && current ? "ok" as const : "neutral" as const,
     }) },
     // Subscriptions below the plan are not read yet, so their number is unknown and never shown as zero.
-    { topic: "Azure", ...(!azureEnabled ? input.moduleError ? unavailable : off("Azure") : !licensesEnabled ? {
+    { topic: "Azure", ...(!azureEnabled || (neverSynced && !input.azureEnabled) ? input.moduleError ? unavailable : off("Azure", "azure") : !licensesEnabled ? {
       headline: "Azure subscriptions", href: links.azure, proof: "Open the plan inventory", state: "neutral" as const,
     } : !all ? { ...unavailable, href: links.subscriptions } : neverSynced ? unsynced : {
       headline: plan ? "Azure Plan active" : planSuspended ? "Azure Plan suspended" : "No Azure Plan", href: links.azure,
       proof: plan || planSuspended ? "View subscriptions" : "None in the last sync",
       state: planSuspended ? "attention" as const : plan && current ? "ok" as const : "neutral" as const,
     }) },
-    { topic: "Autopilot", ...(!autopilotEnabled ? off("Autopilot") : !devices ? { ...unavailable, href: links.devices } : {
+    { topic: "Autopilot", ...(!autopilotEnabled ? off("Autopilot", "autopilot") : !devices ? { ...unavailable, href: links.devices } : {
       headline: partialDevices ? `${count(devices.items.length, "device")} loaded` : count(devices.totalCount, "registered device"), href: links.devices,
       proof: partialDevices ? "The inventory is incomplete" : !devices.items.length ? "No devices yet" : unidentified ? `${unidentified} without a returned identity` : registrationHealth(devices).split(" · ").at(-1)!.replace(/^./, (first) => first.toUpperCase()),
       state: partialDevices || unidentified ? "attention" as const : devices.items.length ? "ok" as const : "neutral" as const,
     }) },
-    { topic: "Orders", ...(inactive ? { headline: "Unavailable", proof: "This customer is not active", state: "neutral" as const } : !requestsEnabled ? licensesOff : !input.requests.data ? { ...unavailable, href: orders } : {
+    { topic: "Orders", ...(inactive ? { headline: "Unavailable", proof: "This customer is not active", state: "neutral" as const } : !requestsEnabled ? input.moduleError ? unavailable : off("Orders", "licenses", "azure") : !input.requests.data ? { ...unavailable, href: orders } : {
       headline: open.length ? `${open.length} open` : "None open", href: orders,
       proof: [waiting && `${waiting} waiting for approval`, approved && `${approved} ${partnerAdmin ? "to order" : "approved"}`].filter(Boolean).join(", ") ||
         (open.length ? "Recorded locally" : "No request is waiting"),
@@ -194,7 +199,7 @@ export function buildOverview(input: OverviewInput): Overview {
   const standing = topics.filter((item) => item.topic === "Autopilot" ? views.devices : views.licenses)
   if (!standing.length) standing.push({ topic: "Billing", ...(input.billingEnabled
     ? { headline: "Open Billing", href: links.billing, proof: "Estimated recurring charges", state: "neutral" as const }
-    : input.moduleError ? unavailable : off("Billing")) })
+    : input.moduleError ? unavailable : off("Billing", "costs", "azure-costs")) })
 
   const now = input.readAt ? Date.parse(input.readAt) : Date.now()
   const dueKeys = (filter: "ending" | "renewing") => inactive || input.subscriptions.error ? [] :

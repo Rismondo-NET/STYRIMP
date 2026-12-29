@@ -41,6 +41,41 @@ require_installed
 restoring=1
 lock_maintenance
 
+# Keep Compose progress off the terminal. Never capture database, archive or credential streams.
+export COMPOSE_PROGRESS=quiet COMPOSE_IGNORE_ORPHANS=true
+first_output=1
+private_step() {
+  local -a codes=(0 0)
+  local details="$STYRIMP_PRIVATE/restore-private.log"
+  # Keep reading if the log cannot be written. The log must never decide whether a step succeeds.
+  "$@" 2>&1 | {
+    written=0
+    /usr/bin/python3 -I -B -c '
+import signal, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+sys.path.insert(0, sys.argv[1])
+try:
+    import installer
+    installer.restore_output(sys.argv[2] == "1")
+except Exception as error:
+    sys.exit(f"Private log: {type(error).__name__}")
+' "$SCRIPT_DIR" "$first_output" || written=1
+    cat > /dev/null
+    exit "$written"
+  } || codes=("${PIPESTATUS[@]}")
+  if [ "${codes[1]}" -ne 0 ]; then
+    warn "Could not keep the private output in $details. The restore continues without it."
+  else
+    first_output=0
+    if [ "${codes[0]}" -ne 0 ]; then
+      warn "Private command output (do not share): $details"
+      cat "$details" >&2 || true
+    fi
+  fi
+  return "${codes[0]}"
+}
+
 db="$(env_value POSTGRES_DB)"
 user="$(env_value POSTGRES_USER)"
 staged="styrimp_restore_new"
@@ -144,7 +179,7 @@ trial() {
 
 start_platform() {
   compose up -d
-  wait_ready "$STYRIMP_INSTALL_ROOT/current" 300
+  private_step wait_ready "$STYRIMP_INSTALL_ROOT/current" 300 /dev/stderr
 }
 
 recover() {
@@ -322,7 +357,7 @@ sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT coun
   || die "This is not a STYRIMP database backup."
 if ! in_transaction; then
   log "Bringing the copy to the installed version"
-  POSTGRES_DB="$staged" trial run --rm --no-deps -T migrate --migrate --stage-restore
+  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T migrate --migrate --stage-restore
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
@@ -349,7 +384,7 @@ if ! in_transaction; then
   log "Checking STYRIMP with the restored data"
   # The reverse proxy stays stopped, so nobody can work in data that may still go back.
   trial up -d --no-deps api web
-  compose run --rm --no-deps -T --entrypoint sh caddy -ec '
+  private_step compose run --rm --no-deps -T --entrypoint sh caddy -ec '
     for attempt in $(seq 1 60); do
       if wget -T 5 -qO /dev/null http://api:8080/health/ready && wget -T 5 -qO /dev/null http://web:3000/login; then exit 0; fi
       sleep 5

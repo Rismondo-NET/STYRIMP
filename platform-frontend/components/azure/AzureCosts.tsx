@@ -1,6 +1,7 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
+import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { date, money, month, percent } from "@/lib/billing"
@@ -24,7 +25,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
   const { zero, bars } = dailyBars(values)
   const width = 100 / bars.length
   function table(title: string, rows: Amount[], daily = false) {
-    return <div className="table-wrap autopilot-table-wrap">
+    return <TableWrap className="autopilot-table-wrap">
       <table className={`ui-table ${styles.amounts}`} aria-label={title}>
         <thead><tr><th>{title}</th>{admin && <th>Microsoft cost</th>}<th>{admin ? "Customer price" : "Price"}</th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id ?? item.name}>
@@ -32,7 +33,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
           {admin && <td>{price(item.cost)}</td>}<td>{price(item.total)}</td>
         </tr>)}</tbody>
       </table>
-    </div>
+    </TableWrap>
   }
   return <>
     <div className={styles.row}>

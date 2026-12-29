@@ -192,6 +192,7 @@ export const inventorySubscriptions = Array.from({ length: 125 }, (_, index) => 
 export const previewActions: LicenseCommerceActionSummary[] = [
   {
     id: "action-1",
+    productTitle: "Microsoft 365 E3",
     customerId: "cust-1",
     partnerCenterSubscriptionId: "pc-sub-e3",
     actionType: "change_quantity",

@@ -32,7 +32,7 @@ function describeDeviceSource(device: AutopilotDevice) {
 
 const defaults = { keys: ["serial", "group", "registration", "uploaded"], height: 56, widths: {} }
 const initialSort = { key: "uploaded", descending: true }
-const categories = { all: "All", assigned: "Assigned", identity: "Hash / key", oem: "OEM tuple" }
+const categories = { all: "All", assigned: "Assigned", identity: "Hardware hash or product ID", oem: "Serial, manufacturer and model" }
 const presence = (present: boolean) => present ? "Present" : "Not available"
 
 const columns: Column<AutopilotDevice>[] = [

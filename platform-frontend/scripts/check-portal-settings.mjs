@@ -44,10 +44,16 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await visit("customer-sign-in?mode=ready")
     await wait('document.querySelector("tbody input[role=switch]")')
     await noSelection()
-    assert.ok(await evaluate(`document.querySelector('[aria-label="Copy consent address"]') !== null`))
     assert.ok(await evaluate(`[...document.querySelectorAll('tbody input[role=switch], th button, button[aria-pressed], input[type=search]')]
       .filter(e => e.offsetWidth).every(e => e.offsetWidth >= 44 && e.offsetHeight >= 44)`))
     await search("Contoso")
+    await click("tbody button[aria-haspopup=dialog]")
+    await wait('document.querySelector("dialog[open] code")')
+    assert.equal(await evaluate('document.querySelector("dialog[open] code").textContent'),
+      "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/adminconsent?client_id=00000000-0000-0000-0000-000000000005")
+    assert.ok(await evaluate(`document.querySelector('dialog [aria-label^="Copy consent link"]') !== null`))
+    await click("dialog[open] header button")
+    await wait('!document.querySelector("dialog[open]")')
     await click("tbody input[role=switch]")
     await wait('document.querySelector(".modal-card")')
     assert.ok(await evaluate('!document.querySelector("dialog[open] article")'))

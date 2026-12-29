@@ -1,5 +1,6 @@
 "use client"
 
+import { createPortal } from "react-dom"
 import { useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { CopyValue } from "@/components/inventory/InventoryTable"
@@ -14,6 +15,7 @@ export function roleLabel(person: Person) {
 }
 
 type Props = {
+  footer: HTMLDivElement | null
   person: Person
   request: typeof fetch
   settings: SignInSettings
@@ -22,7 +24,7 @@ type Props = {
   setBusy: (value: boolean) => void
 }
 
-export default function Review({ person, request, settings, refresh, busy, setBusy }: Props) {
+export default function Review({ footer, person, request, settings, refresh, busy, setBusy }: Props) {
   const feedback = useRef<HTMLParagraphElement>(null)
   const customer = settings.customers.find(c => c.id === person.customerId)
   const actions = availableActions(person, customer, settings.configured, busy)
@@ -34,6 +36,8 @@ export default function Review({ person, request, settings, refresh, busy, setBu
   const [uncertain, setUncertain] = useState(false)
   const action = chosen ?? (actions.includes("approve") ? "approve" : undefined)
   const approving = action === "approve"
+  // Reject sits next to Approve in the footer.
+  const others = actions.filter(a => a !== "approve" && !(approving && a === "reject"))
   const assigning = approving || action === "change-role"
   const guests = useQuery({ queryKey: ["access-guests", person.customerId], retry: false,
     enabled: approving && !person.userId && kind === "guest",
@@ -100,7 +104,7 @@ export default function Review({ person, request, settings, refresh, busy, setBu
     {customer?.status !== "active" && <p>The customer is suspended.</p>}
     {!customer?.enabled && <p>Customer sign-in is off. Approved roles apply when it is turned on.</p>}
     {busy ? <p role="status">Saving decision…</p> : !uncertain && <>
-      {!chosen && <div className={styles.actions}>{actions.filter(a => a !== "approve").map(a =>
+      {!chosen && others.length > 0 && <div className={styles.actions}>{others.map(a =>
         <Button key={a} variant="outline" onClick={() => { choose(a); setNotice("") }}>{decisions[a][0]}</Button>)}</div>}
       {action && actions.includes(action) && <>
         {assigning && <fieldset><legend>Choose one role for {person.customer}</legend>
@@ -122,11 +126,12 @@ export default function Review({ person, request, settings, refresh, busy, setBu
         {approving && person.userId && <p>This request is already linked to the previous {person.wasGuest ? "guest" : "customer"} account.</p>}
         {approving && (needsGuest || previousGuest) && <p className="notice-banner notice-banner-warning">Approval blocks guest sign-in. A guest who is also partner staff loses staff access until you return them to guest sign-in.</p>}
         <p>{name} · {person.customer}. {decisions[action][1]}</p>
-        <div className={styles.actions}>
+        {footer && createPortal(<>
+          {!chosen && actions.includes("reject") && <Button variant="outline" onClick={() => { choose("reject"); setNotice("") }}>Reject</Button>}
           {chosen && <Button variant="outline" onClick={reset}>Cancel</Button>}
           <Button disabled={!valid} variant={["reject", "suspend", "revoke", "return-to-guest"].includes(action) ? "destructive" : "default"}
-            onClick={() => decide(action)}>{chosen ? "Confirm · " : ""}{decisions[action][0]}</Button>
-        </div>
+            onClick={() => decide(action)}>{chosen ? "Confirm · " : ""}{approving ? "Approve" : decisions[action][0]}</Button>
+        </>, footer)}
       </>}
     </>}
   </section>

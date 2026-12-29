@@ -204,7 +204,7 @@ Important CSV rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/me` | Return authenticated user context from the access token |
+| GET | `/api/v1/me` | Return authenticated user context from the access token. Optional `customer.disabledModules` lists services the organisation has turned off that the partner still permits and the role can view. It grants no access. |
 | GET | `/api/v1/modules` | All modules with `enabled` for the authenticated user. `comingSoon` is kept for compatibility and is false for every built module |
 | GET | `/api/v1/devices/autopilot/template` | Download the current Autopilot CSV template |
 | POST | `/api/v1/customers/{customerId}/devices/autopilot/batches` | Create a local platform upload batch from a CSV |
@@ -231,7 +231,7 @@ Customer route rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 |
+| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
@@ -784,6 +784,10 @@ Above that limit it returns 400 and asks for narrower filters. A successful expo
 
 Creation accepts `actionType` and optional `confirmationNote` (up to 2,000 characters).
 A license `buy` needs `targetOfferId` or `targetSkuId` and positive `requestedQuantity`.
+For changes to existing license subscriptions, STYRIMP saves the synchronised subscription name
+as `productTitle`. Lists use the same customer's current subscription name for older requests
+without a title. Orders uses that name for display, search, sorting and CSV export.
+
 The optional `productTitle` (up to 200 characters) cannot identify an offer.
 For both customer and partner submissions, the server uses the license shop's
 active list for the customer's market and checks today's effective commercial

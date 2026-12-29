@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
 
 // The start script in the layout applies the stored choice before the first paint.
@@ -34,47 +34,55 @@ function CollapseButton() {
   }}><Icon aria-hidden="true" /><span>{rail ? "Expand" : "Collapse menu"}</span></button>
 }
 
-/** On a phone the sidebar is one short bar, and the menu opens below it. */
+/** On a phone the sidebar is one short bar, with a modal menu. */
 export default function SidebarFrame({ brand, footer, children }: { brand: ReactNode; footer: ReactNode; children: ReactNode }) {
   const toggle = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
+  const drawer = useRef<HTMLDialogElement>(null)
   function closeMenu() {
+    drawer.current?.close()
     setOpen(false)
-    toggle.current?.focus()
+    toggle.current?.focus({ preventScroll: true })
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
+    const dialog = drawer.current!
+    dialog.showModal()
     const phone = window.matchMedia("(max-width: 700px)")
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented) return
-      // The browser closes an open popover or dialog itself. The menu below stays for the next Escape.
-      if (document.querySelector(":popover-open, dialog[open]")) return
-      closeMenu()
-    }
     function onResize() {
       if (phone.matches) return
       setOpen(false)
-      // The toggle is now hidden. Keep focus in the visible navigation.
-      const sidebar = toggle.current?.closest("aside")
-      const target = sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ?? sidebar?.querySelector("a")
-      target?.focus()
+      requestAnimationFrame(() => {
+        const sidebar = toggle.current?.closest("aside")
+        const target = sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ?? sidebar?.querySelector("a")
+        target?.focus()
+      })
     }
-    window.addEventListener("keydown", onKeyDown)
     phone.addEventListener("change", onResize)
     return () => {
-      window.removeEventListener("keydown", onKeyDown)
       phone.removeEventListener("change", onResize)
+      dialog.close()
     }
   }, [open])
 
-  return <aside className="portal-sidebar" data-open={open || undefined} onClick={event => {
-    if (open && event.target instanceof Element && event.target.closest("a")) closeMenu()
-  }}>
+  const menu = <div id="portal-menu" className="portal-menu">{children}<CollapseButton />{footer}</div>
+  return <aside className="portal-sidebar">
     <div className="portal-brand">{brand}</div>
-    <button ref={toggle} type="button" className="portal-menu-toggle" aria-expanded={open} aria-controls="portal-menu" aria-label={open ? "Close menu" : "Open menu"} onClick={() => open ? closeMenu() : setOpen(true)}>
-      {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+    <button ref={toggle} type="button" className="portal-menu-toggle" aria-expanded={open} aria-controls="portal-menu" aria-haspopup="dialog" aria-label="Open menu" onClick={() => setOpen(true)}>
+      <Menu aria-hidden="true" />
     </button>
-    <div id="portal-menu" className="portal-menu">{children}<CollapseButton />{footer}</div>
+    {open ? <dialog ref={drawer} className="portal-drawer" aria-label="Navigation" onCancel={event => {
+      event.preventDefault()
+      closeMenu()
+    }} onClick={event => {
+      if (event.target instanceof Element && event.target.closest("a")) closeMenu()
+    }}>
+      <div className="portal-drawer-header">
+        <div className="portal-brand">{brand}</div>
+        <button type="button" className="portal-menu-toggle" aria-label="Close menu" onClick={closeMenu}><X aria-hidden="true" /></button>
+      </div>
+      {menu}
+    </dialog> : menu}
   </aside>
 }

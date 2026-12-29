@@ -18,6 +18,6 @@ export default async function Page(props: PartnerPageProps) {
     fetchInternalJson<GeneralStatus>(generalPath).catch(() => null),
   ])
   return <PortalShell variant="admin" active="settings" {...shell}>
-    <CustomerSignIn initial={secrets} redirects={customerRedirects(general)} />
+    <CustomerSignIn customers={shell.customers} initial={secrets} redirects={customerRedirects(general)} />
   </PortalShell>
 }

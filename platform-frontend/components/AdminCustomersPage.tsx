@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { AddCustomer } from "./PartnerCenterCustomers"
 import CustomerInventory from "./CustomerInventory"
 import type { Customer as Pricing } from "@/lib/billing"
@@ -32,7 +32,15 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
   const router = useRouter()
   const [access, setAccess] = useState<Record<string, string[]>>({})
   const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
-  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const params = useSearchParams()
+  const [isCreateOpen, setIsCreateOpen] = useState(params.get("add") === "1")
+  // Going back later must not open the dialog again.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has("add")) return
+    url.searchParams.delete("add")
+    window.history.replaceState(null, "", url)
+  }, [])
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
 
   async function sendRequest(input: string, init?: RequestInit) {

@@ -15,16 +15,17 @@ export default function FinishSetup({ setup, scope, customers }: {
   const target = active.find(c => c.id === scope.customerId) ?? (active.length === 1 ? active[0] : undefined)
   const sync = target ? buildLinks({ ...scope, customerId: target.id }).customer + "#sync" : links.customers
   const app = setup.configured ? undefined : "Configure the customer app first."
+  const add = links.customers + "?add=1"
   const steps = [
-    { label: "Connect Partner Center", done: setup.connected, href: links.customers, action: "Find customers", note: "Choose Add customer to read the Partner Center list." },
-    { label: "Add your first customer", done: setup.customer, href: links.customers, action: "Add customer" },
+    { label: "Connect Partner Center", done: setup.connected, href: add, action: "Find customers", note: "Read the customer list from Partner Center." },
+    { label: "Add your first customer", done: setup.customer, href: add, action: "Add customer" },
     { label: "Sync permitted services", done: setup.synced, href: sync, action: target ? "Open sync" : "Choose customer", note: target?.name, blocked: !customers.length && setup.customer === false ? "Add a customer first." : undefined },
     { label: "Check prices", done: setup.prices, href: links.priceLists, action: "Review price lists", note: "Optional. Only needed for price estimates." },
     { label: "Back up the workspace", done: setup.backup, href: links.backups, action: "Open backups", note: "Run one backup and let it finish verification." },
     { label: "Enable customer sign-in", done: setup.signIn, href: links.customerSignIn, action: setup.configured ? "Configure sign-in" : "Set up customer app", note: "Optional. Partner staff can work without customer access." },
     { label: "Approve the first request", done: setup.approved, href: buildLinks({ ...scope, customerId: null }).accessRequests, action: "Review requests", note: "Optional. Wait until someone requests access.", blocked: app ?? (setup.signIn === false ? "Enable sign-in first." : undefined) },
   ]
-  const next = steps.find(s => s.done === false && !s.blocked && [links.customers, sync, links.backups].includes(s.href))
+  const next = steps.find(s => s.done === false && !s.blocked && [add, sync, links.backups].includes(s.href))
   return <section className="overview-panel" aria-labelledby="setup-title">
     <div className="overview-panel-title"><h2 id="setup-title">Finish setup</h2></div>
     <ol className="overview-rows">{steps.map(step => <li key={step.label} className={styles.step}>

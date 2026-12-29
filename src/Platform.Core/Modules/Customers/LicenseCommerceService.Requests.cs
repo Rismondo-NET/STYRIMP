@@ -57,6 +57,7 @@ public sealed partial class LicenseCommerceService
             ?? throw new LicenseRequestRejectedException("Requests are unavailable for this customer.", isForbidden: true);
 
         PartnerCenterAzureEntitlement? target = null;
+        string? subscriptionTitle = null;
         if (azure)
         {
             if (input.ActionType is not ("azure_plan_create" or "azure_subscription_create" or "suspend" or "reactivate" or "cancel"))
@@ -71,6 +72,7 @@ public sealed partial class LicenseCommerceService
                     item => item.CustomerId == customerId && item.PartnerCenterSubscriptionId == input.PartnerCenterSubscriptionId,
                     cancellationToken);
             LicenseRequestPolicy.EnsureAllowed(mode, input, subscription);
+            if (!string.IsNullOrWhiteSpace(subscription?.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
         }
 
         // Keep potentially slow catalogue and Azure inventory reads outside the transaction.
@@ -88,7 +90,7 @@ public sealed partial class LicenseCommerceService
             PartnerCreated = actor.IsPartnerUser,
             ProviderWritesEnabled = false,
             Note = "No Microsoft purchase or change was made.",
-            ProductTitle = azure ? null : title ?? input.ProductTitle,
+            ProductTitle = buy ? title ?? input.ProductTitle : subscriptionTitle,
             OfferChecked = buy ? title != null : null,
             TermDuration = azure ? null : input.TermDuration,
             BillingPlan = azure ? null : input.BillingPlan,
@@ -145,14 +147,17 @@ public sealed partial class LicenseCommerceService
     {
         var requests = dbContext.LicenseCommerceActions.AsNoTracking().Where(a => a.CustomerId == customerId);
         requests = LicenseRequestPolicy.VisibleRequests(requests, actor.CanOpenAzure, azure);
+        var subscriptions = LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure);
         var rows = await requests.OrderByDescending(a => a.UpdatedAt).ThenBy(a => a.Id)
             .Select(action => new
             {
                 action,
+                title = subscriptions.Where(s => s.CustomerId == action.CustomerId &&
+                    s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                 creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
-        return rows.Select(row => ToSummary(row.action, actor, row.creator)).ToArray();
+        return rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.title)).ToArray();
     }
 
     public async Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId,
@@ -176,6 +181,8 @@ public sealed partial class LicenseCommerceService
             .Select(r => new
             {
                 r.action, r.Name,
+                title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == r.action.CustomerId &&
+                    s.PartnerCenterSubscriptionId == r.action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                 creator = dbContext.Users.Where(u => u.Id == r.action.CreatedByUserId)
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
@@ -185,7 +192,7 @@ public sealed partial class LicenseCommerceService
         foreach (var row in rows)
         {
             if (finished.Contains(row.action.Status) && ++finishedCount > limit && row.action.Id != requestId) continue;
-            var item = ToSummary<PartnerRequestSummary>(row.action, actor, row.creator);
+            var item = ToSummary<PartnerRequestSummary>(row.action, actor, row.creator, row.title);
             item.CustomerName = row.Name;
             items.Add(item);
         }
@@ -263,8 +270,11 @@ public sealed partial class LicenseCommerceService
                 break;
             default: throw new InvalidOperationException();
         }
+        var title = await LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure)
+            .Where(s => s.CustomerId == customerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId)
+            .Select(s => s.FriendlyName).FirstOrDefaultAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return ToSummary(action, actor, creator);
+        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, title);
     }
 
     // A request can advance before a delivery is claimed. Only read the matching partner entry.
@@ -278,11 +288,15 @@ public sealed partial class LicenseCommerceService
     private static LicenseCommerceActionSummary ToSummary(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator) =>
         ToSummary<LicenseCommerceActionSummary>(item, actor, creator);
 
-    private static T ToSummary<T>(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator)
+    private static T ToSummary<T>(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator, string? subscriptionTitle = null)
         where T : LicenseCommerceActionSummary, new()
     {
         var metadata = RequestMetadata.Read(item.Metadata);
         var latest = metadata.Decisions.LastOrDefault();
+        var title = string.IsNullOrWhiteSpace(metadata.ProductTitle) ? null : metadata.ProductTitle.Trim();
+        if (title is null && !metadata.AzureSubscription &&
+            item.ActionType is "change_quantity" or "suspend" or "reactivate" or "cancel")
+            title = string.IsNullOrWhiteSpace(subscriptionTitle) ? null : subscriptionTitle.Trim();
         var hideCreator = !actor.IsPartnerUser && creator is not null && creator.CustomerId != item.CustomerId;
         return new()
         {
@@ -297,7 +311,8 @@ public sealed partial class LicenseCommerceService
             CreatedByEmail = hideCreator ? null : creator?.Email,
             CreatedAt = item.CreatedAt, UpdatedAt = item.UpdatedAt, ExecutedAt = item.ExecutedAt,
             OfferChecked = actor.IsPartnerUser ? metadata.OfferChecked : null,
-            ProductTitle = metadata.ProductTitle, TermDuration = metadata.TermDuration, BillingPlan = metadata.BillingPlan,
+            ProductTitle = title,
+            TermDuration = metadata.TermDuration, BillingPlan = metadata.BillingPlan,
             DecidedAt = latest?.At, DecisionNote = latest?.Note,
             DecidedByDisplayName = !actor.IsPartnerUser && latest?.Partner == true ? "Your partner" : latest?.DisplayName,
             CanCancel = LicenseRequestPolicy.CanChange(item, actor, "cancel"),

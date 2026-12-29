@@ -26,13 +26,13 @@ type Props = {
   now: number
   search: string
   onSearch: (value: string) => void
-  onSelectedView: (enabled: boolean) => void
+  canRequest: boolean
   empty: ReactNode
   action: (item: Item, close?: () => void) => ReactNode
   requestLabel: (item: Item) => string | null
 }
 
-export function SubscriptionInventory({ userId, matching, rows, status, renewal, now, search, onSearch, onSelectedView, empty, action, requestLabel }: Props) {
+export function SubscriptionInventory({ userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
   const counts = Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
   const columns: Column<Item>[] = [
@@ -53,12 +53,13 @@ export function SubscriptionInventory({ userId, matching, rows, status, renewal,
     { key: "id", label: "Subscription ID", width: 230, min: 150, max: 480, text: item => item.partnerCenterSubscriptionId },
     { key: "seen", label: "Last seen", width: 170, min: 110, max: 360, text: item => formatDateTime(item.lastSeenAt), sort: item => Date.parse(item.lastSeenAt ?? "") },
   ]
-  return <InventoryTable noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions:${userId}`}
-    rows={rows} columns={columns} defaults={defaults} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
+  return <InventoryTable selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${canRequest ? "" : "-view"}:${userId}`}
+    rows={rows} columns={canRequest ? columns : columns.filter(c => c.key !== "request")}
+    defaults={canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
     category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,
       change: value => keepInAddress({ status: value === DEFAULT_SUBSCRIPTION_FILTER ? "" : value }) }}
     filters={[{ label: "Renewal or end", options: { "": "All renewal dates", ...renewalFilters }, value: renewal, change: renewal => keepInAddress({ renewal }) }]}
-    clear={() => { onSearch(""); keepInAddress({ status: "", renewal: "" }) }} empty={empty} onSelectedView={onSelectedView}
+    clear={() => { onSearch(""); keepInAddress({ status: "", renewal: "" }) }} empty={empty}
     identity={item => {
       const copy = item.skuPartNumber || item.offerId || item.partnerCenterSubscriptionId
       return {
@@ -81,5 +82,5 @@ export function SubscriptionInventory({ userId, matching, rows, status, renewal,
       })}
       {matchesSubscriptionStatus(item.status) && <p>{cancellationLabel(item, now)}</p>}
       {isAzurePlanSubscription(item) && <p>One Azure Plan per customer</p>}
-    </>} actions={action} />
+    </>} actions={canRequest ? action : undefined} />
 }

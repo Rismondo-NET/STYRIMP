@@ -19,7 +19,7 @@ BUILD = ("auth.docker.io", "registry-1.docker.io", "production.cloudflare.docker
 MICROSOFT = {"login.microsoftonline.com": "Entra sign-in and app tokens",
              "graph.microsoft.com": "Microsoft Graph directory access",
              "api.partnercenter.microsoft.com": "Partner Center customer and device access"}
-VM = "Use a dedicated Linux VM provided by your MSP."
+VM = "Use a dedicated Linux VM from your hosting team."
 UNITS = ("styrimp-updater.timer", "styrimp-settings.timer",
          "styrimp-updater.path", "styrimp-settings.path", "styrimp-certificate.path",
          "styrimp-updater.service", "styrimp-settings.service", "styrimp-certificate.service")
@@ -279,12 +279,14 @@ def check(root, answers, install_docker, resume, check_only, unattended, built=F
     adding = install_docker and missing and not container
     engine = not missing and local_engine() and output("docker", "info") is not None
     report(engine, "Local Docker Engine", "Will install after review." if adding else
-           ("Unavailable. " + VM if container else
+           ("In a container guest, install Docker Engine from download.docker.com yourself "
+            "(see deploy/install-docker.sh), then run the installer again." if container and missing else
+            "Start the local default daemon. " + VM if container else
             "Use --install-docker if absent, or start the local default daemon. " + VM), adding)
     report(output("docker", "compose", "version") is not None, "Docker Compose plugin",
            "Will install after review." if adding else "Install the Docker Compose plugin.", adding)
     if container:
-        report(False, "Container guest is untested", VM, engine)
+        report(False, "Container guest detected", "If local Docker cannot run here, ask your hosting team for a dedicated Linux VM.", engine)
     data = output("docker", "info", "-f", "{{.DockerRootDir}}") if engine else "/var/lib/docker"
     image_space = IMAGE_MIB if bundle else 4096
     disks = [("Docker", data, image_space), ("Installation", str(root), 1024)]

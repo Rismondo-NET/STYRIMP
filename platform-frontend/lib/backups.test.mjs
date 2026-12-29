@@ -1,8 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { backupSize, validSchedule } from "./backups.ts"
+import { backupSize, backupStamp, validSchedule } from "./backups.ts"
 import { activityHref } from "./activity.ts"
 import { buildCommands, buildLinks } from "./navigation.ts"
+
+test("file stamps keep UTC seconds across a Vienna date change", () => {
+  assert.equal(backupStamp("2026-07-01T00:01:09+02:00"), "20260630-220109")
+  assert.equal(backupStamp("invalid"), "—")
+})
 
 test("backup settings, search and activity links are administrator-only", () => {
   const admin = { variant: "admin", roles: ["Partner.Admin"] }

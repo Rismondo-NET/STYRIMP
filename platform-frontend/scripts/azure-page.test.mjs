@@ -222,7 +222,7 @@ test("unknown filters in the address fall back to the open requests", async () =
 })
 
 test("customer decisions distinguish approval from completion and show only recorded steps", async () => {
-  for (const [status, message] of [["approved", "waiting for your partner to order"], ["rejected", "Reason"],
+  for (const [status, message] of [["approved", "Awaiting order"], ["rejected", "Reason"],
     ["cancelled", "Withdrawn"], ["failed", "Failure reason"], ["executed", "Completed"]]) {
     const row = { id: "linked", status, customerName: "Hidden customer", actionType: "buy", createdAt: "2026-07-12T08:13:00Z",
       decidedAt: "2026-12-19T08:13:00Z", decidedByDisplayName: "Your partner", decisionNote: "Note from partner", failureReason: "Check request" }

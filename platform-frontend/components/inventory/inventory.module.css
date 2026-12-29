@@ -23,7 +23,7 @@
 .toolbar, .controls, .categories, .bar, .drawer footer { flex-wrap: wrap; }
 .toolbar, .bar { margin-bottom: 12px; }
 .categories { gap: 2px; padding: 3px; background: color-mix(in srgb, var(--foreground) 7%, transparent); border-radius: var(--corner); }
-.categories button, .root th button, .identity button, .root .copy {
+.categories button, .root th button, .identity button, button.copy {
   border: 0; background: none; color: inherit; font: inherit; padding: 0; text-align: left;
 }
 .categories button { padding: 4px 9px; min-height: 30px; border-radius: var(--corner); color: var(--muted-foreground); }
@@ -71,8 +71,8 @@
 .root [data-active=true]::before { background: var(--success-foreground); }
 .folded { margin-top: 4px; }
 .folded [role=switch] { vertical-align: middle; }
-.root .copy { position: relative; min-width: 26px; min-height: 32px; display: grid; place-items: center; color: var(--muted-foreground); }
-.root .copy:hover { color: var(--primary-strong); }
+button.copy { position: relative; min-width: 26px; min-height: 32px; display: grid; place-items: center; color: var(--muted-foreground); }
+button.copy:hover { color: var(--primary-strong); }
 .copy [role=status]:not(:empty) {
   position: absolute; right: 0; bottom: 100%; z-index: 3; width: max-content; max-width: min(205px, 55vw);
   padding: 6px 8px; background: var(--foreground); color: var(--background); border-radius: var(--corner);
@@ -110,7 +110,7 @@
   .drawer footer button { padding-inline: 8px; }
 }
 @media (pointer: coarse), (max-width: 700px) {
-  .root :is(button, select, summary, a, input[type=search]), .root .copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
+  .root :is(button, select, summary, a, input[type=search]), button.copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
   .root td a { display: inline-flex; align-items: center; }
   .root [role=separator] { width: 44px; right: 0; }
   .root th button { min-height: 44px; max-width: calc(100% - 28px); }

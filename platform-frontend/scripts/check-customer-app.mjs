@@ -20,6 +20,8 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
     await fits()
     await evaluate(button("Enter app details") + ".click()")
     await wait('document.activeElement.id === "customer-client-id"')
+    assert.equal(await evaluate('document.querySelector("#customer-expiry").placeholder'), "DD.MM.YYYY")
+    assert.ok(await evaluate('document.querySelector("#customer-expiry + p").innerText.includes("DD.MM.YYYY")'))
   }
   const fits = async () => assert.ok(await evaluate(`document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
     [...document.querySelectorAll(".modal-content,.modal-footer,.modal-card")].every(e => e.scrollWidth <= e.clientWidth + 1)`))

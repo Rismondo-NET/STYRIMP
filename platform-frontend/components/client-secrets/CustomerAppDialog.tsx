@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { CopyValue } from "@/components/inventory/InventoryTable"
-import { looksLikeSecretId, secretExpiry } from "@/lib/client-secrets/presentation"
+import { customerAppProblem, looksLikeSecretId, secretExpiry } from "@/lib/client-secrets/presentation"
 import { sourceLink } from "@/lib/source"
 import type { ClientSecretStatus, ClientSecretsResponse } from "@/types/client-secrets"
 import styles from "./CustomerAppDialog.module.css"
@@ -46,8 +46,8 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     const clientId = String(fields.get("clientId")).trim()
     const value = String(fields.get("replacement")).trim()
     const expiresAt = secretExpiry(String(fields.get("expiry")))
-    if (!clientId || !value || looksLikeSecretId(value) || !expiresAt || Date.parse(expiresAt) <= Date.now())
-      return fail("Check the client ID, secret value and future expiry date (DD.MM.YYYY).")
+    const issue = customerAppProblem(clientId, value, expiresAt)
+    if (issue) return fail(issue)
     setBusy(true)
     setError("")
     try {
@@ -56,7 +56,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
         body: JSON.stringify({ clientId, value, expiresAt, expectedRevision: app.revision }),
       })
       const result = await response.json()
-      if (!response.ok) return fail(result?.message || "The app could not be saved. Check the values and try again.")
+      if (!response.ok) return fail(typeof result?.message === "string" && !result.message.includes(value) ? result.message : "The app could not be saved. Check the values and try again.")
       form.reset()
       saved(result)
     } catch {
@@ -94,7 +94,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     </div>}
     {/* Uncontrolled fields stay mounted across steps and failed checks. Closing unmounts the entire dialog. */}
     <div hidden={instructions}>
-      <form method="post" id="customer-app" className="modal-form" onSubmit={submit}>
+      <form method="post" id="customer-app" noValidate className="modal-form" onSubmit={submit}>
         {error && <p className="notice-banner notice-banner-error" role="alert" ref={problem} tabIndex={-1}>{error}</p>}
         <div>
           <label className="field-label" htmlFor="customer-client-id">Client (application) ID</label>
@@ -110,7 +110,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
         <div>
           <label className="field-label" htmlFor="customer-expiry">Expiry date</label>
           <Input id="customer-expiry" name="expiry" required placeholder="DD.MM.YYYY" disabled={busy || instructions} />
-          <p className="field-helper-text">Enter the date shown in Entra. Reminders start 30 days before expiry.</p>
+          <p className="field-helper-text">Enter the date shown in Entra as DD.MM.YYYY. Reminders start 30 days before expiry.</p>
         </div>
         <p>After saving, ask the customer’s administrator for consent. Turn on sign-in for that customer, then approve the first person under Access requests.</p>
       </form>
