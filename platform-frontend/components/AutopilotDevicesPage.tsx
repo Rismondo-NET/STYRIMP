@@ -27,15 +27,12 @@ import { notConfirmed, removeDevices, unknownRemoval, unknownWrite, uploadFailur
 import { canChangeDevices } from "@/lib/navigation"
 import { buildSingleDeviceCsv, SINGLE_DEVICE_CSV_HEADER, type SingleDeviceForm as SingleDeviceFormState, type SingleDeviceIdentityMode } from "@/lib/single-device"
 import { AutopilotDataRequests, collectAutopilotDevicePages } from "@/lib/autopilot-data"
-import type { CustomerListItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
 
 type AutopilotDevicesPageProps = {
   mode: "customer" | "admin"
   me: MeResponse
   request?: typeof fetch
-  /** Partner pages: the customers to switch to. */
-  customers?: readonly CustomerListItem[]
   customerId: string
 }
 
@@ -246,7 +243,7 @@ const TrashIcon = createInlineIcon(Trash2)
 const FormIcon = createInlineIcon(ClipboardList)
 const CsvIcon = createInlineIcon(FileSpreadsheet)
 
-export default function AutopilotDevicesPage({ mode, me, customers = [], customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
+export default function AutopilotDevicesPage({ mode, me, customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const [dataRequests] = useState(() => new AutopilotDataRequests())
