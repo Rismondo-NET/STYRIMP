@@ -1,0 +1,896 @@
+# Installing STYRIMP
+
+## Start here
+
+Set `ROOT` in each guest shell before using the commands below. New installations
+use the first line. For an existing installation, use its original directory.
+
+```bash
+ROOT=/opt/styrimp
+# For an earlier installation use this instead
+# ROOT=/opt/skye
+```
+
+See [names in older installations](#names-in-older-installations) if you are not sure.
+
+Ask your MSP for an existing, dedicated Linux VM. Run every operation inside
+that guest. A system container with working local Docker also
+works. If Docker cannot run there, use a dedicated Linux VM.
+The following are supported installer targets and capacity recommendations.
+Installation, backup, restore and removal were rehearsed on x86-64 in system containers with
+Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, AlmaLinux 9 and Rocky Linux 9. The
+upgrade from 0.2.0 and the rollback were rehearsed on Ubuntu 24.04 and Rocky Linux 9.
+Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. Test your own Microsoft access after the installation.
+
+| Have this ready | What to check with the administrator |
+| --- | --- |
+| Guest OS | RHEL, Rocky Linux or AlmaLinux 9, Debian 12 or 13, Ubuntu 22.04, 24.04 or 26.04, on x86-64 or ARM64 |
+| Capacity | At least 2 vCPUs and 4 GiB RAM. Start with 20 GiB disk or more. Leave at least 4 GiB free for Docker and its image store, including the containerd root if separate, and 1 GiB under the installation path. Allow extra for builds, two releases, uploads and backups. |
+| Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
+| Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm intended reachability with your MSP before continuing. PostgreSQL, API and web remain internal. |
+| Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both registrations below and an administrator who can grant consent and assign users. |
+
+### Names in older installations
+
+STYRIMP was called Skye Platform earlier. Releases up to 0.2.0 still used that name
+for folders, settings and containers. The scripts detect the original installation
+or unfinished setup automatically.
+A root containing `skye.env` keeps that file, the `skye` Compose project, its
+network and volumes, and the original database and user. Never rename the file,
+move volumes or run a second installation alongside it. New installations use
+`styrimp.env` and project `styrimp`. References to the environment file below
+mean the file already in that directory.
+
+For a custom directory or if both default directories hold installations, set
+`ROOT` to the intended absolute path and put `STYRIMP_INSTALL_ROOT="$ROOT"`
+immediately after `sudo` in every deployment command. The scripts refuse to
+guess between two installations. Old answers and host overrides with the
+`SKYE_` prefix still work. Supply one spelling per setting. Conflicting answers
+or host overrides stop the operation. Settings in the environment file switch
+to the new spelling individually when saved. Leave existing keys in place
+during an update so the old release can restart after a failed trial.
+
+### Two separate app registrations
+
+Open [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
+directory. Under **App registrations**, select each app and copy **Directory
+(tenant) ID** and **Application (client) ID** from **Overview**. Under
+**Certificates & secrets > Client secrets**, copy each new **Value** once and
+record its expiry securely. The secret ID cannot authenticate the application.
+
+| Registration | Required access and setup |
+| --- | --- |
+| Sign-in and Graph | Under **Authentication > Web** register each exact redirect URI printed by setup. Under **Expose an API** configure `api://<clientId>/access_as_user`. Define app roles `Partner.Admin`, `Partner.DeviceOperator`, `Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` and `Customer.Admin`. See [role rights](API.md). |
+| Partner Center integration | Ask the CSP administrator for the separate app registered for app-only access in [Partner Center](https://partner.microsoft.com/dashboard). Use its own tenant ID, client ID and secret. Keep device changes off for the first walkthrough. |
+
+### Permissions by feature
+
+| Feature | Access to configure |
+| --- | --- |
+| Browser sign-in and session renewal | The sign-in app requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
+| Graph and client secret validation | **No Graph application permission identified for this release.** The API registers a Graph client and validates a replacement secret by requesting `https://graph.microsoft.com/.default`. The current code makes no Graph data request. This conclusion comes from code inspection. The customer Graph importer remains paused. Do not grant directory-wide access for this check. |
+| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key in section 2. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
+| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. These calls are inferred from the adapter. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication. Leave writes disabled until separately verified. |
+
+In **API permissions**, have an administrator review the requested scopes and
+grant admin consent for the approved access. A successful token request alone
+does not verify any Partner Center operation. See Microsoft’s guides to [exposing an API](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis),
+[app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps)
+and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent).
+
+## Install
+
+1. Download **styrimp-X.Y.Z.tar.gz** and its **.sha256** asset from the private
+   [GitHub releases](https://github.com/Rismondo-NET/STYRIMP/releases). Skip
+   GitHub’s automatic source archives. Replace X.Y.Z with the release version.
+   Verify the digest before extracting. Stop on any mismatch and obtain a fresh
+   copy from the trusted release. Keep this directory until installation succeeds.
+
+   ```bash
+   sha256sum -c styrimp-X.Y.Z.tar.gz.sha256 &&
+     tar -xzf styrimp-X.Y.Z.tar.gz &&
+     cd styrimp-X.Y.Z
+   sudo ./deploy/install.sh --check
+   ```
+
+2. **Passed** means the probe succeeded. **Attention** calls for review.
+   **Blocked** stops installation and returns a nonzero exit code. The check
+   makes no changes. It tests guest connectivity to the main build hosts,
+   without downloading images or proving access from inside a build. If the
+   default ports are busy, choose alternatives in guided setup or supply them
+   in an answers file with the check.
+3. Run `sudo ./deploy/install.sh`. On a VM missing Docker, use
+   `sudo ./deploy/install.sh --install-docker` instead. Review the Docker
+   repository, packages and service change before confirming. This step may
+   leave packages and a running Docker service after interruption.
+4. Choose the DNS name and ports. Copy the printed Web redirect URI including
+   any custom HTTPS port. For an occupied port, enter another or free it and
+   type **check again**. Complete the certificate and two app sections. Enter
+   a review item number to change it, **cancel** to leave the guest unchanged,
+   or **install** to approve the listed exposure, files, downloads and services.
+
+### Unattended installation
+
+Copy `deploy/answers.env.example` to a mode 0600 file outside the release.
+Keep private keys and exports outside the release too. Fill in the same keys
+and run the following from the extracted release. The command accepts the
+settings and defaults without prompting. Adding `--install-docker` also approves
+the Docker repository, packages and service changes. Remove the answers file
+securely after success. Set `STYRIMP_HOSTNAME` explicitly. Setup reads answers
+from the file and ignores exported answer variables. Unknown keys stop setup.
+A shared client ID for both apps raises a warning in unattended mode for
+compatibility with 0.1.1. Guided setup requires separate IDs. Replace expired
+certificates and include both configured DNS names before retrying. At a
+certificate prompt type **review** to edit the name or certificate mode.
+When editing a review item, Enter keeps the current value, including secrets.
+Type **none** to clear the external DNS name or update token, or to replace a
+supplied encryption key with a generated one during initial setup.
+
+```bash
+sudo ./deploy/install.sh --config /root/answers.env --non-interactive
+```
+
+### First sign-in and first task
+
+1. **Installed** means the local stack and helpers were set up. **Local ready**
+   means the API checked PostgreSQL and storage and the web login page answered
+   from Caddy. **Waiting for Entra setup or verification** remains until you
+   confirm sign-in. These probes cannot verify either Microsoft connection.
+2. For internal TLS, obtain the public root over a trusted guest session.
+   Compare its SHA-256 fingerprint with the installer output before trusting
+   the public root on a lab client. Check the browser certificate chain and
+   name. Never bypass a trust warning or export the CA private key.
+
+   ```bash
+   sudo "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
+   openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
+   ```
+
+3. In Entra **Enterprise applications > sign-in app > Users and groups**,
+   assign your administrator **Partner.Admin**. Confirm consent and open the
+   printed console URL. For a redirect mismatch, compare the scheme, DNS name,
+   port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
+   For a role-required screen, check the assignment in the partner directory
+   and sign out and back in to refresh the token.
+4. Sign in as **Partner.Admin** and open **Customers**. View one approved test
+   customer. On a fresh installation, add only an authorized test tenant,
+   leaving device changes disabled. Adding a customer creates a local record
+   after Partner Center verification. Inspect the customer read-only and
+   confirm the expected tenant before considering setup ready. No test order
+   or device registration is necessary.
+
+### Resume, inspect and remove
+
+For a failed build or start, inspect the reported step. The private command
+tail in `$ROOT/.updater/failure-private.log` is root-only and may contain
+sensitive output. A failed start or readiness check includes recent logs from
+migrate, API, web and Caddy when available. Never share this file. A successful installation removes it.
+Rerun the same verified release to resume. Setup ignores new answers on
+resume and reuses the saved configuration, keys and database. After building,
+low build space and unavailable build hosts are warnings. A configured proxy
+or registry mirror may satisfy a download even when the direct check fails.
+
+If an answer was wrong, use the removal command below. Plain removal preserves
+saved answers. To discard them, first verify backups, then use **--delete-data**
+and both confirmations. This erases live data. Start again with corrected answers.
+For a failed 0.1.1 certificate step, use plain removal to clear the listed
+leftovers. The installer checks each release for STYRIMP's Compose file
+before removing certificates. If 0.1.1 wrote its configuration but never
+built a running stack, verify that you need no live data, then run
+`sudo ./deploy/uninstall.sh --delete-data` from the extracted new release.
+A failed build has no running database for an upgrade backup.
+
+**Running 0.1.1 installations** must first run `sudo ./deploy/update.sh`
+from this release before they can use plain uninstall. The original installer
+cannot reinstall retained data. If you intend to erase live data instead,
+verify your off-guest backup before using **--delete-data**.
+
+Run these from the extracted release, including when the current link is missing.
+For a custom path, for example, run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/status.sh`.
+
+```bash
+sudo ./deploy/status.sh
+sudo ./deploy/diagnostics.sh
+sudo ./deploy/uninstall.sh
+```
+
+Status reports version, service states, local readiness, served certificate
+expiry, latest backup dump timestamp and unfinished journals. A dump alone
+does not establish that the full backup set passed verification. Diagnostics
+writes a root-only JSON report under `.updater/`. The only allowed configuration
+field is the version. The report excludes raw logs and private command output.
+Inspect the report before sharing. Never send the answers, environment or raw logs.
+
+Before removal, finish recovery, stop user work and verify an off-guest backup.
+Review the printed list and type **uninstall**. This removes the installed stack,
+installed units and release code. Docker, images, volumes, certificates,
+configuration, maintenance records and backups remain. To return, extract the
+same version and run `sudo ./deploy/install.sh`. For an offline reinstall with a matching private bundle,
+run `sudo ./deploy/install.sh --images FILE` and replace FILE with the matching
+bundle path. Keep its checksum alongside the bundle.
+It reuses the saved configuration, certificates and volumes. Once the stack is
+running, use the newer release’s `deploy/update.sh` so its backup runs before
+migration. Never reinstall an older release. An installation journal permits
+removal, but other maintenance journals require recovery first. To erase live data too,
+run `sudo ./deploy/uninstall.sh --delete-data` from the extracted archive and
+confirm **uninstall**, then **DELETE DATA**. This irreversibly removes the
+listed volumes, configuration, certificates and maintenance records. Backups
+remain sensitive even after deletion. Keep them protected. If deletion stops,
+repeat the same command with **--delete-data** and both confirmations.
+Docker must be available to verify that the volumes are gone. Keep the
+configuration and encryption key intact until that verification succeeds.
+If the first setup stopped during configuration or Docker package installation,
+you can discard the initial files without Docker. In that case the installer
+cannot check volumes. This exception never applies to retained data.
+Inspect any configuration copies the installer lists as kept, including
+copies ending in `.env.backup`. They may contain secrets. Protect them like the original.
+
+The following paths are relative to `$ROOT`.
+
+| Path | Contents |
+| --- | --- |
+| `styrimp.env` (original filename on upgrades) | Configuration and secrets (mode 0600). Database and session secrets are generated. |
+| `releases/<version>/`, `current` | Installed releases and the active one |
+| `certs/` | The HTTPS certificate and key |
+| `backups/` | Database, file and configuration backups |
+| `update/` | Host status, coordination locks and the API's request inbox |
+| `.updater/` | Root-only helper, verified archive, transaction scripts and recovery journal |
+
+## Install or update without a local build
+
+Public releases provide the source archive and checksum only. Install and
+update from source with the default local build. ARM64 always uses this path.
+
+The following instructions apply only to private releases with a matching
+Linux amd64 companion prerelease containing the API, web, PostgreSQL and Caddy images. The guest still needs
+the prerequisites above, including a working local Docker Engine and Compose
+plugin. Prepare them before disconnecting. Allow at least 6 GiB free for Docker
+and its image store, 4 GiB in `/var/tmp` for verification, and room for backups.
+
+On an internet-connected machine signed into GitHub CLI with read access to
+the private repository, replace `X.Y.Z` with the release version. Use an empty
+directory. Download the two assets from each tag, keeping their original names.
+
+```bash
+version=X.Y.Z
+repo=Rismondo-NET/STYRIMP
+gh release download "v$version" --repo "$repo" --pattern "styrimp-$version.tar.gz*"
+gh release download "images-v$version" --repo "$repo" --pattern "styrimp-images-$version-amd64.tar.gz*"
+```
+
+Transfer all four files together to a trusted directory on the guest. The
+checksums detect corruption. Only accept files from the trusted release source.
+In that directory, verify both files before extracting the application release.
+Stop if either check fails and download the files again.
+
+```bash
+version=X.Y.Z
+bundle="$PWD/styrimp-images-$version-amd64.tar.gz"
+sha256sum -c "styrimp-$version.tar.gz.sha256" &&
+  sha256sum -c "$bundle.sha256" &&
+  tar -xzf "styrimp-$version.tar.gz" &&
+  cd "styrimp-$version"
+```
+
+For a **new guest**, follow the installation steps above with
+`sudo ./deploy/install.sh --images "$bundle"`. For an **existing installation**,
+schedule a maintenance window, review [manual updates](#update-manually), then run
+`sudo ./deploy/update.sh --images "$bundle"`. Keep the files until the operation
+finishes. An interrupted installation continues with the same command. Use [update recovery](#recover-an-interrupted-update) after an
+interruption. A journalled update can resume without the original bundle.
+
+To change the bundle during installation recovery, rerun the installer with
+`--images FILE`. A different path loads the replacement bundle. Repeating the
+same path after a successful load resumes startup without loading the images
+again. If the load itself was interrupted, setup retries it.
+If the bundle is missing or damaged, `sudo ./deploy/install.sh --build` forgets
+the saved path and retries the local build using internet access. Choose one
+of these options per run. Both preserve the saved configuration and keys.
+
+The default online path uses exact PostgreSQL and Caddy version tags without
+checking their digests. Only bundles verify those images against `images.lock`.
+Dockerfile base images are pinned by digest for local and CI builds.
+
+The guest needs no image registry or package feed for this path. Microsoft
+sign-in, Graph and Partner Center still require network access. Console update
+checks and downloads need GitHub. Installing a console update still uses a
+local build and needs the registries and package feeds. Use a matching manual
+bundle for each disconnected update.
+
+## Certificates
+
+The installer accepts a PEM certificate chain and key, a PFX file, or `internal` (Caddy's own CA, which browsers do not trust; for labs only). To replace it after installation, sign in as **Partner.Admin**.
+
+1. In **Settings > Certificate**, select **Replace certificate**. Choose a PFX
+   and enter its password, or choose a leaf-first PEM chain and a separate
+   unencrypted PEM key. The certificate file can be up to 1 MiB and the
+   PEM key up to 32 KiB. Include both console names and the issuing certificates.
+2. Select **Check certificate**. Review the DNS names, issuer, expiry and
+   fingerprint. This check makes no changes.
+3. Select **Install certificate** and check **Latest deployment**. The host
+   checks the listener and attempts to restore the previous pair on failure.
+   If a response is lost, check the latest deployment before trying again.
+
+For an internally issued certificate, choose **Use internal certificate** in
+**Settings > Certificate** and confirm the warning. Browsers may block access.
+Ensure browsers, proxy connectors and connected services such as VERNIMP trust
+Caddy’s local authority first. Caddy issues and renews the leaf. The host checks
+every configured name against that authority before retiring the previous pair.
+Only a signed-in partner administrator can request this switch.
+
+For SSH recovery when the console is inaccessible, use the same host installer.
+
+```bash
+sudo "$ROOT/current/deploy/certificate.sh" pem /path/fullchain.pem /path/private.key
+sudo "$ROOT/current/deploy/certificate.sh" pfx /path/certificate.pfx
+```
+
+Use a certificate issued by your internal CA or a public CA for the console host name.
+
+### Connect VERNIMP
+
+1. Use the internal HTTPS address that reaches Caddy directly, for example
+   `https://console.example.test/api/v1/platform-certificate`. Keep TLS verification
+   enabled. For internal TLS, trust the installation's CA at the client first.
+   An application proxy that demands interactive sign-in cannot use this bearer.
+2. As **Partner.Admin**, open **Settings > Certificate**. Check the served names,
+   issuer, expiry and latest deployment. The page warns from 30 days before expiry.
+   The internal certificate renews itself and shows no warning. In **Settings > API access**,
+   create a named credential that may read and replace the certificate. An expiry is optional.
+   Copy the token once into the manager's secret store. For monitoring,
+   grant only read access. Rotate by creating a replacement before revoking the old one.
+   Delete a revoked or expired credential to remove it from the list.
+3. In VERNIMP, add this console as a system with that token. VERNIMP reads the
+   current fingerprint and instance ID, submits the PFX and polls the same UUID
+   until the listener confirms installation. See [the certificate API](API.md#console-certificate).
+   Issue for both the internal and configured external DNS names.
+
+### Host activation and recovery
+
+Use Python 3.9 or later, OpenSSL 3 and systemd on the Docker host. No new
+configuration value is required. Fresh installs and the new release's
+`deploy/update.sh` prepare the existing root-owned `update/` exchange and install
+`styrimp-certificate.path` and `styrimp-certificate.service`. For the first upgrade
+from a release whose installed updater does not know these units, run the new
+release's manual update script. If that older updater already installed the release,
+run the current release's `deploy/update.sh --force` during maintenance.
+
+The API checks the PFX or PEM files in memory and writes a mode 0600 PEM hand-over in the
+restricted inbox. The host claims it, removes the hand-over and checks the pair,
+chain, names and expected fingerprint again while holding the maintenance lock.
+Keep the exchange and the private updater directory on the same filesystem.
+The API has no access to the Docker socket, installed keys or host configuration.
+
+The host stages the complete pair in the inactive slot under `certs/`. A durable
+`active` selector switches the pair together, including the first transition
+from internal TLS. The host mirrors the setting in the environment file. Caddy's admin
+socket lives only inside its container at `/run/caddy-admin.sock`. A forced reload
+preserves existing connections without a network admin listener. The host checks
+fresh TLS connections on loopback with SNI before retiring the previous pair.
+If the check fails it reselects the previous pair, reloads and checks it.
+The SSH commands above share the same lock, switch and recovery journal.
+Use `certificate.sh internal` only for lab recovery. Caddy issues that certificate
+during activation, so there is no replacement leaf to preview or confirm in advance.
+
+The service runs at boot to settle an interrupted switch. If the result is
+`failed`, check the certificate from a separate connection and inspect Caddy
+and the host units. Keep the selector, pairs and journal in place. Correct
+the cause, then restart recovery and its watcher.
+
+```bash
+sudo systemctl status styrimp-certificate.service styrimp-certificate.path
+sudo journalctl -u styrimp-certificate.service -n 40
+sudo systemctl reset-failed styrimp-certificate.service styrimp-certificate.path
+sudo systemctl start styrimp-certificate.service styrimp-certificate.path
+```
+
+## Publishing through Microsoft Entra application proxy
+
+The console signs users in itself (OpenID Connect), so every URL users reach it by must be known to the console and registered as a redirect URI. Sign-in URLs are built from the host name of each request; Caddy serves only the configured host names.
+
+### Different internal and external URLs
+
+Internal users keep the console host name (for example `https://styrimp.corp.contoso.com`); remote users come in through the application proxy external URL (for example `https://styrimp-contoso.msappproxy.net`).
+
+1. In **Settings > General**, set **External host name** to the external DNS
+   name without a protocol or path. Check certificate coverage before saving.
+   The page shows the application proxy URLs and redirect URI. Use the internal
+   console address while changing or removing an existing external name.
+
+2. Publish an application proxy app:
+   - Internal URL: `https://<console host name>/`
+   - External URL: the external URL above
+   - Pre-authentication: Microsoft Entra ID
+   - **Translate URLs in headers: No.** The connector then routes to the internal URL but passes the external host name as the `Host` header, so the console builds sign-in redirects back to the external URL ([Microsoft guidance](https://learn.microsoft.com/entra/identity/app-proxy/conceptual-deployment-plan)).
+   - Translate URLs in application body: No (the console uses relative links).
+3. Add both redirect URIs (Web platform) to the sign-in app registration: `https://<console host name>/api/auth/callback/azure-ad` and `https://<external host name>/api/auth/callback/azure-ad`.
+4. Use a certificate from your CA for the console host name so the connector can validate the backend.
+
+Internal and remote sessions are separate: a user who switches between the two URLs signs in once on each.
+
+### Identical internal and external URLs
+
+Microsoft's preferred setup ([application proxy FAQ](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-faq)) uses one host name everywhere, in a domain verified in your Entra tenant: internal DNS points to the host, public DNS has a CNAME to the application proxy address (split-brain DNS), the app uses a custom domain with its PFX, and only one redirect URI is needed. Leave **External host name** empty.
+
+## General settings and recovery
+
+Fresh installs and manual upgrades install `styrimp-settings.path` and
+`styrimp-settings.service` alongside the updater. For the first upgrade from
+a release without these units, run the **new** release’s `deploy/update.sh`
+during maintenance. An older installed updater uses its own installer scripts
+and cannot register the new units. If it already installed the release, use
+the current release's `deploy/update.sh --force` once. The existing settings
+and defaults are retained.
+
+In **Settings > General**, a partner administrator can change the external
+host name, device changes and background jobs. Check **Autopilot devices >
+Operations** before saving. Finish device work and wait for maintenance to
+end. Review the proposed changes, then select **Apply settings**. Keep the
+page open while it reconnects. If you remove the name you are using, sign in
+again at the internal address.
+
+The API submits a restricted request through `update/inbox/settings.json`.
+Only the host helper writes the environment file. It holds the installation and work
+locks, checks for active work, records a private journal and atomically
+replaces the environment file. Only Caddy needs to restart for a name change.
+The API restarts for device or job changes. The host checks API and web
+readiness, refreshes the certificate host names and publishes a durable
+`update/settings-result.json`. Every result consumes the previous revision.
+
+If the restart fails or power is lost before the result is durable, the
+service restores the previous settings and checks readiness again. It runs
+at boot. While recovery remains incomplete, new writes and jobs stay blocked.
+Keep `.updater/settings-journal` and the exchange intact. Correct the cause,
+then restart the service and watcher.
+
+```bash
+sudo systemctl status styrimp-settings.service styrimp-settings.path
+sudo journalctl -u styrimp-settings.service -n 40
+sudo systemctl reset-failed styrimp-settings.service styrimp-settings.path
+sudo systemctl start styrimp-settings.service styrimp-settings.path
+```
+
+For SSH recovery of application proxy access, use
+`sudo "$ROOT/current/deploy/external-host.sh" access.example.test`
+or replace the name with `--clear`.
+
+## Operations
+
+New backups use `styrimp-` in both layouts. The inventory, collision checks,
+retention and restore accept both prefixes. In each restore example, replace
+the timestamp with the actual UTC timestamp and use `prefix=skye` for older
+archives. Keep the four files from the same run together.
+
+```bash
+cd "$ROOT/current/deploy"
+sudo ./backup.sh                                  # database, files and configuration into $ROOT/backups
+# Choose the matched backup timestamp and prefix before restoring
+stamp=20260101-030000
+prefix=styrimp
+sudo ./restore.sh "$ROOT/backups/$prefix-db-$stamp.dump" "$ROOT/backups/$prefix-storage-$stamp.tar.gz"
+sudo bash -c '. ./lib.sh; compose ps'
+sudo bash -c '. ./lib.sh; compose logs -f api'
+```
+
+### Backups
+
+**Daily backups start off**, including on existing installations. As
+**Partner.Admin**, open **Settings > Backups**. Set the daily time in Vienna,
+choose 1–90 verified sets to keep (default 14), enable the schedule and save.
+**Back up now** works with the schedule off. Remove any older cron schedule
+before enabling this one to avoid duplicate runs. The page shows free space,
+the last result and up to 200 recent sets. Restore remains a host operation
+using the command above. See also **Back up and restore encrypted credentials**.
+
+The installer and upgrades add `styrimp-settings.timer` to the settings
+service and watcher. The committed release’s settings initialization installs
+the timer on the first console upgrade as well. The timer checks the Vienna
+clock every minute, including after a restart. A skipped spring time runs at
+the first available minute after the gap. A repeated autumn time runs once.
+A missed time can catch up on the same day. Changing to an earlier time after
+it has passed schedules the first run for tomorrow.
+
+The root helper uses the shared maintenance lock and `backup.sh`. Wait for
+an update, certificate or settings change to finish. Console and scheduled
+runs need at least 1 GiB free, or twice the latest verified size plus 512 MiB
+if larger. Allow extra space for growth. The script reads both tar archives,
+checks the database dump with `pg_restore` without connecting to a database,
+and compares the configuration copy. Verification does not test a full restore.
+
+Retention runs only after successful verification, across scheduled, manual
+and update backups. It preserves the newest verified set. Unverified, incomplete,
+changed or unrecognised sets lack a matching verification record and stay
+untouched. The backup script of releases without **Settings > Backups** removes
+the oldest files after 14 sets without this check. For the first upgrade from
+such a release, run `deploy/update.sh` from the extracted new release instead
+of the console, or first copy a good set out of `backups/`. Check these separately before removing anything. An explicit
+`STYRIMP_BACKUP_KEEP` still overrides the count for a host invocation.
+
+Keep the root-only `.updater/backup-journal` and verification records in place.
+On restart the settings service reports an interrupted run or confirms a
+completed set. It never repeats an uncertain backup. The host retains the
+latest 200 scheduled results for the API to audit after downtime, independently
+of archive retention. Check free space and the host service, then use
+**Back up now** if needed.
+
+## Platform updates
+
+### Configure the release source
+
+Existing installations first need a manual upgrade to a release containing the updater.
+The installer and successful upgrades install a stable root-owned helper and systemd
+units. Console updates require Python 3.9 or later and systemd on the Docker host.
+New installations check both prerequisites before making changes. No container needs the
+Docker socket, host privileges or GitHub credentials.
+
+The release repository is private, so updates need a token. Create a fine-grained GitHub personal access token for
+**only** the STYRIMP repository with **Contents: read** and no write permissions.
+Use an expiry date and replace it before expiry. Treat publishing access to this
+repository as root access to the installation. The checksums protect the download
+but do not establish an independent publisher identity.
+
+The installer asks for `UPDATE_REPOSITORY` (default `Rismondo-NET/STYRIMP`) and
+`UPDATE_GITHUB_TOKEN` (hidden, optional). Unattended installs may set both in the
+restricted answers file. A blank token leaves the source unconfigured. Both values
+live only in the host's root-readable environment file and its restricted backups. Use the
+Compose wrapper shown above to exclude them from Compose interpolation. Never
+source the file, pass the token as an argument or include it in support logs.
+Keep answers files outside release directories and remove them after installation.
+
+To connect GitHub, replace the token or remove access later, open **Settings > Platform updates** as
+**Partner.Admin**. STYRIMP checks a new token with GitHub before it replaces the
+previous one. The token is stored only in the environment file on the host. The console refuses
+this while a downloaded release waits for installation.
+
+The console cannot change the repository, because its publishers gain root access to
+this host. Only a fork needs that, over SSH. The first command
+reads a hidden prompt or a single line from standard input. Omit the repository to
+keep the current one. Setting or removing access discards a prepared download.
+
+```bash
+cd "$ROOT/current/deploy"
+sudo ./update-source.sh set Rismondo-NET/STYRIMP
+sudo ./update-source.sh test
+# To remove access, run sudo ./update-source.sh remove
+```
+
+Allow outbound HTTPS to `api.github.com`, `release-assets.githubusercontent.com`
+and `objects.githubusercontent.com`. Only the API host receives authorization.
+In **Settings > Platform updates**, turn **Daily update checks** on or off.
+The page shows the last successful and next scheduled checks in Vienna time.
+The host checks at boot when enabled and daily at 03:00 UTC, subject to
+provider delays. It never installs releases on a timer. Existing disabled
+timers stay disabled on upgrade. Manual checks remain available.
+
+### Update from the console
+
+1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
+   **Check for updates**. A newer release also appears on the partner Overview.
+2. Review the plain-text release notes. Choose **Download and check**. The host
+   checks the GitHub asset size, SHA-256 digest and matching published checksum.
+   It inspects the archive in private staging. The release must be a non-draft,
+   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
+   The stable `0.2.0` follows `0.2.0-dev.abc1234`. Older versions are never offered.
+3. Choose **Discard release** to abandon the prepared package, or **Install update**
+   and **Confirm installation** during a maintenance window. Ask users to save
+   work first. Both portals are interrupted for the backup, migration and restart.
+   Leave the page open. It reconnects automatically and shows the result.
+4. If work is still in progress, let the jobs and device batches finish before
+   trying again. An unresolved submission must be reconciled before upgrading.
+   A prepared release pauses automatic checks until installed or discarded.
+
+### Update manually
+
+Extract the new release on the host and use its update script. On the first
+upgrade from a release without the work lock, pause users and confirm no device
+operations are active before starting. Keep the extracted directory until success.
+
+```bash
+sha256sum -c styrimp-X.Y.Z.tar.gz.sha256
+tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
+sudo ./deploy/update.sh
+```
+
+`sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
+installed version. It needs internet access for a local build and cannot be
+combined with `--images`. Development releases such as `0.2.0-dev.abc1234` are supported
+for manual installs. Both update paths use the same transaction and retain the
+existing device-write, job and backup retention settings. Allow enough space for
+both sets of images, staging and the backup.
+
+A console update run by the installed 0.2.0 helper still uses `skye-api` and
+`skye-web` tags. The next update run by the new helper uses `styrimp-api`
+and `styrimp-web`. The database and named volumes stay with the same project.
+
+The host builds trial images or verifies and loads the supplied bundle while
+the current platform runs. Both paths stage Caddy and PostgreSQL before
+downtime. PostgreSQL keeps running its existing image until the next planned
+container recreation, such as a full Compose down and up. The new release
+uses PostgreSQL 18 on Debian trixie and keeps the existing data volume.
+The 0.1.1 console updater does not stage the new PostgreSQL image. After a
+console upgrade from 0.1.1, run this while online before disconnecting or
+recreating containers. It downloads missing images without restarting services.
+
+```bash
+sudo bash -ec '. "$1/deploy/lib.sh"; ensure_runtime_images "$1"' bash "$ROOT/current"
+```
+
+Manual restore checks both images before stopping services. If either is
+missing and the registry is unreachable, reconnect or load the bundle of the
+installed version from its extracted release, then retry.
+
+```bash
+sudo python3 -I ./deploy/images.py load /root/styrimp-images-0.2.0-amd64.tar.gz --version 0.2.0
+```
+
+The host then blocks new
+mutations and jobs, checks unfinished work, stops Caddy, web and API, and runs
+`backup.sh`. The current release link, image tags and version stay unchanged during
+the trial. PostgreSQL stays up. The candidate runs migrations and starts privately
+with jobs and device writes disabled. A temporary Caddy command with no published
+ports checks API readiness and the login page. Only a successful trial permits
+the durable **commit** step. The host then activates the new images, link and
+version, starts normal services, verifies readiness and refreshes the helper.
+
+After a successful update the host keeps the running version and the one before
+it. It removes the release folders and images of older versions and build cache
+that was not used for 24 hours. Backups and data volumes are never touched.
+
+### Recover an interrupted update
+
+The service resumes on boot even with the daily timer disabled. To inspect an
+interruption, use the commands below. The private journal contains the current
+phase. Its absence means no installation transaction is active.
+
+```bash
+sudo systemctl status styrimp-updater.service styrimp-updater.path
+sudo journalctl -u styrimp-updater.service -n 40
+sudo cat "$ROOT/.updater/journal"
+sudo cat "$ROOT/.updater/operation/stamp"
+```
+
+* Before `commit`, a failed trial stops the candidate, verifies the recorded dump
+  and restores the database if migrations could have started. It starts and checks
+  the previous release. Uploaded files and credentials were never changed by the
+  trial. A failed build or busy platform leaves the running version alone.
+* At `commit`, `start`, `refresh` or `complete`, continue forward. **Never restore a
+  pre-update database automatically after this point.** Normal traffic or workers
+  may have made changes. The same applies once rollback reached `restart`, when
+  the old database has already been restored or required no restore.
+* Correct the reported problem first, such as a stopped Docker daemon or a full
+  filesystem. Leave the journal, release directories and matching backup intact.
+  Resume a console update with the following commands.
+
+```bash
+sudo systemctl reset-failed styrimp-updater.service
+sudo systemctl start styrimp-updater.service
+sudo systemctl start styrimp-updater.path
+```
+
+For manual recovery without systemd use `sudo ./deploy/update.sh --resume` from
+the extracted release. It uses the transaction's saved scripts and decides the
+direction from the journal. A nonzero exit after a verified rollback means the
+requested update failed. For a damaged backup or persistent readiness failure,
+keep traffic stopped and investigate before repeating recovery. Do not remove
+the journal to force a fresh update. An intentional disaster restore discards
+later data and needs a separately verified backup and operator decision.
+
+## Customer request email
+
+Notifications start off. Existing installations need no new environment variables.
+Allow the API to reach the intended mail server and keep background jobs enabled.
+The installer already sets `STYRIMP_PUBLIC_URL` to the console HTTPS origin, including
+any custom port. Orders links use the external HTTPS host when configured
+and fall back to this address.
+
+1. As a partner administrator open **Settings > Notifications**. Enter the SMTP
+   host, port (default 587), security and sender address. STARTTLS verifies the
+   server certificate. Use **None** only for an anonymous relay on a trusted network
+   where sending customer information unencrypted is acceptable.
+2. For sign-in use STARTTLS, enter the username and set the password. The password
+   is write-only. Changing host, port, security or username requires re-entry.
+   To switch to anonymous delivery, remove the password and save first, then
+   clear the username. To change the password use **Replace password**.
+3. Add up to 20 recipients trusted to receive requests from **every customer**,
+   including requester names and notes. Save settings, then select **Send test
+   message**. Tests use saved recipients even while automatic notifications are off.
+   Check **Last test message** and the inbox before turning notifications on.
+4. Turn on **Staff notifications** and save. License and Azure requests from
+   customers queue mail in the same transaction. Staff requests do not.
+5. Turn on **Customer emails** separately to email the requester when a partner
+   approves, rejects or marks a request complete. The message includes the
+   decision note and a link to the request. Write notes for the customer.
+   Approval alone does not place an order. Withdrawal and deletion send no update.
+   **Recent customer deliveries** shows status and time without mailbox details.
+6. In **Email branding**, select a logo, enter a name, choose a header colour
+   and add optional footer text. Check the live preview, then save. **Reset to
+   default** restores STYRIMP branding when saved. Branding applies to all emails.
+
+The two switches start off and work independently. Changing a switch or recipient
+affects future events. Existing queued messages retain their recipients. Customer
+updates require a valid `email` claim from Microsoft Entra at sign-in. Existing
+users need to sign in again after the upgrade. Check **Users** on the customer
+page for missing addresses. A missing address never blocks the request decision.
+The sign-in name, including a guest username, is never a fallback mailbox.
+
+The browser converts PNG, JPEG, WebP or SVG logos into a PNG up to 1200 × 400
+pixels and 256 KiB. Mail displays the embedded logo within 180 × 40 pixels.
+Each message includes HTML and plain text and needs no external images.
+
+The worker checks for due messages every minute. A sent result means that the
+mail server accepted the message. Temporary refusals retry after one and five
+minutes. If acceptance is uncertain, check the inbox or relay logs. The worker
+does not repeat an uncertain delivery. Disabled background jobs pause delivery.
+
+Keep the matching `CLIENT_SECRETS_ENCRYPTION_KEY` with restricted backups.
+The database backup contains the encrypted SMTP password. If the key is missing
+or the password cannot be decrypted, delivery stops. Restore the original key
+or replace the password in Notifications once the key is configured. The SSH
+client secret recovery commands affect only the two application overrides.
+
+## Changes at Microsoft
+
+Device changes are off by default. Check the existing settings before updating an installation that already registers devices.
+
+- **Autopilot devices:** registration, removal, moves and deployment profile assignment are off unless the environment file contains `DEVICES_PROVIDER_WRITES_ENABLED='true'`. An installation from before this setting existed is also off after the update. Enable **Device changes** in **Settings > General** only when the console may change real customers’ devices.
+- **Inventory freshness:** devices sync on the hour and licenses at minute 30 UTC. Both skip successful reads less than 30 minutes old. **Keep up to date automatically** also checks inventory on page open and focus, even when scheduled jobs are paused. The minimum age is five minutes for licenses and 15 minutes for devices. Turn this setting off per customer to allow only manual syncs.
+- **Background jobs:** turning off **Background jobs** in **Settings > General** sets `BACKGROUND_JOBS_ENABLED='false'` and pauses scheduled sync, file validation, upload result checks, moves and notification delivery. It maps to `Hangfire:ServerEnabled`. The default is `true`. Uploads accepted without a worker stay submitted. Check them in Partner Center.
+- **Licenses:** requests are recorded and never sent. The environment file cannot change that.
+
+### Autopilot move recovery
+
+**An update enables background moves wherever both device writes and background jobs are already on.**
+Renaming stays disabled. Require the independent release review and verify the integration with a test
+device before using moves for customers. A move removes the device before registering it again.
+Microsoft can refuse re-registration, especially when only serial number, manufacturer and model are available.
+The assigned user and group tag set in Intune can be lost.
+
+- Check **Autopilot devices → Operations** before maintenance. Let moves and tracked uploads finish before disabling jobs or
+  writes, rolling back a release, restoring backups or migrating hosts. Closing the browser does not cancel a move.
+- PostgreSQL stores the current step, the original profile and registration data. The storage volume holds a
+  verified initial recovery file at `moves/<customer UUID>/<operation UUID>/registration.json`. Protect both
+  backups like uploaded device files. Do not copy hashes, keys or provider responses into support tickets.
+- A restart resumes queued work at the recorded step. Every 10 minutes the job server requeues moves and
+  automatically tracked uploads that are due and have made no progress for 15 minutes. A duplicate worker
+  checks the same locked journal. Uploads accepted for manual checking stay submitted.
+- A lost write response is reconciled by reading Microsoft. A 429 or failed sign-in before dispatch
+  allows a retry after the requested delay and fresh inventory checks, up to 40 attempts per device
+  and step. If all registration attempts are blocked, the device needs immediate manual registration.
+- A rejected registration triggers restoration to the source group. Only a confirmed move allows work on
+  the next device. Even a successful restoration stops the operation and leaves later devices unchanged.
+  Review the refused device and start a new move without it.
+- Disabling background jobs pauses queued work until the server runs again. Turning off writes stops further
+  provider changes, **including automatic recovery after a delete**. When the worker sees the switch off,
+  it closes the affected move and skips the remaining rows. Turning writes back on does not replay a closed move.
+- For an unconfirmed outcome, check both groups and the deployment profile in Partner Center. Wait for any
+  outstanding Microsoft job to finish before making changes. If the device is absent, an authorized administrator
+  must re-register it using the saved identity, recreate the original group if needed, restore the saved profile,
+  and verify the assigned user and group tag in Intune. Do not replay a stale database backup against live devices.
+
+## Moving to another host
+
+1. On the old host: `sudo "$ROOT/current/deploy/backup.sh"`.
+2. Copy the matched database, storage, client-secret archive and environment
+   backup securely to the new guest. Keep the environment copy root-only.
+3. Install the same release with the original `CLIENT_SECRETS_ENCRYPTION_KEY`.
+   Follow [Back up and restore encrypted credentials](#back-up-and-restore-encrypted-credentials)
+   and supply the matching archive with `--client-secrets`.
+4. Verify readiness and access on the new guest before switching DNS.
+
+## Health
+
+`/health/ready` on the API reports whether PostgreSQL and file storage are available. It is reachable only inside the Docker network; the scripts query it through the Caddy container.
+
+## Admin client secret replacement
+
+Partner administrators use **Settings > Client secrets** to replace sign-in/Graph
+and Partner Center app secrets independently. Customer administrators and device
+operators cannot access the page or API. Create the replacement in the matching
+Entra app registration, copy its value and actual expiry date, then save it in STYRIMP.
+The portal validates token acquisition before activation and audits replacements.
+It never creates or revokes Entra credentials.
+
+Enter dates as DD.MM.YYYY. The console records the end of that day in Vienna.
+For a saved secret, **Correct expiry date** changes the reminder without asking
+for the secret again or changing Entra. **Use installation secret** checks that
+the original credential can authenticate before deleting the saved override.
+If validation fails the saved secret stays active. Both actions are audited.
+
+The console warns partner administrators from 30 days before the recorded expiry
+and after expiry. Bootstrap values from the environment file have unknown expiry.
+Sign-in, token refresh, Graph and Partner Center read the current revision without
+a container restart.
+
+The encrypted volume is separate from customer uploads. API mounts `client_secrets`
+read/write at `/var/lib/styrimp/client-secrets`; web mounts it read-only.
+Compose fixes `CLIENT_SECRETS_ROOT` to that path. For development, enable both
+`CLIENT_SECRETS_ROOT` and `CLIENT_SECRETS_ENCRYPTION_KEY` in `.env`;
+the example shows these optional settings.
+
+The installer prompts for an independent `CLIENT_SECRETS_ENCRYPTION_KEY`, or
+generates it when left blank. Unattended installation generates it when omitted.
+It must be base64 encoding of exactly 32 random bytes (`openssl rand -base64 32`).
+The first upgrade generates it for older installations; later updates retain it.
+It is written only to the root-readable environment file. Existing ciphertext requires this
+key; keep it with restricted backups. The SMTP password also uses this key, with
+a separate encryption purpose. Other credentials remain environment-only.
+
+### Recover over SSH when sign-in is unavailable
+
+Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here.
+
+```bash
+sudo "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
+  --expires-at 2030-01-31T23:59:59Z --reason "Restore administrator sign-in"
+```
+
+Use the actual Entra expiry instead of the example. The script silently asks for
+the replacement twice; keep its value out of arguments, shell history and the
+recovery reason. Replace `PARTNER_CENTER_CLIENT_SECRET` the same way.
+The API web server need not run; Docker, PostgreSQL and the encrypted volume must
+be available. Validation and auditing are required before activation.
+
+Revert one override to the environment bootstrap value:
+
+```bash
+sudo "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
+  --reason "Revert to valid bootstrap credential"
+```
+
+If ciphertext or a pending journal is corrupt, clear all overrides:
+
+```bash
+sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
+  --reason "Recover corrupt runtime credential store"
+```
+
+Check the bootstrap values in the environment file are valid before clearing overrides.
+Recovery records the break-glass source, reason and no signed-in user actor.
+The script never changes tenant/app IDs, encryption or session signing keys.
+
+### Back up and restore encrypted credentials
+
+`backup.sh` produces `styrimp-client-secrets-<stamp>.tar.gz` alongside database,
+uploads and the matching `styrimp-env-<stamp>.env`. Keep the archive and its key
+together in restricted backups; both are required.
+
+When restoring credentials or moving hosts, securely restore the matching
+`CLIENT_SECRETS_ENCRYPTION_KEY` from the environment backup into the root-readable
+environment file before running the following command.
+
+```bash
+stamp=20260101-030000
+prefix=styrimp
+sudo "$ROOT/current/deploy/restore.sh" "$ROOT/backups/$prefix-db-$stamp.dump" \
+  "$ROOT/backups/$prefix-storage-$stamp.tar.gz" \
+  --client-secrets "$ROOT/backups/$prefix-client-secrets-$stamp.tar.gz"
+```
+
+The script stops API/web, restores the selected archives, then starts the stack.
+Pause administrative changes and do not run recovery commands during restoration.
+Credential archives exclude the lock file; extraction holds the lock and preserves
+its inode, so concurrent writers cannot acquire a different lock.
+Without `--client-secrets`, existing overrides remain. A wrong key or tampered
+archive fails closed; SSH recovery can clear overrides if needed.
+The encrypted archive is taken under the credential lock before the database dump,
+so it cannot contain a replacement without its prepare audit. Other operations may
+continue afterward; the database can therefore contain later audit events than the
+archived credential revision. Pause administrative changes for a matched point-in-time
+restore. Old releases without this volume skip its archive during the first upgrade.
+
+## Source for a modified build
+
+Before building a fork, set `sourceRepository` in
+`platform-frontend/lib/source.ts` to the public HTTPS repository URL without
+credentials, a query or a fragment. Publish the exact corresponding source
+under the tag `v<VERSION>`, where `VERSION` is the release file. Verify that
+the link on `/legal` opens that tag without signing in. The repository must
+serve tags at `/tree/v<VERSION>`. Empty or invalid addresses fall back to
+the upstream STYRIMP repository. Rebuild the web image after changing the address.
+
+A build that has no release tag must name its public commit, or the link opens a
+tag that does not exist. Build the web image with
+`--build-arg STYRIMP_REVISION=<40-character commit>` and check the link as above.

@@ -1,0 +1,121 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Platform.Tests;
+
+/// <summary>
+/// Customer isolation is enforced by the request-context middleware, but only for endpoints that carry
+/// <see cref="RequireCustomerScopeMetadata"/>. These tests fail when a route is added without that metadata.
+/// Partner console routes (/api/v1/admin/...) are exempt from customer scope by design; their handlers
+/// reject non-partner roles, which this metadata test cannot observe.
+/// </summary>
+public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
+{
+    private const string CustomerRoutePrefix = "/api/v1/customers/";
+
+    // Endpoints that are intentionally reachable without a signed-in user.
+    private static readonly HashSet<string> AnonymousRoutes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/health",
+        "/health/ready",
+        "/api/v1/devices/autopilot/template",
+    };
+
+    private readonly IReadOnlyList<RouteEndpoint> _endpoints;
+
+    public RouteIsolationTests(ApiFactory factory)
+    {
+        _endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .ToList();
+    }
+
+    [Fact]
+    public void Api_has_customer_scoped_routes()
+    {
+        Assert.Contains(_endpoints, endpoint => RoutePattern(endpoint).StartsWith(CustomerRoutePrefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Every_customer_route_requires_customer_scope()
+    {
+        var unscoped = _endpoints
+            .Where(endpoint => RoutePattern(endpoint).StartsWith(CustomerRoutePrefix, StringComparison.OrdinalIgnoreCase))
+            .Where(endpoint => endpoint.Metadata.GetMetadata<RequireCustomerScopeMetadata>()?.RouteValueName != "customerId")
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(unscoped.Count == 0, "Customer routes without RequireCustomerScope():\n" + string.Join("\n", unscoped));
+    }
+
+    [Fact]
+    public void Partner_device_operators_are_let_into_device_routes_and_the_shared_summaries_only()
+    {
+        string[] shared = ["/api/v1/admin/customers/{customerId:guid}/devices/refresh", "/api/me", "/api/v1/me", "/api/modules", "/api/v1/modules", "/api/admin/customers", "/api/v1/admin/attention",
+            "/api/v1/attention/silenced", "/api/v1/admin/activity", "/api/admin/customers/{customerId:guid}/autopilot-partner-center-sync/run", .. RoutesForEveryRole];
+        var open = _endpoints.Where(endpoint => endpoint.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>() is not null).ToList();
+        Assert.Contains(open, endpoint => RoutePattern(endpoint).EndsWith("/devices/autopilot/devices", StringComparison.Ordinal));
+        Assert.Empty(open.Where(endpoint => !RoutePattern(endpoint).Contains("/devices/autopilot/", StringComparison.Ordinal)
+            && !shared.Contains(RoutePattern(endpoint), StringComparer.OrdinalIgnoreCase)).Select(Describe));
+    }
+
+    // These answer every customer role and limit their own content to the areas the role opens.
+    private static readonly HashSet<string> RoutesForEveryRole = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/api/v1/customers/{customerId:guid}/activity",
+        "/api/v1/customers/{customerId:guid}/attention",
+        "/api/v1/customers/{customerId:guid}/ping",
+    };
+
+    [Fact]
+    public void Every_other_customer_route_names_the_module_that_roles_are_checked_against()
+    {
+        var open = _endpoints
+            // Module preferences must remain reachable with every module off. Their filter requires Customer.Admin.
+            .Where(endpoint => RoutePattern(endpoint) != "/api/v1/customers/{customerId:guid}/modules")
+            .Where(endpoint => RoutePattern(endpoint).StartsWith(CustomerRoutePrefix, StringComparison.OrdinalIgnoreCase))
+            .Where(endpoint => endpoint.Metadata.GetMetadata<RequireModuleMetadata>() is null && !RoutesForEveryRole.Contains(RoutePattern(endpoint)))
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(open.Count == 0, "Customer routes without RequireModule():\n" + string.Join("\n", open));
+    }
+
+    [Fact]
+    public void Every_api_route_requires_authorization()
+    {
+        var anonymous = _endpoints
+            .Where(endpoint => !AnonymousRoutes.Contains(RoutePattern(endpoint)))
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IAuthorizeData>() is null
+                || endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(anonymous.Count == 0, "Routes reachable without authorization:\n" + string.Join("\n", anonymous));
+    }
+
+    private static string RoutePattern(RouteEndpoint endpoint) => "/" + (endpoint.RoutePattern.RawText ?? string.Empty).TrimStart('/');
+
+    private static string Describe(RouteEndpoint endpoint)
+    {
+        var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? [];
+        return $"{string.Join(",", methods)} {RoutePattern(endpoint)}";
+    }
+}
+
+public sealed class ApiFactory : WebApplicationFactory<Program>
+{
+    public ApiFactory()
+    {
+        // Program reads these before the host is built, so they are supplied as environment variables.
+        // No database or identity provider is contacted: the job server is disabled and no request is sent.
+        Environment.SetEnvironmentVariable("AZURE_AD_TENANT_ID", "00000000-0000-0000-0000-000000000001");
+        Environment.SetEnvironmentVariable("AZURE_AD_CLIENT_ID", "00000000-0000-0000-0000-000000000002");
+        Environment.SetEnvironmentVariable("AZURE_AD_CLIENT_SECRET", "test-only");
+        Environment.SetEnvironmentVariable("ConnectionStrings__Default", "Host=127.0.0.1;Port=1;Database=test;Username=test;Password=test");
+        Environment.SetEnvironmentVariable("Hangfire__ServerEnabled", "false");
+        Environment.SetEnvironmentVariable("STORAGE_ROOT", Path.Combine(Path.GetTempPath(), "styrimp-tests-storage"));
+    }
+}

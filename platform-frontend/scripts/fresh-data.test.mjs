@@ -1,0 +1,77 @@
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import test from "node:test"
+import vm from "node:vm"
+import ts from "typescript"
+
+function load(path, modules, globals = {}) {
+  const { outputText } = ts.transpileModule(fs.readFileSync(new URL(`../lib/${path}.ts`, import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+  const exports = {}
+  vm.runInNewContext(outputText, { exports, require: name => modules[name], encodeURIComponent, Date, ...globals })
+  return exports
+}
+
+test("Overview reads the live device list once per minute, and never without access", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 })
+  let live = 0
+  let stored = { items: [], totalCount: 0, syncedAt: "2026-12-01T00:00:00Z", automatic: false }
+  class InternalApiError extends Error {}
+  const { loadOverview } = load("overview-loader", {
+    "@/lib/autopilot-data": {},
+    "@/lib/internal-api": { InternalApiError, fetchInternalJson: async path => {
+      if (path.endsWith("/devices/overview")) { if (!stored) throw new InternalApiError("No access."); return stored }
+      if (path.includes("/autopilot/devices?")) { live++; return { items: [{}], totalCount: 1, hasMore: false } }
+      return []
+    } },
+  }, { Date })
+  const devices = async (customerId = "c1") => (await loadOverview({ audience: "customer", customerId, licensesEnabled: false, azureEnabled: false, autopilotEnabled: true })).devices
+  assert.equal((await devices()).data.totalCount, 1)
+  await devices()
+  assert.equal(live, 1)
+  await devices("c2")
+  assert.equal(live, 2)
+  t.mock.timers.tick(61_000)
+  await devices()
+  assert.equal(live, 3)
+  stored = null
+  assert.equal((await devices()).error, "No access.")
+  assert.equal(live, 3)
+  stored = { items: [], totalCount: 0, syncedAt: "2026-12-01T00:00:00Z", automatic: true }
+  assert.equal((await devices()).data.totalCount, 0)
+  assert.equal(live, 3)
+})
+
+test("an older list answer never replaces a request that was just saved", async () => {
+  const state = []
+  let slot = 0
+  let effect
+  let answer
+  let refreshes = 0
+  const target = { addEventListener: (name, run) => { if (name === "focus") target.focus = run }, removeEventListener() {}, setInterval() {}, clearInterval() {} }
+  const react = {
+    useState: initial => { const at = slot++; state[at] ??= { value: initial }; return [state[at].value, next => { state[at].value = typeof next === "function" ? next(state[at].value) : next }] },
+    useRef: initial => { const at = slot++; return state[at] ??= { current: initial } },
+    useCallback: run => run,
+    useEffect: run => { effect = run },
+  }
+  const router = { refresh: () => { refreshes++ } }
+  const { useRequestList: requestList } = load("use-request-list", { react, "next/navigation": { usePathname: () => "/azure", useRouter: () => router } },
+    { window: target, document: { hidden: false, addEventListener() {}, removeEventListener() {} }, AbortController,
+      fetch: () => new Promise(resolve => { answer = rows => resolve({ ok: true, json: async () => rows }) }) })
+  const render = path => { slot = 0; return requestList(state[0]?.value ?? [{ id: "old" }], path) }
+  const [, change] = render("/actions")
+  effect()
+  const poll = target.focus()
+  change(rows => [{ id: "new" }, ...rows])
+  answer([{ id: "old" }])
+  await poll
+  assert.deepEqual(Array.from(render("/actions")[0], row => row.id), ["new", "old"])
+  const next = target.focus()
+  answer([{ id: "newest" }])
+  await next
+  assert.deepEqual(Array.from(render("/actions")[0], row => row.id), ["newest"])
+  assert.equal(refreshes, 0)
+  render(undefined)[1](rows => rows)
+  assert.equal(refreshes, 1)
+})

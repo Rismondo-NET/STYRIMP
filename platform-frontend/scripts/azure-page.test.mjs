@@ -1,0 +1,279 @@
+import * as navigation from "../lib/navigation.ts"
+import * as roles from "../lib/roles.ts"
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import test from "node:test"
+import vm from "node:vm"
+import { createElement } from "react"
+import { renderToReadableStream } from "react-dom/server"
+import ts from "typescript"
+import { formatDateTime } from "../lib/datetime.ts"
+import { awaitsApproval } from "../lib/dashboard-data.ts"
+import { cn } from "../lib/utils.ts"
+
+const require = createRequire(import.meta.url)
+function component(path, modules) {
+  const filename = new URL(`../components/${path}.tsx`, import.meta.url)
+  const { outputText } = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  })
+  const exports = {}
+  vm.runInNewContext(outputText, { exports, fetch: () => { throw new Error("Unexpected browser request") }, require: name => modules[name] ?? require(name) }, { filename: filename.pathname })
+  return exports
+}
+
+const accessHint = component("ModuleAccessHint", { "@/lib/roles": roles, "@/lib/navigation": navigation })
+const ui = { "@/lib/utils": { cn } }
+const requestDialog = { __esModule: true, default: () => null }
+const table = component("licenses/RequestsTable", {
+  "@/components/ui/button": component("ui/button", ui),
+  "@/components/ui/badge": component("ui/badge", ui),
+  "@/components/ui/search": component("ui/search", ui),
+  "@/components/ui/table-sort": component("ui/table-sort", ui),
+  "@/lib/dashboard-data": { awaitsApproval },
+  "@/lib/busy": { useBusy: () => {} },
+  "@/lib/datetime": { formatDateTime },
+  "./catalog": { findCatalogOfferByAction: () => null },
+  "./ProductMark": { ProductMark: () => null },
+  "./RequestDialog": requestDialog,
+  "./Requests.module.css": { __esModule: true, default: {} },
+})
+const controls = component("azure/AzureControls", {
+  "@/components/ui/button": component("ui/button", ui),
+  "@/components/CustomerSwitcher": { __esModule: true, default: () => null },
+  "next/navigation": { useRouter: () => ({}), usePathname: () => "/admin/azure" },
+})
+const plan = { id: "plan-id", friendlyName: "Azure plan", status: "active", readAt: "2026-12-20T08:13:00Z", subscriptions: [] }
+const inventory = { inventoryReadAt: "2026-12-01T10:32:00Z", inventoryStale: false, plans: [plan] }
+
+async function render(read, scope = { access: "enabled" }, requests = []) {
+  const page = component("azure/AzureSubscriptionsPage", {
+    "./AzureWorkspace": component("azure/AzureWorkspace", {
+      "@/components/ModuleAccessHint": accessHint,
+      "@/lib/roles": roles,
+      "@/lib/use-request-list": { useRequestList: rows => [rows ?? [], () => {}, rows != null] },
+      "./AzureControls": controls, "./Azure.module.css": { __esModule: true, default: {} },
+      "@/components/ui/button": component("ui/button", ui),
+      "@/components/ui/badge": component("ui/badge", ui),
+      "@/components/licenses/RequestsTable": table,
+      "@/components/licenses/RequestDialog": requestDialog,
+      "@/lib/datetime": { formatDateTime },
+    }),
+    "@/lib/internal-api": { fetchInternalJson: async path => path.endsWith("/actions") ? requests : read(path), InternalApiError: class extends Error {} },
+  })
+  const stream = await renderToReadableStream(createElement(page.default, { customerId: "a/b", roles: ["Customer.Viewer"], commerceMode: "approval_required", ...scope }))
+  await stream.allReady
+  return new Response(stream).text()
+}
+
+test("viewers get a scoped read and can copy the child ID while the two read times stay distinct", async () => {
+  const paths = []
+  const html = await render(path => {
+    paths.push(path)
+    return { ...inventory, plans: [{ ...plan, subscriptions: [{ id: "azure-id", friendlyName: "Production", status: "suspended" }] }] }
+  })
+  assert.deepEqual(paths, ["/api/v1/customers/a%2Fb/azure/subscriptions"])
+  assert.match(html, /azure-id<\/code>.*Copy subscription ID for Production/)
+  assert.match(html, /Suspended/)
+  assert.match(html, /01\.12\.2026, 11:32/)
+  assert.match(html, /20\.12\.2026, 09:13/)
+  assert.doesNotMatch(html, /<form|Request Azure|Request reactivation|Request cancellation/)
+})
+
+test("the requests table sorts by last change and retains permitted decisions in view-only mode", async () => {
+  const pending = { id: "p", actionType: "azure_plan_create", status: "blocked_provider_writes_disabled",
+    updatedAt: "2026-12-19T08:13:00Z", canDecide: true, canCancel: true }
+  const approved = { id: "a", actionType: "azure_subscription_create", targetAzureSubscriptionName: "R&D",
+    status: "approved", updatedAt: "2026-12-20T08:13:00Z", canComplete: true, canCancel: true }
+  const html = await render(() => inventory, { customers: [], roles: ["Partner.Admin"], commerceMode: "view_only" }, [pending, approved])
+  assert.match(html, /aria-sort="descending"/)
+  assert.match(html, /R&amp;D.*Approved, to order.*Mark completed.*Withdraw.*New Azure plan.*Waiting for approval.*Approve.*Reject/)
+  assert.doesNotMatch(html, /Request subscription|blocked_provider_writes_disabled/)
+  const viewer = await render(() => inventory, undefined, [{ ...pending, canDecide: false, canCancel: false }])
+  assert.doesNotMatch(viewer, />Approve<|>Withdraw<|>Reject\.\.\.<|>Mark completed/)
+})
+
+test("missing access never loads the inventory or exposes an action", async () => {
+  let reads = 0
+  for (const access of ["disabled", "unavailable"]) {
+    const html = await render(() => { reads++; return inventory }, { access })
+    assert.match(html, access === "disabled" ? /not enabled/ : /could not be loaded/)
+    assert.doesNotMatch(html, /plan-id|<button/)
+  }
+  const admin = await render(() => { reads++; return inventory }, { access: "disabled", roles: ["Customer.Admin"] })
+  assert.match(admin, /href="\/settings\/modules"/)
+  assert.equal(reads, 0)
+})
+
+test("unknown, empty inventory, empty plan and failed reads have different outcomes", async () => {
+  const paths = []
+  const unknown = await render(path => { paths.push(path); return { inventoryReadAt: null, plans: null } }, { customers: [] })
+  assert.deepEqual(paths, ["/api/v1/admin/customers/a%2Fb/azure/subscriptions"])
+  assert.match(unknown, /have not been checked yet/)
+  assert.doesNotMatch(unknown, /<b>0<\/b>/)
+  assert.match(await render(() => ({ ...inventory, plans: [] })), /No Azure plan in the latest inventory/)
+  assert.match(await render(() => inventory), /No subscriptions under this plan/)
+  const failure = await render(() => { throw new Error("private provider text") })
+  assert.match(failure, /could not be loaded/)
+  assert.doesNotMatch(failure, /private provider text|<b>0<\/b>|No Azure plan/)
+})
+
+test("Azure actions depend on role, commerce mode, inventory and subscription state", async () => {
+  const enabled = { access: "enabled", roles: ["Customer.LicenseManager"] }
+  const read = () => ({ ...inventory, plans: [{ ...plan, subscriptions: [
+    { id: "one", friendlyName: "Production", status: "active" },
+    { id: "two", friendlyName: "Test", status: "suspended" },
+  ] }] })
+  const html = await render(read, enabled)
+  for (const action of ["Request subscription", "Request suspension", "Request reactivation", "Request cancellation"])
+    assert.match(html, new RegExp(action))
+  assert.doesNotMatch(html, /Request Azure plan/)
+  assert.equal(html.match(/Request cancellation/g).length, 1)
+  assert.doesNotMatch(html.slice(html.indexOf("Copy subscription ID for Test")), /Request cancellation|Request suspension/)
+  assert.match(await render(() => ({ ...inventory, plans: [] }), enabled), /Request Azure plan/)
+  assert.doesNotMatch(await render(() => ({ inventoryReadAt: null, plans: null }), enabled), /Request Azure plan|Request subscription/)
+  for (const scope of [{ ...enabled, commerceMode: "view_only" }, { customers: [], roles: ["Partner.DeviceOperator"] }]) {
+    const readOnly = await render(read, scope)
+    assert.match(readOnly, /Requests/)
+    assert.doesNotMatch(readOnly, /Request subscription|Request suspension|Request cancellation|Request reactivation/)
+  }
+})
+
+test("only partners see the manual check note for an unchecked offer", async () => {
+  for (const audience of ["admin", "customer"]) {
+    for (const offerChecked of [false, true, null, undefined]) {
+      const row = { id: "linked", actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z", offerChecked }
+      const stream = await renderToReadableStream(createElement(table.default, { audience, requestId: row.id, actions: [row] }))
+      const html = await new Response(stream).text()
+      assert.equal(html.includes("Check the offer before ordering."), audience === "admin" && offerChecked === false)
+      const closed = await new Response(await renderToReadableStream(createElement(table.default, { audience, actions: [row] }))).text()
+      assert.equal(closed.includes("Offer not checked"), audience === "admin" && offerChecked === false)
+    }
+  }
+})
+
+test("a request link expands only the named row from the scoped list", async () => {
+  const row = { actionType: "buy", status: "approved", updatedAt: "2026-12-19T08:13:00Z" }
+  const stream = await renderToReadableStream(createElement(table.default, {
+    audience: "admin", requestId: "linked", actions: [
+      { ...row, id: "other", confirmationNote: "Other note" },
+      { ...row, id: "linked", confirmationNote: "Selected note" },
+    ],
+  }))
+  const html = await new Response(stream).text()
+  assert.match(html, /aria-expanded="true".*Selected note/)
+  assert.doesNotMatch(html, /Other note/)
+})
+
+test("Orders defaults to open work, shows customer names and keeps finished direct links visible", async () => {
+  const request = { customerId: "a", customerName: "Alpine", actionType: "buy", updatedAt: "2026-12-19T08:13:00Z" }
+  const actions = [
+    { ...request, id: "waiting", status: "draft", productTitle: "Training" },
+    { ...request, id: "ready", status: "approved", productTitle: "Accounts" },
+    { ...request, id: "done", status: "executed", productTitle: "Office", confirmationNote: "Delivered" },
+  ]
+  const renderOrders = async (rows, requestId) => new Response(await renderToReadableStream(createElement(table.default, {
+    audience: "admin", actions: rows, allCustomers: true, requestId,
+  }))).text()
+  const html = await renderOrders(actions)
+  assert.match(html.replaceAll("<!-- -->", ""), /value="open" selected="">Open \(2\)/)
+  assert.match(html, /Customer.*Training.*Alpine.*Accounts/)
+  assert.doesNotMatch(html, /Office|Delivered/)
+  assert.match(await renderOrders(actions, "done"), /Office.*Delivered/)
+  assert.match(await renderOrders([actions[2]]), /Show all requests/)
+})
+
+test("a conflict refresh replaces only the changed customer's rows and retains its name", () => {
+  const row = { id: "a1", customerId: "a", customerName: "Alpine" }
+  const other = { id: "b1", customerId: "b", customerName: "Bluebird" }
+  const refreshed = table.replaceCustomerRequests([row, other], row, [{ id: "a2", customerId: "a" }])
+  assert.equal(refreshed.length, 2)
+  assert.equal(refreshed[0], other)
+  assert.equal(refreshed[1].id, "a2")
+  assert.equal(refreshed[1].customerName, "Alpine")
+  assert.equal(table.replaceCustomerRequests([row, other], row, []).length, 1)
+})
+
+function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false, paths }) {
+  const me = { roles: [role], customerId: admin ? undefined : "own" }
+  const route = component(`../app/${admin ? "(admin)/admin" : "(customer)"}/orders/page`, {
+    "next/navigation": { redirect: path => { throw new Error("redirect " + path) } },
+    "@/components/PortalShell": { default: "shell" },
+    "@/components/CustomerUnavailable": { default: "unavailable" },
+    "@/components/licenses/OrdersPage": { default: "orders" },
+    "@/components/ModuleAccessHint": accessHint,
+    "@/lib/roles": roles,
+    "@/lib/navigation": navigation,
+    "@/lib/auth": { safeAuth: async () => ({ user: me }) },
+    "@/lib/internal-api": { loadMe: async () => me },
+    "@/lib/partner-scope": { loadPartnerShell: async (_, options) => {
+      assert.equal(options.allCustomers, true)
+      return { me, ...shell }
+    } },
+    "@/lib/overview-loader": {
+      loadModuleAccess: async () => ({ licensesEnabled: enabled, azureEnabled }),
+      loadOptionalJson: async path => {
+        paths.push(path)
+        if (path.endsWith("capabilities")) return { data: { canManageActions: true, commerceMode: "self_service" } }
+        if (path.startsWith("/api/v1/admin/requests")) return { data: { items: [], finishedLimit: 500, finishedTruncated: true } }
+        return { data: [] }
+      },
+    },
+  })
+  return route.default({ searchParams: Promise.resolve({ customerId: "other", requestId: "r&2" }) })
+}
+
+test("partner Orders refuses device operators and unavailable selections before reading any list", async () => {
+  const paths = []
+  const customers = [{ id: "c", status: "active", licensesCommerceMode: "approval_required" }]
+  const actor = { admin: true, role: "Partner.Admin", paths }
+  await assert.rejects(ordersRoute({ ...actor, role: "Partner.DeviceOperator" }), /redirect \/dashboard/)
+  for (const shell of [{ customers, unavailableId: "other" }, { customers, customersUnavailable: true },
+    { customers, customerId: "missing" }, { customers: [{ ...customers[0], status: "suspended" }], customerId: "c" }]) {
+    const page = await ordersRoute({ ...actor, shell })
+    assert.equal(page.props.title, "Orders")
+  }
+  assert.deepEqual(paths, [])
+  const all = await ordersRoute({ ...actor, shell: { customers } })
+  assert.equal(all.props.active, "orders")
+  assert.equal(all.props.allCustomers, true)
+  assert.equal(all.props.children.props.newOrderHref, undefined)
+  assert.equal(all.props.children.props.finishedLimit, 500)
+  assert.deepEqual(paths.splice(0), ["/api/v1/admin/requests?requestId=r%262"])
+  const one = await ordersRoute({ ...actor, shell: { customers, customerId: "c" } })
+  assert.equal(one.props.children.props.newOrderHref, "/admin/licenses?customerId=c")
+  assert.deepEqual(paths, ["/api/v1/admin/customers/c/licenses/actions", "/api/v1/admin/customers/c/licenses/subscriptions"])
+})
+
+test("customer Orders uses the signed-in customer and requires module and role access", async () => {
+  const paths = []
+  const viewer = { admin: false, role: "Customer.Viewer", paths }
+  await ordersRoute({ ...viewer, enabled: false })
+  await ordersRoute({ ...viewer, role: "Customer.DeviceOperator" })
+  assert.deepEqual(paths, [])
+  const view = await ordersRoute(viewer)
+  assert.equal(view.props.children.props.newOrderHref, undefined)
+  assert.equal(view.props.children.props.requestId, "r&2")
+  const manager = await ordersRoute({ ...viewer, role: "Customer.LicenseManager" })
+  assert.equal(manager.props.children.props.newOrderHref, "/licenses")
+  assert.ok(paths.includes("/api/v1/customers/own/licenses/actions"))
+  assert.ok(paths.every(path => path.startsWith("/api/v1/customers/own/")))
+})
+
+test("customer mail links open finished Azure requests for Azure-only customers", async () => {
+  const paths = []
+  const viewer = { admin: false, role: "Customer.LicenseManager", enabled: false, azureEnabled: true, paths }
+  await ordersRoute({ ...viewer, role: "Customer.DeviceOperator" })
+  assert.deepEqual(paths, [])
+  const page = await ordersRoute(viewer)
+  assert.deepEqual(paths, ["/api/v1/customers/own/azure/actions"])
+  const props = page.props.children.props
+  assert.equal(props.azure, true)
+  assert.equal(props.requestId, "r&2")
+  const html = await new Response(await renderToReadableStream(createElement(table.default, {
+    ...props, actions: [{ customerId: "own", id: props.requestId, actionType: "azure_plan_create", status: "executed",
+      updatedAt: "2026-12-19T08:13:00Z", decisionNote: "Finished the request" }],
+  }))).text()
+  assert.match(html, /aria-expanded="true".*Finished the request/)
+})

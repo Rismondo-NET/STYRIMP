@@ -1,0 +1,27 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Check, prepare or apply a STYRIMP platform update
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+StartLimitIntervalSec=300
+# Count successful path activations too. Allow a check, download, discard,
+# second download and install in one session while bounding recovery retries.
+StartLimitBurst=12
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/skye/.updater/updater.py
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=3h
+UMask=0077
+# The home folder is hidden, so the image build keeps its state here.
+Environment=DOCKER_CONFIG=/opt/skye/.updater/docker
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+"use client"
+
+import { useState } from "react"
+import AdminCustomersPage from "@/components/AdminCustomersPage"
+import CustomerPage from "@/components/CustomerPage"
+import PortalShell from "@/components/PortalShell"
+import type { Customer, Settings } from "@/lib/billing"
+import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
+import { createCustomerFixtureRequest } from "./customer-request"
+import { autopilotCustomers, customerUsers, previewScope } from "./fixtures"
+
+const settings: Settings = { market: "AT", currency: "EUR", markupPercent: 12.5, month: "2026-12-01", countries: { AT: "Austria", DE: "Germany", FR: "France" } }
+const pricing: Customer[] = autopilotCustomers.map(({ id, name }, index) => {
+  const own = index ? { market: "DE", markupPercent: 0 } : { market: null, markupPercent: null }
+  return { id, name, enabled: !index, showPrices: !index, ...own, effectiveCurrency: "EUR", effectiveMarket: own.market ?? settings.market, effectiveMarkup: own.markupPercent ?? settings.markupPercent }
+})
+
+export default function CustomersPreview({ customerId, state, single }: { customerId?: string; state?: string; single?: boolean }) {
+  const [request] = useState(() => createCustomerFixtureRequest(autopilotCustomers, customerUsers))
+  const scope = previewScope(customerId ?? (single ? autopilotCustomers[0].id : undefined))
+  const customer = autopilotCustomers.find((item) => item.id === scope.customerId)
+  return <PortalShell preview variant="admin" active="customers" me={buildPreviewMe("admin", "approval_required")} {...scope}>
+    {single && customer ? <CustomerPage key={customer.id} preview request={request} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: customerUsers[customer.id] ?? [] }}
+      pricing={state === "no-prices" ? null : { settings, customer: pricing.find((item) => item.id === customer.id)! }}
+      schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
+      : <AdminCustomersPage preview request={request} customers={state === "empty" || state === "error" ? [] : autopilotCustomers} customersUnavailable={state === "error"} pricing={pricing} />}
+  </PortalShell>
+}

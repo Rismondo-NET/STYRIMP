@@ -1,0 +1,799 @@
+#!/usr/bin/env python3
+"""Exercise real entry points in disposable directories with guest commands stubbed."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from installer_fixture import simulate
+
+DEPLOY = Path(__file__).resolve().parents[1]
+TENANT = "10000000-0000-0000-0000-000000000001"
+CLIENT = "10000000-0000-0000-0000-000000000002"
+PARTNER = "10000000-0000-0000-0000-000000000003"
+SECRET = "fixture_hidden_value"
+GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "", "bad", TENANT, CLIENT,
+          SECRET, "", PARTNER, SECRET, "", "", "", SECRET, "", "3", "8080"]
+AUTO = ["--config", "answers", "--non-interactive"]
+
+
+class Installer(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "guest"
+        self.env = self.root / "styrimp.env"
+        self.private = self.root / ".updater"
+        self.source = self.base / "source"
+        self.units = self.base / "units"
+        self.units.mkdir()
+        shutil.copytree(DEPLOY, self.source / "deploy", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        (self.source / "VERSION").write_text("0.1.1")
+        simulate(self.source, self.units)
+        with (self.source / "deploy/images.py").open("a") as script:
+            script.write(f"\nTEMP_ROOT = Path({str(self.base)!r})\nRUNNING = TEMP_ROOT / \"images-running\"\n")
+        (self.base / "answers").write_text(f"""STYRIMP_HOSTNAME=console.example.test
+AZURE_AD_TENANT_ID={TENANT}
+AZURE_AD_CLIENT_ID={CLIENT}
+AZURE_AD_CLIENT_SECRET={SECRET}
+PARTNER_CENTER_CLIENT_ID={PARTNER}
+PARTNER_CENTER_CLIENT_SECRET={SECRET}
+UPDATE_GITHUB_TOKEN={SECRET}
+""")
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.stub("id", 'if [[ $BLOCK == *root* ]]; then echo 1; else echo 0; fi')
+        self.stub("hostname", "echo guest.example.test")
+        self.stub("systemd-detect-virt", '[[ $BLOCK == *container* ]] && echo lxc')
+        self.stub("systemctl", '[[ $BLOCK != *systemd* ]]')
+        self.stub("openssl", '[[ $BLOCK != *openssl* ]] && exec /usr/bin/openssl "$@"')
+        self.stub("containerd", """echo 'root = "/data/images"'""")
+        self.stub("sync", 'echo "sync $*" >> "$CALLS"')
+        self.stub("sleep", "exit 0")
+        self.stub("install", '''
+if [[ ${!#} == /etc/systemd/system/* ]]; then cp "${@: -2:1}" "$UNITS/$(basename "${!#}")"; exit; fi
+[[ ${!#} == "$STYRIMP_INSTALL_ROOT/"* ]] || exit 1
+if [[ "$*" == *"-g 1654"* ]]; then mkdir -p "${!#}"; chmod 700 "${!#}"; exit; fi
+exec /usr/bin/install "$@"
+''')
+        self.stub("docker", '''
+echo "$*" >> "$CALLS"
+case "$*" in
+ "context show") echo default ;;
+ "info") [[ $BLOCK != *engine* ]] ;;
+ *"DriverStatus"*) if [[ $BLOCK == store ]]; then echo io.containerd.snapshotter.v1; fi ;;
+ *"HTTPProxy"*) if [[ $BLOCK == *proxy* ]]; then echo configured; fi ;;
+ "info -f "*) echo /var/lib/docker ;;
+ "compose version") [[ $BLOCK != *compose* ]] ;;
+ *"build --pull")
+ if [[ $BLOCK == delayed ]]; then
+   trap 'touch "$CALLS.signal"; /bin/sleep 0.6; touch "$CALLS.done"; exit 130' TERM
+   touch "$CALLS.started"
+   while true; do /bin/sleep 0.1; done
+ fi
+ if [[ $BLOCK == build ]]; then echo "no space left fixture_hidden_value"; exit 2; fi ;;
+ *"up -d"*) if [[ $BLOCK == failedstart ]]; then echo "migration failed"; exit 1; fi; if [[ $BLOCK == start ]]; then kill -INT "$PPID"; exit 130; fi ;;
+ *"logs "*) echo "error token fixture_hidden_value"; cat "$STYRIMP_INSTALL_ROOT/styrimp.env" ;;
+ compose*"ps -a "*) echo running ;;
+ *"volume ls"*) if [[ $BLOCK == foreign || $BLOCK == stuck || ( $BLOCK == scoped && ! -f $CALLS.removed ) ]]; then echo styrimp_pgdata; echo unrelated; fi ;;
+ "image inspect -f"*) [[ $BLOCK != pruned ]] ;;
+ "volume rm styrimp_pgdata") touch "$CALLS.removed" ;;
+ *"volume inspect"*) if [[ $BLOCK == scoped || $BLOCK == stuck ]]; then echo styrimp/pgdata; fi ;;
+esac
+''')
+        self.calls = self.base / "calls"
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/bash\nset -eu\n" + body)
+        path.chmod(0o700)
+
+    def invoke(self, op="install", args=(), lines=(), ok=True, block="", root=None):
+        env = dict(PATH=f"{self.bin}:/usr/bin:/bin", STYRIMP_INSTALL_ROOT=str(self.root if root is None else root),
+                   BLOCK=block, UNITS=str(self.units), CALLS=str(self.calls), COLUMNS="80")
+        result = subprocess.run(["bash", self.source / "deploy" / (op + ".sh"), *args], env=env,
+                                cwd=self.base, input="".join(line + "\n" for line in lines), text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertEqual(result.returncode == 0, ok, result.stdout)
+        return result.stdout
+
+    def test_preflight(self):
+        self.assertIn("passed", self.invoke(args=["--check"]))
+        out = self.invoke(args=["--check"], ok=False,
+                          block="os,arch,root,resources,systemd,zone,openssl,engine,compose,disk,network,container")
+        for message in ["Guest Linux", "Architecture", "administrator", "CPUs", "memory", "systemd", "Europe/Vienna",
+                        "OpenSSL", "Docker Engine", "Compose", "Docker disk", "Installation disk", "api.nuget.org"]:
+            self.assertTrue(any("blocked" in line and message in line for line in out.splitlines()), out)
+        self.assertIn("dedicated Linux VM", out)
+        self.assertIn("attention", self.invoke(args=["--check", "--install-docker"], block="missing,compose"))
+        self.assertIn("blocked", self.invoke(args=["--check"], block="foreign", ok=False))
+        self.assertFalse(self.root.exists())
+
+    def test_separate_image_store(self):
+        out = self.invoke(args=["--check"], block="store", ok=False)
+        self.assertIn("passed     Docker disk", out)
+        self.assertIn("blocked    containerd images disk at /data/images, 12 MiB free", out)
+        self.assertFalse(self.root.exists())
+
+    def test_guided_correction_and_cancel(self):
+        out = self.invoke(lines=GUIDED + ["cancel"])
+        self.assertIn("Port 8443", out)
+        self.assertIn("Port 9443", out)
+        self.assertIn("complete GUID", out)
+        self.assertIn("https://console.example.test:9443/api/auth/callback/azure-ad", out)
+        self.assertIn("HTTP port  8080", out)
+        self.assertIn("No files", out)
+        self.assertFalse(self.root.exists())
+
+    def bundle(self):
+        # images_test.py covers the bundle itself. Here only the way through the installer counts.
+        with (self.source / "deploy/images.py").open("a") as script:
+            script.write("""
+import os
+def platform():
+    return "linux/amd64"
+def load(path, version, target, names, trial):
+    require(path.read_text() == "good", "Image checksum mismatch. Download both files again.")
+    Path(os.environ["CALLS"]).open("a").write(f"loaded {path} {version} {trial} {len(names)}\\n")
+""")
+        bundle = self.base / "styrimp-images-0.1.1-amd64.tar.gz"
+        Path(str(bundle) + ".sha256").touch()
+        return bundle
+
+    def test_image_bundle(self):
+        bundle = self.bundle()
+        args = AUTO + ["--images", str(bundle)]
+        self.assertIn("blocked    Image bundle", self.invoke(args=args, ok=False, block="network"))
+        self.assertFalse(self.root.exists())
+        bundle.write_text("bad")
+        out = self.invoke(args=args, ok=False, block="network")
+        self.assertIn("Image checksum mismatch", out)
+        self.assertIn("--build", out)
+        self.assertNotIn("Check registry access", out)
+        self.assertIn("No registry download", out)
+        bundle.write_text("good")
+        self.assertIn("Installed", self.invoke(block="network"))
+        calls = self.calls.read_text()
+        self.assertIn(f"loaded {bundle} 0.1.1 False 4", calls)
+        self.assertIn("up -d --no-build --pull never", calls)
+        self.assertNotIn("build --pull\n", calls)
+        self.assertFalse(list(self.root.glob("releases/*/styrimp-images-*")))
+
+    def test_bundle_after_local_start_failure(self):
+        self.invoke(args=AUTO, block="failedstart", ok=False)
+        bundle = self.bundle()
+        bundle.write_text("good")
+        self.invoke(args=["--images", str(bundle)], block="network")
+        self.assertIn(f"loaded {bundle}", self.calls.read_text())
+
+    def test_bundle_retry_after_start(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        args = AUTO + ["--images", str(bundle)]
+        self.invoke(args=args, block="failedstart", ok=False)
+        self.invoke(args=args, block="tempdisk,imagedisk,network")
+        self.assertEqual(self.calls.read_text().count("loaded "), 1)
+
+    def test_different_bundle_after_start(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        self.invoke(args=AUTO + ["--images", str(bundle)], block="failedstart", ok=False)
+        replacement = self.source / bundle.name
+        replacement.write_text("good")
+        Path(str(replacement) + ".sha256").touch()
+        self.invoke(args=["--images", str(replacement)], block="network")
+        self.assertIn(f"loaded {replacement}", self.calls.read_text())
+        self.assertEqual(self.calls.read_text().count("loaded "), 2)
+
+    def test_pruned_images_are_loaded_again(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        self.invoke(args=AUTO + ["--images", str(bundle)], block="failedstart", ok=False)
+        self.invoke(block="pruned")
+        self.assertEqual(self.calls.read_text().count("loaded "), 2)
+
+    def test_build_cleanup_locked(self):
+        self.invoke(args=AUTO, block="failedstart", ok=False)
+        with (self.source / "deploy/images.py").open("a") as script:
+            script.write("""
+import fcntl, os
+def cleanup_imports():
+    with (Path(os.environ["STYRIMP_INSTALL_ROOT"]) / ".updater/lock").open() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError("Cleanup ran outside the lock")
+    with Path(os.environ["CALLS"]).open("a") as out:
+        print("cleanup under lock", file=out)
+    if os.environ["BLOCK"] == "cleanup":
+        raise Problem("Cannot list staging images. Check Docker and retry.")
+""")
+        self.invoke(args=["--build", "--check"])
+        self.assertNotIn("cleanup under lock", self.calls.read_text())
+        out = self.invoke(args=["--build"], block="cleanup", ok=False)
+        self.assertIn("Cannot list staging images", out)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(self.calls.read_text().count("cleanup under lock"), 1)
+        self.invoke(args=["--build"])
+        self.assertEqual(self.calls.read_text().count("cleanup under lock"), 2)
+
+    def test_local_build_after_bundle(self):
+        bundle = self.bundle()
+        bundle.write_text("bad")
+        self.invoke(args=AUTO + ["--images", str(bundle)], ok=False)
+        saved = self.private / "install-journal/images"
+        self.assertTrue(saved.exists())
+        bundle.unlink()
+        self.assertIn("--build", self.invoke(ok=False))
+        self.invoke(args=["--build", "--images", str(bundle)], ok=False)
+        self.invoke(args=["--build", "--check"])
+        self.assertTrue(saved.exists())
+        self.invoke(args=["--build"], block="build", ok=False)
+        self.assertFalse(saved.exists())
+        self.invoke()
+        self.assertEqual(self.calls.read_text().count("build --pull"), 2)
+
+    def test_bundle_preflight(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        args = ["--check", "--images", str(bundle)]
+        for block, label in (("tempdisk", "/var/tmp"), ("imagedisk", "Free at least 6144")):
+            self.assertIn(label, self.invoke(args=args, block=block, ok=False))
+        for bad in ("0.1.2-amd64", "0.1.1-arm64"):
+            path = self.base / f"styrimp-images-{bad}.tar.gz"
+            path.touch()
+            Path(str(path) + ".sha256").touch()
+            self.assertIn("blocked    Bundle name", self.invoke(args=args[:-1] + [str(path)], ok=False))
+        Path(str(bundle) + ".sha256").unlink()
+        self.assertIn("blocked    Bundle checksum", self.invoke(args=args, ok=False))
+        self.assertIn("--build", self.invoke(args=AUTO + args[1:], ok=False))
+        self.assertFalse(self.root.exists())
+
+    def test_docker_consent(self):
+        out = self.invoke(args=["--install-docker"], lines=GUIDED + ["install", "no"], block="missing,compose")
+        self.assertIn("download.docker.com", out)
+        self.assertIn("docker.service", out)
+        self.assertFalse(self.root.exists())
+
+    def test_guided_success(self):
+        out = self.invoke(lines=GUIDED + ["install"])
+        self.assertIn("Waiting for Entra", out)
+        self.assertIn("STYRIMP_HTTP_PORT='8080'", self.env.read_text())
+        self.assertIn("update.sh", self.invoke(args=AUTO, ok=False))
+        self.assertFalse((self.private / "install-journal").exists())
+
+    def resume(self, step):
+        out = self.invoke(args=AUTO, block=step, ok=False)
+        self.assertIn("Retry sudo", out)
+        self.assertIn(step, out)
+        failure = (self.private / "install-journal/failure").read_text()
+        self.assertNotIn(SECRET, failure)
+        self.assertIn("disk full" if step == "build" else "Interrupted", failure)
+        before = self.env.read_bytes()
+        (self.base / "answers").unlink()
+        log = self.private / "failure-private.log"
+        if step == "build":
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertIn("no space left", log.read_text())
+            self.assertNotIn(SECRET, log.read_text())
+        out = self.invoke(args=AUTO, block="network,disk" if step == "start" else "")
+        self.assertIn("Resuming", out)
+        self.assertIn("Ignoring", out)
+        self.assertFalse(log.exists())
+        self.assertEqual(before, self.env.read_bytes())
+        self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(SECRET, self.calls.read_text())
+
+    def test_certificate_and_invalid_secret(self):
+        from certificate_test import material
+        pair = material(self.base)
+        chain = self.base / "leaf.pem"
+        chain.write_text(pair["chain"])
+        pfx = self.source / "private.pfx"
+        subprocess.run(["openssl", "pkcs12", "-export", "-out", pfx, "-in", chain,
+                        "-inkey", self.base / "test.key", "-passout", "stdin"],
+                       input=b"test-password\n", check=True, capture_output=True)
+        lines = GUIDED.copy()
+        lines[10:10] = ["invalid'quote"]
+        lines[6:7] = ["pfx", str(pfx), "wrong-password", "test-password"]
+        out = self.invoke(lines=lines + ["install"])
+        self.assertIn("Remove single quotes", out)
+        self.assertIn("Check certificate format", out)
+        self.assertNotIn("test-password", out)
+        self.assertNotIn("wrong-password", out)
+        self.assertIn("BEGIN CERTIFICATE", (self.root / "certs/tls.crt").read_text())
+        self.assertFalse((self.root / "current/private.pfx").exists())
+
+    def test_build_recovery(self):
+        self.resume("build")
+
+    def test_interrupt_start(self):
+        self.resume("start")
+        self.assertEqual(self.calls.read_text().count("build --pull"), 1)
+
+    def test_status_and_diagnostics(self):
+        self.invoke(args=AUTO)
+        out = self.invoke("status")
+        self.assertIn("local API and web ready", out)
+        self.assertIn("certificate expiry", out)
+        self.invoke("diagnostics")
+        report = next(self.private.glob("diagnostics-*.json"))
+        self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+        for value in (SECRET, CLIENT, TENANT, PARTNER, "console.example.test"):
+            self.assertNotIn(value, report.read_text())
+        self.assertNotIn("service log counts", json.loads(report.read_text()))
+
+    def test_legacy_uninstall_uses_original_project_and_volumes(self):
+        self.invoke(args=AUTO)
+        legacy = self.root / "skye.env"
+        self.env.rename(legacy)
+        legacy.write_text(legacy.read_text().replace("STYRIMP_", "SKYE_").replace("'styrimp'", "'skye'"))
+        docker = self.bin / "docker"
+        docker.write_text(docker.read_text().replace("styrimp_pgdata", "skye_pgdata").replace("styrimp/pgdata", "skye/pgdata"))
+        self.calls.write_text("")
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="scoped")
+        calls = self.calls.read_text()
+        self.assertIn("--project-name skye", calls)
+        self.assertIn("volume rm skye_pgdata", calls)
+        self.assertNotIn("volume rm styrimp_", calls)
+        self.assertFalse(legacy.exists())
+
+    def test_uninstall_without_environment_file_needs_proof_of_the_project(self):
+        self.invoke(args=AUTO)
+        self.env.unlink()
+        docker = self.bin / "docker"
+        fake = docker.read_text()
+        delete = ("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+        rows = {
+            # Volumes alone, of either name, or containers of another folder prove nothing.
+            "": False, "skye|/srv/other/releases/1/deploy/docker-compose.yml": False,
+            f"skye|{self.root}/other/releases/1/deploy/docker-compose.yml": False,
+            f"skye|{self.root}/releases/1/deploy/docker-compose.yml": True}
+        volume = fake.replace("styrimp_pgdata", "skye_pgdata").replace("styrimp/pgdata", "skye/pgdata")
+        head, _, rest = volume.partition('case "$*" in')
+        self.assertTrue(rest)
+        for row, proven in rows.items():
+            with self.subTest(row):
+                docker.write_text(head + 'case "$*" in\n *\'project"}}|{{.Label\'*) echo "' + row + '"; exit ;;\nesac\ncase "$*" in' + rest)
+                self.calls.write_text("")
+                if proven:
+                    leftover = self.root / "skye.env.new"
+                    leftover.write_text("UPDATE_GITHUB_TOKEN='x'")
+                out = self.invoke(*delete, ok=proven, block="scoped")
+                self.assertEqual("volume rm skye_pgdata" in self.calls.read_text(), proven)
+                self.assertNotIn("volume rm styrimp", self.calls.read_text())
+                self.assertIn("Live data erased" if proven else "nothing shows which volumes", out)
+        self.assertFalse(leftover.exists())
+
+    def test_an_empty_environment_file_proves_nothing(self):
+        self.invoke(args=AUTO)
+        self.env.write_text("")
+        self.calls.write_text("")
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], ok=False, block="scoped")
+        self.assertIn("nothing shows which volumes", out)
+        self.assertNotIn("volume rm", self.calls.read_text())
+        # With proof the containers go one by one. Compose could not read its settings.
+        docker = self.bin / "docker"
+        head, _, rest = docker.read_text().partition('case "$*" in')
+        row = f"styrimp|{self.root}/releases/1/deploy/docker-compose.yml"
+        docker.write_text(head + 'case "$*" in\n *\'project"}}|{{.Label\'*) echo "' + row + '"; exit ;;\n "ps -aq "*) echo 0123456789ab; exit ;;\nesac\ncase "$*" in' + rest)
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="scoped")
+        self.assertIn("rm -f 0123456789ab", self.calls.read_text())
+        self.assertNotIn(" down", self.calls.read_text())
+        self.assertFalse(self.env.exists())
+
+    def test_a_retry_never_touches_volumes_created_after_the_deletion(self):
+        self.invoke(args=AUTO)
+        self.env.unlink()
+        leftover = self.root / "skye.env.new"
+        leftover.write_text("UPDATE_GITHUB_TOKEN='x'")
+        (self.root / ".deleting").write_text("deleting styrimp erased")
+        self.calls.write_text("")
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="scoped")
+        self.assertNotIn(" rm ", self.calls.read_text())
+        self.assertFalse(leftover.exists())
+        self.assertFalse(self.private.exists())
+
+    def test_unproven_records_never_authorize_a_deletion(self):
+        self.private.mkdir(parents=True)
+        foreign = self.private / "foreign"
+        foreign.touch()
+        for marker in ("other product erased", "deleting other erased", "deleting styrimp erased later"):
+            (self.root / ".deleting").write_text(marker)
+            out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], ok=False)
+            self.assertIn("Unexpected content", out)
+            self.assertTrue(foreign.exists())
+        (self.root / ".deleting").unlink()
+        journal, update = self.private / "install-journal", self.root / "update"
+        journal.mkdir()
+        update.mkdir()
+        (update / "foreign").touch()
+        self.env.write_text("")
+        self.invoke("uninstall", lines=["uninstall"])
+        self.assertTrue((update / "foreign").exists() and self.env.exists())
+        # A complete journal removes the empty settings, but still not somebody else's file.
+        journal.mkdir()
+        (journal / "phase").write_text("build")
+        (journal / "exclude").write_text("[]")
+        self.assertIn("did not create", self.invoke("uninstall", lines=["uninstall"]))
+        self.assertTrue((update / "foreign").exists())
+        self.assertFalse(self.env.exists())
+
+    def test_an_interrupted_deletion_keeps_its_project(self):
+        self.invoke(args=AUTO)
+        (self.root / ".deleting").write_text("deleting skye")
+        delete = ("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+        self.assertIn("belongs to project skye", self.invoke(*delete, ok=False, block="scoped"))
+        self.env.unlink()
+        docker = self.bin / "docker"
+        docker.write_text(docker.read_text().replace("styrimp_pgdata", "skye_pgdata").replace("styrimp/pgdata", "skye/pgdata"))
+        self.calls.write_text("")
+        self.invoke(*delete, block="scoped")
+        self.assertIn("volume rm skye_pgdata", self.calls.read_text())
+
+    def test_conflicting_answers_and_fresh_layout(self):
+        answers = self.base / "answers"
+        base = answers.read_text()
+        answers.write_text(base + "SKYE_HOSTNAME=other.example.test\n")
+        self.assertIn("Conflicting values", self.invoke(args=AUTO, ok=False))
+        self.assertFalse(self.root.exists())
+        answers.write_text(base.replace("STYRIMP_", "SKYE_"))
+        self.invoke(args=AUTO)
+        self.assertNotIn("SKYE_", self.env.read_text())
+        self.assertIn("POSTGRES_DB='styrimp'", self.env.read_text())
+        self.assertIn("POSTGRES_USER='styrimp'", self.env.read_text())
+        self.assertIn("--project-name styrimp", self.calls.read_text())
+        for unit in self.units.iterdir():
+            self.assertNotIn("skye", unit.read_text().lower())
+
+    def test_uninstall(self):
+        self.invoke(args=AUTO)
+        for name in ("journal", "certificate-journal", "backup-journal", "settings-journal", "restore-journal"):
+            journal = self.private / name
+            journal.touch()
+            self.invoke("uninstall", lines=["uninstall"], ok=False)
+            journal.unlink()
+        with (self.private / "lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.invoke("uninstall", lines=["uninstall"], ok=False)
+        self.assertNotIn(" down", self.calls.read_text())
+        backup = self.root / "backups" / "keep"
+        backup.touch()
+        self.invoke("uninstall", lines=["uninstall"])
+        self.assertIn(" down", self.calls.read_text())
+        self.assertNotIn("volume rm", self.calls.read_text())
+        self.assertTrue(self.env.exists())
+        self.assertFalse(any(self.units.iterdir()))
+        self.invoke("uninstall")
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "no"])
+        self.assertTrue(self.env.exists())
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="foreign", ok=False)
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="scoped")
+        self.assertIn("volume rm styrimp_pgdata", self.calls.read_text())
+        self.assertNotIn("volume rm unrelated", self.calls.read_text())
+        self.assertFalse(self.env.exists())
+        self.assertTrue(backup.exists())
+        self.invoke("uninstall")
+
+    def test_retained_reinstall(self):
+        private = self.source / "private-answers"
+        shutil.copyfile(self.base / "answers", private)
+        self.invoke(args=["--config", str(private), "--non-interactive"], block="build", ok=False)
+        before = self.env.read_bytes()
+        (self.root / "current").unlink()
+        self.invoke("uninstall", lines=["uninstall"])
+        (self.private / "units-installed").touch()
+        for version in ("0.1.0", "0.1.2"):
+            (self.source / "VERSION").write_text(version)
+            out = self.invoke(ok=False)
+            self.assertIn(version, out)
+            self.assertIn("0.1.1", out)
+            self.assertIn("update.sh", out)
+        (self.source / "VERSION").write_text("0.1.1")
+        self.invoke()
+        self.assertEqual(before, self.env.read_bytes())
+        self.assertIn("image inspect postgres:", self.calls.read_text())
+        self.assertFalse((self.root / "current/private-answers").exists())
+        self.assertFalse((self.private / "removed").exists())
+        self.assertTrue((self.private / "units-installed").exists())
+        self.assertIn("sync -f", self.calls.read_text())
+        self.invoke("uninstall", lines=["uninstall"])
+        self.invoke()
+        self.assertEqual(before, self.env.read_bytes())
+        out = self.invoke(ok=False)
+        for word in ("0.1.1", "https://console.example.test", "status.sh", "uninstall.sh", "update.sh"):
+            self.assertIn(word, out)
+        self.assertNotIn("STYRIMP_HTTP_PORT", out)
+
+    def test_legacy_and_interrupted_removal(self):
+        release = self.root / "releases/0.1.1"
+        (release / "deploy").mkdir(parents=True)
+        shutil.copyfile(DEPLOY / "docker-compose.yml", release / "deploy/docker-compose.yml")
+        (self.root / "current").symlink_to(release)
+        (self.root / "certs").mkdir()
+        self.invoke("uninstall", lines=["uninstall"])
+        self.assertFalse(release.exists())
+        self.invoke(args=AUTO)
+        (self.root / ".deleting").touch()
+        self.env.unlink()
+        self.invoke("uninstall", ok=False)
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+        self.assertFalse(self.private.exists())
+        self.assertFalse((self.root / ".deleting").exists())
+
+    def test_remove_after_start_without_config_or_link(self):
+        self.invoke(args=AUTO, block="start", ok=False)
+        self.env.unlink()
+        (self.root / "current").unlink()
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+        self.assertIn("Live data erased", out)
+        self.assertFalse(self.private.exists())
+
+    def test_foreign_release_is_untouched(self):
+        release = self.root / "releases/1.2.3"
+        (release / "deploy").mkdir(parents=True)
+        (self.root / "current").symlink_to(release)
+        (self.root / "certs").mkdir()
+        key = self.root / "certs/tls.key"
+        key.write_text("foreign")
+        for content in (None, "image: unrelated:1"):
+            if content:
+                (release / "deploy/docker-compose.yml").write_text(content)
+            self.invoke("uninstall", lines=["uninstall"], ok=False)
+            self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], ok=False)
+            self.assertTrue((self.root / "current").is_symlink())
+            self.assertEqual(key.read_text(), "foreign")
+            self.assertFalse(self.private.exists())
+
+    def test_old_release_and_custom_commands(self):
+        self.invoke(args=AUTO)
+        (self.root / "current/deploy/installer.py").unlink()
+        before = self.calls.read_text()
+        out = self.invoke("uninstall", lines=["uninstall"], ok=False)
+        self.assertEqual(before, self.calls.read_text())
+        self.assertTrue(self.env.exists())
+        for script in ("update.sh", "uninstall.sh --delete-data"):
+            self.assertIn(f"sudo STYRIMP_INSTALL_ROOT={self.root} {self.source}/deploy/{script}", out)
+        self.assertNotIn("sudo /", self.invoke(ok=False))
+
+    def test_retained_docker_unavailable(self):
+        self.invoke(args=AUTO)
+        self.invoke("uninstall", lines=["uninstall"])
+        before = self.env.read_bytes()
+        self.invoke(args=AUTO, block="build", ok=False)
+        journal = self.private / "install-journal"
+        self.assertTrue((journal / "retained").is_file())
+        (journal / "phase").write_text("Docker packages")
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="engine", ok=False)
+        self.assertIn("Docker is unavailable", out)
+        self.assertNotIn("Live data erased", out)
+        self.assertEqual(before, self.env.read_bytes())
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block="stuck", ok=False)
+        self.assertNotIn("Live data erased", out)
+        self.assertEqual(before, self.env.read_bytes())
+
+    def test_incomplete_files_offline(self):
+        release = self.root / "releases/0.1.1"
+        (release / "deploy").mkdir(parents=True)
+        shutil.copyfile(DEPLOY / "docker-compose.yml", release / "deploy/docker-compose.yml")
+        (self.root / "current").symlink_to(release)
+        out = self.invoke("uninstall", lines=["uninstall"], block="engine")
+        self.assertIn("Volumes were not checked", out)
+        self.assertNotIn("No live data found", out)
+
+    def test_clear_optional_fields(self):
+        lines = GUIDED.copy()
+        lines[5] = "external.example.test"
+        lines[18] = "A" * 43 + "="
+        out = self.invoke(lines=lines + ["4", "none", "15", "none", "16", "none", "install"])
+        self.assertIn("none clears it", out)
+        self.assertIn("STYRIMP_EXTERNAL_HOSTNAME=''", self.env.read_text())
+        self.assertIn("UPDATE_GITHUB_TOKEN=''", self.env.read_text())
+        self.assertNotIn(lines[18], self.env.read_text())
+
+    def test_private_service_logs(self):
+        answers = self.base / "answers"
+        answers.write_text(answers.read_text().replace(SECRET, "beforefalseafter", 1))
+        self.invoke(args=AUTO, block="failedstart", ok=False)
+        for step in ("start", "readiness"):
+            if step == "readiness":
+                with (self.source / "deploy/lib.sh").open("a") as script:
+                    script.write("\nwait_ready() { return 1; }\n")
+                self.invoke(args=AUTO, ok=False)
+            log = self.private / "failure-private.log"
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            self.assertIn("error token", log.read_text())
+            self.assertNotIn(SECRET, log.read_text())
+            self.assertNotIn("before", log.read_text())
+            self.assertNotIn("after", log.read_text())
+            self.assertIn("migrate api web caddy", self.calls.read_text())
+
+    def test_delete_temporary_configs(self):
+        self.invoke(args=AUTO)
+        remove = (".compose.Abc123", "styrimp.env.X7yz88", "styrimp.env.settings-new", "styrimp.env.new")
+        keep = ("styrimp.env.261228", "styrimp.env.Backup", "styrimp.env.backup", "styrimp.env.abcdef", ".compose.abcdef", ".compose.extra", "styrimp.env.keep", "styrimp.env.abcdefg", "styrimp.env.settings-new.bak")
+        for name in remove + keep:
+            (self.root / name).touch()
+        with (self.private / "lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], ok=False)
+            self.assertTrue(all((self.root / name).exists() for name in remove))
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+        self.assertIn("styrimp.env.backup", out)
+        self.assertIn("copy may contain secrets", out)
+        self.assertFalse(any((self.root / name).exists() for name in remove))
+        self.assertTrue(all((self.root / name).exists() for name in keep))
+
+    def test_discard_first_docker_failure(self):
+        # Never execute package setup, even if a test host has a package manager.
+        (self.source / "deploy/install-docker.sh").write_text("install_docker() { return 7; }\n")
+        offline = "missing,compose,engine"
+        out = self.invoke(args=AUTO + ["--install-docker"], block=offline, ok=False)
+        self.assertIn("Command exited 7", out)
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block=offline)
+        self.assertIn("Volumes were not checked", out)
+        self.assertNotIn("Live data erased", out)
+        self.assertFalse(self.env.exists())
+        self.invoke(args=["--check"])
+
+    def test_docker_removed_after_the_start_keeps_the_key(self):
+        self.invoke(args=AUTO, block="failedstart", ok=False)
+        before = self.env.read_bytes()
+        (self.source / "deploy/install-docker.sh").write_text("install_docker() { return 7; }\n")
+        offline = "missing,compose,engine"
+        self.assertIn("Command exited 7", self.invoke(args=["--install-docker", "--non-interactive"], block=offline, ok=False))
+        self.assertEqual((self.private / "install-journal/phase").read_text(), "start")
+        out = self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], block=offline, ok=False)
+        self.assertIn("Docker is unavailable", out)
+        self.assertEqual(before, self.env.read_bytes())
+
+    def test_new_installation_enables_the_timers(self):
+        self.private.mkdir(parents=True)
+        (self.private / "units-installed").touch()
+        self.invoke(args=AUTO, block="failedstart", ok=False)
+        self.assertFalse((self.private / "units-installed").exists())
+
+    def test_only_unknown_certificates(self):
+        (self.root / "certs").mkdir(parents=True)
+        (self.root / "certs/tls.key").write_text("foreign")
+        out = self.invoke(args=["--check"], ok=False)
+        self.assertIn("Inspect the folder", out)
+        self.assertNotIn("uninstall.sh", out)
+
+    def test_missing_link_and_partial_release(self):
+        self.invoke(args=AUTO)
+        (self.root / "current").unlink()
+        old = self.root / "releases/0.1.0.previous"
+        old.mkdir()
+        (old / "partial").touch()
+        self.assertIn(str(old), self.invoke("uninstall", lines=["uninstall"]))
+        self.assertFalse(old.exists())
+        self.invoke(args=["--check"])
+
+    def test_empty_directories_and_unproven_copy(self):
+        (self.root / "certs").mkdir(parents=True)
+        releases = self.root / "releases"
+        releases.mkdir()
+        self.invoke(args=["--check"])
+        folder = releases / "0.1.1"
+        folder.mkdir()
+        for op, args in (("install", ["--check"]), ("uninstall", [])):
+            out = self.invoke(op, args, ok=False)
+            self.assertIn(str(folder), " ".join(out.split()))
+            self.assertIn("move it", " ".join(out.split()))
+            self.assertTrue(folder.exists())
+
+    def test_retained_bundle_hint(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        self.invoke(args=AUTO + ["--images", str(bundle)], block="network")
+        before = self.env.read_bytes()
+        for _ in range(2):
+            self.assertIn("--images FILE", self.invoke("uninstall", lines=["uninstall"]))
+        self.assertEqual(self.env.read_bytes(), before)
+        self.invoke(args=["--images", str(bundle)], block="network")
+
+    def test_removal_sweep(self):
+        subprocess.run([sys.executable, "-B", str(DEPLOY / "tests/removal_sweep.py")],
+                       check=True, timeout=60)
+
+    def test_proxy_memory_and_retry(self):
+        self.assertIn("attention", self.invoke(args=["--check"], block="network,proxy,reserved"))
+        self.assertIn("passed     api.nuget.org", self.invoke(args=["--check"], block="retry"))
+        self.assertIn("NuGet", self.invoke(args=["--check"], block="network", ok=False))
+
+    def test_legacy_answers_and_bad_line(self):
+        path = self.base / "answers"
+        base = path.read_text()
+        path.write_text(base + "EXTRA_FIELD=yes\n")
+        self.assertIn("EXTRA_FIELD", self.invoke(args=AUTO, ok=False))
+        path.write_text(base.split("\n", 1)[1])
+        self.assertIn("STYRIMP_HOSTNAME", self.invoke(args=AUTO, ok=False))
+        path.write_text(base.replace(PARTNER, CLIENT))
+        self.assertIn("same client ID", self.invoke(args=AUTO))
+        self.env.write_text(self.env.read_text() + "SETTING=true\n")
+        for operation in ("status", "uninstall"):
+            self.assertIn("KEY='value'", self.invoke(operation, ok=False))
+        self.assertIn("Run sudo", self.invoke("status", block="root", ok=False))
+
+    def test_staging_cleanup(self):
+        self.private.mkdir(parents=True)
+        for name in ("release-abc12345", "install-abc12345", "install-unrelated"):
+            (self.private / name).mkdir()
+        with (self.private / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.invoke(args=AUTO, ok=False)
+            self.assertTrue((self.private / "release-abc12345").exists())
+        self.invoke(args=AUTO)
+        self.assertFalse((self.private / "release-abc12345").exists())
+        self.assertFalse((self.private / "install-abc12345").exists())
+        self.assertTrue((self.private / "install-unrelated").exists())
+
+    def test_edit_certificate_and_keep_current(self):
+        from certificate_test import material
+        pair = material(self.base)
+        chain = self.base / "leaf.pem"
+        chain.write_text(pair["chain"])
+        lines = GUIDED.copy()
+        lines[6:7] = ["pem", str(chain), str(self.base / "test.key")]
+        out = self.invoke(lines=lines + ["1", "wrong.example.test", "1", "console.example.test",
+                                         "2", "", "10", "", "install"])
+        self.assertIn("does not cover wrong.example.test", out)
+        self.assertIn("STYRIMP_HTTPS_PORT='9443'", self.env.read_text())
+        self.assertIn("AZURE_AD_CLIENT_SECRET='" + SECRET + "'", self.env.read_text())
+
+    def test_signal_waits_for_child(self):
+        env = dict(PATH=f"{self.bin}:/usr/bin:/bin", STYRIMP_INSTALL_ROOT=str(self.root),
+                   BLOCK="delayed", UNITS=str(self.units), CALLS=str(self.calls))
+        with subprocess.Popen(["bash", self.source / "deploy/install.sh", *AUTO], cwd=self.base, env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+            for _ in range(200):
+                if (self.base / "calls.started").exists():
+                    break
+                time.sleep(.025)
+            child.terminate()
+            try:
+                for _ in range(100):
+                    if (self.base / "calls.signal").exists():
+                        break
+                    time.sleep(.01)
+                with (self.private / "lock").open() as lock:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                child.wait(timeout=5)
+            self.assertTrue((self.base / "calls.done").exists())
+
+    def test_docker_package_umask(self):
+        body = (DEPLOY / "install-docker.sh").read_text().split("  local os_id")[0]
+        self.assertIn("umask 022", body)
+
+    def test_uninstall_scope(self):
+        self.invoke(args=AUTO)
+        link = self.base / "link"
+        link.symlink_to(self.root)
+        for path in ("/", "", link, link / "nested", str(self.root) + "/.."):
+            self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], root=path, ok=False)
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "sentinel").touch()
+        (self.root / "certs").rmdir()
+        (self.root / "certs").symlink_to(outside)
+        self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"], ok=False)
+        self.assertTrue((outside / "sentinel").exists())
+        self.assertNotIn(" down", self.calls.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

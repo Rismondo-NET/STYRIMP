@@ -1,0 +1,14 @@
+.git
+**/bin
+**/obj
+**/node_modules
+**/.next
+platform-frontend/out
+platform-frontend/previews
+**/*.log
+**/.env
+**/.env.*
+.data
+tests
+docs
+deploy/*.sh

@@ -1,0 +1,216 @@
+"use client"
+
+import { useState, useTransition, type ReactNode } from "react"
+import { useRouter } from "next/navigation"
+import { ChevronLeft } from "lucide-react"
+import { CustomerPriceForm } from "@/components/billing/PricingSettings"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import Modal from "@/components/ui/modal"
+import { count, percent, type Customer as Pricing, type Settings } from "@/lib/billing"
+import { useBusy } from "@/lib/busy"
+import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, visibleModules, type ModuleKey } from "@/lib/customers"
+import { formatDateTime } from "@/lib/datetime"
+import { buildConsoleLinks } from "@/lib/navigation"
+import { CUSTOMER_ROLES } from "@/lib/roles"
+import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, CustomerLicenseSubscriptionsSummary, CustomerSummary } from "@/types/customers"
+
+export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
+type Notice = { tone: "success" | "error" | "info"; message: string }
+type Props = {
+  detail: CustomerDetail
+  /** Null when prices could not be read. */
+  pricing: { settings: Settings; customer: Pricing } | null
+  schedule: SyncSchedule | null
+  request?: typeof fetch
+  preview?: boolean
+}
+
+const moduleDetails: Record<ModuleKey, string> = {
+  autopilot: "View and register Autopilot devices.",
+  licenses: "View licenses and send requests.",
+  azure: "View Azure plans and subscriptions.",
+  costs: "View price estimates and renewal dates.",
+  prices: "See selling prices in the license store.",
+}
+
+function Panel({ id, title, note, wide, children }: { id?: string; title: string; note?: ReactNode; wide?: boolean; children: ReactNode }) {
+  return <section id={id} className={wide ? "overview-panel customer-panel-wide" : "overview-panel"} aria-label={title}>
+    <div className="overview-panel-title"><h2>{title}</h2>{note ? <span className="overview-note">{note}</span> : null}</div>
+    <div className="customer-panel">{children}</div>
+  </section>
+}
+
+function Switch({ label, detail, name, checked, disabled, onChange }: { label: string; detail: string; name: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return <label className="customers-toggle-row">
+    <span><span className="customers-toggle-title">{label}</span><span className="table-secondary-text">{detail}</span></span>
+    <input className="customers-switch" type="checkbox" role="switch" aria-label={name} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+  </label>
+}
+
+function Sync({ title, at, failed, facts, on, next, busy, running, blocked, toggle, run }: {
+  title: string; at?: string; failed: boolean; facts?: string; on: boolean; next: string
+  busy: boolean; running: boolean; blocked: boolean; toggle: (on: boolean) => void; run: () => void
+}) {
+  return <div className="customer-sync">
+    <div className="customers-section-heading">
+      <div><h3>{title}</h3>
+        <p className="table-secondary-text">{at ? `Last synced ${formatDateTime(at)}` : "Never synced"}{facts ? ` · ${facts}` : ""}</p>
+        {failed ? <p className="field-error-text">The last attempt failed. Try again, or check the client secret for Partner Center.</p> : null}</div>
+      <Button type="button" variant="outline" size="sm" disabled={busy || blocked} aria-label={`Sync ${title.toLowerCase()} now`} onClick={run}>{running ? "Syncing..." : "Sync now"}</Button>
+    </div>
+    <Switch label="Keep up to date automatically" detail={`Checked every hour and when someone opens the page. ${next}`} name={`Keep ${title.toLowerCase()} up to date automatically`} checked={on} disabled={busy} onChange={toggle} />
+  </div>
+}
+
+/** Everything that is set for one customer. */
+export default function CustomerPage({ detail: initial, pricing: initialPricing, schedule, request = fetch, preview }: Props) {
+  const router = useRouter()
+  const [{ customer, users }, setDetail] = useState(initial)
+  const [pricing, setPricing] = useState(initialPricing)
+  // An answer can get lost although the change was saved. What the server returns after every change is what counts.
+  const [source, setSource] = useState(initial)
+  if (!preview && source !== initial) {
+    setSource(initial)
+    setDetail(initial)
+    setPricing(initialPricing)
+  }
+  const [working, setWorking] = useState<string | null>(null)
+  const [refreshing, startRefresh] = useTransition()
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const busy = working !== null || refreshing
+  useBusy(busy)
+
+  const id = encodeURIComponent(customer.id)
+  const base = `/api/admin/customers/${id}`
+  const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: customer.id, preview })
+  const suspended = customer.status === "suspended"
+  const accessLabel = suspended ? "Reactivate customer" : "Suspend customer"
+  const mode = orderModes[customer.licensesCommerceMode]
+  const modules = visibleModules(customer.allowedModules)
+
+  async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
+    const response = await request(path, { method, cache: "no-store", ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
+      .catch(() => { throw new Error("Could not reach STYRIMP. Reload the page before trying again.") })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data) throw new Error(data?.message || "The result could not be confirmed. Reload the page before trying again.")
+    return data
+  }
+
+  async function run(name: string, action: () => Promise<Notice | string>) {
+    setWorking(name)
+    setNotice(null)
+    try {
+      const result = await action()
+      setNotice(typeof result === "string" ? { tone: "success", message: result } : result)
+    } catch (error) {
+      setNotice({ tone: "error", message: (error as Error).message })
+    } finally {
+      setWorking(null)
+      // The top bar and the other pages show these values too.
+      if (!preview) startRefresh(() => router.refresh())
+    }
+  }
+
+  const apply = (summary: CustomerSummary) => setDetail((current) => ({ ...current, customer: { ...current.customer, ...summary } }))
+  const change = (path: string, method: string, body: unknown, message: string) => run("save", async () => {
+    apply(await send<CustomerSummary>(path, method, body))
+    return message
+  })
+  const reload = async () => setDetail(await send<CustomerDetail>(base, "GET"))
+
+  function setModule(key: ModuleKey, on: boolean) {
+    void change(`${base}/modules`, "PATCH", { allowedModules: moduleKeys.filter((entry) => entry === key ? on : modules.includes(entry)) },
+      `${moduleLabels[key]} ${on ? "is now permitted for" : "is now hidden from"} this customer.`)
+  }
+
+  const syncDevices = () => run("devices", async () => {
+    try {
+      const result = await send<CustomerAutopilotPartnerCenterSyncResult>(`${base}/autopilot-partner-center-sync/run`, "POST")
+      return `Synced ${count(result.syncedDeviceCount)} ${result.syncedDeviceCount === 1 ? "device" : "devices"} in ${count(result.deviceGroupCount)} ${result.deviceGroupCount === 1 ? "group" : "groups"}. ${count(result.syncEligibleDeviceCount)} with enough data to be moved.`
+    } finally { await reload().catch(() => {}) }
+  })
+  const syncLicenses = () => run("licenses", async () => {
+    try {
+      const { outcome, totalSubscriptions } = await send<CustomerLicenseSubscriptionsSummary>(`/api/v1/admin/customers/${id}/licenses/sync/run`, "POST")
+      if (outcome === "superseded") return { tone: "info", message: "A newer sync finished first. Its result is shown." }
+      if (outcome !== "synced") return { tone: "error", message: "The result of the sync could not be read. Check the time of the last sync before you try again." }
+      return `Synced ${count(totalSubscriptions)} ${totalSubscriptions === 1 ? "subscription" : "subscriptions"}.`
+    } finally { await reload().catch(() => {}) }
+  })
+
+  const paused = !schedule ? "The schedule could not be read." : !schedule.jobsEnabled ? "Background jobs are off. Only checks on page open and focus are available."
+    : customer.status !== "active" ? "Paused while the customer is suspended." : null
+  const noDevices = !modules.includes("autopilot")
+
+  return <div className="portal-page-stack customers-page">
+    <div>
+      <a className="summary-link customer-back" href={links.customers}><ChevronLeft aria-hidden="true" />All customers</a>
+      <header className="autopilot-page-header">
+        <div>
+          <div className="customers-detail-heading"><h1 className="page-heading">{customer.name}</h1><Badge variant={customerCondition(customer.status)}>{customer.status}</Badge></div>
+          <p className="autopilot-stats"><span>Tenant <span className="detail-mono">{customer.tenantId}</span></span></p>
+        </div>
+        {customer.status === "active" || suspended ? <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button> : null}
+      </header>
+    </div>
+    {notice ? <p className={notice.tone === "success" ? "notice-banner notice-banner-success" : notice.tone === "info" ? "notice-banner notice-banner-info" : "notice-banner notice-banner-error"} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p> : null}
+    {suspended ? <p className="notice-banner notice-banner-warning">Users of this customer cannot sign in. Settings can still be changed.</p> : null}
+
+    <div className="customer-grid">
+      <Panel title="Portal access" note="Modules permitted by the partner">
+        <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
+          checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}</div>
+      </Panel>
+      <div className="customer-column">
+        <Panel title="Ordering and prices">
+          <label className="customer-field"><span className="field-label">License requests</span>
+            <select className="ui-input" value={customer.licensesCommerceMode} disabled={busy}
+              onChange={(event) => void change(`${base}/licenses`, "PATCH", { commerceMode: event.target.value }, "License requests saved.")}>
+              {Object.entries(orderModes).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            {mode ? <span className="field-helper-text">{mode.detail}</span> : null}
+          </label>
+          {pricing ? <>
+            <CustomerPriceForm key={`${pricing.customer.market}:${pricing.customer.markupPercent}`} settings={pricing.settings} customer={pricing.customer} busy={busy}
+              save={(values, submit) => void run("save", async () => {
+                if (!preview) await submit()
+                const { settings } = pricing
+                setPricing({ settings, customer: { ...pricing.customer, ...values, effectiveMarket: values.market ?? settings.market, effectiveMarkup: values.markupPercent ?? settings.markupPercent } })
+                return "Prices saved."
+              })} />
+            <p className="table-secondary-text">In effect: {pricing.settings.countries[pricing.customer.effectiveMarket] ?? pricing.customer.effectiveMarket}, {pricing.customer.effectiveCurrency}, markup {percent(pricing.customer.effectiveMarkup)}.
+              {" "}<a className="summary-link" href={links.markup}>Compare all customers</a></p>
+          </> : <p role="alert">Prices could not be loaded. Reload the page to try again.</p>}
+        </Panel>
+        <Panel id="sync" title="Sync with Partner Center">
+          <Sync title="Devices" at={customer.autopilotPartnerCenterLastSyncedAt} failed={deviceSyncFailed(customer)} facts={`${count(customer.autopilotPartnerCenterDeviceCount)} stored, ${count(customer.autopilotPartnerCenterSyncEligibleDeviceCount)} with enough data to be moved`}
+            on={customer.autopilotPartnerCenterSyncEnabled} next={paused ?? (noDevices ? "Paused while Devices is turned off for this customer." : "Reads devices and groups.")}
+            busy={busy} running={working === "devices"} blocked={false} run={() => void syncDevices()}
+            toggle={(enabled) => void change(base, "PATCH", { enabled }, `Automatic device sync is ${enabled ? "on" : "off"}.`)} />
+          <Sync title="Licenses" at={customer.licensesLastSyncSuccessAt} failed={licenseSyncFailed(customer)}
+            on={customer.licensesSyncEnabled} next={paused ?? (!modules.includes("licenses") ? "Paused while Licenses is turned off for this customer." : customer.licensesSyncEnabled && schedule?.nextRunAt ? `Next run ${formatDateTime(schedule.nextRunAt)}.` : "Reads subscriptions. Nothing is ordered.")}
+            busy={busy} running={working === "licenses"} blocked={customer.status !== "active"} run={() => void syncLicenses()}
+            toggle={(syncEnabled) => void change(`${base}/licenses`, "PATCH", { syncEnabled }, `Automatic license sync is ${syncEnabled ? "on" : "off"}.`)} />
+        </Panel>
+      </div>
+      <Panel wide title="Users" note="Roles are assigned in Microsoft Entra">
+        {users.length === 0 ? <p className="table-secondary-text">Nobody has signed in yet. Users appear here after their first sign-in.</p>
+          : <div className="table-wrap"><table className="ui-table" aria-label="Customer users"><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Last known role</th></tr></thead>
+            <tbody>{users.map((user) => <tr key={user.userId}><td>{user.displayName}</td><td data-label="Email">{user.email}
+              <span className="table-secondary-text">{!user.hasContactEmail ? "No email address for updates"
+                : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"}</span></td>
+              <td data-label="Last known role">{Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"}</td></tr>)}</tbody></table></div>}
+      </Panel>
+    </div>
+
+    {confirming ? <Modal title={accessLabel} description={customer.name} isBusy={busy} onClose={() => setConfirming(false)}
+      footer={<><Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+        <Button variant={suspended ? "default" : "destructive"} disabled={busy} onClick={() => void change(suspended ? `/api/v1/admin/customers/${id}/reactivate` : `${base}/suspend`, "POST", undefined,
+          suspended ? "Customer reactivated." : "Customer suspended.").then(() => setConfirming(false))}>{accessLabel}</Button></>}>
+      <p>{suspended ? "Users regain portal access according to their Entra roles and enabled modules."
+        : "Users lose portal access immediately, including anyone already signed in. You can reactivate this customer here."}</p>
+    </Modal> : null}
+  </div>
+}

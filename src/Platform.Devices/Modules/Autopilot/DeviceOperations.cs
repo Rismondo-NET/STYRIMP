@@ -1,0 +1,138 @@
+using System.Net.Http.Headers;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Modules.Customers;
+
+namespace Platform.Devices.Modules.Autopilot;
+
+// The job server is fixed at startup. A later configuration reload must not advertise a missing worker.
+public sealed class DeviceOperationQueue(bool enabled, Func<Guid, string> enqueue)
+{
+    public bool Enabled => enabled;
+
+    public void Enqueue(Guid id)
+    {
+        if (!Enabled || string.IsNullOrEmpty(enqueue(id)))
+            throw new InvalidOperationException("The device operation could not be queued.");
+    }
+}
+
+internal static class DeviceOperations
+{
+    internal const string MovePrefix = "moves/";
+    internal const string UploadPrefix = "pc-upload-v1:";
+    internal const string ManualPrefix = UploadPrefix + "manual:";
+    internal const string Unknown = "The result is unknown. Check the device in Partner Center before trying again.";
+    internal const int Limit = 40;
+
+    internal static IQueryable<AutopilotBatch> Uploads(this IQueryable<AutopilotBatch> batches) =>
+        batches.Where(b => !b.StoragePath.StartsWith(MovePrefix));
+
+    internal static IQueryable<AutopilotBatch> UnfinishedOperations(this PlatformDbContext db) =>
+        db.AutopilotBatches.AsNoTracking().Where(b => b.Status == "importing" &&
+            (b.StoragePath.StartsWith(MovePrefix) ||
+                db.AutopilotDevices.Any(d => d.BatchId == b.Id && d.GraphImportId != null &&
+                    d.GraphImportId.StartsWith(UploadPrefix) && !d.GraphImportId.StartsWith(ManualPrefix))));
+
+    internal static string ProviderId(this Customer customer) =>
+        string.IsNullOrWhiteSpace(customer.PartnerCenterId) ? customer.TenantId : customer.PartnerCenterId;
+
+    internal static DateTimeOffset NextRead(DateTimeOffset now, string? retryAfter)
+    {
+        if (RetryConditionHeaderValue.TryParse(retryAfter, out var value))
+        {
+            if (value.Date > now) return value.Date.Value;
+            if (value.Delta > TimeSpan.Zero) return now.Add(value.Delta.Value);
+        }
+        return now.AddSeconds(30);
+    }
+
+    // A worker may run before the submitting transaction commits. The same lock gates both,
+    // so it either sees the committed journal or safely exits after a rollback.
+    internal static Task LockSubmissionAsync(this PlatformDbContext db, Guid id, CancellationToken token) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({LockKey(id)})", token);
+
+    internal static long LockKey(Guid id) => BitConverter.ToInt64(id.ToByteArray());
+
+    internal static string Rejection(string? code) => code switch
+    {
+        "808" => "Microsoft reports this device belongs to another tenant. Contact support to check the registration.",
+        "812" => "Microsoft could not find this device. Check the exact serial number, manufacturer and model.",
+        _ => "Microsoft refused this device. Check its registration details in Partner Center."
+    };
+}
+
+// The Graph importer is paused. Namespace its nullable text field so these checkpoints can
+// never be mistaken for Graph identifiers. Sensitive identity fields stay in their own columns.
+internal sealed record UploadTracking(string Provider, string Target, int Row, string? Path, DateTimeOffset? Next)
+{
+    public string Encode(bool manual = false) =>
+        (manual ? DeviceOperations.ManualPrefix : DeviceOperations.UploadPrefix) + JsonSerializer.Serialize(this);
+    public static UploadTracking Read(string value)
+    {
+        if (!value.StartsWith(DeviceOperations.UploadPrefix, StringComparison.Ordinal))
+            throw new InvalidDataException("The upload checkpoint is missing.");
+        var prefix = value.StartsWith(DeviceOperations.ManualPrefix, StringComparison.Ordinal)
+            ? DeviceOperations.ManualPrefix : DeviceOperations.UploadPrefix;
+        return JsonSerializer.Deserialize<UploadTracking>(value[prefix.Length..])
+            ?? throw new InvalidDataException("The upload checkpoint is empty.");
+    }
+}
+
+public sealed record DeviceOperationResult(int Row, string? DeviceId, string SerialNumber, string? SourceDeviceGroupId,
+    string TargetDeviceGroupId, string Status, string? Message, bool NotProven);
+
+public sealed record DeviceOperationSummary(Guid OperationId, string Kind, string Status, int Total, int Succeeded,
+    int Failed, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQueue jobs)
+{
+    // Installation-wide maintenance check. Include paused and future-due work even
+    // with the worker off. Customer and partner HTTP routes must stay scoped below.
+    public Task<int> CountUnfinishedAsync(CancellationToken cancellationToken = default) =>
+        db.UnfinishedOperations().CountAsync(cancellationToken);
+
+    private IQueryable<AutopilotBatch> Operations(Guid customerId) =>
+        db.AutopilotBatches.AsNoTracking().Where(b => b.CustomerId == customerId &&
+            (b.StoragePath.StartsWith(DeviceOperations.MovePrefix) ||
+                db.AutopilotDevices.Any(d => d.BatchId == b.Id && d.GraphImportId != null &&
+                    d.GraphImportId.StartsWith(DeviceOperations.UploadPrefix))));
+
+    private IQueryable<DeviceOperationSummary> Summaries(IQueryable<AutopilotBatch> batches) =>
+        batches.Select(b => new DeviceOperationSummary(b.Id,
+                b.StoragePath.StartsWith(DeviceOperations.MovePrefix) ? "move" : "upload",
+                b.Status == "importing" && (!jobs.Enabled || db.AutopilotDevices.Any(d => d.BatchId == b.Id &&
+                    d.GraphImportId != null && d.GraphImportId.StartsWith(DeviceOperations.ManualPrefix))) ? "submitted" : b.Status,
+                b.Total, b.Succeeded, b.Failed, b.CreatedAt, b.UpdatedAt));
+
+    public async Task<DeviceOperationSummary[]> RecentAsync(Guid customerId, CancellationToken token)
+    {
+        var batches = await Summaries(Operations(customerId).OrderByDescending(b => b.CreatedAt).Take(20)).ToListAsync(token);
+        var running = await Summaries(Operations(customerId).Where(b => b.Status == "importing" &&
+            b.StoragePath.StartsWith(DeviceOperations.MovePrefix))).ToListAsync(token);
+        return running.Concat(batches).DistinctBy(b => b.OperationId).ToArray();
+    }
+
+    public async Task<object?> GetAsync(Guid customerId, Guid operationId, CancellationToken token)
+    {
+        var summary = await Summaries(Operations(customerId).Where(b => b.Id == operationId)).SingleOrDefaultAsync(token);
+        if (summary == null) return null;
+        var devices = await db.AutopilotDevices.AsNoTracking().Where(d => d.BatchId == operationId)
+            .Select(d => new { d.GraphImportId, d.Serial, d.ImportStatus, d.UserErrorReason }).ToListAsync(token);
+        var results = devices.Select(d =>
+        {
+            if (summary.Kind == "move")
+            {
+                var state = MoveState.Read(d.GraphImportId!);
+                return new DeviceOperationResult(state.Row, state.DeviceId, d.Serial, state.Source, state.Target,
+                    state.Step, d.UserErrorReason, state.NotProven);
+            }
+            var upload = UploadTracking.Read(d.GraphImportId!);
+            return new DeviceOperationResult(upload.Row, null, d.Serial, null, upload.Target,
+                d.UserErrorReason == DeviceOperations.Unknown ? "unconfirmed" : d.ImportStatus, d.UserErrorReason, false);
+        }).OrderBy(d => d.Row);
+        return new { operation = summary, results };
+    }
+}

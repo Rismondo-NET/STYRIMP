@@ -1,0 +1,123 @@
+import { formatDateTime } from "./datetime.ts"
+import { buildLinks, type NavigationInput } from "./navigation.ts"
+
+export type LicenseSync = { licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null }
+type Links = Pick<ReturnType<typeof buildLinks>, "orders" | "azure" | "subscriptions" | "devices" | "overview" | "customer" | "updates">
+export type AttentionItem = {
+  /** Names the condition, so a silenced alert returns when the condition changes. */
+  id: string
+  state: "error" | "attention"
+  text: string
+  href: string
+  action: string
+  customer?: string
+  /** Says that something could not be read. It is gone after the next good read, so it cannot be silenced. */
+  transient?: true
+}
+
+/** The newest times tell a new request from the one it replaced, although the count is the same. */
+export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null }
+
+type Facts = {
+  status?: string | null
+  moduleError?: string | null
+  licenses: (Partial<LicenseSync> & {
+    hasSubscriptions: boolean
+    suspended: number | null
+    names?: string[]
+    suspendedIds?: string[]
+    /** Subscription ID and end day, so a silenced alert returns for the next term. */
+    endingKeys?: string[]
+    renewingKeys?: string[]
+  } & RequestFacts) | null
+  azureRequests?: RequestFacts | null
+  devices: { unidentified: number | null; partial?: boolean; savedAt?: string[]; syncedAt?: string | null; automatic?: boolean } | null
+}
+
+export const overviewDate = formatDateTime
+
+export function staleSync(sync?: Partial<LicenseSync> | null, readAt?: string) {
+  const now = readAt ? Date.parse(readAt) : Date.now()
+  return Boolean(sync?.licensesSyncEnabled && sync.licensesLastSyncSuccessAt
+    && now - Date.parse(sync.licensesLastSyncSuccessAt) > 6 * 60 * 60 * 1000)
+}
+
+const status = (value?: string | null) => value?.trim().toLowerCase() ?? ""
+
+/** Overview supplies live facts, other pages supply the stored summary. Count one row per condition. */
+export function buildAttention({ status: customerStatus, moduleError, licenses, azureRequests, devices }: Facts, links: Links, partnerAdmin = false, readAt?: string): AttentionItem[] {
+  const items: AttentionItem[] = []
+  const issue = (id: string, text: string, href: string, action: string, state: AttentionItem["state"] = "attention", transient?: true) =>
+    items.push({ id, text, href, action, state, ...(transient && { transient }) })
+  const time = (value?: string | null) => value ? Date.parse(value) : ""
+
+  if (customerStatus && status(customerStatus) !== "active")
+    issue(`status:${status(customerStatus)}`, `This customer is ${status(customerStatus).replaceAll("_", " ")}. Its users cannot sign in.`,
+      partnerAdmin ? links.customer : links.overview, partnerAdmin ? "Review customer" : "Open Overview")
+  if (moduleError) issue("access", "Module access could not be loaded. Check access again on Overview.", links.overview, "Open Overview", "error", true)
+  const requests = licenses ?? azureRequests
+  if (requests) {
+    const { waiting, toOrder, newestWaitingAt, newestApprovedAt } = requests
+    const href = licenses || partnerAdmin ? links.orders : `${links.azure}#requests`
+    if (waiting == null) issue("requests-unavailable", "Requests could not be loaded. Open the request list to try again.", href, "Open requests", "error", true)
+    else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
+    if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")
+  }
+  if (licenses) {
+    const { suspended, suspendedIds, names, licensesLastSyncSuccessAt } = licenses
+    if (suspended == null) issue("subscriptions-unavailable", "Subscriptions could not be loaded. Try again in Licenses.", links.subscriptions, "Open subscriptions", "error", true)
+    else if (suspended) {
+      const products = names?.length ? ` (${names.join(", ")}${suspended > names.length ? ` and ${suspended - names.length} more` : ""})` : ""
+      issue(`suspended:${suspended}:${[...suspendedIds ?? []].sort().join()}`, `${suspended} ${suspended === 1 ? "subscription is" : "subscriptions are"} suspended${products}.`,
+        `${links.subscriptions}&status=suspended`, "Review suspended subscriptions")
+    }
+    for (const [filter, verb, keys] of [["ending", "end", licenses.endingKeys], ["renewing", "renew", licenses.renewingKeys]] as const) {
+      if (!keys?.length) continue
+      const subject = keys.length === 1 ? `1 subscription ${verb}s` : `${keys.length} subscriptions ${verb}`
+      issue(`${filter}:${keys.length}:${[...keys].sort().join()}`, `${subject} within 30 days.`,
+        `${links.subscriptions}&renewal=${filter}`, `Review ${filter} subscriptions`)
+    }
+    // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
+    const failed = ["failed", "error"].includes(status(licenses.licensesLastSyncStatus))
+    const off = licenses.licensesSyncEnabled === false && licenses.hasSubscriptions
+    const from = licensesLastSyncSuccessAt ? `Licenses were last synced on ${overviewDate(licensesLastSyncSuccessAt)}.` : "Licenses have never been synced."
+    if (failed || off || staleSync(licenses, readAt)) {
+      const cause = !partnerAdmin ? " The figures can be out of date." : failed ? " The latest attempt failed." : off ? " The automatic sync is turned off." : " The figures can be out of date until the next sync."
+      issue(`sync:${failed ? "failed" : off ? "off" : "old"}:${licensesLastSyncSuccessAt ?? ""}`, from + cause, partnerAdmin ? `${links.customer}#sync` : links.subscriptions,
+        partnerAdmin ? "Open license sync" : "Open subscriptions", failed ? "error" : "attention")
+    }
+  }
+  if (devices) {
+    const { partial, savedAt, unidentified, syncedAt, automatic } = devices
+    if (unidentified == null) issue("devices-unavailable", "Devices could not be loaded. Try again in Devices.", links.devices, "Open devices", "error", true)
+    if (automatic !== false && syncedAt && (readAt ? Date.parse(readAt) : Date.now()) - Date.parse(syncedAt) > 48 * 60 * 60 * 1000)
+      issue(`devices-old:${syncedAt}`, `Devices were last synced on ${overviewDate(syncedAt)}. The figures can be out of date.`, links.devices, "Open devices")
+    if (partial) issue(`devices-partial:${savedAt?.join() ?? ""}`, savedAt?.length ? `The device list includes saved data from ${savedAt.join(", ")}.` : "The device list is incomplete.", links.devices, "Refresh devices")
+    if (unidentified) issue(`unidentified:${unidentified}`, `Partner Center did not return enough information to identify ${unidentified} ${unidentified === 1 ? "device" : "devices"}.${syncedAt ? ` Last synced ${overviewDate(syncedAt)}.` : ""}`, links.devices, "Review devices")
+  }
+  return items
+}
+
+/** Only partner administrators receive an update version, and only they can open the page it leads to. */
+export function updateAttention(version: string, links: Pick<Links, "updates">): AttentionItem {
+  return { id: `update:${version}`, text: `STYRIMP ${version} is available.`, href: links.updates, action: "Review update", state: "attention" }
+}
+
+export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
+
+export function storedAttention(data: { readAt: string; updateVersion?: string | null; customers: (Facts & { id: string; name: string })[] }, scope: NavigationInput): AttentionSnapshot {
+  if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
+      (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
+      (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
+  let missingInventory = false
+  const items = data.customers.flatMap((customer): AttentionItem[] => {
+    if (!customer.id || !customer.name || !customer.status || customer.devices === undefined || customer.licenses === undefined ||
+        (customer.licenses && (typeof customer.licenses.hasSubscriptions !== "boolean" || typeof customer.licenses.licensesSyncEnabled !== "boolean")))
+      throw new Error("Incomplete alert data.")
+    if (customer.devices && !customer.devices.syncedAt) missingInventory = true
+    const links = buildLinks({ ...scope, customerId: customer.id })
+    return buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
+  })
+  if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
+  return { items, readAt: data.readAt, stored: true, missingInventory }
+}

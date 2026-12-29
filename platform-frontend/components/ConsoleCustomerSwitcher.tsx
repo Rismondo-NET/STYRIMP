@@ -1,0 +1,20 @@
+"use client"
+
+import { useTransition } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import CustomerSwitcher from "@/components/CustomerSwitcher"
+import { useAnyBusy } from "@/lib/busy"
+import { everyCustomer } from "@/lib/customer-selection"
+import { switchedAddress, type SwitcherCustomer } from "@/lib/customer-switcher"
+
+/** The one place to change the customer. It stays on the page that is open. */
+export default function ConsoleCustomerSwitcher({ customers, customerId, allCustomers, unavailable }: { customers: readonly SwitcherCustomer[]; customerId: string | null; allCustomers?: boolean; unavailable?: boolean }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const busy = useAnyBusy()
+  const [pending, startTransition] = useTransition()
+  const open = (id: string) => startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
+  return <CustomerSwitcher customers={customers} customerId={customerId} unavailable={unavailable} disabled={busy || pending} onSelect={open}
+    onSelectAll={allCustomers ? () => open(everyCustomer) : undefined} />
+}

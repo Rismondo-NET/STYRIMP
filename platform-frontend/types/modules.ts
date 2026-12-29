@@ -1,0 +1,34 @@
+export type ModuleManifestItem = {
+  key: string
+  title: string
+  description: string
+  href: string
+  enabled: boolean
+  comingSoon: boolean
+  summary: {
+    label: string
+    value: number | null
+  }
+}
+
+export type MeResponse = {
+  userId: string
+  customerId: string | null
+  oid: string
+  homeTenantId: string
+  displayName: string
+  email: string | null
+  roles: string[]
+  customer?: {
+    id: string
+    name: string
+    tenantId: string
+    status: string
+    licensesSyncEnabled: boolean
+    licensesLastSyncAttemptAt?: string | null
+    licensesLastSyncSuccessAt?: string | null
+    licensesLastSyncStatus?: string | null
+    licensesLastSyncError?: string | null
+    licensesCommerceMode: string
+  } | null
+}

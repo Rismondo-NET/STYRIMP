@@ -1,0 +1,11 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Watch for STYRIMP certificate deployments
+
+[Path]
+PathExists=/opt/skye/update/inbox/certificate.json
+PathChanged=/opt/skye/update/inbox/certificate.tmp
+Unit=styrimp-certificate.service
+
+[Install]
+WantedBy=multi-user.target

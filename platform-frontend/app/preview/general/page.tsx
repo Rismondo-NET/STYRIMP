@@ -1,0 +1,20 @@
+import { notFound } from "next/navigation"
+import { previewScope } from "@/components/preview/fixtures"
+import PortalShell from "@/components/PortalShell"
+import GeneralSettings from "@/components/GeneralSettings"
+import { buildClientSecretsFixture } from "@/components/preview/client-secrets-request"
+
+export const dynamic = "force-dynamic"
+
+export default async function Preview({ searchParams }: { searchParams: Promise<{ customerId?: string }> }) {
+  if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
+  const { customerId } = await searchParams
+  return <PortalShell {...previewScope(customerId)} preview previewClientSecrets={buildClientSecretsFixture()} variant="admin" active="settings"
+    me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
+    <GeneralSettings preview initial={{
+      values: { externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
+      dnsNames: ["console.example.test", "access.example.test"], version: "0.2.0", consoleAddress: "https://console.example.test",
+      revision: "preview", lastResult: null, pending: false, recovering: false,
+    }} />
+  </PortalShell>
+}

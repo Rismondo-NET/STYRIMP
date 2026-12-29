@@ -1,0 +1,13 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Watch for STYRIMP general settings changes
+
+[Path]
+PathExists=/opt/skye/update/inbox/settings.json
+PathChanged=/opt/skye/update/inbox/settings.tmp
+PathExists=/opt/skye/update/inbox/backup.json
+PathChanged=/opt/skye/update/inbox/backup.tmp
+Unit=styrimp-settings.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,359 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using Platform.Core.Services;
+
+namespace Platform.Tests;
+
+public sealed class ClientSecretRotationTests
+{
+    [Fact]
+    public async Task Encrypts_without_secret_fragments_and_survives_restart()
+    {
+        using var fixture = new RotationFixture();
+        var result = await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement");
+        var disk = File.ReadAllText(Path.Combine(fixture.Root, EncryptedClientSecretStore.FileName));
+        Assert.DoesNotContain("synthetic-replacement", disk);
+        Assert.DoesNotContain("AZURE_AD_CLIENT_SECRET", disk);
+        var restarted = new EncryptedClientSecretStore(fixture.Configuration);
+        Assert.Equal("synthetic-replacement", restarted.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.Equal(result.Revision, restarted.Read().Revision);
+        Assert.Equal(["prepare", "success"], fixture.Audit.Phases);
+        Assert.DoesNotContain("synthetic-replacement", JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public async Task Tampered_existing_store_fails_closed_instead_of_using_environment()
+    {
+        using var fixture = new RotationFixture();
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement");
+        var path = Path.Combine(fixture.Root, EncryptedClientSecretStore.FileName);
+        var json = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+        var ciphertext = Convert.FromBase64String(json.GetProperty("ciphertext").GetString()!);
+        ciphertext[0] ^= 1;
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            version = 1, nonce = json.GetProperty("nonce").GetString(),
+            ciphertext = Convert.ToBase64String(ciphertext), tag = json.GetProperty("tag").GetString()
+        }));
+        var exception = Assert.Throws<ClientSecretException>(() => fixture.Store.GetCurrent(ClientSecretKeys.AzureAd));
+        Assert.Equal("CREDENTIAL_STORE_UNREADABLE", exception.Code);
+        Assert.DoesNotContain("bootstrap", exception.Message);
+    }
+
+    [Fact]
+    public async Task Wrong_encryption_key_cannot_read_the_existing_store()
+    {
+        using var fixture = new RotationFixture();
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement");
+        var wrongConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CLIENT_SECRETS_ROOT"] = fixture.Root,
+            ["CLIENT_SECRETS_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["AZURE_AD_CLIENT_SECRET"] = "bootstrap"
+        }).Build();
+        Assert.Throws<ClientSecretException>(() => new EncryptedClientSecretStore(wrongConfig).Read());
+    }
+
+    [Fact]
+    public async Task Failed_provider_validation_retains_current_revision_and_audits_failure()
+    {
+        using var fixture = new RotationFixture();
+        var previous = await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-original");
+        fixture.Validator.Reject = true;
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-rejected"));
+        Assert.Equal(previous.Revision, fixture.Store.Read().Revision);
+        Assert.Equal("synthetic-original", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.Equal("validation_failed", fixture.Audit.Phases.Last());
+    }
+
+    [Fact]
+    public async Task Switching_back_validates_the_bootstrap_value_and_preserves_the_override_on_any_failure()
+    {
+        using var fixture = new RotationFixture();
+        const string key = ClientSecretKeys.AzureAd;
+        var original = await fixture.ReplaceAsync(key, "synthetic-original");
+        var token = TestContext.Current.CancellationToken;
+        Task<ClientSecretsMetadata> Switch() => fixture.Service.ChangeOverrideAsync(key, original.Revision, Guid.NewGuid(), null, token);
+        fixture.Validator.Reject = true;
+        await Assert.ThrowsAsync<ClientSecretException>(Switch);
+        Assert.Equal("bootstrap-sign-in", fixture.Validator.LastValidated);
+        fixture.Validator.Reject = false;
+        fixture.Audit.FailPhase = "prepare";
+        await Assert.ThrowsAsync<ClientSecretException>(Switch);
+        Assert.Equal("synthetic-original", fixture.Store.GetCurrent(key).Value);
+        fixture.Audit.FailPhase = null;
+        await Switch();
+        Assert.Equal("bootstrap-sign-in", fixture.Store.GetCurrent(key).Value);
+        Assert.Empty(fixture.Store.Read().Credentials);
+    }
+
+    [Fact]
+    public async Task Failed_prepare_audit_never_activates_the_secret()
+    {
+        using var fixture = new RotationFixture();
+        fixture.Audit.FailPhase = "prepare";
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement"));
+        Assert.Equal(Guid.Empty, fixture.Store.Read().Revision);
+        Assert.Equal("bootstrap-sign-in", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.NotNull(fixture.Store.ReadPending());
+        fixture.Audit.FailPhase = null;
+        await fixture.Service.GetMetadataAsync(CancellationToken.None);
+        Assert.Null(fixture.Store.ReadPending());
+        Assert.Contains("interrupted", fixture.Audit.Phases);
+        Assert.DoesNotContain("success", fixture.Audit.Phases);
+    }
+
+    [Fact]
+    public async Task Published_but_unconfirmed_change_is_reconciled_before_confirmation()
+    {
+        using var fixture = new RotationFixture();
+        fixture.Audit.FailPhase = "success";
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement"));
+        Assert.Equal("synthetic-replacement", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.NotNull(fixture.Store.ReadPending());
+        fixture.Audit.FailPhase = null;
+        var restarted = new ClientSecretRotationService(new EncryptedClientSecretStore(fixture.Configuration), fixture.Validator, fixture.Audit);
+        var result = await restarted.GetMetadataAsync(CancellationToken.None);
+        Assert.Equal(fixture.Store.Read().Revision, result.Revision);
+        Assert.Null(fixture.Store.ReadPending());
+        Assert.Single(fixture.Audit.Phases, phase => phase == "success");
+    }
+
+    [Fact]
+    public async Task Successful_audit_is_not_duplicated_if_journal_cleanup_was_interrupted()
+    {
+        using var fixture = new RotationFixture();
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-replacement");
+        var payload = fixture.Store.Read();
+        fixture.Store.WritePending(new PendingClientSecretRotation
+        {
+            Payload = payload,
+            Operation = new ClientSecretOperation { Revision = payload.Revision, Key = ClientSecretKeys.AzureAd }
+        });
+        await fixture.Service.GetMetadataAsync(CancellationToken.None);
+        Assert.Single(fixture.Audit.Phases, phase => phase == "success");
+        Assert.Null(fixture.Store.ReadPending());
+    }
+
+    [Fact]
+    public async Task Concurrent_updates_to_one_revision_allow_only_one_replacement()
+    {
+        using var fixture = new RotationFixture();
+        var otherStore = new EncryptedClientSecretStore(fixture.Configuration);
+        var other = new ClientSecretRotationService(otherStore, fixture.Validator, fixture.Audit);
+        var updates = new[]
+        {
+            fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-one", DateTimeOffset.UtcNow.AddDays(60),
+                Guid.Empty, null, "console", null, CancellationToken.None),
+            other.ReplaceAsync(ClientSecretKeys.PartnerCenter, "synthetic-two", DateTimeOffset.UtcNow.AddDays(60),
+                Guid.Empty, null, "console", null, CancellationToken.None)
+        };
+        var errors = new List<Exception>();
+        foreach (var update in updates)
+        {
+            try { await update; } catch (Exception exception) { errors.Add(exception); }
+        }
+        Assert.Single(errors);
+        Assert.Equal("CREDENTIAL_REVISION_CONFLICT", Assert.IsType<ClientSecretException>(errors[0]).Code);
+        Assert.Single(fixture.Store.Read().Credentials);
+    }
+
+    [Fact]
+    public async Task Both_credential_consumers_see_the_current_revision()
+    {
+        using var fixture = new RotationFixture();
+        var first = fixture.Store.GetCurrent(ClientSecretKeys.AzureAd);
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-azure");
+        Assert.NotEqual(first.Revision, fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Revision);
+        await fixture.ReplaceAsync(ClientSecretKeys.PartnerCenter, "synthetic-partner");
+        Assert.Equal("synthetic-azure", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.Equal("synthetic-partner", fixture.Store.GetCurrent(ClientSecretKeys.PartnerCenter).Value);
+    }
+
+    [Fact]
+    public async Task Expiry_warning_starts_30_days_before_expiry_and_never_returns_values()
+    {
+        using var fixture = new RotationFixture();
+        var expiry = DateTimeOffset.UtcNow.AddDays(31);
+        await fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-secret", expiry,
+            Guid.Empty, null, "console", null, CancellationToken.None);
+        var payload = fixture.Store.Read();
+        var before = fixture.Store.Metadata(payload, expiry.AddDays(-30).AddSeconds(-1));
+        var warning = fixture.Store.Metadata(payload, expiry.AddDays(-30));
+        var expired = fixture.Store.Metadata(payload, expiry);
+        Assert.False(before.Credentials[0].ExpiresSoon);
+        Assert.True(warning.Credentials[0].ExpiresSoon);
+        Assert.False(warning.Credentials[0].Expired);
+        Assert.True(expired.Credentials[0].Expired);
+        Assert.DoesNotContain("synthetic-secret", JsonSerializer.Serialize(warning));
+    }
+
+    [Fact]
+    public async Task Expired_replacement_is_rejected_without_validation_or_activation()
+    {
+        using var fixture = new RotationFixture();
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd,
+            "synthetic-secret", DateTimeOffset.UtcNow.AddDays(-1), Guid.Empty, null, "console", null, CancellationToken.None));
+        Assert.Equal(0, fixture.Validator.Calls);
+        Assert.Equal(Guid.Empty, fixture.Store.Read().Revision);
+    }
+
+    [Fact]
+    public async Task Clearing_one_override_preserves_the_other_and_changes_revision()
+    {
+        using var fixture = new RotationFixture();
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-azure");
+        var previous = await fixture.ReplaceAsync(ClientSecretKeys.PartnerCenter, "synthetic-partner");
+        var result = await fixture.Service.ClearAsync(ClientSecretKeys.AzureAd, "Synthetic recovery test", CancellationToken.None);
+        Assert.NotEqual(previous.Revision, result.Revision);
+        Assert.Equal("bootstrap-sign-in", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.Equal("synthetic-partner", fixture.Store.GetCurrent(ClientSecretKeys.PartnerCenter).Value);
+    }
+
+    [Fact]
+    public async Task Break_glass_clear_all_recovers_corrupt_active_and_pending_store()
+    {
+        using var fixture = new RotationFixture();
+        Directory.CreateDirectory(fixture.Root);
+        File.WriteAllText(Path.Combine(fixture.Root, EncryptedClientSecretStore.FileName), "corrupt-synthetic");
+        File.WriteAllText(Path.Combine(fixture.Root, "client-secrets.pending.json"), "corrupt-synthetic");
+        var result = await fixture.Service.ClearAsync("all", "Synthetic corrupt-store recovery", CancellationToken.None);
+        Assert.NotEqual(Guid.Empty, result.Revision);
+        Assert.Empty(fixture.Store.Read().Credentials);
+        Assert.Null(fixture.Store.ReadPending());
+        Assert.Equal("bootstrap-sign-in", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        Assert.Contains("recovery_from_unreadable_store", fixture.Audit.Phases);
+        Assert.Equal(["recovery_from_unreadable_store", "prepare", "success"], fixture.Audit.Phases);
+    }
+
+    [Fact]
+    public async Task Recovery_still_requires_the_prepare_audit_when_current_store_is_corrupt()
+    {
+        using var fixture = new RotationFixture();
+        Directory.CreateDirectory(fixture.Root);
+        var path = Path.Combine(fixture.Root, EncryptedClientSecretStore.FileName);
+        File.WriteAllText(path, "corrupt-synthetic");
+        fixture.Audit.FailPhase = "prepare";
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.Service.ClearAsync("all", "Synthetic recovery", CancellationToken.None));
+        Assert.Equal("corrupt-synthetic", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Partial_storage_configuration_is_rejected()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CLIENT_SECRETS_ROOT"] = Path.GetTempPath()
+        }).Build();
+        Assert.Throws<ClientSecretException>(() => new EncryptedClientSecretStore(config));
+    }
+
+    [Fact]
+    public async Task Dotnet_fixture_is_available_for_cross_runtime_verification()
+    {
+        var projectRoot = FindProjectRoot();
+        var target = Path.Combine(projectRoot, ".data", "credential-checks");
+        Directory.CreateDirectory(target);
+        var key = Convert.ToBase64String(Enumerable.Range(1, 32).Select(value => (byte)value).ToArray());
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CLIENT_SECRETS_ROOT"] = target,
+            ["CLIENT_SECRETS_ENCRYPTION_KEY"] = key
+        }).Build();
+        var store = new EncryptedClientSecretStore(config);
+        await using var lease = await store.AcquireLockAsync(CancellationToken.None);
+        store.Publish(new ClientSecretPayload
+        {
+            Revision = Guid.Parse("00000000-0000-0000-0000-000000000003"), UpdatedAt = DateTimeOffset.UtcNow,
+            Credentials = new()
+            {
+                [ClientSecretKeys.AzureAd] = new()
+                {
+                    Value = "dotnet-synthetic-secret", ExpiresAt = DateTimeOffset.UtcNow.AddDays(60),
+                    ChangedAt = DateTimeOffset.UtcNow
+                }
+            }
+        });
+        File.Copy(Path.Combine(target, EncryptedClientSecretStore.FileName), Path.Combine(target, "dotnet-envelope.json"), overwrite: true);
+        File.WriteAllText(Path.Combine(target, "dotnet-key.txt"), key);
+        Assert.Equal("dotnet-synthetic-secret", store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+    }
+
+    private static string FindProjectRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Platform.sln")))
+        {
+            directory = directory.Parent;
+        }
+        return directory?.FullName ?? throw new InvalidOperationException("Test checkout was not found.");
+    }
+}
+
+internal sealed class RotationFixture : IDisposable
+{
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), $"styrimp-credentials-{Guid.NewGuid():N}");
+    public IConfiguration Configuration { get; }
+    public EncryptedClientSecretStore Store { get; }
+    public FakeSecretValidator Validator { get; } = new();
+    public FakeRotationAudit Audit { get; } = new();
+    public ClientSecretRotationService Service { get; }
+
+    public RotationFixture()
+    {
+        Configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CLIENT_SECRETS_ROOT"] = Root,
+            ["CLIENT_SECRETS_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["AZURE_AD_CLIENT_SECRET"] = "bootstrap-sign-in",
+            ["PARTNER_CENTER_CLIENT_SECRET"] = "bootstrap-partner"
+        }).Build();
+        Store = new EncryptedClientSecretStore(Configuration);
+        Service = new ClientSecretRotationService(Store, Validator, Audit);
+    }
+
+    public Task<ClientSecretsMetadata> ReplaceAsync(string key, string value) => Service.ReplaceAsync(key, value,
+        DateTimeOffset.UtcNow.AddDays(60), Store.Read().Revision, null, "console", null, CancellationToken.None);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(Root)) { Directory.Delete(Root, recursive: true); }
+    }
+}
+
+internal sealed class FakeSecretValidator : IClientSecretValidator
+{
+    public string? LastValidated { get; private set; }
+    public bool Reject { get; set; }
+    public int Calls { get; private set; }
+    public Task ValidateAsync(string key, string value, CancellationToken cancellationToken)
+    {
+        LastValidated = value;
+        Calls++;
+        if (Reject)
+        {
+            throw new ClientSecretException("CREDENTIAL_VALIDATION_FAILED", "Synthetic provider rejection.", 400);
+        }
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class FakeRotationAudit : IClientSecretRotationAudit
+{
+    private readonly List<(Guid Revision, string Phase)> _records = [];
+    public List<ClientSecretOperation> Operations { get; } = [];
+    public string? FailPhase { get; set; }
+    public IReadOnlyList<string> Phases => _records.Select(record => record.Phase).ToArray();
+
+    public Task WriteAsync(ClientSecretOperation operation, string phase, CancellationToken cancellationToken)
+    {
+        if (phase == FailPhase) { throw new InvalidOperationException("Synthetic unavailable audit database."); }
+        _records.Add((operation.Revision, phase));
+        Operations.Add(operation);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> ExistsAsync(Guid revision, string phase, CancellationToken cancellationToken) =>
+        Task.FromResult(_records.Contains((revision, phase)));
+}

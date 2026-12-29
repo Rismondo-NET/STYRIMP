@@ -1,0 +1,71 @@
+name: Repository
+
+# Fast check of versions, changelog, links and published files. It runs for every ready pull request.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository:
+    name: Versions and published files
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      installer: ${{ steps.paths.outputs.installer }}
+      images: ${{ steps.paths.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: paths
+        run: python3 tools/ci.py paths >> "$GITHUB_OUTPUT"
+      - run: python3 tools/release_check_test.py
+      # Reads every folder, so it runs for each change. Uses only what Node brings.
+      - run: node --test platform-frontend/scripts/repository-names.test.mjs
+      - run: python3 tools/release_check.py --package "$RUNNER_TEMP/release"
+
+  backend:
+    needs: repository
+    if: needs.repository.outputs.backend == 'true'
+    uses: ./.github/workflows/backend.yml
+
+  frontend:
+    needs: repository
+    if: needs.repository.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend.yml
+
+  installer:
+    needs: repository
+    if: needs.repository.outputs.installer == 'true'
+    uses: ./.github/workflows/deploy.yml
+
+  images:
+    needs: repository
+    if: needs.repository.outputs.images == 'true'
+    uses: ./.github/workflows/images.yml
+
+  summary:
+    name: Required checks
+    if: always()
+    needs: [repository, backend, frontend, installer, images]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require each selected job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 tools/ci.py summary

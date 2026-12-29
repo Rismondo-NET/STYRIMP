@@ -1,0 +1,148 @@
+# STYRIMP production stack. Managed by deploy/install.sh and deploy/update.sh:
+#   sudo bash -c '. /opt/styrimp/current/deploy/lib.sh; compose ps'
+# The 0.2.0 driver tags skye-* after trial. Only the new driver sets STYRIMP_VERSION.
+# Compose 2.26 evaluates nested required operators even in unused fallbacks.
+# Only Caddy publishes ports; PostgreSQL, the API and the web server stay on the internal network.
+
+x-api-environment: &api-environment
+  ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-styrimp};Username=${POSTGRES_USER:-styrimp};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+  AZURE_AD_TENANT_ID: ${AZURE_AD_TENANT_ID:?AZURE_AD_TENANT_ID is required}
+  AZURE_AD_CLIENT_ID: ${AZURE_AD_CLIENT_ID:?AZURE_AD_CLIENT_ID is required}
+  AZURE_AD_CLIENT_SECRET: ${AZURE_AD_CLIENT_SECRET:?AZURE_AD_CLIENT_SECRET is required}
+  PartnerCenter__TenantId: ${PARTNER_CENTER_TENANT_ID:?PARTNER_CENTER_TENANT_ID is required}
+  PartnerCenter__ClientId: ${PARTNER_CENTER_CLIENT_ID:?PARTNER_CENTER_CLIENT_ID is required}
+  PartnerCenter__ClientSecret: ${PARTNER_CENTER_CLIENT_SECRET:?PARTNER_CENTER_CLIENT_SECRET is required}
+  # License provider writes stay disabled: commerce forms only record local requests.
+  LICENSES_PROVIDER_WRITES_ENABLED: "false"
+  # Registering and removing Autopilot devices in Partner Center. Off unless explicitly enabled.
+  DEVICES_PROVIDER_WRITES_ENABLED: ${DEVICES_PROVIDER_WRITES_ENABLED:-false}
+  # false stops the daily device sync and the validation of uploaded files.
+  Hangfire__ServerEnabled: ${BACKGROUND_JOBS_ENABLED:-true}
+  STORAGE_ROOT: /var/lib/styrimp/storage
+  CLIENT_SECRETS_ROOT: /var/lib/styrimp/client-secrets
+  CLIENT_SECRETS_ENCRYPTION_KEY: ${CLIENT_SECRETS_ENCRYPTION_KEY:?Set CLIENT_SECRETS_ENCRYPTION_KEY in the installation environment}
+
+services:
+  postgres:
+    image: postgres:18.7-trixie
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-styrimp}
+      POSTGRES_USER: ${POSTGRES_USER:-styrimp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    image: ${STYRIMP_VERSION:+styrimp-api:}${STYRIMP_VERSION:-skye-api:${SKYE_VERSION:-}}
+    pull_policy: never
+    command: ["--migrate"]
+    volumes:
+      - client_secrets:/var/lib/styrimp/client-secrets
+    environment: *api-environment
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: ${STYRIMP_VERSION:+styrimp-api:}${STYRIMP_VERSION:-skye-api:${SKYE_VERSION:-}}
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 768m
+    environment:
+      <<: *api-environment
+      STYRIMP_VERSION: ${STYRIMP_VERSION:-${SKYE_VERSION:-}}
+      STYRIMP_PUBLIC_URL: ${STYRIMP_PUBLIC_URL:-${SKYE_PUBLIC_URL:-}}
+    volumes:
+      # Release source settings are host-only. The API can only submit requests.
+      - ${STYRIMP_INSTALL_ROOT:-${SKYE_INSTALL_ROOT:-/opt/styrimp}}/update:/var/lib/styrimp/update:ro,z
+      - ${STYRIMP_INSTALL_ROOT:-${SKYE_INSTALL_ROOT:-/opt/styrimp}}/update/inbox:/var/lib/styrimp/update/inbox:rw,z
+      - storage:/var/lib/styrimp/storage
+      - client_secrets:/var/lib/styrimp/client-secrets
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: ${STYRIMP_VERSION:+styrimp-web:}${STYRIMP_VERSION:-skye-web:${SKYE_VERSION:-}}
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+    environment:
+      # No AUTH_URL: sign-in URLs follow the host the user came in on (internal name or application proxy
+      # external name). Caddy forwards X-Forwarded-Host/-Proto and serves only the configured host names.
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
+      NEXTAUTH_SECRET: ${AUTH_SECRET}
+      AUTH_TRUST_HOST: "true"
+      PLATFORM_API_URL: http://api:8080
+      CLIENT_SECRETS_ROOT: /var/lib/styrimp/client-secrets
+      CLIENT_SECRETS_ENCRYPTION_KEY: ${CLIENT_SECRETS_ENCRYPTION_KEY:?Set CLIENT_SECRETS_ENCRYPTION_KEY in the installation environment}
+      AZURE_AD_TENANT_ID: ${AZURE_AD_TENANT_ID}
+      AZURE_AD_CLIENT_ID: ${AZURE_AD_CLIENT_ID}
+      AZURE_AD_CLIENT_SECRET: ${AZURE_AD_CLIENT_SECRET}
+    volumes:
+      - client_secrets:/var/lib/styrimp/client-secrets:ro
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    command: ["sh", "/etc/caddy/caddy-tls.sh", "run"]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+    environment:
+      STYRIMP_HOSTNAME: ${STYRIMP_HOSTNAME:-${SKYE_HOSTNAME:-}}
+      STYRIMP_EXTERNAL_HOSTNAME: ${STYRIMP_EXTERNAL_HOSTNAME:-${SKYE_EXTERNAL_HOSTNAME:-}}
+      STYRIMP_TLS: ${STYRIMP_TLS:-${SKYE_TLS:-internal}}
+      STYRIMP_HTTP_PORT: ${STYRIMP_HTTP_PORT:-${SKYE_HTTP_PORT:-80}}
+      STYRIMP_HTTPS_PORT: ${STYRIMP_HTTPS_PORT:-${SKYE_HTTPS_PORT:-443}}
+    ports:
+      - "${STYRIMP_HTTP_PORT:-${SKYE_HTTP_PORT:-80}}:${STYRIMP_HTTP_PORT:-${SKYE_HTTP_PORT:-80}}"
+      - "${STYRIMP_HTTPS_PORT:-${SKYE_HTTPS_PORT:-443}}:${STYRIMP_HTTPS_PORT:-${SKYE_HTTPS_PORT:-443}}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - ./caddy-tls.sh:/etc/caddy/caddy-tls.sh:ro,z
+      - ${STYRIMP_CERT_DIR:-${SKYE_CERT_DIR:-/opt/styrimp/certs}}:/certs:ro,z
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  client_secrets:
+  pgdata:
+  storage:
+  caddy_data:
+  caddy_config:

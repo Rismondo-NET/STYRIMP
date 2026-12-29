@@ -1,0 +1,198 @@
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+
+namespace Platform.Core.Infrastructure;
+
+public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
+{
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<UserRole> UserRoles => Set<UserRole>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<AutopilotBatch> AutopilotBatches => Set<AutopilotBatch>();
+    public DbSet<AutopilotDevice> AutopilotDevices => Set<AutopilotDevice>();
+    public DbSet<AutopilotPartnerCenterDevice> AutopilotPartnerCenterDevices => Set<AutopilotPartnerCenterDevice>();
+    public DbSet<LicenseSubscription> LicenseSubscriptions => Set<LicenseSubscription>();
+    public DbSet<LicenseCommerceAction> LicenseCommerceActions => Set<LicenseCommerceAction>();
+    public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
+    public DbSet<NotificationDelivery> NotificationOutbox => Set<NotificationDelivery>();
+
+    public DbSet<BillingSettings> BillingSettings => Set<BillingSettings>();
+    public DbSet<PriceListUpload> PriceListUploads => Set<PriceListUpload>();
+    public DbSet<PriceListItem> PriceListItems => Set<PriceListItem>();
+
+    public DbSet<CertificateCredential> CertificateCredentials => Set<CertificateCredential>();
+    public DbSet<CertificateDeployment> CertificateDeployments => Set<CertificateDeployment>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<CertificateCredential>(entity =>
+        {
+            entity.Property(e => e.Actions).HasDefaultValueSql("'{}'::text[]");
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_certificate_credential",
+                "(can_read OR can_write OR cardinality(actions) > 0) AND octet_length(token_hash) = 32"));
+        });
+        modelBuilder.Entity<CertificateDeployment>(entity =>
+        {
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.HasOne<CertificateCredential>().WithMany().HasForeignKey(e => e.CredentialId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => e.State).IsUnique().HasFilter("state = 'installing'")
+                .HasDatabaseName("ux_certificate_installing");
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_certificate_state",
+                "state IN ('installing', 'installed', 'restored', 'failed')"));
+        });
+
+        modelBuilder.Entity<Customer>(entity =>
+        {
+            entity.HasIndex(e => e.TenantId).IsUnique().HasDatabaseName("ix_customers_tenant_id");
+            entity.Property(e => e.AllowedModules).HasDefaultValue(new[] { "autopilot" });
+            entity.Property(e => e.DisabledModules).HasDefaultValue(Array.Empty<string>());
+            entity.Property(e => e.AutopilotPartnerCenterSyncEnabled).HasDefaultValue(true);
+            entity.Property(e => e.LicensesSyncEnabled).HasDefaultValue(true);
+            entity.Property(e => e.LicensesCommerceMode).HasDefaultValue("self_service");
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_customers_licenses_commerce_mode",
+                "\"licenses_commerce_mode\" IN ('view_only', 'self_service', 'approval_required')"));
+        });
+
+        modelBuilder.Entity<Customer>().ToTable(tb => tb.HasCheckConstraint(
+            "ck_customers_markup", "billing_markup_percent BETWEEN 0 AND 1000"));
+
+        modelBuilder.Entity<NotificationSettings>(entity =>
+        {
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.CustomerEnabled).HasDefaultValue(false);
+            entity.Property(e => e.BrandName).HasDefaultValue("");
+            entity.Property(e => e.BrandColor).HasDefaultValue("");
+            entity.Property(e => e.BrandFooter).HasDefaultValue("");
+            entity.HasData(new NotificationSettings());
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_notification_brand_color", "brand_color = '' OR brand_color ~ '^#[0-9A-Fa-f]{6}$'");
+                tb.HasCheckConstraint("ck_notification_settings", "id = 1 AND cardinality(recipients) <= 20");
+                tb.HasCheckConstraint("ck_notification_smtp", "smtp_port BETWEEN 1 AND 65535 AND " +
+                    "(smtp_security = 'starttls' OR (smtp_security = 'none' AND smtp_username = ''))");
+            });
+        });
+
+        modelBuilder.Entity<NotificationDelivery>(entity =>
+        {
+            entity.HasOne<LicenseCommerceAction>().WithMany().HasForeignKey(e => e.RequestId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.BatchId, e.Recipient }).IsUnique().HasDatabaseName("ux_notification_recipient");
+            entity.HasIndex(e => e.DueAt).HasFilter("due_at IS NOT NULL").HasDatabaseName("ix_notification_due");
+            entity.HasIndex(e => e.CreatedAt).HasDatabaseName("ix_notification_created");
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_notification_decision", "decision IN ('approved', 'rejected', 'completed')");
+                tb.HasCheckConstraint("ck_notification_batch",
+                    "(decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR " +
+                    "(decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
+                tb.HasCheckConstraint("ck_notification_status", "status IN ('waiting', 'sending', 'sent', 'failed')");
+            });
+        });
+
+        modelBuilder.Entity<BillingSettings>(entity =>
+        {
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.HasData(new BillingSettings());
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_billing_singleton", "id = 1");
+                tb.HasCheckConstraint("ck_billing_markup", "markup_percent BETWEEN 0 AND 1000");
+            });
+        });
+
+        modelBuilder.Entity<PriceListUpload>(entity =>
+        {
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.UploadedBy).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => new { e.Market, e.Month }).IsUnique().HasFilter("active")
+                .HasDatabaseName("ux_price_list_active");
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_price_list_status",
+                "status IN ('pending', 'completed', 'failed') AND (NOT active OR status = 'completed')"));
+        });
+
+        modelBuilder.Entity<PriceListItem>(entity =>
+        {
+            entity.HasOne<PriceListUpload>().WithMany().HasForeignKey(e => e.UploadId);
+            entity.HasIndex(e => new { e.Market, e.ProductId, e.SkuId, e.TermDuration, e.BillingPlan,
+                e.Segment, e.Currency, e.UploadId }).HasDatabaseName("ix_price_list_lookup");
+            entity.HasIndex(e => new { e.UploadId, e.Currency }).HasDatabaseName("ix_price_list_currencies");
+        });
+
+        modelBuilder.Entity<SilencedAlert>(entity =>
+        {
+            entity.HasKey(e => new { e.UserId, e.AlertId });
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasIndex(e => new { e.EntraOid, e.HomeTenantId }).IsUnique().HasDatabaseName("ix_users_entra_oid_home_tenant_id");
+        });
+
+        modelBuilder.Entity<AutopilotBatch>(entity =>
+        {
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_autopilot_batches_status",
+                "status IN ('pending', 'validating', 'validated', 'validation_failed', 'importing', 'completed', 'failed')"));
+        });
+
+        modelBuilder.Entity<AutopilotDevice>(entity =>
+        {
+            entity.HasOne<AutopilotBatch>()
+                .WithMany()
+                .HasForeignKey(e => e.BatchId);
+            entity.HasIndex(e => e.BatchId).HasDatabaseName("ix_autopilot_devices_batch_id");
+            entity.HasIndex(e => e.HardwareHash).HasDatabaseName("ix_autopilot_devices_hardware_hash");
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_autopilot_devices_import_status",
+                "import_status IN ('pending', 'submitted', 'success', 'failed')"));
+        });
+
+        modelBuilder.Entity<AutopilotPartnerCenterDevice>(entity =>
+        {
+            entity.HasOne<Customer>()
+                .WithMany()
+                .HasForeignKey(e => e.CustomerId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.CustomerId).HasDatabaseName("ix_autopilot_partner_center_devices_customer_id");
+            entity.HasIndex(e => new { e.CustomerId, e.PartnerCenterDeviceId })
+                .IsUnique()
+                .HasDatabaseName("ix_autopilot_partner_center_devices_customer_id_partner_center_device_id");
+            entity.HasIndex(e => e.HardwareHash).HasDatabaseName("ix_autopilot_partner_center_devices_hardware_hash");
+        });
+
+        modelBuilder.Entity<LicenseSubscription>(entity =>
+        {
+            entity.HasOne<Customer>()
+                .WithMany()
+                .HasForeignKey(e => e.CustomerId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.CustomerId).HasDatabaseName("ix_license_subscriptions_customer_id");
+            entity.HasIndex(e => new { e.CustomerId, e.PartnerCenterSubscriptionId })
+                .IsUnique()
+                .HasDatabaseName("ix_license_subscriptions_customer_id_partner_center_subscription_id");
+        });
+
+        modelBuilder.Entity<LicenseCommerceAction>(entity =>
+        {
+            entity.HasOne<Customer>()
+                .WithMany()
+                .HasForeignKey(e => e.CustomerId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(e => e.CreatedByUserId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(e => e.CustomerId).HasDatabaseName("ix_license_commerce_actions_customer_id");
+            entity.HasIndex(e => e.Status).HasDatabaseName("ix_license_commerce_actions_status");
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_license_commerce_actions_action_type",
+                    "\"action_type\" IN ('buy', 'change_quantity', 'suspend', 'reactivate', 'cancel', 'azure_plan_create', 'azure_subscription_create')");
+                tb.HasCheckConstraint("ck_license_commerce_actions_status",
+                    "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled')");
+            });
+        });
+    }
+}

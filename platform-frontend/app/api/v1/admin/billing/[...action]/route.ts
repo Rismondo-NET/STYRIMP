@@ -1,0 +1,38 @@
+import { NextRequest, NextResponse } from "next/server"
+import { safeAuth } from "@/lib/auth"
+import { hasPartnerAdminRole, isSameOriginMutation } from "@/lib/client-secrets/access.mjs"
+import { proxyToPlatformApi } from "@/lib/server-api"
+
+type Context = { params: Promise<{ action: string[] }> }
+
+async function proxy(request: NextRequest, context: Context) {
+  const action = (await context.params).action.join("/")
+  if (!/^(lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
+    return new NextResponse(null, { status: 404 })
+  const path = `/api/v1/admin/billing/${action}${request.nextUrl.search}`
+  const options = action.endsWith("/estimate-options")
+  if (request.method === "GET" && !options) return proxyToPlatformApi(request, path)
+  const session = await safeAuth()
+  if (!hasPartnerAdminRole(session?.user?.roles))
+    return NextResponse.json({ message: "Only a signed-in partner administrator can use this billing function." }, { status: 403 })
+  if (request.method === "GET") {
+    const prices = await proxyToPlatformApi(request, path)
+    prices.headers.set("Cache-Control", "no-store")
+    return prices
+  }
+  if (!isSameOriginMutation(request))
+    return NextResponse.json({ message: "Only a signed-in partner administrator can change billing." }, { status: 403 })
+  const upload = action === "uploads"
+  const pdf = action.endsWith("/estimate-pdf")
+  if (Number(request.headers.get("content-length")) > (upload ? 96 * 1024 * 1024 : pdf ? 128 * 1024 : 8192))
+    return NextResponse.json({ message: "This file or request exceeds the size limit." }, { status: 413 })
+  const response = await proxyToPlatformApi(request, path, {
+    body: request.body,
+    requestHeaders: upload ? { "X-File-Name": request.headers.get("X-File-Name") ?? "" } : {},
+  })
+  if (pdf) response.headers.set("Cache-Control", "no-store")
+  return response
+}
+
+export const GET = proxy
+export const POST = proxy

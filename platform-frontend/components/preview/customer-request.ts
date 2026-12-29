@@ -1,0 +1,83 @@
+import { CUSTOMER_ROLES } from "../../lib/roles.ts"
+import type { CustomerListItem, CustomerProvisionedUser } from "../../types/customers"
+
+// Each preview owns its synthetic data. No request leaves this in-memory transport.
+export function createCustomerFixtureRequest(
+  initialCustomers: CustomerListItem[],
+  initialUsers: Record<string, CustomerProvisionedUser[]>,
+): typeof fetch {
+  const customers = structuredClone(initialCustomers)
+  const users = structuredClone(initialUsers)
+  const error = (message: string, status = 400) => Response.json({ message }, { status })
+
+  return async (input, init) => {
+    const path = new URL(String(input), "http://preview.invalid").pathname
+    const method = init?.method || "GET"
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {}
+    if (path === "/api/v1/admin/customers/verify" && method === "POST") {
+      return /^[\da-f-]{36}$/i.test(body.tenantId) ? Response.json({ name: "Preview customer" }) : error("Enter a valid Microsoft Entra tenant ID.")
+    }
+    if (path === "/api/admin/customers") {
+      if (method === "GET") return Response.json(customers)
+      if (method !== "POST") return error("This preview action is unavailable.", 405)
+      if (!body.name?.trim()) return error("Enter a customer name.")
+      if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(body.tenantId)) return error("Enter a valid Microsoft Entra tenant ID.")
+      if (customers.some(customer => customer.tenantId.toLowerCase() === body.tenantId.toLowerCase())) return error("This tenant is already registered. Select the existing customer.", 409)
+      const customer: CustomerListItem = {
+        id: `cust-preview-${customers.length + 1}`, name: body.name, tenantId: body.tenantId,
+        status: "active", userCount: 0,
+        allowedModules: ["autopilot"], autopilotPartnerCenterSyncEnabled: false,
+        autopilotPartnerCenterDeviceCount: 0, autopilotPartnerCenterSyncEligibleDeviceCount: 0,
+        licensesSyncEnabled: false, licensesCommerceMode: "view_only",
+      }
+      customers.push(customer)
+      users[customer.id] = []
+      return Response.json(customer, { status: 201 })
+    }
+    const match = path.match(/^\/api\/(?:v1\/)?admin\/customers\/([^/]+)(.*)$/)
+    const customer = customers.find(entry => entry.id === match?.[1])
+    if (!customer || !match) return error("No customer is available for this preview action.", 404)
+    const suffix = match[2]
+    if (!suffix && method === "GET") return Response.json({ customer, users: users[customer.id] || [] })
+    if (!suffix && method === "PATCH" && typeof body.enabled === "boolean") {
+      customer.autopilotPartnerCenterSyncEnabled = body.enabled
+      return Response.json(customer)
+    }
+    if ((suffix === "/suspend" || suffix === "/reactivate") && method === "POST") {
+      customer.status = suffix === "/suspend" ? "suspended" : "active"
+      return Response.json(customer)
+    }
+    if (suffix === "/modules" && method === "PATCH" && Array.isArray(body.allowedModules)) {
+      customer.allowedModules = body.allowedModules
+      return Response.json(customer)
+    }
+    if (suffix === "/licenses" && method === "PATCH") {
+      if (typeof body.syncEnabled === "boolean") customer.licensesSyncEnabled = body.syncEnabled
+      if (typeof body.commerceMode === "string") customer.licensesCommerceMode = body.commerceMode
+      return Response.json(customer)
+    }
+    if (suffix === "/licenses/sync/run" && method === "POST") {
+      customer.licensesLastSyncSuccessAt = new Date().toISOString()
+      customer.licensesLastSyncStatus = "success"
+      return Response.json({ outcome: "synced", totalSubscriptions: 6, azurePlanCount: 1 })
+    }
+    if (suffix === "/autopilot-partner-center-sync/run" && method === "POST") {
+      customer.autopilotPartnerCenterLastSyncedAt = new Date().toISOString()
+      return Response.json({
+        customerId: customer.id, trigger: "manual", deviceGroupCount: 2,
+        syncedDeviceCount: customer.autopilotPartnerCenterDeviceCount, removedDeviceCount: 0,
+        syncEligibleDeviceCount: customer.autopilotPartnerCenterSyncEligibleDeviceCount,
+        completedAt: customer.autopilotPartnerCenterLastSyncedAt,
+      })
+    }
+    const userId = suffix.match(/^\/users\/([^/]+)\/role$/)?.[1]
+    if (userId && method === "POST") {
+      const user = users[customer.id]?.find(entry => entry.userId === userId)
+      if (!user) return error("This user is not provisioned for the selected customer.", 404)
+      if (!Object.hasOwn(CUSTOMER_ROLES, String(body.role))) return error("Choose a supported customer role.")
+      user.role = body.role
+      return Response.json(user)
+    }
+    return error("This preview action is unavailable.", 404)
+  }
+}

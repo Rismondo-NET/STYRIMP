@@ -1,0 +1,52 @@
+using Platform.Core.Models;
+
+namespace Platform.Core.Modules.Customers;
+
+public interface ILicenseOfferChecker
+{
+    // Returns the catalogue title, or null when no list could be read. Unavailable offers are rejected.
+    Task<string?> CheckAsync(Guid customerId,
+        CreateLicenseCommerceActionInput input, CancellationToken token);
+}
+
+public interface ILicenseCommerceService
+{
+    Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default);
+    Task<CustomerLicenseSubscriptionsSummary> SyncSubscriptionsAsync(Guid customerId, AuthenticatedUserContext? actor, CancellationToken cancellationToken = default, string trigger = "scheduled");
+    Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
+    Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
+    Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId, CancellationToken cancellationToken);
+    Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken);
+    Task<LicenseSubscriptionsExportResult> ExportSubscriptionsCsvAsync(AuthenticatedUserContext actor, Guid? customerId, string? status, string? search, string? renewal, CancellationToken cancellationToken = default);
+    Task<IReadOnlyCollection<LicenseCatalogProductSummary>> ListCatalogProductsAsync(string country, string targetView, string? targetSegment = null, string? search = null, int take = 50, CancellationToken cancellationToken = default);
+    Task<IReadOnlyCollection<LicenseCatalogSkuSummary>> ListCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);
+    Task<IReadOnlyCollection<LicenseCatalogAvailabilitySummary>> ListCatalogAvailabilitiesAsync(string productId, string skuId, string country, CancellationToken cancellationToken = default);
+}
+
+public sealed record PartnerRequestList(IReadOnlyList<PartnerRequestSummary> Items, int FinishedLimit, bool FinishedTruncated);
+
+public sealed class PartnerRequestSummary : LicenseCommerceActionSummary
+{
+    public string CustomerName { get; set; } = string.Empty;
+}
+
+public sealed class CreateLicenseCommerceActionInput
+{
+    public string ActionType { get; init; } = string.Empty;
+    public string? PartnerCenterSubscriptionId { get; init; }
+    public int? RequestedQuantity { get; init; }
+    public int? RequestedSeatDelta { get; init; }
+    public string? TargetOfferId { get; init; }
+    public string? TargetSkuId { get; init; }
+    public string? TargetAzureSubscriptionName { get; init; }
+    public string? ConfirmationNote { get; init; }
+    public string? ProductTitle { get; init; }
+    public string? TermDuration { get; init; }
+    public string? BillingPlan { get; init; }
+}
+
+public sealed class LicenseSubscriptionsExportResult
+{
+    public string FileName { get; init; } = "licenses-export.csv";
+    public byte[] Content { get; init; } = Array.Empty<byte>();
+}

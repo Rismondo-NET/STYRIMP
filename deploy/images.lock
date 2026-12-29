@@ -1,0 +1,21 @@
+{
+  "build": {
+    "mcr.microsoft.com/dotnet/sdk:10.0": "sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60",
+    "mcr.microsoft.com/dotnet/aspnet:10.0": "sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb",
+    "node:24-slim": "sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
+  },
+  "runtime": {
+    "postgres:18.7-trixie": "sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc",
+    "caddy:2.11.9-alpine": "sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+  },
+  "platforms": {
+    "linux/amd64": {
+      "postgres:18.7-trixie": "sha256:d476eb14946f8bdb46d61e914fdba97ba0d471db07f0d96b111235dff4b1489c",
+      "caddy:2.11.9-alpine": "sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c"
+    },
+    "linux/arm64": {
+      "postgres:18.7-trixie": "sha256:644959e2c7897416e0b673dc111c5eefbff0815d2574ceab9bc931eab2238384",
+      "caddy:2.11.9-alpine": "sha256:6e5bf6e6409f03049c41cf4b4c29fbd27b21c8551a900bdbceef3c3a5890b9df"
+    }
+  }
+}

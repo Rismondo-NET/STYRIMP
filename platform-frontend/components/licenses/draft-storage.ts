@@ -1,0 +1,20 @@
+import type { LicenseBasketDraft } from "./LicenseWorkbench"
+
+export function draftKeys(audience: "admin" | "customer", tenantId: string, userId: string) {
+  const legacy = `licenses-basket:${audience}:${tenantId}`
+  return { legacy, owned: userId && tenantId ? `${legacy}:${userId}` : null }
+}
+
+export function readDrafts(storage: Storage, keys: ReturnType<typeof draftKeys>): LicenseBasketDraft[] {
+  storage.removeItem(keys.legacy)
+  const saved = keys.owned && storage.getItem(keys.owned)
+  if (!saved) return []
+  const rows = JSON.parse(saved)
+  return Array.isArray(rows) ? rows.filter(row => typeof row?.id === "string" && typeof row.actionType === "string"
+    && typeof row.targetSkuId === "string" && row.actionType !== "azure_billing_scope_request") : []
+}
+
+export function saveDrafts(storage: Storage, key: string, drafts: LicenseBasketDraft[]) {
+  if (drafts.length) storage.setItem(key, JSON.stringify(drafts))
+  else storage.removeItem(key)
+}

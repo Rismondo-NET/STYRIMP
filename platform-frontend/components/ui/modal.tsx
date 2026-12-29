@@ -1,0 +1,71 @@
+"use client"
+
+import { useEffect, useId, useRef } from "react"
+import { X } from "lucide-react"
+
+type ModalProps = {
+  title: string
+  description: string
+  children: React.ReactNode
+  footer: React.ReactNode
+  onClose: () => void
+  isBusy?: boolean
+  className?: string
+}
+
+export default function Modal({ title, description, children, footer, onClose, isBusy = false, className }: ModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  const busyRef = useRef(isBusy)
+  const titleId = useId()
+  useEffect(() => { closeRef.current = onClose; busyRef.current = isBusy }, [onClose, isBusy])
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')).filter((element) => element.getClientRects().length > 0)
+    const initialField = dialog.querySelector<HTMLElement>('.modal-content select:not([disabled]), .modal-content input:not([type="file"]):not([disabled]), .modal-content textarea:not([disabled])')
+    ;(initialField || focusable()[0] || dialog).focus()
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!busyRef.current) closeRef.current()
+      }
+      if (event.key !== "Tab") return
+      const elements = focusable()
+      const first = elements[0]
+      const last = elements[elements.length - 1]
+      if (!first) { event.preventDefault(); dialog!.focus(); return }
+      if (!dialog!.contains(document.activeElement) || (event.shiftKey && document.activeElement === first)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown)
+      document.body.style.overflow = previousOverflow
+      if (previousFocus?.isConnected) previousFocus.focus()
+    }
+  }, [])
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <div className={className ? `modal-card ${className}` : "modal-card"} ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={titleId + "-description"}>
+        <div className="modal-header">
+          <div>
+            <h3 id={titleId} className="modal-title">{title}</h3>
+            <p id={titleId + "-description"} className="modal-description">{description}</p>
+          </div>
+          <button type="button" className="modal-close" disabled={isBusy} onClick={() => { if (!isBusy) onClose() }} aria-label="Close">
+            <X aria-hidden="true" />
+          </button>
+        </div>
+        <div className="modal-content">{children}</div>
+        <div className="modal-footer">{footer}</div>
+      </div>
+    </div>
+  )
+}
+
+

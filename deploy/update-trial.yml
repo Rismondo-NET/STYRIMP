@@ -1,0 +1,13 @@
+# The reverse proxy is stopped. Neither trial service may restart on boot.
+services:
+  migrate:
+    environment:
+      Hangfire__ServerEnabled: "false"
+      DEVICES_PROVIDER_WRITES_ENABLED: "false"
+  api:
+    restart: "no"
+    environment:
+      Hangfire__ServerEnabled: "false"
+      DEVICES_PROVIDER_WRITES_ENABLED: "false"
+  web:
+    restart: "no"

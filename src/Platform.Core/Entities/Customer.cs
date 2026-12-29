@@ -1,0 +1,69 @@
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+
+namespace Platform.Core.Entities;
+
+[Table("customers")]
+public class Customer
+{
+    [Key]
+    [Column("id")]
+    public Guid Id { get; set; }
+
+    [Column("tenant_id")]
+    public string TenantId { get; set; } = string.Empty;
+
+    [Column("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [Column("partner_center_id")]
+    public string PartnerCenterId { get; set; } = string.Empty;
+
+    [Column("status")]
+    public string Status { get; set; } = "active";
+
+    [Column("allowed_modules")]
+    public string[] AllowedModules { get; set; } = ["autopilot"];
+
+    [System.Text.Json.Serialization.JsonIgnore, Column("disabled_modules")]
+    public string[] DisabledModules { get; set; } = [];
+
+    [Column("autopilot_partner_center_sync_enabled")]
+    public bool AutopilotPartnerCenterSyncEnabled { get; set; } = true;
+
+    [Column("licenses_sync_enabled")]
+    public bool LicensesSyncEnabled { get; set; } = true;
+
+    [Column("licenses_last_sync_attempt_at")]
+    public DateTimeOffset? LicensesLastSyncAttemptAt { get; set; }
+
+    [Column("licenses_last_sync_success_at")]
+    public DateTimeOffset? LicensesLastSyncSuccessAt { get; set; }
+
+    [Column("licenses_last_sync_status")]
+    public string? LicensesLastSyncStatus { get; set; }
+
+    [Column("licenses_last_sync_error")]
+    public string? LicensesLastSyncError { get; set; }
+
+    [Column("licenses_commerce_mode")]
+    public string LicensesCommerceMode { get; set; } = "approval_required";
+
+    [System.Text.Json.Serialization.JsonIgnore, Column("billing_market")]
+    public string? BillingMarket { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore, Column("billing_markup_percent"), Microsoft.EntityFrameworkCore.Precision(6, 2)]
+    public decimal? BillingMarkupPercent { get; set; }
+
+    [Column("gdap_expiry")]
+    public DateTimeOffset? GdapExpiry { get; set; }
+
+    [Column("pc_last_verified_at")]
+    public DateTimeOffset? PcLastVerifiedAt { get; set; }
+
+    [Column("created_at")]
+    public DateTimeOffset CreatedAt { get; set; }
+
+    [Column("updated_at")]
+    public DateTimeOffset UpdatedAt { get; set; }
+}

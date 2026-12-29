@@ -1,0 +1,66 @@
+import { redirect } from "next/navigation"
+import type { MeResponse } from "@/types/modules"
+import { headers } from "next/headers"
+
+export class InternalApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+    this.name = "InternalApiError"
+  }
+}
+
+// Server-side calls go to this Next.js server over loopback, never back out through the public URL
+// (which may use a certificate Node does not trust, or sit behind Entra application proxy).
+const loopbackOrigin = `http://127.0.0.1:${process.env.PORT || "3000"}`
+
+export async function fetchInternalJson<T>(path: string): Promise<T> {
+  const headerList = await headers()
+  const host = headerList.get("x-forwarded-host") ?? headerList.get("host") ?? ""
+  const protocol = headerList.get("x-forwarded-proto") ?? (host.includes("localhost") ? "http" : "https")
+
+  // The original host and scheme select the same Auth.js session cookie the browser sent.
+  const response = await fetch(`${loopbackOrigin}${path}`, {
+    headers: {
+      cookie: headerList.get("cookie") ?? "",
+      "x-forwarded-host": host,
+      "x-forwarded-proto": protocol,
+    },
+    cache: "no-store",
+  })
+
+  if (!response.ok) {
+    let message = `Request to ${path} failed with ${response.status}.`
+
+    try {
+      const data = await response.json()
+      if (data && typeof data.message === "string" && data.message.length > 0) {
+        message = data.message
+      }
+    } catch {
+      // Ignore invalid JSON error bodies and keep generic message.
+    }
+
+    throw new InternalApiError(response.status, message)
+  }
+
+  return response.json() as Promise<T>
+}
+
+// A successful sync must also give access to /api/me before returning to the dashboard.
+export async function readMe() {
+  try {
+    return await fetchInternalJson<MeResponse>("/api/me")
+  } catch (error) {
+    if (error instanceof InternalApiError && (error.status === 401 || error.status === 403)) return null
+    throw error
+  }
+}
+
+export async function loadMe() {
+  const me = await readMe()
+  if (!me) redirect("/signed-in")
+  return me
+}

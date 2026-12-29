@@ -1,0 +1,300 @@
+"""Guided setup. All answers and certificate material stay in memory until consent."""
+import base64
+import getpass
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import textwrap
+import warnings
+
+import guest
+from certificate import openssl
+from updater import REPOSITORY, TOKEN, canonical
+
+HOST = "STYRIMP_HOSTNAME"
+HTTPS = "STYRIMP_HTTPS_PORT"
+HTTP = "STYRIMP_HTTP_PORT"
+EXTERNAL = "STYRIMP_EXTERNAL_HOSTNAME"
+MODE = "STYRIMP_TLS_MODE"
+KEY = "CLIENT_SECRETS_ENCRYPTION_KEY"
+TENANT = "AZURE_AD_TENANT_ID"
+CLIENT = "AZURE_AD_CLIENT_ID"
+PARTNER = "PARTNER_CENTER_CLIENT_ID"
+CERT = "STYRIMP_TLS_CERT_FILE"
+PRIVATE = "STYRIMP_TLS_KEY_FILE"
+PFX = "STYRIMP_TLS_PFX_FILE"
+PASS = "STYRIMP_TLS_PFX_PASSWORD"
+FIELDS = {
+    HOST: ("Console DNS name", "Ask your DNS administrator for the guest name, e.g. portal.example.org."),
+    HTTPS: ("HTTPS port", "The browser connects here. Use 443 unless already taken.", "443"),
+    HTTP: ("HTTP port", "Caddy redirects this port to HTTPS. Usually 80.", "80"),
+    EXTERNAL: ("External DNS name", "Only for a different Entra application proxy URL, e.g. app.example.org.", ""),
+    MODE: ("Certificate mode", "Use pem or pfx from your CA. Internal uses a lab-only local CA.", "internal"),
+    CERT: ("PEM chain", "Full chain from your CA, leaf first, e.g. /root/fullchain.pem."),
+    PRIVATE: ("PEM key", "Matching unencrypted key from your CA export, e.g. /root/tls.key."),
+    PFX: ("PFX file", "Certificate and key from your CA, e.g. /root/portal.pfx."),
+    PASS: ("PFX password", "Use the password set when exporting the PFX."),
+    TENANT: ("Sign-in tenant ID", "Overview > Directory (tenant) ID identifies the sign-in directory."),
+    CLIENT: ("Sign-in client ID", "Overview > Application (client) ID identifies the web app."),
+    "AZURE_AD_CLIENT_SECRET": ("Sign-in secret", "Certificates & secrets > Client secrets. Copy Value, never Secret ID."),
+    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Integration app > Overview > Directory (tenant) ID. Check the default.", None),
+    PARTNER: ("Partner client ID", "Integration app > Overview > Application (client) ID for app-only access."),
+    "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "Integration app > Certificates & secrets. Copy the client secret Value."),
+    "DEVICES_PROVIDER_WRITES_ENABLED": ("Device changes", "true permits real registrations, removals and moves. Leave false.", "false"),
+    "BACKGROUND_JOBS_ENABLED": ("Background jobs", "true runs sync, file validation and mail delivery. false pauses them.", "true"),
+    "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for private updates. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
+    "UPDATE_GITHUB_TOKEN": ("GitHub token", "GitHub > Developer settings > Fine-grained tokens, Contents read only.", ""),
+    KEY: ("Encryption key", "Enter generates a key for stored credentials. Or supply 32 bytes in base64.", ""),
+}
+SECTIONS = {HOST: "Console and network",
+            TENANT: "1. Sign-in app | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
+            "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Entra > App registrations > integration app\nAsk your CSP admin for this separate app. Example client ID format\n22222222-2222-2222-2222-222222222222",
+            "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
+SECRET = {KEY, PASS, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
+
+
+class Problem(Exception):
+    pass
+
+
+def read_answers(path):
+    answers = {}
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        key = canonical(key)
+        if not sep or key not in FIELDS:
+            name = key if sep and re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", key) else "invalid key"
+            raise Problem(f"Unknown setting {name} in {path.resolve()} line {number}. Check answers.env.example.")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key in answers and answers[key] != value:
+            raise Problem(f"Conflicting values for {key} in {path.resolve()}. Supply one value.")
+        answers[key] = value
+    return answers
+
+
+def address(a):
+    return "https://" + a[HOST] + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
+
+
+def redirects(a):
+    print("Web redirect URI for the sign-in app")
+    print(address(a) + "/api/auth/callback/azure-ad")
+    if a.get(EXTERNAL):
+        print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
+
+
+def relevant(key, a):
+    if key in (CERT, PRIVATE):
+        return a[MODE] == "pem"
+    if key in (PFX, PASS):
+        return a[MODE] == "pfx"
+    return True
+
+
+def certificate(a):
+    if a[MODE] == "internal":
+        return {}
+    if a[MODE] == "pem":
+        chain, private = Path(a[CERT]).read_bytes(), Path(a[PRIVATE]).read_bytes()
+    else:
+        for option in ([], ["-legacy"]):
+            try:
+                data = openssl("pkcs12", *option, "-nodes", "-in", a[PFX], "-passin", "stdin",
+                               data=(a[PASS] + "\n").encode())
+                break
+            except subprocess.CalledProcessError:
+                if option:
+                    raise
+        chain = b"".join(re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\n", data, re.S))
+        private = openssl("pkey", "-passin", "pass:", data=data)
+    if openssl("pkey", "-pubout", "-passin", "pass:", data=private) != openssl("x509", "-noout", "-pubkey", data=chain):
+        raise Problem("The key does not match the certificate. Check the CA export.")
+    check_names(chain, a)
+    return {"tls.crt": chain, "tls.key": private}
+
+
+def check_names(chain, a):
+    openssl("x509", "-noout", "-checkend", "0", data=chain)
+    for name in (a[HOST], a.get(EXTERNAL)):
+        if name:
+            check = subprocess.run(["openssl", "x509", "-noout", "-checkhost", name],
+                                   input=chain, capture_output=True, timeout=5)
+            if b" does match " not in check.stdout:
+                raise Problem(f"Certificate does not cover {name}. Edit the DNS name or certificate.")
+
+
+def validate(key, value, a):
+    if "'" in value or not value.isprintable():
+        return "Remove single quotes and control characters."
+    if key in (HOST, EXTERNAL):
+        if len(value) > 253 or "." not in value or not all(
+                re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in value.split(".")):
+            return "Enter a full DNS name without protocol, path or port."
+    elif key in (HTTPS, HTTP):
+        if not re.fullmatch("[1-9][0-9]{0,4}", value) or int(value) > 65535:
+            return "Choose a port from 1 to 65535."
+        if value == a.get(HTTPS if key == HTTP else HTTP):
+            return "Use different HTTP and HTTPS ports."
+        if not guest.free(int(value)):
+            return f"Port {value} is in use or unavailable. Choose another or type check again."
+    elif key == MODE and value not in ("pem", "pfx", "internal"):
+        return "Choose pem, pfx or internal."
+    elif key in (CERT, PRIVATE, PFX):
+        if not Path(value).is_file() or not os.access(value, os.R_OK):
+            return "Supply a readable file."
+        if key == CERT:
+            check_names(Path(value).read_bytes(), a)
+    elif key.endswith("_ID"):
+        if not re.fullmatch("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+            return "Copy the complete GUID including hyphens from Overview."
+        if key in (CLIENT, PARTNER) and value.lower() == a.get(PARTNER if key == CLIENT else CLIENT, "").lower():
+            return "Use separate client IDs for the two apps."
+    elif key.endswith("_ENABLED") and value not in ("true", "false"):
+        return "Enter true or false."
+    elif key == "UPDATE_REPOSITORY" and not re.fullmatch(REPOSITORY, value):
+        return "Enter owner/name."
+    elif key == "UPDATE_GITHUB_TOKEN" and not re.fullmatch(TOKEN, value):
+        return "Check the GitHub token format."
+    elif key == KEY and (not re.fullmatch("[A-Za-z0-9+/]{43}=", value) or len(base64.b64decode(value)) != 32):
+        return "Use a base64-encoded 32-byte key."
+
+
+def ask(key, a, unattended, edit=False):
+    label, reason, *defaults = FIELDS[key]
+    default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
+    if key == HOST and not unattended:
+        default = guest.output("hostname", "-f") or ""
+        if validate(HOST, default, a):
+            default = ""
+    if edit:
+        default = a.get(key, default)
+    value = None if edit else a.get(key)
+    previous = None
+    while True:
+        if value is None and not unattended:
+            print(reason)
+            clearable = key in (EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
+            if edit and clearable:
+                prompt = label + " (Enter keeps it, none clears it): "
+            elif edit and key in SECRET:
+                prompt = label + " (Enter keeps the current value): "
+            elif default:
+                prompt = label + f" (Enter for {default}): "
+            else:
+                prompt = label + (" (optional): " if defaults else " (required): ")
+            if key in SECRET and sys.stdin.isatty():
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    try:
+                        value = getpass.getpass(prompt)
+                    except getpass.GetPassWarning:
+                        raise Problem("Cannot hide the secret. Use a private terminal or answers file.")
+            else:
+                value = input(prompt)
+            if edit and clearable and value.lower() == "none":
+                a[key] = ""
+                return
+            if key in (CERT, PRIVATE, PASS, PFX) and value == "review":
+                a.setdefault(key, "")
+                return
+            if previous and key in (HTTPS, HTTP) and value.lower() == "check again":
+                value = previous
+        value = value or default
+        error = None
+        try:
+            if value:
+                error = validate(key, value, a)
+                if unattended and error == "Use separate client IDs for the two apps.":
+                    if key == PARTNER:
+                        print("attention  Both apps use the same client ID. Verify the app registrations.")
+                    error = None
+            elif not defaults:
+                error = "A value is required."
+            if key == PASS and not unattended and value.lower() == "change file":
+                ask(PFX, a, False, True)
+                value = None
+                continue
+            if not error and key in (PRIVATE, PASS):
+                certificate({**a, key: value})
+        except (OSError, ValueError, subprocess.SubprocessError, Problem) as exc:
+            error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
+        if not error:
+            a[key] = value
+            return
+        if unattended:
+            raise Problem(f"{key} — {error}")
+        print(error)
+        if key in (CERT, PRIVATE, PASS, PFX):
+            print("Type review to correct another item or change certificate mode.")
+        previous, value = value, None
+
+
+def docker_review():
+    print("Adds download.docker.com repository and enables and starts docker.service.")
+    print("Packages docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin,")
+    print("docker-compose-plugin and dnf-plugins-core or ca-certificates and curl.")
+
+
+def review(a, root, version, adding, bundle=None):
+    print(f"\nReview STYRIMP {version} in {root}")
+    print("Console", address(a))
+    print("Caddy publishes both TCP ports on all guest interfaces.")
+    print("Docker may change guest firewall rules. Restrict access before proceeding.")
+    print(f"Uses the images in {bundle}. No registry download." if bundle else
+          "Downloads Docker Hub and Microsoft images, npm and NuGet packages.")
+    print("Creates styrimp.env, certs, releases, current, backups, update and .updater.")
+    print("Docker volumes hold PostgreSQL, uploads, credentials and Caddy data.")
+    print("systemd units under /etc/systemd/system")
+    print("  styrimp-updater and styrimp-settings (.service, .path, .timer)")
+    print("  styrimp-certificate (.service, .path)")
+    if adding:
+        docker_review()
+    keys = [key for key in FIELDS if relevant(key, a)]
+    for i, key in enumerate(keys, 1):
+        value = a[key]
+        if key in SECRET:
+            value = "entered" if value else "generate" if key == KEY else "skipped"
+        print(textwrap.fill(f"{i:2}. {FIELDS[key][0]}  {value or 'none'}", width=79))
+    redirects(a)
+    return keys
+
+
+def wizard(a, root, version, adding, unattended, bundle=None):
+    for key in FIELDS:
+        if relevant(key, a):
+            if key in SECTIONS and not unattended:
+                print("\n" + SECTIONS[key])
+            ask(key, a, unattended)
+            if not unattended and (key == HTTPS or (key == EXTERNAL and a[key])):
+                redirects(a)
+    while True:
+        keys = review(a, root, version, adding, bundle)
+        invalid = False
+        try:
+            certificate(a)
+        except (Problem, OSError, ValueError, subprocess.SubprocessError) as exc:
+            message = str(exc) if isinstance(exc, Problem) else "Edit the certificate file, key or password."
+            if unattended:
+                raise Problem(message)
+            print("Invalid certificate.", message)
+            invalid = True
+        action = "install" if unattended else input("Item number to edit, install or cancel [cancel]: ").lower().strip()
+        if action in ("", "cancel"):
+            return False
+        if action == "install" and not invalid:
+            if adding and not unattended and input("Install Docker as shown? Type yes [no]: ") != "yes":
+                return False
+            return True
+        if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
+            key = keys[int(action)-1]
+            ask(key, a, False, True)
+            if key == MODE:
+                for dependent in (CERT, PRIVATE, PFX, PASS):
+                    if relevant(dependent, a) and dependent not in a:
+                        ask(dependent, a, False)

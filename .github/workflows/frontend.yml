@@ -1,0 +1,42 @@
+name: Frontend
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: platform-frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: platform-frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Tests
+        run: npm test
+      - name: Every class is styled and every style is used
+        run: npm run check:css
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          AZURE_AD_TENANT_ID: ci-placeholder
+          AZURE_AD_CLIENT_ID: ci-placeholder
+          AZURE_AD_CLIENT_SECRET: ci-placeholder
+      - name: Console access and proxy tests
+        run: npm run test:console
+      - name: Reject new lint and type errors
+        run: python3 ../tools/ci.py frontend

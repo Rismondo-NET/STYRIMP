@@ -1,0 +1,78 @@
+import { selectCustomer } from "@/lib/customer-selection"
+import type { DeviceOperation, DeviceProgress } from "@/lib/autopilot-operations"
+import { previewCustomers } from "@/components/licenses/preview-fixtures"
+import type { AutopilotCapabilitiesResponse, AutopilotDevice, AutopilotDeviceGroup } from "@/types/autopilot"
+import type { CustomerProvisionedUser } from "@/types/customers"
+
+export const autopilotCustomers = [...previewCustomers, {
+  ...previewCustomers[0], id: "cust-preview-2", name: "Fabrikam Services", tenantId: "00000000-0000-0000-0000-000000000003",
+  emailDomain: "fabrikam.example", status: "suspended", allowedModules: ["autopilot"],
+  autopilotPartnerCenterSyncEnabled: false, autopilotPartnerCenterDeviceCount: 8,
+  autopilotPartnerCenterSyncEligibleDeviceCount: 5, autopilotPartnerCenterLastSyncedAt: undefined,
+}]
+
+export function previewScope(requested?: string) {
+  const customerId = requested ? selectCustomer(autopilotCustomers, requested).customer?.id : undefined
+  return { customers: autopilotCustomers, customerId, unavailableId: customerId ? undefined : requested }
+}
+
+export const switcherPreviewCustomers = [...autopilotCustomers, ...[
+  "Alpine Services", "Bluebird Retail", "Cedar Logistics", "Northwind Research", "Tailspin Toys", "Woodgrove Bank",
+].map((name, index) => ({
+  ...previewCustomers[0], id: `cust-switcher-${index}`, name,
+  tenantId: `00000000-0000-0000-0000-${String(index + 10).padStart(12, "0")}`,
+}))]
+
+export const customerUsers: Record<string, CustomerProvisionedUser[]> = {
+  "cust-1": [
+    { userId: "preview-user", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000002", displayName: "Ava Richter", email: "ava@contoso.example", role: "Customer.DeviceOperator" },
+    { userId: "preview-user-2", hasContactEmail: false, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000004", displayName: "Noah Fischer", email: "noah@contoso.example", role: "Customer.Viewer" },
+  ],
+  "cust-preview-2": [
+    { userId: "preview-user-3", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000005", displayName: "Mia Weber", email: "mia@fabrikam.example", role: "Customer.Viewer" },
+  ],
+}
+
+export const capabilities: AutopilotCapabilitiesResponse = {
+  canReadDeviceGroups: true, canReadDevices: true, canUploadToExistingDeviceGroup: true,
+  canCreateDeviceGroup: true, canRemoveDevices: true, canMoveDevicesBetweenGroups: false,
+  canRenameDeviceGroup: false, notes: [],
+}
+const operations: DeviceOperation[] = [
+  { operationId: "preview-move", kind: "move", status: "completed", total: 2, succeeded: 2, failed: 0, createdAt: "2026-04-20T12:30:00Z" },
+  { operationId: "preview-upload", kind: "upload", status: "completed", total: 2, succeeded: 2, failed: 0, createdAt: "2026-04-19T08:15:00Z" },
+]
+const operationResults: DeviceProgress["results"] = ["PREVIEW-001", "PREVIEW-002"].map((serialNumber, index) => ({
+  row: index + 1, deviceId: null, serialNumber, sourceDeviceGroupId: "preview-office", targetDeviceGroupId: "preview-field", status: "moved", message: null, notProven: false,
+}))
+export const groups: AutopilotDeviceGroup[] = [
+  { deviceGroupId: "preview-office", deviceGroupName: "Office laptops", createdAt: "2026-04-18T09:00:00Z", deviceCount: 8, source: "partner_center" },
+  { deviceGroupId: "preview-field", deviceGroupName: "Field devices", createdAt: "2026-04-19T09:00:00Z", deviceCount: 8, source: "partner_center" },
+]
+export const devices: AutopilotDevice[] = Array.from({ length: 16 }, (_, i) => ({
+  id: `preview-device-${i + 1}`, serialNumber: `CONTOSO-${String(i + 1).padStart(4, "0")}`,
+  productKeyPresent: i % 3 === 0, hardwareHashPresent: i % 3 !== 0 && i % 4 !== 1,
+  manufacturer: i % 2 ? "Lenovo" : "Dell", model: i % 2 ? "ThinkPad T14" : "Latitude 5450",
+  deviceGroupId: groups[i % 2].deviceGroupId, deviceGroupName: groups[i % 2].deviceGroupName,
+  uploadedBy: "operator@contoso.example", uploadedDate: "2026-04-20T12:00:00Z",
+  policyId: null, profileId: i % 3 ? "preview-profile" : null, source: "partner_center",
+}))
+
+// A closed in-memory transport: unknown reads and all writes stay local.
+export const fixtureRequest: typeof fetch = async (input, init) => {
+  const path = new URL(String(input), "http://preview.invalid").pathname
+  if (init?.method && init.method !== "GET") {
+    return Response.json({ message: "Preview only. Changes are disabled." }, { status: 403 })
+  }
+  if (path === "/api/admin/customers") return Response.json(autopilotCustomers)
+  const customer = autopilotCustomers.find(entry => path === `/api/admin/customers/${entry.id}`)
+  if (customer) return Response.json({ customer, users: customerUsers[customer.id] || [] })
+  if (path.endsWith("/capabilities")) return Response.json(capabilities)
+  const operation = path.match(/customers\/([^/]+)\/.*\/operations(\/.+)?$/)
+  // Only the first customer has uploads and moves, so the empty state can be seen too.
+  if (operation?.[2]) return Response.json({ operation: operations.find(item => operation[2] === `/${item.operationId}`) ?? operations[0], results: operationResults })
+  if (operation) return Response.json({ items: operation[1] === autopilotCustomers[0].id ? operations : [] })
+  if (path.endsWith("/device-groups")) return Response.json({ items: groups, totalCount: groups.length })
+  if (path.endsWith("/devices")) return Response.json({ items: devices, totalCount: devices.length, deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })
+  return Response.json({ message: "No fixture is available for this preview action." }, { status: 404 })
+}

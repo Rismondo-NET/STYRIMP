@@ -1,0 +1,124 @@
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import { createRequire } from "node:module"
+import { test } from "node:test"
+import vm from "node:vm"
+import ts from "typescript"
+import { buildClientSecretsFixture } from "../components/preview/client-secrets-request.ts"
+import * as presentation from "../lib/client-secrets/presentation.ts"
+
+const require = createRequire(import.meta.url)
+const filename = new URL("../components/client-secrets/ClientSecretsPage.tsx", import.meta.url)
+const { outputText } = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+})
+
+function descendants(element) {
+  if (!element || typeof element !== "object") return []
+  return [element, ...[element.props?.children, element.props?.footer].flat(Infinity).flatMap(descendants)]
+}
+
+function pageHarness(request) {
+  const states = []
+  let hook = 0
+  const exports = {}
+  vm.runInNewContext(outputText, {
+    exports, fetch: request, Date,
+    FormData: class {
+      constructor(form) { this.form = form }
+      get(name) { return this.form.fields[name] }
+    },
+    require(name) {
+      if (name === "react") return {
+        useState(initial) {
+          const index = hook++
+          if (!(index in states)) states[index] = initial
+          return [states[index], value => { states[index] = value }]
+        },
+      }
+      if (name === "next/navigation") return { useRouter: () => ({ refresh() {} }) }
+      if (name === "@/lib/datetime") return require("../lib/datetime.ts")
+      if (name === "@/lib/client-secrets/presentation") return presentation
+      if (name === "@/types/client-secrets") return require("../types/client-secrets.ts")
+      if (name.startsWith("@/components/ui/")) {
+        const component = () => null
+        return { __esModule: true, default: component, Button: component, Input: component, Badge: component }
+      }
+      return require(name)
+    },
+  }, { filename: filename.pathname })
+  const initialStatus = buildClientSecretsFixture()
+  const render = () => {
+    hook = 0
+    return descendants(exports.default({ initialStatus, request, preview: true }))
+  }
+  render().find(item => item.props?.["aria-label"] === "Replace secret for Entra sign-in").props.onClick()
+  const form = {
+    fields: { replacement: "", expiry: "01.01.2030" },
+    resets: 0,
+    reset() { this.fields = { replacement: "", expiry: "" }; this.resets++ },
+  }
+  return {
+    render, form,
+    input(value) {
+      form.fields.replacement = value
+      render().find(item => item.props?.name === "replacement").props.onChange({ target: { value } })
+    },
+    async submit() {
+      render().find(item => item.props?.id === "replace-client-secret").props.onSubmit({ preventDefault() {}, currentTarget: form })
+      await new Promise(resolve => setImmediate(resolve))
+    },
+  }
+}
+
+test("replacement submits a trimmed value and clears the write-only fields", async () => {
+  const calls = []
+  const page = pageHarness(async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) })
+    return Response.json(buildClientSecretsFixture())
+  })
+  page.input(" \t synthetic~value.with+punc \n ")
+  await page.submit()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET")
+  assert.equal(calls[0].body.value, "synthetic~value.with+punc")
+  assert.equal(calls[0].body.expiresAt, "2030-01-01T22:59:59.999Z")
+  assert.equal(calls[0].body.expectedRevision, "preview-revision-1")
+  assert.equal(page.form.fields.replacement, "")
+  assert.equal(page.render().some(item => item.props?.id === "replace-client-secret"), false)
+})
+
+test("GUID pastes show the warning and block both the button and direct form submission until changed", async () => {
+  let calls = 0
+  const page = pageHarness(async () => { calls++; return Response.json(buildClientSecretsFixture()) })
+  page.input(" 00000000-0000-0000-0000-000000000001 ")
+  assert.equal(page.render().find(item => item.props?.form === "replace-client-secret").props.disabled, true)
+  assert.equal(page.render().find(item => item.props?.name === "replacement").props["aria-invalid"], true)
+  assert.equal(page.render().find(item => item.props?.role === "alert").props.children, "This looks like a Secret ID. Paste the secret Value instead.")
+  await page.submit()
+  assert.equal(calls, 0)
+  page.input("synthetic-preview-value")
+  assert.equal(page.render().some(item => item.props?.role === "alert"), false)
+  assert.equal(page.render().find(item => item.props?.form === "replace-client-secret").props.disabled, false)
+  await page.submit()
+  assert.equal(calls, 1)
+})
+
+test("whitespace-only pastes fail locally and clear fields without submitting", async () => {
+  let calls = 0
+  const page = pageHarness(async () => { calls++; return Response.json(buildClientSecretsFixture()) })
+  page.input(" \t\n ")
+  await page.submit()
+  assert.equal(calls, 0)
+  assert.equal(page.form.fields.replacement, "")
+  assert.match(page.render().find(item => item.props?.role === "alert").props.children, /expiry date in the future/)
+})
+
+test("a rejected replacement clears fields and displays only the API's safe message", async () => {
+  const message = "This client secret has expired in Entra. Create a new secret and paste its Value."
+  const page = pageHarness(async () => Response.json({ message }, { status: 400 }))
+  page.input("synthetic-preview-value")
+  await page.submit()
+  assert.equal(page.form.fields.replacement, "")
+  assert.equal(page.render().find(item => item.props?.role === "alert").props.children, message)
+})

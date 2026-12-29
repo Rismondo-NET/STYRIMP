@@ -1,0 +1,78 @@
+namespace Platform.Core.Services;
+
+public static class ClientSecretKeys
+{
+    public const string AzureAd = "AZURE_AD_CLIENT_SECRET";
+    public const string PartnerCenter = "PARTNER_CENTER_CLIENT_SECRET";
+    public static readonly string[] All = [AzureAd, PartnerCenter];
+    public static bool IsSupported(string key) => All.Contains(key, StringComparer.Ordinal);
+}
+
+public sealed class ClientSecretException(string code, string message, int statusCode = 503) : Exception(message)
+{
+    public string Code { get; } = code;
+    public int StatusCode { get; } = statusCode;
+    public string? RetryAfter { get; init; }
+}
+
+public sealed class ClientSecretValue
+{
+    public string Value { get; init; } = string.Empty;
+    public DateTimeOffset ExpiresAt { get; init; }
+    public DateTimeOffset ChangedAt { get; init; }
+    public override string ToString() => "[redacted client secret]";
+}
+
+public sealed class ClientSecretPayload
+{
+    public Guid Revision { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
+    public Dictionary<string, ClientSecretValue> Credentials { get; init; } = new(StringComparer.Ordinal);
+}
+
+public sealed class CurrentClientSecret(string value, Guid revision)
+{
+    public string Value { get; } = value;
+    public Guid Revision { get; } = revision;
+    public override string ToString() => "[redacted client secret]";
+}
+
+public sealed record ClientSecretMetadata(
+    string Key, bool Configured, string Source, DateTimeOffset? ExpiresAt,
+    DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired);
+
+public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, IReadOnlyList<ClientSecretMetadata> Credentials);
+
+public sealed class ClientSecretOperation
+{
+    public Guid Revision { get; init; }
+    public Guid PreviousRevision { get; init; }
+    public Guid? UserId { get; init; }
+    public string Key { get; init; } = string.Empty;
+    public string Source { get; init; } = "console";
+    public string? Reason { get; init; }
+    public DateTimeOffset RequestedAt { get; init; }
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+public sealed class PendingClientSecretRotation
+{
+    public ClientSecretOperation Operation { get; init; } = new();
+    public ClientSecretPayload Payload { get; init; } = new();
+}
+
+public interface IClientSecretValidator
+{
+    Task ValidateAsync(string key, string value, CancellationToken cancellationToken);
+}
+
+public interface IClientSecretRotationAudit
+{
+    Task WriteAsync(ClientSecretOperation operation, string phase, CancellationToken cancellationToken);
+    Task<bool> ExistsAsync(Guid revision, string phase, CancellationToken cancellationToken);
+}
+
+public interface IRuntimeClientSecrets
+{
+    CurrentClientSecret GetCurrent(string key);
+}

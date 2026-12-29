@@ -1,0 +1,131 @@
+export type CustomerListItem = {
+  id: string
+  name: string
+  tenantId: string
+  emailDomain?: string
+  status: string
+  userCount: number
+  allowedModules: string[]
+  autopilotPartnerCenterSyncEnabled: boolean
+  autopilotPartnerCenterLastSyncedAt?: string
+  autopilotPartnerCenterLastFailedAt?: string
+  autopilotPartnerCenterDeviceCount: number
+  autopilotPartnerCenterSyncEligibleDeviceCount: number
+  licensesSyncEnabled: boolean
+  licensesLastSyncAttemptAt?: string
+  licensesLastSyncSuccessAt?: string
+  licensesLastSyncStatus?: string
+  licensesLastSyncError?: string
+  licensesCommerceMode: string
+}
+
+export type CustomerSummary = {
+  id: string
+  name: string
+  tenantId: string
+  emailDomain?: string
+  status: string
+  allowedModules: string[]
+  disabledModules?: string[]
+  autopilotPartnerCenterSyncEnabled: boolean
+  autopilotPartnerCenterLastSyncedAt?: string
+  autopilotPartnerCenterLastFailedAt?: string
+  autopilotPartnerCenterDeviceCount: number
+  autopilotPartnerCenterSyncEligibleDeviceCount: number
+  licensesSyncEnabled: boolean
+  licensesLastSyncAttemptAt?: string
+  licensesLastSyncSuccessAt?: string
+  licensesLastSyncStatus?: string
+  licensesLastSyncError?: string
+  licensesCommerceMode: string
+}
+
+export type CustomerProvisionedUser = {
+  userId: string
+  entraOid: string
+  displayName: string
+  email: string
+  hasContactEmail: boolean
+  requestUpdatesEnabled: boolean
+  role: string
+}
+
+export type CustomerDetail = {
+  customer: CustomerSummary
+  users: CustomerProvisionedUser[]
+}
+
+export type CustomerAutopilotPartnerCenterSyncResult = {
+  customerId: string
+  trigger: string
+  deviceGroupCount: number
+  syncedDeviceCount: number
+  removedDeviceCount: number
+  syncEligibleDeviceCount: number
+  completedAt: string
+}
+
+export type CustomerLicenseCapabilities = {
+  canManageActions: boolean
+  providerWritesEnabled: boolean
+  commerceMode: string
+  message: string
+}
+
+export type CustomerLicenseSubscriptionsSummary = {
+  outcome: "synced" | "disabled" | "superseded"
+  totalSubscriptions: number
+  azurePlanCount: number
+  lastSeenAt?: string | null
+}
+
+export type LicenseSubscriptionSummaryItem = {
+  id: string
+  partnerCenterSubscriptionId: string
+  friendlyName?: string | null
+  skuPartNumber?: string | null
+  offerId?: string | null
+  quantity?: number | null
+  status?: string | null
+  termDuration?: string | null
+  billingCycle?: string | null
+  autoRenewEnabled?: boolean | null
+  termEnd?: string | null
+  noEndDate?: boolean
+  cancellationAllowedUntilDate?: string | null
+  isAzurePlan: boolean
+  lastSeenAt: string
+}
+
+export type LicenseCommerceActionSummary = {
+  offerChecked?: boolean | null
+  id: string
+  customerId: string
+  partnerCenterSubscriptionId?: string | null
+  actionType: string
+  status: string
+  requestedQuantity?: number | null
+  requestedSeatDelta?: number | null
+  targetOfferId?: string | null
+  targetSkuId?: string | null
+  productTitle?: string | null
+  termDuration?: string | null
+  billingPlan?: string | null
+  targetAzureSubscriptionName?: string | null
+  confirmationNote?: string | null
+  failureReason?: string | null
+  azureSubscription?: boolean
+  decidedAt?: string | null
+  decidedByDisplayName?: string | null
+  decisionNote?: string | null
+  canCancel?: boolean
+  canDecide?: boolean
+  canComplete?: boolean
+  canDelete?: boolean
+  providerWriteAttempted: boolean
+  createdByDisplayName?: string | null
+  createdByEmail?: string | null
+  createdAt: string
+  updatedAt: string
+  executedAt?: string | null
+}

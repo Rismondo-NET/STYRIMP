@@ -1,0 +1,38 @@
+{
+  "name": "platform-frontend",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "version": "0.5.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "next build",
+    "demo": "node scripts/demo.mjs",
+    "dev": "next dev",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test \"scripts/*.test.mjs\" \"lib/*.test.mjs\" \"lib/client-secrets/*.test.mjs\"",
+    "test:console": "node --experimental-strip-types --test scripts/console-access.mjs scripts/standalone-packages.mjs",
+    "test:client-secrets": "node --test lib/client-secrets/*.test.mjs",
+    "test:autopilot": "node --experimental-strip-types --test lib/autopilot-data.test.mjs lib/csv-export.test.mjs",
+    "check:css": "node scripts/check-css-classes.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.104.0",
+    "lucide-react": "^1.48.0",
+    "next": "^16.5.3",
+    "next-auth": "5.0.0-beta.32",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
+    "typescript": "6.0.3"
+  }
+}

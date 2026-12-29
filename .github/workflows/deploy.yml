@@ -1,0 +1,45 @@
+name: Deployment
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Installer scripts and Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check installer scripts
+        run: |
+          for script in deploy/*.sh; do bash -n "$script"; done
+          shellcheck -x -S warning deploy/*.sh
+          python3 deploy/tests/client-secrets_test.py
+          python3 deploy/tests/compose-environment_test.py
+          python3 deploy/tests/updater_test.py
+          python3 deploy/tests/images_test.py
+          python3 deploy/tests/certificate_test.py
+          python3 deploy/tests/settings_test.py
+          python3 deploy/tests/installer_test.py
+      - name: Validate compose file
+        working-directory: deploy
+        env:
+          STYRIMP_VERSION: ci
+          STYRIMP_HOSTNAME: styrimp.example.test
+          STYRIMP_PUBLIC_URL: https://styrimp.example.test
+          POSTGRES_PASSWORD: ci
+          AUTH_SECRET: ci
+          AZURE_AD_TENANT_ID: ci
+          AZURE_AD_CLIENT_ID: ci
+          AZURE_AD_CLIENT_SECRET: ci
+          PARTNER_CENTER_TENANT_ID: ci
+          PARTNER_CENTER_CLIENT_ID: ci
+          PARTNER_CENTER_CLIENT_SECRET: ci
+          CLIENT_SECRETS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: docker compose -f docker-compose.yml config --quiet

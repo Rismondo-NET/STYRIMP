@@ -1,0 +1,14 @@
+* text=auto
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.yml text eol=lf
+*.woff2 binary
+
+# Kept in the source repository, left out of release archives and of anything published (tools/release_check.py).
+/AGENTS.md export-ignore
+/apply_migration.sql export-ignore
+/caddy export-ignore
+/platform-frontend/.mcp.json export-ignore
+/platform-frontend/out export-ignore

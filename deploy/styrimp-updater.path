@@ -1,0 +1,10 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Watch for STYRIMP platform update requests
+
+[Path]
+PathExists=/opt/skye/update/inbox/request.json
+Unit=styrimp-updater.service
+
+[Install]
+WantedBy=multi-user.target

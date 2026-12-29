@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for STYRIMP releases daily
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+AccuracySec=1s
+Persistent=true
+Unit=styrimp-updater.service
+
+[Install]
+WantedBy=timers.target

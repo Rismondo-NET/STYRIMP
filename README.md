@@ -1,0 +1,77 @@
+![STYRIMP. Your inbox isn't a service portal. Three forwarded mails about a laptop become one service request.](docs/images/styrimp-header.png)
+
+# STYRIMP
+
+STYRIMP is a self-hosted portal for Microsoft Cloud Solution Provider (CSP) partners. Your staff manage customers in the partner console. Each customer signs in to a portal that shows only its own tenant.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img alt="Partner console, Overview: licenses, Azure, devices and open orders of a fictional customer, with the points that need attention" src="docs/images/overview-light.png">
+</picture>
+
+All pictures show fictional data.
+
+## What it does
+
+| Area | What you can do |
+| --- | --- |
+| Licenses | See every subscription with renewal dates and cancellation deadlines, browse the price list and send a request |
+| Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message |
+| Azure | See Azure plans and subscriptions, request a new one |
+| Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
+| Billing | Upload the Microsoft price list, set a markup and see estimated recurring charges |
+| Administration | Roles from Entra ID, notifications, certificate, backups, updates, API access and an activity log |
+
+**STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/subscriptions-dark.png">
+  <img alt="Customer portal, Licenses: subscriptions with renewal date, cancellation deadline and a request button" src="docs/images/subscriptions-light.png">
+</picture>
+
+## Try it without a tenant
+
+With Node 24, from the source folder:
+
+```bash
+cd platform-frontend
+npm ci
+npm run demo
+```
+
+Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your computer with invented customers. It connects to nothing. Your browser remembers only the demo cart and display choices.
+
+## Install it
+
+You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations in Microsoft Entra ID.
+
+1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures.
+2. Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:
+
+   ```bash
+   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256
+   ```
+
+3. Unpack it and run `sudo ./deploy/install.sh --check`. The check changes nothing.
+
+## Documentation
+
+- [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
+- [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
+- [Price lists and estimates](docs/PRICE-LISTS.md)
+- [API](docs/API.md), including read-only access for other systems
+- [Changelog](CHANGELOG.md)
+
+## Help and contributing
+
+[Open an issue](https://github.com/Rismondo-NET/STYRIMP/issues/new/choose) for a question or a problem. Leave out customer data. Report security problems [privately](SECURITY.md). [Contributing](CONTRIBUTING.md) explains how to build and test.
+
+STYRIMP belongs to the IMP family with FLYTIMP (software deployment) and VERNIMP (certificates). Each product runs on its own.
+
+[Third-party notices](THIRD-PARTY-NOTICES.md). STYRIMP is not a Microsoft product.
+
+## License
+
+Copyright 2026 the STYRIMP authors
+
+STYRIMP's own code is licensed under [AGPL-3.0-only](LICENSE). Third-party software, fonts and brand artwork retain their own terms. See [Third-party notices](THIRD-PARTY-NOTICES.md).

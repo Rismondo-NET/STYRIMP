@@ -1,0 +1,229 @@
+import NextAuth from "next-auth"
+import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
+
+const tenantId = process.env.AZURE_AD_TENANT_ID
+const clientId = process.env.AZURE_AD_CLIENT_ID
+const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`
+const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`
+const apiScope = `api://${clientId}/access_as_user`
+const accessTokenRefreshBufferMs = 60_000
+
+if (!tenantId || !clientId) {
+  throw new Error("Missing Azure AD authentication environment variables.")
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const parts = token.split(".")
+  if (parts.length < 2) {
+    return null
+  }
+
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/")
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")
+    return JSON.parse(Buffer.from(padded, "base64").toString("utf8"))
+  } catch {
+    return null
+  }
+}
+
+function normalizeRoles(roles: unknown): string[] {
+  if (Array.isArray(roles)) {
+    return roles.filter((value): value is string => typeof value === "string")
+  }
+
+  if (typeof roles === "string" && roles.length > 0) {
+    return [roles]
+  }
+
+  return []
+}
+
+function extractClaimSet(claims: Record<string, unknown> | null) {
+  return {
+    iss: typeof claims?.iss === "string" ? claims.iss : undefined,
+    aud: typeof claims?.aud === "string" ? claims.aud : undefined,
+    tid: typeof claims?.tid === "string" ? claims.tid : undefined,
+    oid: typeof claims?.oid === "string" ? claims.oid : undefined,
+    sub: typeof claims?.sub === "string" ? claims.sub : undefined,
+    idp: typeof claims?.idp === "string" ? claims.idp : undefined,
+    preferred_username:
+      typeof claims?.preferred_username === "string"
+        ? claims.preferred_username
+        : undefined,
+    email: typeof claims?.email === "string" ? claims.email : undefined,
+    scp: typeof claims?.scp === "string" ? claims.scp : undefined,
+    roles: normalizeRoles(claims?.roles),
+  }
+}
+
+function getAccessTokenExpiry(accessToken: string): number | undefined {
+  const claims = decodeJwtPayload(accessToken)
+  return typeof claims?.exp === "number" ? claims.exp * 1000 : undefined
+}
+
+// Entra decided that this user has to sign in again. Everything else, such as an outage or an
+// expired client secret, is temporary for the user and keeps the session.
+const rejectedRefresh = new Set<unknown>(["invalid_grant", "interaction_required", "login_required", "consent_required"])
+
+async function refreshAccessToken(token: any) {
+  // Without a refresh token the user signs in again. Auth.js ends the session for null.
+  if (!token.refreshToken) return null
+
+  try {
+    const { value: clientSecret } = await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")
+    const response = await fetch(tokenEndpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: token.refreshToken,
+        scope: `openid profile email offline_access ${apiScope}`,
+      }),
+    })
+
+    const refreshed = await response.json()
+
+    if (rejectedRefresh.has(refreshed?.error)) return null
+
+    if (!response.ok) {
+      throw new Error(typeof refreshed?.error_description === "string" ? refreshed.error_description : "Token refresh failed.")
+    }
+
+    const accessClaims = decodeJwtPayload(refreshed.access_token)
+
+    return {
+      ...token,
+      accessToken: refreshed.access_token,
+      accessTokenExpiresAt:
+        typeof refreshed.expires_in === "number"
+          ? Date.now() + refreshed.expires_in * 1000
+          : getAccessTokenExpiry(refreshed.access_token),
+      refreshToken: refreshed.refresh_token ?? token.refreshToken,
+      accessTokenClaims: extractClaimSet(accessClaims),
+      roles: normalizeRoles(accessClaims?.roles),
+      error: undefined,
+    }
+  } catch {
+    return {
+      ...token,
+      error: "RefreshAccessTokenError",
+    }
+  }
+}
+
+function isRecoverableSessionError(error: unknown) {
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  return error.name === "JWTSessionError" || error.message.includes("no matching decryption secret")
+}
+
+export async function safeAuth() {
+  try {
+    return await auth()
+  } catch (error) {
+    if (isRecoverableSessionError(error)) {
+      console.warn("[auth] Recoverable session decode failure; treating request as signed out.")
+      return null
+    }
+
+    throw error
+  }
+}
+
+export const { handlers, auth, signIn, signOut } = NextAuth(async () => ({
+  trustHost: true,
+  providers: [
+    {
+      id: "azure-ad",
+      name: "Azure Active Directory",
+      type: "oidc",
+      issuer,
+      clientId,
+      clientSecret: (await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")).value,
+      checks: ["pkce", "state", "nonce"],
+      idToken: true,
+      authorization: {
+        params: {
+          scope: `openid profile email offline_access ${apiScope}`,
+          prompt: "select_account",
+        },
+      },
+      profile(profile: any) {
+        return {
+          id: profile.oid ?? profile.sub,
+          name: profile.name ?? profile.preferred_username ?? null,
+          email: profile.preferred_username ?? profile.email ?? null,
+          image: null,
+        }
+      },
+    },
+  ],
+  callbacks: {
+    async jwt({ token, account, profile }: any) {
+      if (account?.id_token) {
+        const claims = decodeJwtPayload(account.id_token)
+        token.idToken = account.id_token
+        token.oid = typeof claims?.oid === "string" ? claims.oid : typeof claims?.sub === "string" ? claims.sub : undefined
+        token.tid = typeof claims?.tid === "string" ? claims.tid : undefined
+        token.rawClaims = extractClaimSet(claims)
+        token.name = typeof claims?.name === "string" ? claims.name : typeof profile?.name === "string" ? profile.name : token.name
+        token.email =
+          typeof claims?.preferred_username === "string"
+            ? claims.preferred_username
+            : typeof profile?.email === "string"
+              ? profile.email
+              : token.email
+      }
+
+      if (account?.access_token) {
+        const accessClaims = decodeJwtPayload(account.access_token)
+        token.accessToken = account.access_token
+        token.accessTokenExpiresAt =
+          typeof account.expires_at === "number"
+            ? account.expires_at * 1000
+            : getAccessTokenExpiry(account.access_token)
+        token.refreshToken = account.refresh_token ?? token.refreshToken
+        token.accessTokenClaims = extractClaimSet(accessClaims)
+        token.roles = normalizeRoles(accessClaims?.roles)
+        token.error = undefined
+      }
+
+      if (!token.accessToken) {
+        return token
+      }
+
+      if (typeof token.accessTokenExpiresAt === "number" && Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs) {
+        return token
+      }
+
+      return refreshAccessToken(token)
+    },
+    async session({ session, token }: any) {
+      if (session.user) {
+        session.user.oid = token.oid
+        session.user.tid = token.tid
+        // Older cookies may still carry roles copied from an ID token before a refresh.
+        session.user.roles = normalizeRoles(token.accessTokenClaims ? token.accessTokenClaims.roles : token.roles)
+        session.user.rawClaims = token.rawClaims
+        session.user.accessTokenClaims = token.accessTokenClaims
+        session.user.name = token.name ?? session.user.name
+        session.user.email = token.email ?? session.user.email
+      }
+
+      session.accessToken = token.accessToken
+      session.error = token.error
+
+      return session
+    },
+  },
+  pages: {
+    signIn: "/login",
+  },
+}))

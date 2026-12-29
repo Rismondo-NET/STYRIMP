@@ -1,0 +1,1551 @@
+# API
+
+API contracts, route naming, and current Wave 1 reality.
+Read this before changing controllers, DTOs, or frontend API calls.
+
+---
+
+## Rules
+
+- Public production routes use `/api/v1/`
+- Any active non-v1 route must be treated as legacy or internal and documented explicitly
+- Route segments use `kebab-case`
+- JSON properties use `camelCase`
+- Response timestamps use ISO 8601 UTC
+- User-facing errors must be plain language and safe to show in the UI
+- Never expose stack traces, raw provider payloads, or `provider_error_raw`
+- Customer routes enforce customer scope on every request
+- Partner routes require `Partner.Admin`. `Partner.DeviceOperator` works on devices only: the Autopilot device
+  routes, the customer list (without license fields), the manual device sync, and the device part of alerts and
+  activity. Every other route answers 403 for this role, also with a customer ID. A new route starts closed.
+
+### API versioning
+
+- `/api/v1/` is the public contract
+- Breaking changes go into `/api/v2/`, not in-place changes to v1
+- A small number of active routes still exist outside `/api/v1/`; those are legacy or internal only
+
+---
+
+## Request context and role model
+
+- Entra app roles in the access token are authoritative at runtime
+- A customer role opens only its own areas, and only the modules enabled for its customer:
+
+| Role | Opens | May change |
+| --- | --- | --- |
+| `Customer.Viewer` | Devices, Licenses with prices, Azure, Orders | Nothing |
+| `Customer.DeviceOperator` | Devices | Upload, move and remove Autopilot devices |
+| `Customer.LicenseManager` | Licenses with prices, Azure, Orders | Submit license and Azure requests |
+| `Customer.BillingReader` | Billing | Nothing |
+| `Customer.Admin` | All of the above and Portal modules | All of the above and portal module choices |
+
+- The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
+- A user can hold several roles and gets the areas of all of them. A sign-in with a role STYRIMP does not know is refused
+- The backend resolves the authenticated request context once per request
+- User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
+- Login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
+- Customer suspension is enforced on every authenticated request, not only at login
+- Partner Center calls always use the integration app credentials, never the customer bearer token
+
+Request context carries:
+- `userId`
+- `customerId`
+- `roles`
+
+---
+
+## Customer portal modules
+
+`GET` and `PUT /api/v1/customers/{customerId}/modules` require authentication, an active customer,
+customer scope and the exact `Customer.Admin` role for that organisation. Other customers, other roles
+and partner staff receive 403. No module is required, so `/settings/modules` works with every switch off.
+Both responses use `Cache-Control: no-store`. The console checks the origin on PUT.
+
+- GET returns only the modules the partner permits, for example `[{"key":"licenses","enabled":false}]`.
+- PUT requires the original GET result and the complete new selection, for example
+  `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
+  An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
+  `costs`, `prices`). Unknown or unpermitted keys return 400 without changes.
+  Under a row lock the API checks active status again (403 for suspension), then compares the
+  original keys and switches with current settings. A difference returns 409 and changes nothing.
+  Reload the page before editing again. Success returns the updated GET representation.
+  A change records `customer.disabled_modules.changed` with the disabled keys before and after.
+  Saving an unchanged selection creates no event.
+
+On every customer request the API subtracts the disabled keys from the partner’s permitted list
+before applying role restrictions. Withdrawing permission retains the choice for a later grant.
+Partner customer summaries may include `disabledModules`, limited to currently permitted keys.
+Only partner staff change `allowedModules` through the existing partner route. Portal choices leave
+partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
+People still receive decision emails for requests they submitted.
+
+## Provider error handling
+
+Every provider failure stores two distinct fields:
+
+- `user_error_reason`: plain language, safe for UI
+- `provider_error_raw`: full provider payload, internal only
+
+Never return `provider_error_raw` in any API response.
+
+HTTP mapping rules for the Partner Center Device Group surface:
+- `400`: validation or provider payload issue, plain-language message only
+- `404`: local customer, Device Group, or device not found per route semantics
+- `409`: provider conflict when returned by Partner Center
+- `429`: provider throttling, honor `Retry-After`
+- `502`: Partner Center authorization or upstream provider failure
+
+---
+
+## Current Wave 1 Autopilot CSV contract
+
+Template download route:
+
+- `GET /api/v1/devices/autopilot/template`
+
+Current template header:
+
+```csv
+Device Serial Number,Windows Product ID,Hardware Hash,Manufacturer name,Device model
+```
+
+Per-row supported identity modes:
+- Hardware Hash only
+- Windows Product ID only
+- Device Serial Number + Manufacturer name + Device model
+
+Parser precedence when multiple identity inputs are present:
+1. Hardware Hash
+2. Windows Product ID
+3. Device Serial Number + Manufacturer name + Device model
+
+Important CSV rules:
+- Do not require Hardware Hash universally
+- `Group Tag` is not part of the Partner Center registration identity set
+- `Group Tag` is still accepted as an optional extra input column by the parser, but it is not part of row identity
+- `Manufacturer name` and `Device model` must match OEM and Partner Center values exactly
+- Friendly marketing names can fail even when auth and payload shape are correct
+- Upload size limit is `10 MB`
+- Maximum rows per upload or JSON create request is `5000`
+
+---
+
+## Active versioned routes
+
+### Authenticated user routes
+
+| Method | Route | Purpose |
+|--------|-------|---------|
+| GET | `/api/v1/me` | Return authenticated user context from the access token |
+| GET | `/api/v1/modules` | All modules with `enabled` for the authenticated user. `comingSoon` is kept for compatibility and is false for every built module |
+| GET | `/api/v1/devices/autopilot/template` | Download the current Autopilot CSV template |
+| POST | `/api/v1/customers/{customerId}/devices/autopilot/batches` | Create a local platform upload batch from a CSV |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/batches/{batchId}` | Return a local platform batch detail |
+| GET | `/api/v1/customers/{customerId}/ping` | Customer-scope verification route used for live auth and scope proof |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for the current customer |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for the current customer |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/devices` | Flatten Partner Center-visible devices across all Device Groups for the current customer |
+| POST | `/api/v1/customers/{customerId}/devices/autopilot/device-groups/{deviceGroupId}/devices/upload` | Upload CSV devices into an existing Device Group |
+| POST | `/api/v1/customers/{customerId}/devices/autopilot/device-groups` | Create a Device Group with at least one initial device |
+| DELETE | `/api/v1/customers/{customerId}/devices/autopilot/device-groups/{deviceGroupId}/devices` | Remove up to 100 devices from a Device Group |
+| POST | `/api/v1/customers/{customerId}/devices/autopilot/moves/preflight` | Check all selections and identify registrations that are not proven |
+| POST | `/api/v1/customers/{customerId}/devices/autopilot/moves` | Start a background move of up to 100 devices |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/operations` | List recent moves and Partner Center uploads |
+| GET | `/api/v1/customers/{customerId}/devices/autopilot/operations/{operationId}` | Read progress and individual device results |
+
+Customer route rules:
+- Authenticated user required
+- Customer scope required on every route
+- `autopilot` module entitlement required
+- Write operations require `Customer.DeviceOperator`, `Customer.Admin` or a partner role
+
+### Partner routes
+
+| Method | Route | Purpose |
+|--------|-------|---------|
+| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
+| POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
+| GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
+| GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
+| GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/devices` | Flatten Partner Center-visible devices across all Device Groups for a customer |
+| POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups/{deviceGroupId}/devices/upload` | Upload CSV devices into an existing Device Group |
+| POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | Create a Device Group with at least one initial device |
+| DELETE | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups/{deviceGroupId}/devices` | Remove up to 100 devices from a Device Group |
+| POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/moves/preflight` | Check all selections and identify registrations that are not proven |
+| POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/moves` | Start a background move of up to 100 devices |
+| GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations` | List recent moves and Partner Center uploads |
+| GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations/{operationId}` | Read progress and individual device results |
+
+Partner route rules:
+- `Partner.Admin` or `Partner.DeviceOperator`
+- Partner roles bypass customer scope checks, but the target customer is still resolved from the local `customers` table
+
+Route notes:
+- `customerId` in the route is the local platform `customers.id` UUID
+- The backend resolves the Partner Center tenant and customer identifier internally
+- Product Device Groups map to Partner Center `deviceBatches`
+- Device Groups are not documented as Intune `groupTag` or Entra `OrderID`
+
+---
+
+## Inventory refresh
+
+- `POST /api/v1/customers/{customerId}/licenses/refresh` and `POST /api/v1/customers/{customerId}/devices/refresh` require authentication, customer scope and view access to `licenses` or `autopilot` respectively. The usual 403 applies before a customer can check a disabled module.
+- `POST /api/v1/admin/customers/{customerId}/licenses/refresh` requires Partner.Admin. `POST /api/v1/admin/customers/{customerId}/devices/refresh` also accepts Partner.DeviceOperator.
+- No body or options. HTTP 200 with `Cache-Control: no-store` returns `{ outcome, lastSyncedAt, retryAt }` with nullable UTC timestamps. `current` means the previous success is less than five minutes old for licenses or 15 minutes for devices. `synced` means a new inventory was saved. `disabled` means automatic sync or access is off. `waiting` gives the earliest retry after a failed attempt (five minutes) or Partner Center backoff. `failed` adds a safe `message` and keeps the previous inventory. Only a read can result in `synced` or `failed`.
+- Concurrent automatic checks share a read per customer and inventory. At most two on-demand reads run in a process, next to one device job and one license job. Automatic reads and manual syncs of one customer and inventory run one after another, and the automatic read uses the result of the manual one. A Partner Center `Retry-After` on either inventory, including manual sync, pauses automatic reads of both for the requested time, 24 hours at most, or 30 seconds when a 429 names no time. The pause is checked before every request, so it also stops reads that are already running. The same check ends a read when the customer is suspended or the partner withdraws the module or disables automatic sync. Scheduled jobs process one customer at a time and skip successes younger than 30 minutes. One run waits five minutes in total for pauses to end, otherwise the next hourly run continues. Devices run on the hour UTC. Completing a license request applies a server-side 30-second freshness limit for the follow-up read, which runs after the response. This never orders anything.
+- `GET /api/v1/customers/{customerId}/devices/overview` requires the same device scope and returns only stored data with `totalCount`, `syncedAt`, `automatic` (whether automatic device sync is on) and `items` (group ID and name, upload and sync times, serial number, manufacturer, model and hash and product key presence flags). A null sync time means no confirmed inventory. The device list itself remains live.
+- Automatic sync activity records `trigger` of `scheduled` or `view`, changes to inventory and transitions between success and failure. Repeated unchanged results appear at most once per 24 hours per customer and kind. Manual runs are always audited. Empty device inventories may show a success up to a day old.
+
+## Activity
+
+Both pages read local audit history. These GET requests neither write events nor call a provider.
+
+- `GET /api/v1/customers/{customerId}/activity` requires authentication and customer scope. A customer user reads only the history of the areas their role opens and that are enabled: devices, licenses and Azure requests. Turning off Azure also hides its past requests, including deleted ones. User accounts and roles are visible to `Customer.Admin`. Changes the partner makes to the account, modules, sync or request settings, markup and prices are never included. A suspension blocks the next request. Partner actors appear as **Your partner**. The actor filter searches this label too.
+- `GET /api/v1/admin/activity` requires `Partner.Admin` or `Partner.DeviceOperator`. Omit `customerId` for all customers and partner-wide activity. `Partner.DeviceOperator` reads device events only. Only the exact `Partner.Admin` role can see credential and general settings events.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `customerId` | Partner route only. A local customer UUID |
+| `area` | `customers`, `users`, `devices`, `licenses`, `settings` or `other` |
+| `result` | `success`, `failure`, `partial`, `prepared`, `skipped`, `requested` (Started) or `unknown` |
+| `actor` | Case-insensitive part of the visible name, up to 100 characters |
+| `search` | Case-insensitive part of the visible actor or target, up to 100 characters |
+| `from`, `to` | Inclusive start and exclusive end as UTC timestamps, for example `2026-03-29T22:00:00Z`. The browser converts inclusive Vienna calendar dates (DD.MM.YYYY) to these boundaries |
+| `limit` | Default 50, range 1 to 100 |
+| `cursor` | Pass the previous `nextCursor` unchanged with the same filters. Newest first by `created_at` and then `id`, both descending |
+
+All filters are optional and combine before paging. Invalid filters, repeated values and malformed cursors return 400 with `code=INVALID_ACTIVITY_FILTER` and a plain-language `message`. Insufficient access returns 403.
+
+Example customer response
+
+```json
+{
+  "items": [{
+    "id": "00000000-0000-0000-0000-000000000001",
+    "createdAt": "2026-03-29T20:45:00+00:00",
+    "actor": "Your partner",
+    "area": "licenses",
+    "message": "Recorded a license request.",
+    "result": "success",
+    "target": "Seat change",
+    "destination": "orders"
+  }],
+  "nextCursor": null
+}
+```
+
+`id` identifies the event. Partner responses also include `customerId` and `customerName` when available. `target` is a local device count, request description, affected customer user’s display name or null. Each visible request transition uses the local product or subscription name and seat count or change when available. Live requests include `requestId` for opening the matching order. After deletion the query projects only the allowed request fields from the deletion event and omits the ID. `destination` is a page key (`overview`, `devices`, `subscriptions`, `orders`, `settings`, `general`, `notifications`, `certificate`, `api`, `backups`, `updates`, `billing`, `region`, `priceLists`, `markup`) or null. Clients build links for the customer on that row and omit links to unavailable modules.
+
+Messages and audiences are defined in `ActivityActions.cs`. Unknown actions have a neutral partner-only description. The query never returns raw audit detail JSON, provider responses, decision notes or confirmation notes. Display names reflect current records. `failed` and `failure` both appear as `failure`. A successful submission records the request only. It does not confirm registration or a Microsoft purchase. A null `nextCursor` means the last page.
+
+---
+
+## Partner Center Device Group API behavior
+
+### Capabilities response
+
+Both customer and partner capability endpoints return:
+
+```json
+{
+  "canReadDeviceGroups": true,
+  "canReadDevices": true,
+  "canUploadToExistingDeviceGroup": true,
+  "canCreateDeviceGroup": true,
+  "canRemoveDevices": true,
+  "canMoveDevicesBetweenGroups": true,
+  "canRenameDeviceGroup": false,
+  "notes": [
+    "Only the Partner Center-visible subset of Autopilot devices appears here.",
+    "Creating a Device Group requires at least one valid device in the request. Empty Device Groups are not supported by Partner Center.",
+    "Moving a device removes it and registers it again. Renaming Device Groups is turned off.",
+    "Removing the last device can also remove the now-empty Device Group in Partner Center."
+  ]
+}
+```
+
+The example assumes device changes and the Hangfire server are enabled.
+`canMoveDevicesBetweenGroups` requires both. Renaming and the old synchronous move remain disabled. `POST .../devices/autopilot/devices/move` and
+`POST .../devices/autopilot/device-groups/{deviceGroupId}/rename` (customer and partner) answer 403 with the code
+`DEVICE_TRANSFER_DISABLED` and send nothing to Partner Center.
+
+Registering and removing devices is off unless the server setting `DEVICES_PROVIDER_WRITES_ENABLED` is `true`. While it is
+off, `canUploadToExistingDeviceGroup`, `canCreateDeviceGroup` and `canRemoveDevices` are `false`, `notes` starts with the
+reason, and the upload, create and remove routes (customer and partner) answer 403 with the code
+`DEVICE_CHANGES_DISABLED`. Nothing is sent to Partner Center. With background jobs off, moves are also refused with `DEVICE_CHANGES_DISABLED` even when device writes are enabled.
+
+### Read Device Groups
+
+`GET /api/v1/.../devices/autopilot/device-groups`
+
+Response shape:
+
+```json
+{
+  "totalCount": 2,
+  "items": [
+    {
+      "deviceGroupId": "HLDG",
+      "deviceGroupName": "HLDG",
+      "createdAt": "2026-04-18T10:12:00Z",
+      "deviceCount": 14,
+      "source": "partner_center"
+    }
+  ]
+}
+```
+
+Notes:
+- Discovery is batch-first: list Device Groups, then list devices per Device Group
+- The backend follows Partner Center continuation paging internally
+- Empty results are valid
+
+### Read flattened devices
+
+`GET /api/v1/.../devices/autopilot/devices?limit=50&cursor=...`
+
+Response shape:
+
+```json
+{
+  "deviceGroupCount": 2,
+  "totalCount": 14,
+  "items": [
+    {
+      "id": "partner-center-device-id",
+      "serialNumber": "ABC123",
+      "productKeyPresent": true,
+      "hardwareHashPresent": false,
+      "manufacturer": "Dell Inc.",
+      "model": "Latitude 3540",
+      "deviceGroupId": "HLDG",
+      "deviceGroupName": "HLDG",
+      "uploadedBy": "robin@example.com",
+      "uploadedDate": "2026-04-18T10:12:00Z",
+      "policyId": null,
+      "profileId": null,
+      "source": "partner_center",
+      "snapshotSyncedAt": null
+    }
+  ],
+  "nextCursor": "opaque-base64-cursor",
+  "hasMore": true,
+  "message": null,
+  "unavailableDeviceGroups": []
+}
+```
+
+Partial results:
+- Devices are read per Device Group. When Partner Center does not return the devices of a Device Group (5xx, throttling, network failure, or timeout after retries), the route still returns `200`
+- Devices of that Device Group come from the last Partner Center sync, excluding devices returned live in another Device Group; each carries `snapshotSyncedAt`. Live devices have `snapshotSyncedAt: null`
+- `unavailableDeviceGroups` lists every such Device Group: `deviceGroupId`, `deviceGroupName`, `snapshotDeviceCount` and `snapshotSyncedAt` (oldest sync time used, `null` when no synced copy exists)
+- `message` then explains which Device Groups are affected
+- Authorization failures and failure to list Device Groups still return `502`. Request cancellation is propagated; it does not fall back to synced data.
+
+Device field rules:
+- `productKey` is not exposed in the public API
+- `productKeyPresent` indicates whether Partner Center returned a product key value
+- `hardwareHashPresent` indicates presence only
+- `deviceGroupName` falls back to `deviceGroupId` when Partner Center does not provide a separate display name
+- `source` is always `partner_center` on this route
+
+Paging rules:
+- `limit` default is `50`
+- `limit` is clamped to `1..200`
+- Device order is stable: `uploadedDate DESC`, then `deviceGroupId`, then `id`
+- `cursor` is an opaque base64 token derived from that stable order
+
+### Upload devices to an existing Device Group
+
+`POST /api/v1/.../devices/autopilot/device-groups/{deviceGroupId}/devices/upload`
+
+Request:
+- `multipart/form-data`
+- CSV file field name: `file`
+- Max file size: `10 MB`
+- Max rows: `5000`
+
+Behavior:
+- Reuses the Session 07 CSV parser and Partner Center-compatible identity validation
+- Uses current Partner Center discovery state as the membership source of truth before the provider write
+- Rejects devices already present in the target Device Group with per-row conflict detail
+- Rejects devices already present in another Device Group with the message `This device already exists in another Partner Center Device Group. Review the device before moving it.`
+- Stores the raw upload in object storage and a local `autopilot_batches` record for tracking
+- Creates local `autopilot_devices` rows for validation and provider result tracking
+- Returns `202 Accepted` with tracking metadata when Partner Center responds asynchronously
+- Returns `200 OK` with tracking metadata when Partner Center completes immediately
+- Never exposes `provider_error_raw`
+
+Accepted response shape:
+
+```json
+{
+  "operationId": "guid",
+  "localBatchId": "guid",
+  "deviceGroupId": "HLDG",
+  "deviceGroupName": "HLDG",
+  "requestedCount": 1,
+  "status": "accepted",
+  "providerStatusCode": 202,
+  "statusUrl": "https://...",
+  "requestId": "...",
+  "correlationId": "...",
+  "retryAfter": "120",
+  "message": "Partner Center accepted the request. Check recent operations for results."
+}
+```
+
+Upload, group creation and removal require an active customer with Autopilot enabled on
+both partner and customer routes. Otherwise they return 403 before writing to Partner Center.
+A later suspension or module change does not prevent GET-only status checks for a previously
+accepted upload. A changed provider identity still blocks polling.
+
+Both upload and create return the local batch UUID as `operationId` on success. Read the result through
+`operations/{operationId}`. Only a tracking path for this customer under `batchJobStatus` is used.
+The worker observes `Retry-After` on acceptance and status reads, with a default of 30 seconds.
+It makes at most 40 status reads per job, including failed reads and throttling. A finished batch
+can contain failed devices. Matching requires an unambiguous serial or product key in both directions.
+A missing or contradictory match, unreadable final answer, or exhausted attempts gives an unknown
+result and a failed local batch. No automatic resubmission takes place. Without a worker or when
+queueing fails, accepted uploads remain submitted and require a manual check in Partner Center.
+
+For upload, group creation and removal, a failed inventory read before dispatch returns
+`PARTNER_CENTER_NOT_SENT`, also when the sign-in is throttled or unreachable. A refused or
+unreadable sign-in and credential failures return `PARTNER_CENTER_AUTHORIZATION_FAILED`. Both mean no device change was sent. The status
+is 502, or 429 with the provider's `Retry-After` when throttled. Any batch already
+created is marked failed with a plain-language reason on each row. The same applies when the
+customer is suspended or loses Autopilot between these checks and the write, which returns 403.
+
+Before sending an upload or group creation, the API saves the device rows, tracking
+record and a `requested` audit event together. After dispatch, a lost connection,
+timeout (including HTTP 408) or 5xx returns 502 `PARTNER_CENTER_RESULT_UNKNOWN`. Operations shows a failed batch
+with `unconfirmed` rows. Check Partner Center before trying again. A 202 without a usable
+status link also directs the operator to check Partner Center.
+Other 4xx refusals remain failed. The API audits the outcome and never repeats the write.
+
+### Create a Device Group with initial device(s)
+
+`POST /api/v1/.../devices/autopilot/device-groups`
+
+Request options:
+- `multipart/form-data` with `file` plus optional `deviceGroupId` and `deviceGroupName`
+- `application/json`
+
+JSON body:
+
+```json
+{
+  "deviceGroupId": "GMNEW",
+  "deviceGroupName": "GMNEW",
+  "devices": [
+    {
+      "serialNumber": "ABC123",
+      "windowsProductId": null,
+      "hardwareHash": null,
+      "manufacturer": "Dell Inc.",
+      "model": "Latitude 3540"
+    }
+  ]
+}
+```
+
+Rules:
+- Empty Device Group creation is not supported
+- At least one valid device is required
+- Send either `deviceGroupId`, or `deviceGroupName`, or both with the same value
+- The public contract treats Device Group ID and Device Group name as the same Partner Center `batchId` value
+- Current Partner Center discovery state is checked before create to detect already-present or other-group conflicts
+- On Partner Center `812 ZtdDeviceNotFound`, return:
+  - `Partner Center could not find this device using the provided manufacturer, model, and serial number. Check the OEM-provided values and try again.`
+
+### Remove devices from a Device Group
+
+`DELETE /api/v1/.../devices/autopilot/device-groups/{deviceGroupId}/devices`
+
+Request body:
+
+```json
+{
+  "deviceIds": ["device-1", "device-2"]
+}
+```
+
+Rules:
+- Max `100` device IDs per request
+- The backend validates that requested devices belong to the specified customer and Device Group before delete
+- A device found in another Device Group returns `403`
+- A missing device is returned as a per-device failed result
+- HTTP 200 includes one result per distinct device in request order. `success` means removed,
+  `failed` means missing or refused, `unconfirmed` means an unexpected error, lost answer,
+  HTTP 408 or 5xx, and `not_attempted` means no delete was sent, including a failed sign-in
+  after earlier removals.
+- A `requested` audit event precedes the first delete. A later exception stops the list
+  and preserves earlier results in the final audit event and HTTP 200 response.
+- A provider 429 stops the list. Even on the last device, `retryAfterSeconds` gives the
+  wait in seconds from `Retry-After` (default 30). Stop sending further chunks.
+  This optional field is null otherwise.
+- `failedCount` counts all results other than `success`. Check individual statuses before retrying.
+  An uncertain answer stops further deletes. Check Partner Center before trying again.
+  Once deletion begins, the API finishes recording and auditing the results even if the browser disconnects.
+- Removing the last device can also remove the now-empty Device Group in Partner Center
+
+Response shape:
+
+```json
+{
+  "operationId": "guid",
+  "deviceGroupId": "HLDG",
+  "deviceGroupName": "HLDG",
+  "requestedCount": 2,
+  "succeededCount": 1,
+  "failedCount": 1,
+  "retryAfterSeconds": null,
+  "results": [
+    {
+      "deviceId": "device-1",
+      "status": "success",
+      "message": "Device removed."
+    },
+    {
+      "deviceId": "device-2",
+      "status": "failed",
+      "message": "This device was not found in Partner Center for this customer."
+    }
+  ],
+  "notes": [
+    "Removing the last device can also remove the now-empty Device Group in Partner Center."
+  ]
+}
+```
+
+### Move devices and read results
+
+Both route families above use the device write roles for preflight, start, list and detail.
+Customer routes require customer scope and Autopilot access. Partner routes check the partner role first.
+Each operation lookup includes the local customer ID. Another customer's operation returns 404.
+A disabled write switch or job server returns 403 `DEVICE_CHANGES_DISABLED` before either POST reads JSON.
+
+Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
+
+```json
+{
+  "devices": [
+    { "deviceId": "old-1", "sourceDeviceGroupId": "A" },
+    { "deviceId": "old-2", "sourceDeviceGroupId": "C" }
+  ],
+  "targetDeviceGroupId": "B",
+  "createTarget": true,
+  "confirmNotProven": false
+}
+```
+
+- Select 1–100 distinct IDs. The target must differ from every source. `createTarget` defaults to false
+  and requires an existing group. True requests an unused name and creates it with the first registration.
+- Preflight returns 200 with `{"notProvenDeviceIds":["old-1"]}`. Start repeats all checks from live
+  inventory, including the original deployment profile. A saved inventory copy cannot authorize a move.
+  Registration uses a hardware hash first, then a Windows product ID, then the exact OEM tuple.
+  Earlier uploads may supply credentials only for the same customer and a matching full identity
+  on a submitted or successful row. The tuple alone requires `confirmNotProven: true` or
+  start returns 409 `CONFIRM_NOT_PROVEN`. Microsoft may reject both registration and restoration.
+  The assigned user and group tag configured in Intune can be lost.
+- Start returns 202 with `{"operationId":"<uuid>"}`. Only one move can run per customer (409 `MOVE_RUNNING`).
+  Other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
+  A queue, audit or storage error stops publication. Check Operations before resubmitting an uncertain request.
+- The worker processes one device at a time. It checks removal, polls registration, verifies destination
+  membership using the new device ID or exact identity, then restores and verifies the original
+  `o_o_b_e` profile. Only a definitive refusal triggers an attempt to restore the original group
+  and profile. Unclear writes are reconciled by reading Partner Center. No competing registration
+  is sent. Only `moved` allows the next device to start. Even after a successful restoration,
+  all remaining devices are skipped and unchanged. Start a new move without the refused device.
+- A 429 or a failure to obtain a token before dispatch leaves the device write unsent.
+  The worker waits for `Retry-After` (default 30 seconds), checks inventory again and retries.
+  The limit is 40 attempts per device for each of removal, target registration, restoration
+  and profile assignment. The counters and deadlines survive a restart. Connection failures,
+  timeouts and 5xx responses after dispatch only trigger read checks.
+
+`GET .../operations` returns `items` with the latest 20 tracked operations and any active move.
+`GET .../operations/{operationId}` returns the summary and every row in request order.
+
+```json
+{
+  "operation": {
+    "operationId": "00000000-0000-0000-0000-000000000001",
+    "kind": "move",
+    "status": "completed",
+    "total": 1,
+    "succeeded": 1,
+    "failed": 0,
+    "createdAt": "2026-12-01T10:00:00Z",
+    "updatedAt": "2026-12-01T10:04:00Z"
+  },
+  "results": [{
+    "row": 1, "deviceId": "old-1", "serialNumber": "Example-1",
+    "sourceDeviceGroupId": "A", "targetDeviceGroupId": "B",
+    "status": "moved", "message": null, "notProven": true
+  }]
+}
+```
+
+Summary `kind` is `move` or `upload`. Status is `importing`, `submitted` when automatic checks
+are unavailable, `completed` or `failed`. Failed counts include unknown results, restorations and skips.
+Move progress includes `pending`, `removing`, `removed`, `registration_sent`, `registering`,
+`checking_registration`, `profile_sent`, `assigning`, `checking_profile` and `restoring`.
+Final move results are `moved`, `restored`, `failed`, `restore_failed`, `unconfirmed` or `skipped`.
+Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source and device ID.
+`unconfirmed` means the full move or upload could not be verified. Follow the row message.
+After a registration exhausts its unsent attempts, the device needs immediate re-registration.
+If a request may still be in progress, check Microsoft and wait for it to finish before intervening.
+No registration credentials, tracking payloads or raw provider errors are returned by these routes.
+
+### Current Partner Center write reality
+
+- Upload to an existing Device Group is proven with the current app-only integration
+- Create a new Device Group is proven with the current app-only integration when at least one valid device is included
+- Empty Device Group creation is not supported
+- Delete is proven with the current app-only integration and returned synchronous `204 No Content` in the proven case
+- Background moves require both switches. End-to-end registration, restoration and profile assignment still need a real test device.
+- Rename Device Group is not enabled
+- The customer-tenant Microsoft Graph import path remains paused and deferred
+
+---
+
+## Legacy or internal active routes
+
+These routes currently exist, but they are not the public Wave 1 versioned contract.
+
+| Method | Route | Status |
+|--------|-------|--------|
+| GET | `/api/me` | Legacy alias of `/api/v1/me` |
+| GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
+| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), or when the organisation is unknown or suspended, 500 when it could not be checked |
+| GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
+| POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. A later sign-in verification uses the Partner Center name when available |
+| GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |
+| POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
+| POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
+
+---
+
+## Planned, paused, or not yet implemented
+
+These route groups are planned but do not currently exist as active public routes.
+Do not create them speculatively.
+
+- `GET /api/v1/customers/{id}/devices/autopilot/batches`
+- `GET /api/v1/customers/{id}/devices/autopilot/batches/{batchId}/devices`
+- `GET /api/v1/customers/{id}/devices/autopilot/batches/{batchId}/export`
+- `PATCH /api/v1/customers/{id}/devices/autopilot/devices/group-tag`
+- `POST /api/v1/admin/customers/{id}/devices/autopilot/devices/group-tag`
+- `POST /api/v1/admin/customers/{id}/verify`
+- `GET /api/v1/admin/customers`
+- `GET /api/v1/admin/customers/{id}`
+- `/api/v1/customers/{id}/licenses`
+- `/api/v1/customers/{id}/subscriptions`
+- `/api/v1/customers/{id}/costs`
+- `/api/v1/customers/{id}/invoices`
+- `/api/v1/admin/commerce`
+- `/api/v1/admin/costs`
+
+### License and Azure requests
+
+STYRIMP records local requests. A partner administrator places the order or makes
+the change manually in Partner Center, then marks the request completed here.
+`LICENSES_PROVIDER_WRITES_ENABLED=false` and `providerWriteAttempted=false`.
+No decision initiates a checkout, purchase, subscription change or Azure write.
+
+The two route families use `{module}` equal to `licenses` or `azure`.
+Customer routes require authentication, an active customer, customer scope and
+the named module. Partner users can work on active customers independently of
+portal module settings. Orders includes Azure requests only for users who can open Azure.
+Without Azure, the licenses route omits Azure requests, returns 404 for attempts to withdraw them
+and refuses new Azure requests with 403. The license subscription list, billing estimate, Overview
+and alerts omit Azure plans. An Azure plan also returns 404 for a seat lookup. Alert counts and
+dates include only visible requests.
+
+| Method | Route | Access and result |
+|---|---|---|
+| GET | `/api/v1/customers/{customerId}/{module}/actions` | Own customer, a role that opens Licenses. Array of request summaries, most recently updated first |
+| POST | `/api/v1/customers/{customerId}/{module}/actions` | Customer.LicenseManager or Customer.Admin. Returns the new summary |
+| POST | `/api/v1/customers/{customerId}/{module}/actions/{actionId}/cancel` | Customer.Admin, or the creator while still Customer.LicenseManager, may withdraw a waiting request. No body required |
+| GET | `/api/v1/admin/requests` | Exact Partner.Admin. License and Azure requests across active customers |
+| GET | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin. Same list |
+| POST | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin |
+| POST | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}/decision` | Exact Partner.Admin. Returns the updated summary |
+| DELETE | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}` | Exact Partner.Admin. Returns `{ id }` |
+
+The read-only all-customers list returns `{ items, finishedLimit, finishedTruncated }`.
+Each item is the partner request summary with an additional `customerName`.
+Items sort by the most recent update first, then by ID. Every open request is
+included. The list includes the latest 500 finished requests (`executed`,
+`rejected`, `cancelled`, `failed`). `finishedTruncated` indicates that the number
+of finished requests exceeds `finishedLimit`. An optional `requestId` (UUID)
+also includes that request if older and still available for an active customer.
+Select one customer to read its full history through the existing actions route.
+
+Creation accepts `actionType` and optional `confirmationNote` (up to 2,000 characters).
+A license `buy` needs `targetOfferId` or `targetSkuId` and positive `requestedQuantity`.
+The optional `productTitle` (up to 200 characters) cannot identify an offer.
+For both customer and partner submissions, the server uses the license shop's
+active list for the customer's market and checks today's effective commercial
+offers, including trials. The product and SKU must agree across the supplied
+IDs. The server checks any supplied term and billing plan together and saves
+the catalogue SKU title in place of the submitted label. An unavailable offer
+or choice returns 400 without saving a request. With no active list or an
+unreadable catalogue, the server keeps the submitted label for manual review.
+Requests do not store prices.
+
+Optional `termDuration` accepts
+`P1M`, `P1Y` or `P3Y` and `billingPlan` accepts `Monthly`, `Annual`, `Triennial` or
+`None`. License changes (`change_quantity`, `cancel`, `suspend`, `reactivate`) require
+a stored subscription of this customer identified by `partnerCenterSubscriptionId`.
+Only active subscriptions allow seat changes, cancellation or suspension.
+Only suspended subscriptions allow reactivation. Other states and Azure plans
+are refused with 400. Use the Azure page for subscriptions under a plan.
+A quantity change needs a different positive total or a nonzero `requestedSeatDelta`
+that leaves at least one seat. Existing license clients with Azure access may still submit
+`azure_plan_create` or `azure_subscription_create` with the latter requiring
+`targetAzureSubscriptionName`.
+
+For both modules, `approval_required` creates a `pending_approval` request.
+`self_service` creates an `approved` request and identifies the customer setting
+as the approver. `view_only` blocks creation for everyone (403) and leaves existing
+requests open to decisions and withdrawal. Waiting includes `pending_approval`,
+`draft`, `pending_confirmation` and `blocked_provider_writes_disabled`.
+
+The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
+Notes are customer-visible and limited to 500 characters.
+
+| Decision | From | Result |
+|---|---|---|
+| `approve` | Waiting | `approved` (to order) |
+| `reject` | Waiting | `rejected`, requires a nonblank reason |
+| `complete` | Approved | `executed` (completed), sets `executedAt`. Order reference or note is optional |
+| `cancel` | Waiting or approved | `cancelled` (withdrawn) |
+
+DELETE permanently removes only waiting, rejected or withdrawn requests.
+Withdraw an approved request first. The audit event keeps the local request
+fields. Outbox rows cascade, though a message already in transit may still arrive.
+Creation and changes are atomic with their audit events. Each mutation, including deletion,
+rechecks active status inside the transaction. If suspension wins the customer lock, the
+request returns 403. If the request wins, suspension waits for it to finish. Validation and access
+refusals leave the request untouched. A competing or invalid transition returns
+409 with `{ message, status }` describing the current state. Reload the list.
+Invalid values return 400, insufficient rights 403 and a missing request or
+mismatched request/customer pair 404.
+
+Summaries add `decidedAt`, `decidedByDisplayName`, `decisionNote` for the latest
+decision, `productTitle`, `termDuration`, `billingPlan`, `azureSubscription` and
+the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
+Customer users see partner staff as “Your partner” with no employee email.
+Rejection reasons are separate from `failureReason`.
+
+The nullable `offerChecked` field on partner summaries is true for verified
+license purchases and false when the catalogue was unavailable at submission.
+Later decisions preserve the value. Customer users, older requests and other
+action types always get null. The integration API omits this field.
+
+### License shop
+
+- `GET /api/v1/admin/customers/{customerId}/licenses/catalog` requires a partner role.
+- `GET /api/v1/customers/{customerId}/licenses/catalog` requires customer scope and the `licenses` module.
+
+Both return `{ market, listMonth, items }` in one local read. The customer's billing
+market overrides the default billing market. The active current UTC month wins,
+followed by the newest earlier active month. With no matching list the response
+is HTTP 200 with a null `listMonth` and an empty array. An unreadable list returns
+503. The shop makes no Partner Center requests.
+
+Each item represents one effective commercial product and SKU and has
+`productId`, `skuId`, `productTitle`, `title`, `description`, `category`, `trial` and
+`terms`. Each distinct term has `termDuration` and `billingPlan`. Numeric SKU IDs
+omit leading zeroes. The shop hides trials by default and labels them from
+`trial`. The catalogue contains no financial fields. Separate `billing/prices`
+requests cover the selected terms on the visible page when prices are enabled.
+
+For a new license request the shop sends `targetOfferId` as `productId` and
+`targetSkuId` as `productId:skuId`, with optional `productTitle`, `termDuration`
+and `billingPlan` strings. Older drafts can omit those three fields.
+The server also accepts separate product and SKU IDs, a combined
+`productId:skuId` in either ID field, or `productId:skuId:availability` in
+`targetOfferId`. Numeric SKU padding is ignored. A lone ID that cannot
+identify both product and SKU is insufficient when the list is readable.
+
+### Read-only Partner Center discovery
+
+Read-only Partner Center catalog discovery is supported by the API and was live-proven with GET-only calls on 2026-04-24:
+
+- `GET /v1/offers?country=AT` returned legacy offer items.
+- `GET /v1/products?country=AT&targetView=OnlineServices&targetSegment=commercial` returned OnlineServicesNCE products, including Microsoft 365 Business Premium.
+- `GET /v1/products/{productId}/skus?country=AT` returned SKUs for a selected product.
+- `GET /v1/products/{productId}/skus/{skuId}/availabilities?country=AT` returned availability records.
+
+Rules:
+- These calls are read-only catalog discovery only.
+- They must go through `IPartnerCenterAdapter`; no controller or service may call Partner Center directly.
+- Catalog discovery must not create orders, carts, checkouts, subscriptions, Azure Plans, or provider-side license changes.
+- The shop uses the local catalogue above. These discovery routes are separate.
+
+API endpoints added for read-only catalog discovery:
+
+- `GET /api/v1/admin/licenses/catalog/products?country=AT&targetView=OnlineServices&targetSegment=commercial&search=business&take=50`
+- `GET /api/v1/admin/licenses/catalog/products/{productId}/skus?country=AT`
+- `GET /api/v1/admin/licenses/catalog/products/{productId}/skus/{skuId}/availabilities?country=AT`
+
+The customer routes `GET /api/v1/customers/{customerId}/licenses/catalog/products/{productId}/skus`
+and `.../skus/{skuId}/availabilities` answer only for the customer's own market.
+Another `country` returns 400 without a Partner Center call.
+
+Responses include `providerWriteAttempted=false` and a plain-language message confirming no Microsoft purchase, order, or change was made.
+
+## License frontend routes
+
+- Admin license console page: `/admin/licenses`
+- Customer license page: `/licenses`
+- Partner administrators can open `/admin/orders?customerId=all` or `/admin/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
+- `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
+- `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
+- Admin customer proxies:
+  - `/api/v1/admin/customers/{id}/licenses/catalog`
+  - `/api/v1/admin/customers/{id}/licenses/subscriptions`
+  - `/api/v1/admin/customers/{id}/licenses/actions`
+  - `/api/v1/admin/customers/{id}/licenses/sync/run`
+- A partner can run a manual read with `POST /api/v1/admin/customers/{id}/licenses/sync/run` even with Auto-sync off. It returns `outcome` of `synced` or `superseded` (a newer sync finished first). An unknown customer returns 404, a suspended one 403. Throttling returns 429 with the provider's `Retry-After` when available.
+- A license sync that cannot read Partner Center, or gets an answer it cannot read completely, returns 502, keeps the stored subscriptions and stores `licensesLastSyncStatus=failed`. After a successful sync, a stored subscription that Partner Center did not return gets the status `not_returned`: what happened to it is unknown, it is not counted, and it cannot be changed.
+- Customer proxies:
+  - `/api/v1/customers/{id}/licenses/catalog`
+  - `/api/v1/customers/{id}/licenses/capabilities`
+  - `/api/v1/customers/{id}/licenses/subscriptions`
+  - `/api/v1/customers/{id}/licenses/actions`
+
+Notes:
+- Both license subscription lists include nullable UTC ISO 8601 `termEnd` and `cancellationAllowedUntilDate`, plus `noEndDate`. The latter is true for a year-9999 term end, returned as null. Otherwise a null date means unknown. Year 1 also means unknown. STYRIMP uses the UTC day of `commitmentEndDate`, then of `commitmentEndDateTime`, then of the previously stored term end, and returns it as UTC midnight. The cancellation deadline comes only from the latest stored subscription payload. It is never inferred from a purchase or a term end. It does not determine eligibility for mid-term seat reductions or block local requests.
+- Both UI pages are auth-protected and currently proven to redirect unauthenticated requests to `/login`.
+- Commerce action forms are safe-mode only. They save local records and explicitly warn that no Microsoft purchase or subscription change is made.
+- Action tables now include the human-readable `requested by` fields from the backend summary.
+
+### Seats available for reduction
+
+- `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.
+- `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires Partner.Admin.
+
+Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
+
+Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
+
+An inactive subscription or visible Azure plan returns 400, a suspended customer 403 and a missing subscription (including a hidden Azure plan or a row belonging to another customer) 404. Partner Center throttling returns 429 with `Retry-After` when available, a missing provider subscription 404 and other provider failures 502.
+
+## Azure subscriptions and requests
+
+| Page | Method | Route | Access |
+|---|---|---|---|
+| `/azure` | GET | `/api/v1/customers/{customerId}/azure/subscriptions` | Own active customer, a role that opens Azure, module `azure` |
+| `/admin/azure?customerId={customerId}` | GET | `/api/v1/admin/customers/{customerId}/azure/subscriptions` | `Partner.Admin`, active target customer |
+
+The Azure action routes above use the independent `azure` module, including when
+licenses are disabled. They can only read or change Azure requests. A known
+inventory with no plan allows `azure_plan_create`. An existing plan allows
+`azure_subscription_create` with `targetAzureSubscriptionName` (up to 256 characters).
+For `cancel`, `suspend` or `reactivate`, send the child subscription ID in
+`partnerCenterSubscriptionId`. The server verifies it against the same cached
+entitlements used below and records the returned name. Suspension and cancellation require an
+active subscription and reactivation requires a suspended one. A plan ID, a
+foreign entitlement or an unsupported action is refused with 400. Listing and
+deciding stored requests do not read Partner Center.
+
+Partner staff can view the inventory independently of customer portal access.
+The existing audited module settings accept `azure` in `customers.allowed_modules`.
+It starts off and is independent of `licenses`. The module manifest reports
+`comingSoon=false` and `summary.value=null` because opening navigation does not read Partner Center.
+
+The API reads the last successful license inventory on every request.
+Microsoft identifies [Azure plans](https://learn.microsoft.com/en-us/partner-center/pricing/azure-promotions)
+by `productType.id` and `productType.subType.id` both equal to `Azure`.
+Stored snapshots are checked to account for older syncs. Rows without a snapshot
+use `is_azure_plan`, excluding legacy `MS-AZR-0145P`. Deleted and `not_returned`
+rows are omitted. For each current plan, the integration app reads
+[Azure entitlements](https://learn.microsoft.com/en-us/partner-center/developer/get-a-list-of-azure-entitlements-for-subscription)
+with GET only. Opening either page never triggers a sync or submits a request.
+
+Example response with fictional identifiers
+
+```json
+{
+  "inventoryReadAt": "2026-12-23T12:15:00Z",
+  "inventoryStale": false,
+  "plans": [{
+    "id": "00000000-0000-4000-8000-000000000001",
+    "friendlyName": "Azure plan",
+    "status": "active",
+    "readAt": "2026-12-27T09:38:00Z",
+    "subscriptions": [{
+      "id": "00000000-0000-4000-8000-000000000002",
+      "friendlyName": "Production",
+      "status": "active"
+    }]
+  }]
+}
+```
+
+- Before a successful sync, `inventoryReadAt` and `plans` are null. An empty `plans` array means the last successful inventory contains no current plan. `inventoryStale` is true when the last sync failed or the last successful read is more than 48 hours old. Turning Auto-sync off does not make the inventory stale by itself.
+- A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
+- `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
+- Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
+
+## Partner administrator client secrets
+
+Only the exact token role `Partner.Admin` can use these routes. Customer roles and
+`Partner.DeviceOperator` receive 403. Responses are `Cache-Control: no-store`.
+There is no endpoint that returns a secret value, prefix, suffix or token.
+
+### GET /api/v1/admin/client-secrets
+
+```json
+{
+  "rotationEnabled": true,
+  "revision": "00000000-0000-0000-0000-000000000000",
+  "credentials": [
+    {
+      "key": "AZURE_AD_CLIENT_SECRET",
+      "tenantId": "00000000-0000-0000-0000-000000000001",
+      "clientId": "00000000-0000-0000-0000-000000000002",
+      "configured": true,
+      "source": "environment",
+      "expiresAt": null,
+      "changedAt": null,
+      "expiresSoon": false,
+      "expired": false
+    },
+    {
+      "key": "PARTNER_CENTER_CLIENT_SECRET",
+      "tenantId": "00000000-0000-0000-0000-000000000003",
+      "clientId": "00000000-0000-0000-0000-000000000004",
+      "configured": true,
+      "source": "environment",
+      "expiresAt": null,
+      "changedAt": null,
+      "expiresSoon": false,
+      "expired": false
+    }
+  ]
+}
+```
+
+Overrides use source `override` and UTC `expiresAt`/`changedAt`. `expiresSoon`
+is true at or within 30 days before expiry; `expired` is true at or after expiry.
+Environment expiry is unknown. Rotation is disabled when both runtime settings
+are absent; partial/invalid configuration fails closed.
+
+Each credential includes non-secret `tenantId` and `clientId` from its existing
+`AzureAd` or `PartnerCenter` configuration, respectively. An unconfigured ID is
+`null`. These read-only IDs identify the Entra app registration; replacement
+does not change them. The example IDs above are synthetic.
+
+### PUT /api/v1/admin/client-secrets/{key}
+
+`key` must be `AZURE_AD_CLIENT_SECRET` or `PARTNER_CENTER_CLIENT_SECRET`.
+JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
+(future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
+The body is bounded to 32 KiB. Success returns the same metadata shape as GET
+with a new revision; no secret is returned.
+
+Token acquisition validates the configured tenant/application before publication.
+It does not create/revoke Entra credentials, change IDs or prove all downstream
+permissions. Validation or prepare-audit failure leaves the active revision
+unchanged. Publication is atomic and serialized; stale revisions return 409.
+Interrupted prepared changes are reconciled against audit history.
+
+Errors contain `code` and a plain-language `message`: 400 invalid key/value/expiry
+or JSON, or a rejected replacement secret; 401 unauthenticated; 403 wrong role; 409 stale revision; 413 oversized body;
+415 non-JSON; 429 provider throttling (with `Retry-After`); 502 provider validation
+failure; 503 unavailable store, audit/database, or unconfirmed publication.
+No raw provider reply is returned.
+
+### Correct expiry or return to an installation secret
+
+For a saved override, use the same exact role, same-origin console proxy and key.
+Each POST accepts up to 4 KiB of JSON. Unknown, missing and duplicate fields
+are refused. Success returns the same metadata as GET with a fresh revision.
+
+- `POST /api/v1/admin/client-secrets/{key}/expiry` takes `expectedRevision`
+  and a future `expiresAt`. It changes only the recorded expiry, preserving
+  the value and replacement time. The console converts DD.MM.YYYY to the last
+  millisecond of that day in Vienna, including daylight saving changes.
+- `POST /api/v1/admin/client-secrets/{key}/installation` takes only
+  `expectedRevision`. It validates the installation value using the same token
+  acquisition as a replacement before removing that override. A missing or
+  rejected credential leaves the current revision intact.
+
+Both use the same encrypted journal, actor and audit phases as replacement.
+A stale revision or missing override returns 409. SSH recovery remains separate.
+
+Rejected replacements read only the structured numeric AADSTS `error_codes`
+field. AADSTS7000215 explains that admins must paste the secret **Value**, not
+the Secret ID; AADSTS7000222 explains expiry; AADSTS700016 identifies the
+configured application and tenant; AADSTS90002/900023 identify the configured
+tenant. These use code `CREDENTIAL_VALIDATION_FAILED` and status 400. Other,
+missing or malformed codes keep the generic rejection message. Provider reply
+bodies, descriptions, secret values and tokens are never returned, logged or
+persisted by validation.
+
+## Attention
+
+- `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it.
+
+Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
+Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
+
+- `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`.
+- `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
+- `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
+- `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
+
+A failed database read returns 500. The UI distinguishes a failed read from an empty list.
+
+### Personal alert preferences
+
+Every supported customer and partner role, including `Partner.DeviceOperator`,
+can use `/api/v1/attention/silenced`. The API takes the user ID from the resolved
+request context. The proxy checks the origin for both changes. Responses use
+`Cache-Control: no-store`. All successful calls return the active list, an array
+of `{ alertId, until }` with timestamps in UTC.
+
+- GET reads only the signed-in user's unexpired preferences.
+- PUT accepts `{ alertId, until }`. Null or omitted `until` keeps the alert silent
+  until its condition ID changes. A timestamp must be in the future and at most
+  seven days ahead. A JSON array of 1–200 distinct entries imports old browser
+  preferences without overriding active choices made on another device.
+- DELETE accepts `{ alertId }` and restores that alert for the signed-in user.
+
+IDs are 1–512 ASCII characters, starting with a letter or digit. Later characters
+can also be spaces, colons, periods, commas, hyphens, underscores or plus signs.
+Invalid input returns 400 and a body above 128 KiB returns 413. Writes remove
+expired rows, then the oldest entries above 200 per user. Changes are audited
+and excluded from customer Activity. The console keeps transient read errors
+visible and removes the old per-user browser key only after a successful sync.
+
+## Customer request notifications
+
+The page, Next proxy and API require the exact role `Partner.Admin`. The proxy
+requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
+
+- `GET /api/v1/admin/notifications` returns the editable settings below plus
+  `passwordPresent`, nullable `passwordChangedAt`, `configured`, nullable
+  `setupMessage`, `jobsEnabled`, nullable `nextTestAt` and nullable `lastDelivery`.
+  Configured means the saved settings are usable locally. The test checks SMTP.
+  The latest request or test reports `status` (waiting, sent or failed), nullable
+  `reason`, `at` (UTC), `test` (boolean), `sent` and `total` recipient counts.
+  Sent requires confirmed SMTP acceptance for all recipients. `requestDeliveries`
+  lists the five most recent customer request batches, newest first. Nullable
+  `lastTest` reports the latest test separately. Both use the same delivery fields.
+  These counts and `lastDelivery` exclude customer updates. Staff mail needs
+  `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
+  are `customerEnabled`, `brandName`, `brandColor`, `brandFooter`, `logoPresent`
+  and `customerDeliveries`. The last field contains up to five recent decision
+  deliveries, newest first, with only `status` and `at`.
+- `POST /api/v1/admin/notifications` replaces `enabled` (boolean), `recipients`
+  (0–20 distinct email addresses, ignoring case), `host`, `port` (1–65535),
+  `security` (starttls or none), `from` (sender address) and `username` (empty
+  for an anonymous relay). Empty host and sender leave mail unconfigured.
+  Optional write-only `password` (1–1024 characters) sets or replaces it.
+  Omit to keep it. Send `removePassword: true` alone alongside the editable fields
+  to remove it. Host, port, security and username changes require re-entry while
+  a password is stored. Credentials require STARTTLS. This endpoint preserves
+  customer mail and branding settings and returns the GET shape.
+- `POST /api/v1/admin/notifications/branding` saves `customerEnabled` (boolean),
+  `brandName` (up to 60 characters), `brandFooter` (up to 300) and `brandColor`
+  (empty or `#RRGGBB`). All four are required. Text must have no controls or
+  line breaks. Empty values select the defaults. Optional `brandLogo` is a
+  base64-encoded PNG up to 256 KiB and 1200 × 400 pixels. Omitting it keeps
+  the saved image. Use `removeLogo: true` without an image to reset the logo.
+  The response matches GET. Changes affect staff, customer and test emails.
+- `POST /api/v1/admin/notifications/preview` accepts the same body and renders
+  `{ subject, html }` with the proposed branding and an embedded image. The
+  sandboxed preview saves nothing, queues nothing and does not contact SMTP.
+- `POST /api/v1/admin/notifications/test` with `{}` queues a test for all saved
+  recipients even when automatic notifications are off. Returns 202 with
+  `nextTestAt` and the waiting `lastDelivery`. The limit is one accepted test per installation per 30 seconds.
+
+Errors contain `code` and `message`. Invalid fields return 400, insufficient
+rights 403, missing setup or required password re-entry 409, oversized settings
+413 (384 KiB for branding and preview, 32 KiB otherwise), wrong media type 415 and rate limiting 429 with `Retry-After`.
+Settings changes, tests and delivery outcomes are administrator-only activity
+with destination `notifications`. Audits use changed field names and counts.
+Neither password nor ciphertext is returned, logged or included in audit details.
+
+Customer license and Azure requests snapshot enabled recipients in the request
+transaction. Partner requests never queue mail. The separate `customerEnabled`
+switch defaults to false. On partner approval, rejection or manual completion,
+the decision transaction snapshots the decision and the same customer's
+requester mailbox. A missing or invalid mailbox skips delivery. Automatic
+approval, withdrawal and deletion do not queue updates. Decision audit detail
+records `customerMailQueued` without the address. Mail uses the note for that
+decision, even after a later transition. It omits prices and staff identity.
+The link is `/orders?requestId={actionId}` on the same origin as staff links.
+
+Partner customer detail (`GET /api/admin/customers/{customerId}`) and the role
+change response add `hasContactEmail` (usable mailbox) and `requestUpdatesEnabled`
+(installation switch) to each user. The contact address remains private.
+
+A recurring worker claims each
+delivery separately. Temporary failures get up to three attempts. Unconfirmed
+acceptance ends in failure with no automatic resend.
+Azure messages name the requested subscription where applicable. Request links
+open the corresponding Orders row using the configured external HTTPS host
+when available, otherwise `STYRIMP_PUBLIC_URL`.
+
+## Partner administrator general settings
+
+`GET /api/v1/admin/general` and `POST /api/v1/admin/general` require the exact
+`Partner.Admin` role. Responses use `Cache-Control: no-store`. The console proxy
+checks the origin before forwarding a POST.
+
+GET returns `values` (the host's confirmed external DNS name and the API's
+effective device and worker flags), `consoleAddress`, `version`, `dnsNames` from
+the listener, `revision`, `pending`, `recovering` and `lastResult`. The address,
+version, DNS list and last result can be null. A null revision means the host
+service is unavailable. During a restart, wait for `pending` to clear before
+relying on the new values. The last result contains `requestId` and `state`
+(`applied`, `restored`, `busy` or `changed`).
+
+POST sends all three settings as JSON, with a 4 KiB limit. For example,
+
+```json
+{
+  "revision": "00000000-0000-0000-0000-000000000001",
+  "values": {
+    "externalHostname": "access.example.test",
+    "deviceChanges": false,
+    "backgroundJobs": true
+  },
+  "confirmDeviceChanges": false
+}
+```
+
+Use the revision returned by GET. Set `confirmDeviceChanges` to true only
+when switching device changes from off to on. Use a lowercase DNS name
+different from the console host or an empty string to remove it. Unknown or
+duplicate fields are refused. There is no license purchase setting.
+A 202 response contains the new `requestId` (UUID). Poll GET through temporary
+connection failures and match the result by ID. The host checks for unfinished
+work again before changing anything. A restored result means the old settings
+passed readiness. While `recovering`, the host is retrying recovery.
+Actions `settings.requested` and `settings.outcome` retain the administrator
+as actor. Errors include 400 invalid settings, 401 signed out, 403 role or
+origin, 409 busy or stale revision, 413 size, 415 content type and 503
+maintenance or unavailable host, database or audit.
+
+## Partner administrator backups
+
+`GET /api/v1/admin/backups` and `POST /api/v1/admin/backups` require exact
+`Partner.Admin` and return `Cache-Control: no-store`. The console checks the
+origin of POST requests. The API has no access to the backup files.
+
+GET returns `revision` (UUID), `values`, `pending`, `freeBytes`, `lowSpace`,
+`total` and `backups` (newest 200 sets, each with `at`, `sizeBytes` and
+`verified`). `lastRun` describes the latest scheduled or console backup.
+`lastResult` describes the last console request, including a settings change.
+Each is null until recorded, then contains `requestId`, `at` and `state`
+(`saved`, `verified`, `busy`, `space`, `interrupted` or `failed`).
+Times are UTC except for the daily wall time.
+
+POST the current revision and all settings as JSON, up to 4 KiB.
+
+```json
+{
+  "revision": "00000000-0000-0000-0000-000000000001",
+  "values": { "enabled": true, "time": "02:30", "keep": 14 }
+}
+```
+
+Use a 24-hour Vienna time (HH:MM) and an integer from 1 to 90.
+Send the same revision and explicit `"values": null` for one immediate backup.
+Missing, duplicate and extra fields are invalid. A 202 response contains
+`requestId`. Poll GET and match `lastResult.requestId`. The host checks free
+space and maintenance again. Errors include 400 invalid settings, 403 role
+or origin, 409 busy, low disk space or stale revision, 413 size, 415 content
+type and 503 unavailable host or audit. The actions `backup.requested` and
+`backup.outcome` carry the signed-in actor. `backup.scheduled` records an
+automatic result without a user. There is no restore or download route.
+
+## Partner administrator platform updates
+
+All seven routes require the exact token role `Partner.Admin`. The Next.js proxy
+requires same-origin POSTs. Responses use `Cache-Control: no-store`. The API
+has no GitHub credentials and cannot start containers. An accepted mutation
+queues one bounded JSON request for the host and records the actor and target in
+`platform.update.requested`. The API imports the terminal result once under the
+same request ID as `platform.update.outcome`, including after database rollback.
+
+| Method | Route | Request |
+| --- | --- | --- |
+| GET | `/api/v1/admin/updates` | Read the last host status without contacting GitHub |
+| POST | `/api/v1/admin/updates/check` | `{}` |
+| POST | `/api/v1/admin/updates/schedule` | `{"enabled":true}` or `{"enabled":false}` for daily checks only |
+| POST | `/api/v1/admin/updates/prepare` | `{"version":"0.2.0","releaseId":42}` matching the available release |
+| POST | `/api/v1/admin/updates/install` | Same fields matching the prepared release, after user confirmation |
+| POST | `/api/v1/admin/updates/cancel` | Same fields to discard the prepared release before installation |
+| POST | `/api/v1/admin/updates/source` | `{"token":"<GitHub read token>"}`. An empty token disconnects GitHub |
+
+The host tries a new token with GitHub first and keeps the previous one if GitHub
+refuses it. The token passes through the API in one private request file, which the
+host deletes, and is stored only in the host's restricted environment file. It is never returned,
+logged or audited. The request is refused while a release is prepared, during host
+maintenance and, except for disconnecting, until `retryAt`. The repository is read-only here: whoever publishes
+in it can run code as root on the host, so only the host administrator can change it.
+
+GET returns 200 with a status such as the following. Release notes are plain text.
+`repository` names the update source and `connected` tells whether a token is stored.
+The release, step, cause, message, timestamps, request ID and last result can be
+null. When there is no version information, `installedVersion` can also be null.
+
+```json
+{
+  "state": "prepared",
+  "installedVersion": "0.1.1",
+  "repository": "Rismondo-NET/STYRIMP",
+  "connected": true,
+  "release": { "version": "0.2.0", "releaseId": 42, "notes": "Improved device search." },
+  "requestId": "00000000000000000000000000000001",
+  "step": null,
+  "cause": null,
+  "message": null,
+  "lastCheck": "2026-12-20T08:54:00Z",
+  "automaticChecks": true,
+  "nextCheck": null,
+  "retryAt": null,
+  "lastResult": {
+    "id": "00000000000000000000000000000001",
+    "action": "prepare", "version": "0.2.0", "state": "prepared",
+    "cause": null, "message": null, "rolledBack": false, "at": "2026-12-20T08:55:00Z"
+  }
+}
+```
+
+`automaticChecks` is null until the host supports the schedule. `nextCheck` is
+the next daily 03:00 UTC check after any retry delay. It is null while checks
+are disabled, disconnected or paused for installation. `lastCheck` is the last
+successful check. Enabling checks never downloads or installs a release.
+
+States are `unavailable`, `unconfigured`, `ready`, `checking`, `current`, `available`,
+`preparing`, `prepared`, `installing`, `complete`, `failed` and `recovery`. During
+installation the host can report `build`, `drain`, `stop`, `backup`, `migrate`,
+`trial`, `ready`, `commit`, `start`, `refresh`, `restore` or `restart`. Keep polling
+through temporary connection errors while the platform restarts. `cause` is a
+short code. Display the API's plain-language `message`. A terminal failure with
+`rolledBack: true` means the previous database was restored and readiness passed.
+
+POST accepts JSON up to 4 KiB and returns 202 with `{"requestId":"<32 lowercase hex digits>"}`.
+Poll until the matching request is observed. One request may be queued at a time.
+Errors include 400 invalid selection or JSON, 401 signed out, 403 role or origin,
+409 stale release, busy host or unfinished device work, 413 oversized request,
+415 wrong media type, 429 check delayed until `retryAt`, and 503 unavailable
+updater, audit or database. No raw provider or host error is exposed.
+
+## Billing estimates
+
+All routes require authentication. All partner
+routes, including the impact preview, require exactly `Partner.Admin`. The console checks
+same-origin requests. Error bodies have a plain `message`. Settings changes
+and imports include an audit event. Amounts are decimal, excl. VAT.
+
+| Method | Under `/api/v1/admin/billing` | Contract |
+| --- | --- | --- |
+| GET | `/settings` | `market`, `currency`, nullable `markupPercent`, `countries` (ISO code to English name) and current `month` |
+| POST | `/markup` | Required `markupPercent`, null to unset, otherwise 0 through 1000 with at most two decimal places. Returns the saved value |
+| POST | `/region/impact` | Given default `market`, partner billing `currency`, returns counts `customers`, `products` for affected customers and the union of distinct priced product/SKU pairs in their old and new monthly lists |
+| POST | `/region` | Same input plus both reviewed counts. Returns counts, or 409 if the impact changed |
+| GET | `/customers` | Array of `id`, `name`, nullable overrides `market`, `markupPercent`, resolved `effectiveMarket`, `effectiveCurrency` (partner billing currency), `effectiveMarkup`, `enabled` (costs entitlement) `showPrices` (prices entitlement) and `licensesCommerceMode` |
+| POST | `/customers/{customerId}` | Both override keys required. Each null independently restores its default. Optional `enabled` changes only the costs entitlement, optional `showPrices` only the prices entitlement. Returns the submitted values |
+| POST | `/uploads?market=AT&month=2026-12` | Raw binary CSV or ZIP body and percent-encoded `X-File-Name` header. See [upload limits and columns](PRICE-LISTS.md). Returns 202 with `id`, or 200 when job hosting is off and the import ran inline. Poll lists for publication or failure |
+| GET | `/lists` | `asOf`, UTC `month`, `countries` (market, latest non-future active list, available and needed currencies, current-month flag), last 50 `uploads` with id, market, month, fileName, sha256, uploadedBy, uploadedAt, rowCount, active, status (pending/completed/failed), userErrorReason, automatic and lastCheckedAt. A failed list never replaces the active one. Manual imports with fewer than half the rows or any lost currency for the same market and month remain completed and inactive with a warning in `userErrorReason` |
+| GET | `/lists/{id}/review` | For a completed inactive list, return `activeId`, `activeFile`, `activeRows` and nullable `warning` compared with the current list for that market and month |
+| GET | `/lists/{id}/changes` | Read-only offer comparison for partner administrators. Optional `against` (upload GUID), `kind` (added, removed, repriced, ambiguous), `search` and one-based `page`. See below |
+| POST | `/lists/{id}/activate` | Confirm a held list or restore a previous completed list with the reviewed `activeId`. Returns `id`. The switch and audit are atomic. Missing candidate returns 404, ineligible candidate, mismatched market or month, or a changed active list returns 409 |
+| GET | `/customers/{customerId}/estimate` | As below with each subscription wrapped under `subscription`, plus nullable `daysToRenewal` (auto-renew only, Vienna dates) and `pricing` (unit cost, markupPercent, sellingPrice, erpPrice, total and aboveErp) |
+| GET | `/customers/{customerId}/estimate-options` | Required positive integer `quantity`, optional `search` (up to 100 characters, literal name or product/SKU match). Returns `currency`, `more` and up to 50 priced `options` with `name`, `unitPrice` and an `item` ready for the PDF request. Refine the search when `more` is true |
+| POST | `/customers/{customerId}/estimate-pdf` | Download a non-binding estimate as an `application/pdf` attachment with `Cache-Control: no-store`. See below |
+
+**Price estimate PDFs.** Send a JSON body up to 128 KiB with `items` (1–50),
+`validDays` (1–30, defaults to 14) optional `note` (up to 500 characters) and optional `currency`.
+A `currency` that differs from the current billing currency returns 409.
+Each item requires `productId`, `skuId`, `termDuration`, `billingPlan` (nonblank
+strings up to 100 characters each) and a positive integer `quantity`.
+
+Both operations use the customer's effective billing country, partner billing
+currency and current UTC-month list. They require an active customer (404 if
+unknown, 409 if suspended, 400 for a missing billing country). Customer portal
+visibility switches do not restrict the partner administrator. Each line uses
+the commercial store price for its quantity and term. An unavailable price
+rejects the entire PDF with 400 and identifies the product and SKU.
+
+The creation date is the Vienna calendar date. Validity ends on that date plus
+`validDays` calendar days. Totals exclude VAT and are separate per billing cycle.
+The PDF is neither an offer nor an invoice. Microsoft's prices at order time
+apply. Generation stores no document, note or request. The
+`billing.estimate.generated` audit event records the customer, line count,
+valid-until date, currency and totals by cycle. A new
+download calculates prices again.
+
+For **offer changes**, an inactive upload defaults to the active list for its
+country and month. An active upload defaults to the latest earlier active month
+in the same country. Without a default baseline the response is
+`{ "comparable": false }`. An explicit `against` can select an inactive upload.
+Unknown IDs return 404. Identical IDs, incomplete lists or different countries
+return 409. Invalid filters or page numbers return 400. Two comparisons run at a time.
+A request that waits longer than 30 seconds returns 503.
+
+A successful comparison returns `comparable: true`, `against`, `oldDate` and
+`newDate` (ISO dates), unfiltered `totals` keyed by kind, filtered `total`,
+`page`, `pageSize` (50) and `items`. Search matches a literal substring of a
+product or SKU ID or effective catalogue title on either side, ignoring case.
+Results sort by the fields of `offer` in order, ascending with nulls last.
+An out-of-range page has an empty array. Each item contains
+
+- `offer` with `productId`, `skuId`, `termDuration`, `billingPlan`, `segment`,
+  `currency`, nullable `tierMin` and `tierMax`
+- `productTitle`, `skuTitle` (IDs if unavailable) and `kind`
+- nullable whole-term `oldCost`, `newCost`, `oldErp`, `newErp`, `difference`
+  (new cost minus old) and `percent` (100 × difference / old cost, null
+  when either cost is unavailable or the old cost is zero).
+
+See [reference dates and conflicts](PRICE-LISTS.md#compare-offers).
+These fields are exclusive to the partner administrator endpoint.
+
+Customer endpoints under `/api/v1/customers/{customerId}/billing` require
+customer scope. `GET /estimate` needs module `costs` and the role
+`Customer.BillingReader` or `Customer.Admin`; `GET /prices` and
+`GET /price` need module `prices`, so prices in the license store can be
+turned off without closing the Billing page. A disabled module or another customer’s
+ID returns 403. Only active non-Azure license subscriptions are included.
+
+- `GET /estimate` returns `isEstimate: true`, `asOf`, nullable `listMonth`,
+  `subscriptions` (id, name, quantity, billingCycle, termEnd, noEndDate, autoRenew,
+  unitPrice, total, currency), and `totals` (currency, billingCycle, amount).
+  Both customer and partner estimates include nullable `subscriptionsReadAt`
+  (last successful inventory read) and `lastSyncStatus` for the latest attempt.
+  `asOf` is the estimate calculation time. A failed read can leave an older
+  inventory available. A null read time means no recorded successful read.
+- `GET /prices?product=FICT-1:0001&product=FICT-1:1:P3Y:Annual` takes 1 to 100
+  `product:sku` or `product:sku:term:plan` values in any combination. The shorter
+  form defaults to P1Y and Monthly. Optionally supply one positive integer
+  `quantity` per product in the same order, for example
+  `?product=FICT-1:1&quantity=2&product=FICT-1:1&quantity=12`.
+  Omit all quantities for one seat each. Invalid or mismatched quantities
+  return 400. Returns `isEstimate: true`, `currency`, nullable `listMonth`
+  and `items` (`product` as sent, `quantity` and nullable `unitPrice` per
+  license per billing period for that tier). Identical pairs appear once.
+  Only current-month prices are eligible.
+- `GET /price?productId=FICT-1&skuId=0001&termDuration=P1Y&billingPlan=Monthly&segment=Commercial&quantity=1`
+  requires product and SKU. Optional fields default to the values shown.
+  Returns `isEstimate: true`, nullable `unitPrice`, `currency`, `billingCycle`
+  and nullable `listMonth`. No provider lookups, fees or orders.
+
+A null price means “Price on request”. Omit those lines from totals. The
+current list gives an estimate because a running term retains its original
+price. Dates for price validity and list months are calendar dates. Event
+timestamps are UTC. Both estimates use the same `termEnd` and `noEndDate`
+rules as the license lists. Neither estimate includes cancellation deadlines.
+
+## Integration reads
+
+Use HTTPS and `Authorization: Bearer <credential>` with a credential from
+**Settings > API access**. Browser sessions and Entra tokens cannot authorize
+integration or console certificate calls. API credentials cannot sign in to
+the console, make purchases, submit requests, change devices or edit settings.
+Their only possible write is the separately granted console certificate replacement.
+
+The following routes accept **GET** under `/api/v1/integration`. Each list returns
+`items` and `nextCursor` (null at the end). Pass `limit` (1–200, default 50) and
+the previous `nextCursor` as `cursor` on the same list. Rows are ordered by local
+UUID. Only lists accept query parameters. Timestamps are ISO 8601 UTC.
+
+`requests` and `activity` also accept `since`, a UTC time ending in `Z` such as
+`2027-01-31T08:00:00Z`. They then return only requests updated or activity recorded
+at or after it. Keep the same `since` on every page. To follow changes, keep
+the `Date` header of the first page's response, which is the time of the server and not of
+your computer. On the next round pass that time minus five minutes. A change can be saved
+shortly after its recorded time, so expect an `id` again and compare it with what you have.
+Read the lists once a day without `since`. A request you know that is missing from the
+complete list was deleted.
+
+| Path | Permission | Response or list item fields |
+| --- | --- | --- |
+| Root | Any integration read | `name`, `expiresAt` (null for no expiry), `actions`, `customerIds` |
+| `/customers` | `customers:read` or any other customer read | `id`, `name`, `status`, `modules` |
+| `/customers/{customerId}/devices` | `devices:read` | `id` (Partner Center device ID), `serialNumber`, `manufacturer`, `model`, `productKeyPresent`, `hardwareHashPresent`, `deviceGroupId`, `deviceGroupName`, `uploadedBy`, `uploadedDate`, `policyId`, `profileId`, `snapshotSyncedAt` |
+| `/customers/{customerId}/subscriptions` | `subscriptions:read` | `id`, `partnerCenterSubscriptionId`, `friendlyName`, `skuId`, `skuPartNumber`, `quantity`, `status`, `isAzurePlan`, `termDuration`, `billingCycle`, `autoRenewEnabled`, `commitmentEndAt`, `lastSeenAt` |
+| `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
+| `/customers/{customerId}/billing-estimate` | `billing:read` | Subscription `id`, `billingCycle`, estimated selling `unitPrice` and `total` (null if unavailable), `currency` |
+| `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result` |
+| `/platform` | `platform:read` | `installedVersion` and `availableVersion` (null when unknown), independent of customer scope |
+
+`commitmentEndAt` is the end as Microsoft sent it, in UTC. Year 9999 means no end date and null means unknown. Read its UTC date as the last day of the term.
+
+Use the local customer UUID returned by `/customers`. Partner credentials read
+the granted data even when the corresponding customer portal module is off.
+`customerIds` is null for all current and future customers, an array of selected
+IDs for a restricted credential, or empty on the integration root when no
+customer permission was granted. Deleted IDs grant nothing. Suspended customers
+appear in the list with their status. Customer data routes return 409 for them.
+Unknown and out-of-scope customers return the same 404.
+
+These reads use local data, including the saved device inventory and subscription
+snapshot. They never call Partner Center or start a sync or update check.
+Responses omit registration secrets, provider payloads, staff notes, audit details,
+purchase costs and markups. Reads update last use without adding an audit event.
+
+```sh
+curl --fail --silent --show-error -H "Authorization: Bearer $STYRIMP_API_TOKEN" \
+  "$STYRIMP_URL/api/v1/integration/customers?limit=50"
+```
+
+Invalid query parameters return 400, invalid, expired or revoked credentials
+return 401 and missing permissions return 403. The API allows 120 successful
+requests per credential per UTC minute across both machine route groups, counted
+in memory. This and the separate failed sign-in limits return 429 with
+`Retry-After`. Responses use `Cache-Control: no-store`.
+
+## Console certificate
+
+Use HTTPS and the same bearer authentication for these three routes. Certificate
+permissions apply to the installation. Credentials issued before integration reads
+retain exactly their certificate permissions. Use the STYRIMP prefix `/api/v1`
+for the FLYTIMP console certificate contract.
+
+| Method and path | Required action | Response |
+| --- | --- | --- |
+| `GET /api/v1/platform-certificate` | `platform-certificate:read` | Listener status |
+| `POST /api/v1/platform-certificate/deployments` | `platform-certificate:write` | Deployment, HTTP 202 while installing or 200 for a terminal record |
+| `GET /api/v1/platform-certificate/deployments/{deploymentId}` | `platform-certificate:read` | Deployment, HTTP 200 |
+
+Status contains a stable installation UUID in `instanceId`, `platformVersion`,
+`hostname`, `externalHostname` (empty when not configured), numeric `port`,
+`certificate`, the latest `deployment` or null and `credential` with
+`expiresAt` (null when the credential does not expire) and an array of the granted `actions`. The UUID survives updates and
+restores on the same host. An installation rebuilt on a new host gets a new one. A fresh
+connection to Caddy supplies the leaf. Its public fields are `fingerprint`,
+`notBefore`, `notAfter`, `dnsNames` and `chain` (leaf-first PEM string without
+the root, except for a self-signed leaf). Times are UTC. Both fingerprints in a
+request are SHA-256 over DER leaf bytes, written as 64 lowercase hex digits.
+
+POST exactly these five JSON fields with Content-Type application/json.
+
+| Field | Value |
+| --- | --- |
+| `deploymentId` | A new caller-generated UUID, reused for retries |
+| `expectedFingerprint` | Fingerprint read from the current listener |
+| `fingerprint` | Fingerprint of the replacement leaf |
+| `pfx` | Standard base64, at most 1 MiB decoded, one private key and its ordered chain |
+| `password` | PFX password, up to 4,000 characters, possibly empty |
+
+Include all console DNS names, including the external name if configured. Use
+RSA of at least 2048 bits or P-256/P-384. The certificate must permit Server
+Authentication and Digital Signature and be valid now and for more than one day.
+Include issuing certificates. A lone leaf is accepted only if self-signed or
+directly issued by an already trusted root. Use SHA-256 or stronger with a
+self-signed certificate. Do not send query parameters, cookies or extra fields.
+
+A deployment contains `deploymentId`, `state`, `code`, `fingerprint`,
+`previousFingerprint` and `updatedAt`. The ID and both fingerprints identify
+a retry, including when a client re-exports the PFX. The existing result wins.
+If the requested leaf is already active, the result is installed without a write.
+Only one installation runs at a time. The 20 latest completed results remain
+available. After a lost response, read the ID or retry the original request.
+
+| State | Meaning |
+| --- | --- |
+| `installing` | Poll the deployment. The API also records the outcome automatically. |
+| `installed` | The new certificate was confirmed. The code is empty. |
+| `restored` | The old certificate was confirmed after a failure. Check the code and use a new ID. |
+| `failed` | The previous certificate could not be confirmed. Check the listener and host service before retrying. |
+
+Terminal failure codes are `WRITE_FAILED`, `LISTENER_CHECK_FAILED`, `INTERRUPTED`
+or `RESTORE_FAILED`. Refusals include a safe `error` string. Authentication
+failures return 401, missing permission returns 403 and repeated failed attempts
+return 429 with Retry-After. The web server limits failed attempts per Caddy
+peer and overall. The API also limits failures from its immediate peer and overall.
+
+| HTTP status | Refusal code and next step |
+| --- | --- |
+| 400, 413, 415 | Check the UUID, JSON body, PFX size and content type. |
+| 404 | `DEPLOYMENT_NOT_FOUND` — check the ID and retention window. Restoring an older database also removes later records. |
+| 409 | `DEPLOYMENT_CONFLICT` — the ID already identifies different fingerprints. |
+| 409 | `DEPLOYMENT_RUNNING` or `PLATFORM_BUSY` — wait for deployment or maintenance to finish. |
+| 409 | `CERTIFICATE_CHANGED` — read the listener again and check for a change on disk. |
+| 409 | `HOSTNAME_NOT_SET` or `HTTPS_NOT_MANAGED` — check the host settings and service. |
+| 422 | `CERTIFICATE_INVALID`, `FINGERPRINT_MISMATCH` or `HOSTNAME_MISMATCH` — correct the material or names. |
+| 503 | `LISTENER_CHECK_FAILED` — check Caddy and retry the read. |
+
+### Console uploads
+
+The browser uses the regular Entra session and exact `Partner.Admin` role.
+The Next.js proxy checks the origin and uses `Cache-Control: no-store`.
+Both upload POSTs accept JSON up to 1,450,000 bytes. Use either `pfx` (standard
+base64, up to 1 MiB decoded) and `password` (up to 4,000 characters, possibly
+empty), or `chain` (leaf-first PEM text up to 1 MiB) and `key` (one matching
+unencrypted PEM private key up to 32 KiB). The DNS, validity, usage and chain
+checks above apply to both formats.
+
+1. `POST /api/v1/admin/certificate/preview` accepts only the files and password
+   as applicable. It checks the material in memory and reads the listener.
+   It returns `certificate` with `dnsNames`, `issuer`, `notAfter` and `fingerprint`,
+   plus `expectedFingerprint` and a new `deploymentId`. Nothing is installed,
+   queued or stored.
+2. After confirmation, `POST /api/v1/admin/certificate/deployments` sends the
+   same files with `deploymentId`, `expectedFingerprint` and `fingerprint` at
+   the top level. It repeats validation and uses the deployment contract,
+   HTTP statuses and refusal codes above. Read the latest deployment with
+   `GET /api/v1/admin/certificate`. A changed listener or file requires a new
+   check unless the requested leaf is already active. The signed-in user is
+   the actor for the request, any refusal and the outcome.
+
+### Internal certificate
+
+Only the console can `POST /api/v1/admin/certificate/internal`. The exact
+`Partner.Admin` role and same-origin check apply. Send just `deploymentId`
+(a fresh UUID), `expectedFingerprint` (the served leaf) and `confirm: true`
+as JSON up to 4 KiB. No certificate, key or replacement digest is accepted.
+A stale or already internal listener returns 409. Deployment states, retries,
+refusals and actor auditing follow the upload contract. The fingerprint is
+empty until the host confirms the issued leaf against the internal authority.
+The console GET also returns `internalDeployment`, which identifies the latest
+request even when automatic renewal has since changed the leaf. The machine
+credential has no internal switch action. Its three endpoints are unchanged.
+
+### Credential management
+
+The normal Entra-authenticated partner API requires the exact `Partner.Admin` role.
+Browser changes must come from the console origin.
+
+- `GET /api/v1/admin/certificate` returns the public `certificate`, `issuer`,
+  `deployment`, `credentials` and a safe `message` when the listener is unavailable.
+  `automatic` is true for the internal certificate, which Caddy renews itself.
+- `GET /api/v1/admin/certificate/credentials` returns the metadata array, newest first.
+- `POST /api/v1/admin/certificate/credentials` accepts `name` (1–100 characters),
+  certificate flags `canRead` and `canWrite`, optional `actions` (the seven integration
+  reads above), `customerIds` and an optional future `expiresAt`. Without an expiry the
+  credential remains valid until revoked. Choose at least one permission. Omit
+  `customerIds` or send null for all current and future customers. A selection requires
+  a customer permission and a nonempty array of existing customer UUIDs. Unknown
+  actions and invalid selections return 400. To change permissions or scope,
+  create a new credential and revoke the old one.
+  The response has `credential` and a one-time `token`. Credentials with either
+  certificate permission use `stycert_`, all others use `styapi_`. Each prefix
+  precedes a lowercase UUID, a dot and 43 base64url characters.
+- `DELETE /api/v1/admin/certificate/credentials/{id}` revokes the credential
+  immediately for new requests and returns its updated metadata.
+- `DELETE /api/v1/admin/certificate/credentials/{id}/record` deletes a revoked or
+  expired credential and returns `id` and `deleted`. 409 `CREDENTIAL_ACTIVE` asks to revoke it
+  first, 409 `DEPLOYMENT_RUNNING` to wait for its deployment.
+
+Credential metadata includes the request fields, `id`, `createdAt`, `revokedAt`
+and `lastUsedAt`. Only the digest of the 256-bit bearer is stored. Audit actions
+are `certificate.credential.created` (including actions and customer scope), `certificate.credential.revoked`,
+`certificate.credential.deleted` (with the name),
+`certificate.requested`, `certificate.refused` and `certificate.outcome`.
+Machine deployment details identify the credential by UUID. Console uploads have no credential ID. The audit never contains
+the token, PFX, password or key.

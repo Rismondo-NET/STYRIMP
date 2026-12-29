@@ -1,0 +1,227 @@
+"use client"
+
+import { useEffect, useRef, useState, useTransition } from "react"
+import { useRouter } from "next/navigation"
+import SettingsNav from "@/components/SettingsNav"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Table, TableWrap } from "@/components/ui/table"
+import Modal from "@/components/ui/modal"
+import { useBusy } from "@/lib/busy"
+import { formatDateTime } from "@/lib/datetime"
+import { buildConsoleLinks } from "@/lib/navigation"
+import { count, missingLists, month, type Upload, parseMarkup, percent, request, type Customer, type Lists, type Settings } from "@/lib/billing"
+import PriceChanges from "./PriceChanges"
+import type { Change } from "@/lib/price-list-changes"
+import { Country, marketCode } from "./RegionSettings"
+
+type Review = { activeId: string; activeFile: string; activeRows: number; warning: string | null }
+const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+function MarkupInput({ value, change, label, placeholder }: { value: string; change: (text: string) => void; label: string; placeholder: string }) {
+  return <label><span className="field-label">{label} (%)</span>
+    <Input inputMode="decimal" value={value} onChange={event => change(event.target.value)} placeholder={placeholder} />
+  </label>
+}
+
+type Prices = Pick<Customer, "market" | "markupPercent">
+
+/** Country and markup of one customer. The caller sends them, so it can show its own progress. */
+export function CustomerPriceForm({ customer, settings, save, close, busy }: {
+  customer: Customer; settings: Settings; save: (values: Prices, submit: () => Promise<unknown>) => void; close?: () => void; busy: boolean
+}) {
+  const [market, setMarket] = useState(customer.market ?? "")
+  const [markup, setMarkup] = useState(customer.markupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
+  const [problem, setProblem] = useState("")
+  return <form className="customer-prices" onSubmit={event => {
+    event.preventDefault()
+    setProblem("")
+    let values: Prices
+    try { values = { market: market.trim() ? marketCode(settings, market) : null, markupPercent: parseMarkup(markup) } }
+    catch (error) { setProblem((error as Error).message); return }
+    save(values, () => request("/customers/" + customer.id, values))
+  }}>
+    <fieldset className="billing-row" disabled={busy}>
+      <Country settings={settings} value={market} onChange={setMarket} optional />
+      <MarkupInput label="Markup" value={markup} change={setMarkup} placeholder={`Default (${percent(settings.markupPercent)})`} />
+      <Button>Save prices</Button>
+      {close && <Button type="button" variant="ghost" onClick={close}>Cancel</Button>}
+    </fieldset>
+    {problem ? <p className="field-error-text" role="alert">{problem}</p>
+      : <p className="field-helper-text">Leave a field empty to use the default. 0 % means no markup.</p>}
+  </form>
+}
+
+function useBillingAction(preview?: boolean) {
+  const router = useRouter()
+  const [saving, setBusy] = useState(false)
+  const [refreshing, startRefresh] = useTransition()
+  const busy = saving || refreshing
+  useBusy(busy)
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setError("")
+    setMessage("")
+    try { await action() }
+    catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  function save(action: () => Promise<unknown>, text: string, onSaved?: () => void) {
+    return run(async () => {
+      if (!preview) await action()
+      onSaved?.()
+      setMessage(preview ? "Preview only. No settings were changed." : text)
+      startRefresh(() => router.refresh())
+    })
+  }
+  const notice = <>
+    {message && <p className="notice-banner notice-banner-success" role="status">{message}</p>}
+    {error && <p className="notice-banner notice-banner-error" role="alert">{error}</p>}
+  </>
+  return { busy, run, save, notice }
+}
+
+export function CustomerPricing({ settings, customers, preview }: { settings: Settings; customers: Customer[]; preview?: boolean }) {
+  const [editing, setEditing] = useState<string>()
+  const [markup, setMarkup] = useState(settings.markupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
+  const page = (customerId: string) => buildConsoleLinks({ variant: "admin", roles: [], customerId, preview }).customer
+  const { busy, save, notice } = useBillingAction(preview)
+  return <section className="billing-page">
+    <h1 className="page-heading">Markup and customers</h1>
+    <SettingsNav active="customerPricing" preview={preview} />
+    {notice}
+    <form className="billing-row" onSubmit={event => {
+      event.preventDefault()
+      void save(() => request("/markup", { markupPercent: parseMarkup(markup) }), "Default markup saved.")
+    }}>
+      <MarkupInput value={markup} change={setMarkup} label="Default markup" placeholder="Not set" />
+      <Button disabled={busy}>Save markup</Button>
+      <span className="billing-note">0–1000 % · Leave blank to remove the default.</span>
+    </form>
+    <h2>Customer pricing</h2>
+    {!customers.length ? <div className="empty-panel">Add a customer to set a country or markup override.</div> :
+      <TableWrap><Table aria-label="Customer pricing">
+        <thead><tr><th>Customer</th><th>Country</th><th>Currency</th><th className="billing-number">Effective markup</th><th>Billing in portal</th><th>Prices in store</th><th>Actions</th></tr></thead>
+        {customers.map(c => <tbody key={c.id}>
+          <tr><td><a className="summary-link" href={page(c.id)}>{c.name}</a></td>
+            <td data-label="Country">{settings.countries[c.effectiveMarket] ?? c.effectiveMarket}{!c.market && <small>Default</small>}</td>
+            <td data-label="Currency">{c.effectiveCurrency}</td>
+            <td data-label="Effective markup" className="billing-number">{percent(c.effectiveMarkup)}{c.markupPercent === null && <small>Default</small>}</td>
+            <td data-label="Billing in portal">{c.enabled ? "Shown" : "Hidden"}</td>
+            <td data-label="Prices in store">{c.showPrices ? "Shown" : "Hidden"}</td>
+            <td><Button variant="outline" size="sm" disabled={busy} aria-expanded={editing === c.id} onClick={() => setEditing(editing === c.id ? undefined : c.id)}>Edit prices</Button></td>
+          </tr>
+          {editing === c.id && <tr><td colSpan={7}><CustomerPriceForm customer={c} settings={settings} save={(_, submit) => void save(submit, `Prices saved for ${c.name}.`, () => setEditing(undefined))} close={() => setEditing(undefined)} busy={busy} /></td></tr>}
+        </tbody>)}
+      </Table></TableWrap>}
+  </section>
+}
+
+export function PriceLists({ settings, lists, preview, changes }: { settings: Settings; lists: Lists; preview?: boolean; changes?: Change[] }) {
+  const router = useRouter()
+  const { busy, run, save, notice } = useBillingAction(preview)
+  const [market, setMarket] = useState(settings.market)
+  const [listMonth, setListMonth] = useState(settings.month.slice(0, 7))
+  const [comparison, setComparison] = useState<Upload>()
+  const [review, setReview] = useState<(Review & { list: Upload }) | null>(null)
+  const [file, setFile] = useState<File>()
+  const trigger = useRef<HTMLElement | null>(null)
+  // The button is disabled while the review loads, so the dialog cannot return the focus itself.
+  useEffect(() => { if (!review) trigger.current?.focus() }, [review])
+  const pending = lists.uploads.some(x => x.status === "pending")
+  useEffect(() => {
+    if (!pending || preview) return
+    const handle = window.setInterval(() => router.refresh(), 3500)
+    return () => window.clearInterval(handle)
+  }, [pending, preview, router])
+
+  function reviewList(list: Upload, button: HTMLElement) {
+    trigger.current = button
+    return run(async () => {
+      const current = lists.uploads.find(item => item.active && item.market === list.market && item.month === list.month)
+      const details = preview ? {
+        activeId: current?.id ?? "", activeFile: current?.fileName ?? "", activeRows: current?.rowCount ?? 0, warning: list.userErrorReason,
+      } : await request<Review>(`/lists/${list.id}/review`)
+      setReview({ ...details, list })
+    })
+  }
+
+  const missing = missingLists(lists)
+  return <section className="billing-page">
+    <h1 className="page-heading">Price lists</h1>
+    <SettingsNav active="priceLists" preview={preview} />
+    {notice}
+    {missing && <p className="notice-banner notice-banner-warning">Upload the {month(lists.month)} list for {missing}. Prices are on request until these currencies are available.</p>}
+    <h2>Lists by country · {month(lists.month)}</h2>
+    <TableWrap><Table aria-label="Active price lists">
+      <thead><tr><th>Country</th><th>Latest list</th><th>Available currencies</th><th className="billing-number">Rows</th><th className="billing-number">Age</th><th>Current month</th><th>Actions</th></tr></thead>
+      <tbody>{lists.countries.map(({ market: country, current, list, available }) => <tr key={country}>
+        <td>{settings.countries[country]} ({country})</td><td data-label="Latest list">{list ? month(list.month) : "No list"}</td><td data-label="Available currencies">{available.join(", ") || "—"}</td>
+        <td data-label="Rows" className="billing-number">{list ? count(list.rowCount) : "—"}</td>
+        <td data-label="Age" className="billing-number">{list ? `${count(Math.floor((Date.parse(lists.asOf) - Date.parse(list.uploadedAt)) / 86400000))} days` : "—"}</td>
+        <td data-label="Current month">{current ? "Present" : "Missing"}</td>
+        <td data-label="Actions">{list && <Button variant="outline" size="sm" onClick={() => setComparison(list)}>Compare lists</Button>}</td></tr>)}</tbody>
+    </Table></TableWrap>
+    <form className="billing-form" onSubmit={event => {
+      event.preventDefault()
+      if (!file) return
+      void save(() => request(`/uploads?market=${marketCode(settings, market)}&month=${listMonth}`, file), "File received. Check the import status below.")
+    }}>
+      <h2>Upload a price list</h2>
+      <p>Export the New Commerce license-based list from Partner Center for one country. A list with fewer than half the rows or missing currencies needs confirmation before it replaces that month’s list.</p>
+      <fieldset className="billing-row" disabled={busy}>
+        <Country settings={settings} value={market} onChange={setMarket} />
+        <label><span className="field-label">List month</span>
+          <select className="ui-input" value={listMonth.slice(5)} onChange={e => setListMonth(listMonth.slice(0, 5) + e.target.value)}>
+            {months.map((label, index) => <option key={label} value={String(index + 1).padStart(2, "0")}>{label}</option>)}
+          </select>
+        </label>
+        <label><span className="field-label">Year</span>
+          <select className="ui-input" value={listMonth.slice(0, 4)} onChange={e => setListMonth(e.target.value + listMonth.slice(4))}>
+            {Array.from({ length: 16 }, (_, index) => Number(settings.month.slice(0, 4)) + 5 - index)
+              .map(year => <option key={year}>{year}</option>)}
+          </select>
+        </label>
+        <label><span className="field-label">CSV or ZIP</span><Input type="file" accept=".csv,.zip" required onChange={e => setFile(e.target.files?.[0])} /></label>
+        <Button>{busy ? "Uploading list…" : "Upload list"}</Button>
+      </fieldset>
+      <p className="billing-note">96 MB maximum · One UTF-8 CSV · 256 MB expanded · 750 000 rows</p>
+    </form>
+    {comparison && <Modal className="price-comparison" title="Offer changes"
+      description={`${comparison.market} · ${month(comparison.month)} compared with the previous active list`}
+      onClose={() => setComparison(undefined)} footer={<Button variant="outline" onClick={() => setComparison(undefined)}>Close comparison</Button>}>
+      <PriceChanges id={comparison.id} preview={changes} />
+    </Modal>}
+    {review && <Modal className="price-comparison" title={review.list.userErrorReason ? "Replace price list" : "Restore price list"}
+      description={`${review.list.market} · ${month(review.list.month)}`} onClose={() => setReview(null)} isBusy={busy}
+      footer={<>
+        <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Cancel</Button>
+        <Button disabled={busy} onClick={() => {
+          setReview(null)
+          void save(() => request(`/lists/${review.list.id}/activate`, { activeId: review.activeId }),
+            `Price list activated for ${review.list.market} · ${month(review.list.month)}.`)
+        }}>{review.list.userErrorReason ? "Replace list" : "Restore list"}</Button>
+      </>}>
+      {review.warning && <p role="alert" className="notice-banner notice-banner-warning">{review.warning}</p>}
+      <p>Replace {review.activeFile} ({count(review.activeRows)} rows) with {review.list.fileName} ({count(review.list.rowCount)} rows), received {formatDateTime(review.list.uploadedAt)}?</p>
+      <p>Estimates and store prices for this country and month will use the selected list.</p>
+      <PriceChanges id={review.list.id} against={review.activeId} preview={changes} />
+    </Modal>}
+    <h2>Recent imports</h2>
+    {!lists.uploads.length ? <div className="empty-panel">No price lists yet. Upload the first list above.</div> :
+      <TableWrap><Table aria-label="Recent imports">
+        <thead><tr><th>File</th><th>Country</th><th>Month</th><th>Received</th><th className="billing-number">Rows read</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>{lists.uploads.map(x => <tr key={x.id}><td>{x.fileName}</td><td data-label="Country">{x.market}</td><td data-label="Month">{month(x.month)}</td><td data-label="Received">{formatDateTime(x.uploadedAt)}</td>
+          <td data-label="Rows read" className="billing-number">{count(x.rowCount)}</td>
+          <td data-label="Status">{x.active ? "Active" : x.status === "pending" ? "Importing…" : x.status === "failed" ? "Failed" : x.userErrorReason ? "Needs review" : "Replaced"}
+            {x.userErrorReason && <small role="alert">{x.userErrorReason}</small>}</td>
+          <td data-label="Actions">{x.active && <Button size="sm" variant="outline" onClick={() => setComparison(x)}>Compare lists</Button>}{!x.active && x.status === "completed" &&
+            <Button size="sm" variant="outline" disabled={busy} onClick={event => void reviewList(x, event.currentTarget)}>
+              {x.userErrorReason ? "Review list" : "Restore list"}
+            </Button>}</td></tr>)}</tbody>
+      </Table></TableWrap>}
+  </section>
+}

@@ -1,0 +1,84 @@
+name: Release
+
+# Pushing a tag vX.Y.Z on main publishes styrimp-X.Y.Z.tar.gz, the installable release. The updater offers only
+# this form of tag. Test builds never use it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      # GitHub offers no tag rules for the private repository, so it is exempt.
+      - name: Require protected public release tags
+        if: ${{ !github.event.repository.private && !github.ref_protected }}
+        run: |
+          echo "::error::Protect v* tags before creating a public release."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag, versions, changelog and published files
+        run: |
+          # Only a state that main itself had, never a commit from inside a merged branch.
+          git rev-list --first-parent origin/main | grep -Fx "$(git rev-parse HEAD)" > /dev/null
+          python3 tools/release_check_test.py
+          python3 tools/release_check.py --tag "$GITHUB_REF_NAME" --package dist
+          version="${GITHUB_REF_NAME#v}"
+          {
+            python3 tools/release_check.py --notes
+            printf '\n### Verify the download\n\nDownload both files into one folder and run `sha256sum --check styrimp-%s.tar.gz.sha256`. Install only if it says OK.\n' "$version"
+          } > notes.md
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: source-${{ github.sha }}
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  backend:
+    needs: prepare
+    uses: ./.github/workflows/backend.yml
+
+  frontend:
+    needs: prepare
+    uses: ./.github/workflows/frontend.yml
+
+  installer:
+    needs: prepare
+    uses: ./.github/workflows/deploy.yml
+
+  images:
+    needs: prepare
+    uses: ./.github/workflows/images.yml
+
+  publish:
+    needs: [prepare, backend, frontend, installer, images]
+    # One release at a time over all tags. Waiting releases stay in the queue.
+    concurrency:
+      group: publish-release
+      queue: max
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: checked
+          sparse-checkout: tools
+      - name: Verify and publish the checked releases
+        run: python3 -I checked/tools/publish.py publish

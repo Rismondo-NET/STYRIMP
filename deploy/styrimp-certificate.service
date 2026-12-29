@@ -1,0 +1,23 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Install or recover the STYRIMP console certificate
+After=docker.service
+Requires=docker.service
+StartLimitIntervalSec=300
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/skye/.updater/certificate.py
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=15min
+UMask=0077
+LimitCORE=0
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,70 @@
+import { collectAutopilotDevicePages } from "@/lib/autopilot-data"
+import { InternalApiError, fetchInternalJson } from "@/lib/internal-api"
+import type { Result } from "@/lib/overview"
+import type { AutopilotCapabilitiesResponse, AutopilotDevicesResponse, OverviewDevices } from "@/types/autopilot"
+import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { ModuleManifestItem } from "@/types/modules"
+
+const nothing = { data: null, error: null }
+
+export async function loadOptionalJson<T>(path: string): Promise<Result<T>> {
+  try {
+    return { data: await fetchInternalJson<T>(path), error: null }
+  } catch (error) {
+    return { data: null, error: error instanceof InternalApiError ? error.message : "Could not load this data right now." }
+  }
+}
+
+async function loadLiveDevices(base: string): Promise<Result<AutopilotDevicesResponse>> {
+  const first = await loadOptionalJson<AutopilotDevicesResponse>(`${base}/devices/autopilot/devices?limit=200`)
+  if (!first.data?.hasMore) return first
+  const firstPage = first.data
+  try {
+    const inventory = await collectAutopilotDevicePages((cursor) => cursor
+      ? fetchInternalJson<AutopilotDevicesResponse>(`${base}/devices/autopilot/devices?limit=200&cursor=${encodeURIComponent(cursor)}`)
+      : Promise.resolve(firstPage))
+    return { data: { ...inventory, hasMore: false, nextCursor: null }, error: null }
+  } catch {
+    return { data: firstPage, error: "The device inventory could not finish loading." }
+  }
+}
+
+// The page renders again when the licenses were refreshed. That must not read every device group a second time.
+const recentLive = new Map<string, { until: number; result: Result<AutopilotDevicesResponse> }>()
+
+/** The stored copy answers at once. Without one, or when nothing keeps it current, the live list is read. */
+async function loadDevices(base: string, customerId: string): Promise<Result<OverviewDevices>> {
+  const stored = await loadOptionalJson<OverviewDevices>(`/api/v1/customers/${encodeURIComponent(customerId)}/devices/overview`)
+  // The stored read also checked this user's access, so nothing below runs without it.
+  if (!stored.data || (stored.data.syncedAt && stored.data.automatic !== false)) return stored
+  const now = Date.now()
+  for (const [key, { until }] of recentLive) if (until <= now) recentLive.delete(key)
+  const recent = recentLive.get(base)
+  if (recent) return recent.result
+  const result = await loadLiveDevices(base)
+  if (result.data && !result.error && !result.data.unavailableDeviceGroups?.length) recentLive.set(base, { until: Date.now() + 60_000, result })
+  return result
+}
+
+/** The modules of the signed-in customer. When they cannot be read, Autopilot is undefined: Devices stays reachable, the server decides, and no action is offered. */
+export async function loadModuleAccess() {
+  const { data, error } = await loadOptionalJson<ModuleManifestItem[]>("/api/v1/modules")
+  const enabled = (key: string) => data?.some((item) => item.key === key && item.enabled)
+  return { licensesEnabled: enabled("licenses") ?? false, azureEnabled: enabled("azure") === true, billingEnabled: enabled("costs") === true, pricesEnabled: enabled("prices") === true, autopilotEnabled: data ? Boolean(enabled("autopilot")) : undefined, moduleError: error }
+}
+
+type OverviewScope = { audience: "customer" | "partner"; customerId: string; licensesEnabled: boolean; azureEnabled?: boolean; autopilotEnabled?: boolean; viewLicenses?: boolean }
+
+/** Customer users read their own scope. Partner users read one customer through the partner routes. */
+export async function loadOverview({ audience, customerId, licensesEnabled, azureEnabled, autopilotEnabled = true, viewLicenses = true }: OverviewScope) {
+  const base = `/api/v1/${audience === "partner" ? "admin/" : ""}customers/${encodeURIComponent(customerId)}`
+  // Partner Orders already includes Azure, even when both customer portal modules are off.
+  const readLicenses = viewLicenses && (audience === "partner" || licensesEnabled)
+  const [capabilities, devices, subscriptions, requests] = await Promise.all([
+    autopilotEnabled ? loadOptionalJson<AutopilotCapabilitiesResponse>(`${base}/devices/autopilot/capabilities`) : nothing,
+    autopilotEnabled ? loadDevices(base, customerId) : nothing,
+    readLicenses ? loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`${base}/licenses/subscriptions`) : nothing,
+    readLicenses || (viewLicenses && azureEnabled) ? loadOptionalJson<LicenseCommerceActionSummary[]>(`${base}/${readLicenses ? "licenses" : "azure"}/actions`) : nothing,
+  ])
+  return { readAt: new Date().toISOString(), canRegisterDevices: capabilities.data?.canUploadToExistingDeviceGroup ?? false, devices, subscriptions, requests }
+}

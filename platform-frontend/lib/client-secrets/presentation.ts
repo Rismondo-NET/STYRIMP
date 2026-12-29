@@ -1,0 +1,20 @@
+import { parseDate, viennaTime } from "../datetime.ts"
+import type { ClientSecretStatus } from "../../types/client-secrets"
+
+export function looksLikeSecretId(value: string) {
+  const trimmed = value.trim().replace(/^\{(.+)\}$/, "$1")
+  return /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(trimmed)
+}
+
+export function expiryStatus(credential: ClientSecretStatus, now = Date.now()): { label: string; tone: "neutral" | "pending" | "destructive" | "success" } {
+  const expiry = credential.expiresAt ? Date.parse(credential.expiresAt) : NaN
+  if (!Number.isFinite(expiry)) return { label: "No expiry recorded", tone: "neutral" }
+  if (credential.expired || expiry <= now) return { label: "Expired", tone: "destructive" }
+  const days = Math.ceil((expiry - now) / 86_400_000)
+  return { label: `Expires in ${days} ${days === 1 ? "day" : "days"}`, tone: credential.expiresSoon || days <= 30 ? "pending" : "success" }
+}
+
+export function secretExpiry(text: string) {
+  const day = parseDate(text)
+  return day ? new Date(Date.parse(viennaTime(day, "00:00", 1)) - 1).toISOString() : null
+}

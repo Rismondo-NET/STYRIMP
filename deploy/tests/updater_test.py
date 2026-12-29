@@ -1,0 +1,960 @@
+#!/usr/bin/env python3
+"""Protocol and transaction tests. No root, service manager, containers or Internet."""
+import base64
+import contextlib
+import fcntl
+import hashlib
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+DEPLOY = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(DEPLOY))
+sys.dont_write_bytecode = True
+import updater as u
+
+TOKEN = "fixture_read_only"
+VERSION = "0.2.0"
+NAME = f"styrimp-{VERSION}"
+
+
+def package(extra=None, version=VERSION):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        files = [(f"deploy/{p.name}", b"script") for p in DEPLOY.iterdir() if p.is_file()]
+        for name, body in [("VERSION", version.encode()), *files]:
+            member = tarfile.TarInfo(NAME + "/" + name)
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+        if extra:
+            archive.addfile(extra)
+    return output.getvalue()
+
+
+def release(data):
+    digest = hashlib.sha256(data).hexdigest()
+    proof = f"{digest}  {NAME}.tar.gz\n".encode()
+    return dict(id=45, tag_name="v" + VERSION, draft=False, prerelease=False, body="Notes",
+                assets=[dict(id=11, name=NAME + ".tar.gz", state="uploaded", size=len(data),
+                             digest="sha256:" + digest),
+                        dict(id=12, name=NAME + ".tar.gz.sha256", state="uploaded", size=len(proof))]), proof
+
+
+class Temporary(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.inbox = self.root / "update/inbox"
+        self.inbox.mkdir(parents=True, mode=0o700)
+        self.private = self.root / ".updater"
+        self.private.mkdir(mode=0o700)
+        self.request = self.inbox / "request.json"
+        self.env = self.root / "skye.env"
+        self.env.write_text(f"SKYE_VERSION='0.1.1'\nUPDATE_GITHUB_TOKEN='{TOKEN}'\n")
+        self.env.chmod(0o600)
+        self.check = {"id": "a" * 32, "action": "check"}
+
+    def publish(self, data):
+        self.request.write_bytes(data)
+        self.request.chmod(0o600)
+
+
+class Protocol(Temporary):
+    def test_exact_json(self):
+        valid = dict(self.check, action="install", version=VERSION, releaseId=12)
+        self.assertEqual(u.parse_request(json.dumps(valid).encode()), valid)
+        for change in (dict(id="bad"), dict(action="upgrade"), dict(unknown=0),
+                       dict(releaseId=True), dict(releaseId=1.5), dict(releaseId=0),
+                       *[dict(version=v) for v in ("1.02.3", "v1.2.3", "1.2", "1.2.3-dev.abc1234",
+                                                  "1.2.3\n", "../1.2.3", None, "1.2.3;exit")]):
+            with self.subTest(change=change), self.assertRaises(u.Failure):
+                u.parse_request(json.dumps({**valid, **change}).encode())
+        for data in [b"{}", b"null", b'{"action":"check","action":"check","id":"' + b"a"*32 + b'"}',
+                     b'{"id":null}', b'[]', json.dumps(valid).encode() + b"{}"]:
+            with self.assertRaises(u.Failure):
+                u.parse_request(data)
+
+    def test_schedule_is_strict_idempotent_and_never_touches_a_prepared_release(self):
+        request = dict(self.check, action="schedule", enabled=False)
+        self.assertEqual(u.parse_request(json.dumps(request).encode()), request)
+        for change in (dict(enabled=1), dict(enabled=None), dict(enabled="false"), dict(version="1.0.0"), dict(command="install")):
+            with self.assertRaises(u.Failure):
+                u.parse_request(json.dumps({**request, **change}).encode())
+        host = u.Updater(self.root)
+        host.reset()
+        host.data.update(state="prepared", pending=request, requestId=request["id"])
+        host.package.write_bytes(b"prepared")
+        host.publish()
+        with patch.object(subprocess, "run") as call:
+            call.side_effect = [subprocess.CompletedProcess([], rc) for rc in (0, 1, 1)]
+            self.assertTrue(u.Updater(self.root).recover())
+            self.assertEqual(call.call_args_list[0].args[0], ["systemctl", "disable", "--now", "styrimp-updater.timer"])
+            self.assertEqual(call.call_count, 3)
+        self.assertEqual(u.read(host.exchange / "checks.json"), {"enabled": False})
+        self.assertEqual(u.read(host.status)["lastResult"]["action"], "schedule")
+        self.assertEqual(u.read(host.status)["state"], "prepared")
+        self.assertEqual(host.package.read_bytes(), b"prepared")
+        self.assertFalse(u.Updater(self.root).recover())
+
+    def test_schedule_keeps_the_reason_of_an_earlier_failure(self):
+        host = u.Updater(self.root)
+        host.reset()
+        for codes, cause in (((0, 0, 0), None), ((1, 1, 1), "schedule")):
+            request = dict(self.check, action="schedule", enabled=True)
+            host.data.update(state="failed", cause="migrate", pending=request, requestId=request["id"])
+            with patch.object(subprocess, "run", side_effect=[subprocess.CompletedProcess([], rc) for rc in codes]):
+                host.schedule(True)
+            status = u.read(host.status)
+            self.assertEqual((status["state"], status["cause"]), ("failed", "migrate"))
+            self.assertEqual((status["lastResult"]["action"], status["lastResult"]["cause"]), ("schedule", cause))
+
+    def test_schedule_enables_only_the_check_timer_and_consumes_the_request_once(self):
+        request = dict(self.check, action="schedule", enabled=True)
+        with patch.object(u, "claim", lambda inbox, private: claim(inbox, private, os.getuid())), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as call, \
+                patch.object(u.Updater, "execute", side_effect=AssertionError("unexpected update")):
+            for _ in range(2):
+                self.publish(json.dumps(request).encode())
+                u.Updater(self.root).run("run", -1)
+                self.assertFalse(self.request.exists())
+            self.assertEqual(call.call_args_list[0].args[0], ["systemctl", "enable", "--now", "styrimp-updater.timer"])
+            self.assertEqual(call.call_count, 3)
+        self.assertEqual(u.read(self.root / "update/checks.json"), {"enabled": True})
+
+    def test_source_request(self):
+        valid = dict(self.check, action="source", token=TOKEN)
+        self.assertEqual(u.parse_request(json.dumps(valid).encode()), valid)
+        self.assertEqual(u.parse_request(json.dumps({**valid, "token": ""}).encode())["token"], "")
+        for change in (dict(token=None), dict(token="a'b"), dict(token="a\nSKYE_VERSION=1"), dict(token="a" * 513),
+                       dict(repository="owner/repo"), dict(version=VERSION), dict(LICENSES_PROVIDER_WRITES_ENABLED="true")):
+            with self.subTest(change=change), self.assertRaises(u.Failure):
+                u.parse_request(json.dumps({**valid, **change}).encode())
+        with self.assertRaises(u.Failure):
+            u.parse_request(json.dumps(dict(self.check, token=TOKEN)).encode())
+
+    def test_unsafe_inbox_entries(self):
+        def reject():
+            with self.assertRaises(u.Failure):
+                u.claim(self.inbox, self.private, os.getuid())
+            self.assertFalse(os.path.lexists(self.request))
+        self.request.symlink_to(self.env)
+        reject()
+        os.link(self.env, self.request)
+        reject()
+        os.mkfifo(self.request)
+        reject()
+        self.publish(b" " * 4097)
+        reject()
+        self.publish(json.dumps(self.check).encode())
+        self.request.chmod(0o644)
+        reject()
+        self.assertIn(TOKEN, self.env.read_text())
+
+    def test_owner_of_directory_and_file(self):
+        self.publish(json.dumps(self.check).encode())
+        with self.assertRaises(u.Failure):
+            u.claim(self.inbox, self.private, os.getuid() + 1)
+        real_stat = os.fstat
+
+        def other_owner(fd):
+            info = real_stat(fd)
+            if info.st_ino == self.inbox.stat().st_ino:
+                return info
+            values = list(info)
+            values[4] += 1
+            return os.stat_result(values)
+        with patch.object(os, "fstat", other_owner), self.assertRaises(u.Failure):
+            u.claim(self.inbox, self.private, os.getuid())
+
+    def test_order(self):
+        for candidate, installed, expected in [
+            ("0.2.0", "0.2.0-dev.abc1234", True), ("0.1.9", "0.2.0-dev.abc1234", False),
+            ("0.2.0", "0.2.0", False), ("0.10.0", "0.9.9", True), ("1.2.3", "unknown", False),
+            ("1.2.3-rc.1", "1.2.2", False), ("0.2.0", "0.2.0-dev.bad", False),
+        ]:
+            self.assertEqual(u.newer(candidate, installed), expected)
+
+    def test_untrusted_archive(self):
+        for i, (name, kind, mode) in enumerate([
+            ("/root", b"0", 0o644), (NAME + "/../out", b"0", 0o644), ("extra/file", b"0", 0o644),
+            (NAME + "/VERSION", b"0", 0o644), (NAME + "/file", b"0", 0o4755), (NAME + "/dir", b"5", 0o2755),
+            *[(NAME + "/bad", k, 0o644) for k in (b"1", b"2", b"3", b"4", b"6")],
+        ]):
+            member = tarfile.TarInfo(name)
+            member.type, member.mode, member.linkname = kind, mode, "target"
+            self.request.write_bytes(package(member))
+            with self.subTest(name=name, kind=kind), self.assertRaises(u.Failure):
+                u.unpack(self.request, self.private / str(i), VERSION)
+        self.request.write_bytes(package(version="0.2.1"))
+        with self.assertRaises(u.Failure):
+            u.unpack(self.request, self.private / "mismatch", VERSION)
+        self.request.write_bytes(package())
+        for setting in ("MAX_FILES", "TREE_LIMIT"):
+            with patch.object(u, setting, 2), self.assertRaises(u.Failure):
+                u.unpack(self.request, self.private / setting, VERSION)
+
+    def test_release_selection(self):
+        item, _ = release(package())
+        self.assertEqual(u.candidate(item)["version"], VERSION)
+        for change in [dict(draft=True), dict(prerelease=True), dict(tag_name="0.2.0"), dict(tag_name="v0.2.0-rc"),
+                       dict(assets=item["assets"][:1]), dict(assets=item["assets"] * 2),
+                       dict(assets=[dict(item["assets"][0], digest=""), item["assets"][1]])]:
+            self.assertIsNone(u.candidate({**item, **change}))
+
+    def test_recovery_retires_pending_claim_before_another_request(self):
+        host = u.Updater(self.root)
+        host.reset()
+        host.data.update(pending=self.check, requestId=self.check["id"])
+        host.publish()
+        (self.private / "claimed").write_text(json.dumps(self.check))
+        self.assertTrue(u.Updater(self.root).recover())
+        self.assertFalse((self.private / "claimed").exists())
+        self.assertTrue((self.private / "receipts" / self.check["id"]).exists())
+        self.assertEqual(u.read(host.status)["lastResult"]["cause"], "interrupted")
+
+    def test_no_token(self):
+        self.env.write_text("SKYE_VERSION='0.1.1'\n")
+        updater = u.Updater(self.root)
+        updater.reset()
+        self.assertEqual(u.read(updater.status)["state"], "unconfigured")
+
+
+class Source(Temporary):
+    def setUp(self):
+        super().setUp()
+        self.data = package()
+        self.item, self.proof = release(self.data)
+        self.visits = []
+        self.redirect = "https://release-assets.githubusercontent.com/download"
+        self.limited = False
+        self.refused = ""
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                fixture.visits.append((self.path, self.headers.get("Authorization"), self.headers.get("Referer")))
+                if fixture.limited:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "90")
+                    self.end_headers()
+                    return
+                if self.headers.get("Authorization") == "Bearer " + fixture.refused:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                if self.path.endswith("/assets/11"):
+                    self.send_response(302)
+                    self.send_header("Location", fixture.redirect)
+                    self.end_headers()
+                    return
+                if self.path.endswith("/assets/12"):
+                    data = fixture.proof
+                elif self.path == "/download":
+                    data = fixture.data
+                elif self.path.endswith("/45"):
+                    data = json.dumps(fixture.item).encode()
+                else:
+                    data = json.dumps([fixture.item]).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = HTTPServer(("127.0.0.1", 3534), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+        def connect(host, timeout):
+            self.assertIn(host, {u.API, *u.ASSETS})
+            return http.client.HTTPConnection(*server.server_address, timeout=timeout)
+        self.patch = patch.object(http.client, "HTTPSConnection", connect)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.github = u.GitHub("owner/repo", TOKEN)
+
+    def test_redirect_allows_only_https_assets_and_never_authenticates(self):
+        item = self.github.latest("0.1.0")
+        self.github.download(item, self.request)
+        self.assertEqual(self.request.read_bytes(), self.data)
+        self.assertEqual(self.visits[-1], ("/download", None, None))
+        self.assertTrue(all(auth == "Bearer " + TOKEN for _, auth, _ in self.visits[:-1]))
+        for target in ["http://objects.githubusercontent.com/file", "https://api.github.com/file",
+                       "https://outside.invalid/file", "https://a@objects.githubusercontent.com/file",
+                       "https://objects.githubusercontent.com:443/file"]:
+            self.redirect = target
+            with self.assertRaises(u.Failure):
+                self.github.download(item, self.request)
+
+    def test_both_digests_and_sizes(self):
+        item = self.github.latest("0.1.0")
+        self.data = bytes(len(self.data))
+        with self.assertRaises(u.Failure):
+            self.github.download(item, self.request)
+        self.proof = b"!" * len(self.proof)
+        with self.assertRaises(u.Failure):
+            self.github.download(item, self.request)
+        self.assertTrue(self.visits[-1][0].endswith("/12"))
+        self.item["assets"][0]["size"] += 1
+        with self.assertRaises(u.Failure):
+            self.github.download(item, self.request)
+
+    def test_rate_limit_survives_restart(self):
+        self.limited = True
+        updater = u.Updater(self.root)
+        updater.reset()
+        updater.execute(self.check)
+        self.assertGreater(updater.data["retry"], time.time() + 80)
+        u.Updater(self.root).execute(self.check)
+        self.assertEqual(len(self.visits), 1)
+
+    def test_check_prepare_cancel_replay_and_output(self):
+        updater = u.Updater(self.root)
+        self.item["body"] = "Read " + TOKEN
+        updater.reset()
+        output = io.StringIO()
+        with patch.object(u, "claim", lambda inbox, private: claim(inbox, private, os.getuid())), \
+                contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
+            for number, action, state in [(1, "check", "available"), (2, "prepare", "prepared"),
+                                          (3, "cancel", "available"), (2, "prepare", "available")]:
+                request = dict(id=str(number) * 32, action=action)
+                if action != "check":
+                    request.update(version=VERSION, releaseId=45)
+                self.publish(json.dumps(request).encode())
+                updater.run("run", -1)
+                self.assertEqual(u.read(updater.status)["state"], state)
+                self.assertFalse(self.request.exists())
+                self.assertNotIn(TOKEN, updater.status.read_text())
+                self.assertNotIn(TOKEN, updater.record.read_text())
+        self.assertNotIn(TOKEN, output.getvalue())
+        self.assertFalse(updater.package.exists())
+
+    def send(self, number, token):
+        """One console request, handled by a fresh helper process as in production."""
+        self.inbox.chmod(0o2700)
+        self.publish(json.dumps(dict(id=str(number) * 32, action="source", token=token)).encode())
+        with patch.object(u, "claim", lambda inbox, private: claim(inbox, private, os.getuid())):
+            u.Updater(self.root).run("run", -1)
+        status = u.read(self.root / "update/status.json")
+        self.assertEqual(status["lastResult"]["id"], str(number) * 32)
+        self.assertFalse((self.private / "claimed").exists())
+        # The token may only ever be in skye.env.
+        for path in self.root.rglob("*"):
+            if path.is_file() and path != self.env:
+                self.assertNotIn(b"github_pat_", path.read_bytes(), path)
+        return status
+
+    def test_connect_checks_a_token_before_it_replaces_the_working_one(self):
+        base = "SKYE_VERSION='0.1.1'\nUPDATE_REPOSITORY='owner/repo'\nOTHER='kept'\n"
+        self.env.write_text(base)
+        first, second, self.refused = "github_pat_first", "github_pat_second", "github_pat_refused"
+        updater = u.Updater(self.root)
+        updater.reset()
+        status = self.send(1, self.refused)
+        self.assertEqual((status["state"], status["cause"], status["connected"]), ("unconfigured", "access", False))
+        self.assertEqual(self.env.read_text(), base)
+        status = self.send(2, first)
+        self.assertEqual((status["state"], status["cause"], status["connected"]), ("available", None, True))
+        self.assertEqual(status["repository"], "owner/repo")
+        self.assertEqual(self.env.read_text(), base + f"UPDATE_GITHUB_TOKEN='{first}'\n")
+        self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        status = self.send(3, self.refused)
+        self.assertEqual((status["state"], status["lastResult"]["cause"]), ("available", "access"))
+        self.assertIn(first, self.env.read_text())
+        self.send(4, second)
+        self.assertNotIn(first, self.env.read_text())
+        held = u.Updater(self.root)
+        held.data["state"] = "prepared"
+        held.publish()
+        status = self.send(5, first)
+        self.assertEqual((status["state"], status["lastResult"]["cause"]), ("prepared", "changed"))
+        self.assertIn(second, self.env.read_text())
+        held.finish("available")
+        status = self.send(6, "")
+        self.assertEqual((status["state"], status["connected"], status["release"]), ("unconfigured", False, None))
+        self.assertNotIn(second, self.env.read_text())
+        self.assertTrue(all(path.startswith("/repos/owner/repo/") for path, *_ in self.visits))
+
+    def test_connect_respects_the_retry_time_but_disconnect_does_not_wait(self):
+        u.Updater(self.root).reset()
+        self.limited = True
+        status = self.send(1, "github_pat_new")
+        self.assertEqual(status["lastResult"]["cause"], "limited")
+        self.assertIsNotNone(status["retryAt"])
+        self.limited = False
+        self.send(2, "github_pat_new")
+        self.assertEqual(len(self.visits), 1)
+        status = self.send(3, "")
+        self.assertEqual((status["state"], status["connected"]), ("unconfigured", False))
+        self.assertIsNotNone(status["retryAt"])
+
+    def test_interrupted_disconnect_keeps_the_retry_time(self):
+        updater = u.Updater(self.root)
+        updater.reset()
+        updater.data["retry"] = time.time() + 90
+        updater.publish()
+        real = os.replace
+
+        def replace(source, target):
+            real(source, target)
+            if target == self.env:
+                raise KeyboardInterrupt
+        with patch.object(os, "replace", replace), self.assertRaises(KeyboardInterrupt):
+            self.send(1, "")
+        u.Updater(self.root).run("recover", -1)
+        status = u.read(updater.status)
+        self.assertEqual((status["state"], status["connected"]), ("unconfigured", False))
+        self.assertIsNotNone(status["retryAt"])
+
+    def test_interrupted_connect_leaves_no_token_and_reports_what_is_saved(self):
+        before = self.env.read_text()
+        real, partial = os.replace, self.root / "skye.env.new"
+
+        def fail(error, after):
+            def replace(source, target):
+                if target != self.env:
+                    return real(source, target)
+                if after:
+                    real(source, target)
+                raise error
+            return patch.object(os, "replace", replace)
+
+        u.Updater(self.root).reset()
+        with fail(OSError(), False):
+            status = self.send(1, "github_pat_new")
+        self.assertEqual((status["lastResult"]["cause"], status["connected"]), ("source", True))
+        self.assertEqual((self.env.read_text(), partial.exists()), (before, False))
+        # The new token is on disk although the save reported an error.
+        with fail(OSError(), True):
+            status = self.send(2, "github_pat_new")
+        self.assertEqual((status["state"], status["release"], status["connected"]), ("ready", None, True))
+        # Power loss right after the replacement, on a first connection.
+        self.env.write_text("SKYE_VERSION='0.1.1'\n")
+        u.Updater(self.root).reset()
+        with fail(KeyboardInterrupt(), True), self.assertRaises(KeyboardInterrupt):
+            self.send(3, "github_pat_new")
+        partial.write_text("github_pat_new")
+        (self.inbox / ("d" * 32 + ".tmp")).write_text("github_pat_new")
+        (self.inbox / "certificate.tmp").write_text("not ours")
+        u.Updater(self.root).run("recover", -1)
+        status = u.read(self.root / "update/status.json")
+        self.assertEqual((status["state"], status["connected"], status["lastResult"]["cause"]), ("ready", True, "interrupted"))
+        self.assertFalse(partial.exists())
+        self.assertEqual([path.name for path in self.inbox.iterdir()], ["certificate.tmp"])
+
+
+claim = u.claim
+
+class Transaction(Temporary):
+    """Run the actual Bash driver. Only Docker, units, ownership, clock delays and flushes are fake."""
+    old = "0.2.0-dev.abc1234"
+
+    def setUp(self):
+        super().setUp()
+        self.source = self.root / "source"
+        self.copy_release(self.source, VERSION)
+        self.copy_release(self.root / "releases" / self.old, self.old)
+        self.current = self.root / "current"
+        self.current.symlink_to("releases/" + self.old)
+        self.trace = self.root / "calls"
+        self.journal = self.private / "journal"
+        self.calls = self.root / "bin"
+        self.calls.mkdir()
+        self.command("id", 'echo 0')
+        self.command("sleep", "exit 0")
+        # Fast test runs may start two distinct transactions within a second.
+        self.command("date", '''
+if [[ "$*" != "-u +%Y%m%d-%H%M%S" ]]; then exec /usr/bin/date "$@"; fi
+clock="$SKYE_INSTALL_ROOT/clock"
+second=0
+if [[ -f "$clock" ]]; then second=$(< "$clock"); fi
+echo "$((second + 1))" > "$clock"
+exec /usr/bin/date -d "@$((1767225600 + second))" "$@"
+''')
+        self.command("sync", '''
+# Inject a power cut immediately after a journal transition, without killing a process.
+if [[ -f "$SKYE_INSTALL_ROOT/.updater/journal" && -n "${CUT:-}" ]]; then
+  [[ "$(< "$SKYE_INSTALL_ROOT/.updater/journal")" != "$CUT" ]] || exit 80
+fi
+''')
+        self.command("systemctl", '''
+echo "systemctl $*" >> "$SKYE_INSTALL_ROOT/calls"
+[[ -z "${NO_SYSTEMD:-}" ]]
+''')
+        self.command("install", '''
+if [[ "${!#}" = /etc/* ]]; then
+  echo "unit ${!#}" >> "$SKYE_INSTALL_ROOT/calls"
+  exit 0
+fi
+[[ "${!#}" = "$SKYE_INSTALL_ROOT/"* ]] || exit 1
+if [[ "$*" == *"-g 1654"* ]]; then mkdir -p "${!#}"; chmod 700 "${!#}"; exit; fi
+exec /usr/bin/install "$@"
+''')
+        self.command("docker", '''
+root=$SKYE_INSTALL_ROOT
+phase=none
+if [[ -f "$root/.updater/journal" ]]; then phase=$(< "$root/.updater/journal"); fi
+if [[ -n "${UPDATE_GITHUB_TOKEN+x}" || "$*" == *fixture_read_only* ]]; then
+  echo leaked >> "$root/calls"
+  exit 1
+fi
+echo "$phase ${STYRIMP_VERSION:-normal} $*" >> "$root/calls"
+for ((i=1; i<=$#; i++)); do
+  if [[ "${!i}" = "--env-file" ]]; then
+    ((++i))
+    if grep -qE 'UPDATE_|fixture_read_only' "${!i}"; then echo leaked >> "$root/calls"; exit 1; fi
+  fi
+done
+if [[ ",${FAIL:-}," = *",$phase,"* && "$*" != "compose version" && "$*" != info ]]; then exit 1; fi
+case "$*" in
+  "context show") echo default ;;
+  "info -f "*) echo "$root" ;;
+  *"-czf -"*) tar -czf - --files-from /dev/null ;;
+  *"pg_dump"*) echo "${DUMP:-backup}" ;;
+  *"pg_restore"*) grep -q backup ;;
+  *"docker-compose.yml"*"build --pull"*) touch "$root/built" ;;
+  *"image tag"*) [[ -f "$root/built" ]] ;;
+  "image ls "*) printf '%s\n' ${IMAGE_TAGS:-} ;;
+esac
+''')
+        self.environment = dict(os.environ, PATH=f"{self.calls}:{os.environ['PATH']}",
+                                SKYE_INSTALL_ROOT=str(self.root), SKYE_BACKUP_KEEP="1",
+                                UPDATE_GITHUB_TOKEN=TOKEN, DEVICES_PROVIDER_WRITES_ENABLED="false",
+                                BACKGROUND_JOBS_ENABLED="true")
+        self.reset()
+
+    def reset(self):
+        self.current.unlink(missing_ok=True)
+        self.current.symlink_to("releases/" + self.old)
+        self.trace.write_text("")
+        self.env.write_text(f"""SKYE_VERSION='{self.old}'
+POSTGRES_DB='skye'
+POSTGRES_USER='skye'
+UPDATE_GITHUB_TOKEN='{TOKEN}'
+DEVICES_PROVIDER_WRITES_ENABLED='true'
+BACKGROUND_JOBS_ENABLED='false'
+CLIENT_SECRETS_ENCRYPTION_KEY='{base64.b64encode(bytes(32)).decode()}'
+""")
+
+    def copy_release(self, path, version):
+        shutil.copytree(DEPLOY, path / "deploy", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        (path / "VERSION").write_text(version + "\n")
+
+    def command(self, name, script):
+        path = self.calls / name
+        path.write_text("#!/usr/bin/env bash\nset -eu\n" + script)
+        path.chmod(0o700)
+
+    def invoke(self, *args, source=None, expect=True, **extra):
+        result = subprocess.run(["bash", str((source or self.source) / "deploy/update.sh"), *args],
+                                capture_output=True, text=True, timeout=30, env={**self.environment, **extra})
+        self.assertNotIn(TOKEN, result.stdout + result.stderr)
+        self.assertNotIn("leaked", self.trace.read_text())
+        self.assertEqual(result.returncode == 0, expect, result.stdout + result.stderr)
+        return self.trace.read_text()
+
+    def assert_version(self, version):
+        self.assertEqual(self.current.resolve(), self.root / "releases" / version)
+        self.assertEqual((self.current / "VERSION").read_text().strip(), version)
+        env = self.env.read_text()
+        key = "SKYE_VERSION" if version == self.old else "STYRIMP_VERSION"
+        self.assertIn(f"{key}='{version}'", env)
+        self.assertNotIn("STYRIMP_" if version == self.old else "SKYE_VERSION=", env)
+        self.assertIn("DEVICES_PROVIDER_WRITES_ENABLED='true'", env)
+        self.assertIn("BACKGROUND_JOBS_ENABLED='false'", env)
+        self.assertNotIn("leaked", self.trace.read_text())
+        self.assertFalse(self.journal.exists())
+
+    def test_installer_keeps_source_out_of_compose_and_release(self):
+        # The test root is separate from the installation used in the upgrade tests.
+        from installer_fixture import simulate
+        simulate(self.source, self.root / "units")
+        self.command("systemd-detect-virt", "exit 1")
+        install = self.root / "fresh"
+        install.mkdir()
+        self.command("hostname", "echo console.example.test")
+        self.command("ss", "exit 0")
+        answers = self.source / "private-answers"
+        answers.write_text(f"""SKYE_HOSTNAME=console.example.test
+SKYE_TLS_MODE=internal
+AZURE_AD_TENANT_ID=00000000-0000-0000-0000-000000000001
+AZURE_AD_CLIENT_ID=00000000-0000-0000-0000-000000000002
+AZURE_AD_CLIENT_SECRET=fixture
+PARTNER_CENTER_CLIENT_ID=00000000-0000-0000-0000-000000000003
+PARTNER_CENTER_CLIENT_SECRET=fixture
+UPDATE_GITHUB_TOKEN={TOKEN}
+""")
+        result = subprocess.run(["bash", str(self.source / "deploy/install.sh"), "--config", str(answers),
+                                 "--non-interactive"], env=dict(self.environment, SKYE_INSTALL_ROOT=str(install)),
+                                capture_output=True, text=True, timeout=30)
+        self.assertNotIn(TOKEN, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("leaked", (install / "calls").read_text())
+        self.assertFalse((install / "current/private-answers").exists())
+        self.assertEqual((install / "styrimp.env").stat().st_mode & 0o777, 0o600)
+        self.assertIn(TOKEN, (install / "styrimp.env").read_text())
+        self.assertNotIn("SMTP_", (install / "styrimp.env").read_text())
+        self.assertEqual(u.read(install / "update/status.json")["state"], "ready")
+        self.assertNotIn(TOKEN, (install / "update/status.json").read_text())
+        self.assertEqual(u.read(install / "update/certificate-host.json")["hostname"], "console.example.test")
+        self.assertTrue((install / "update/maintenance.lock").samefile(install / ".updater/lock"))
+        self.assertIn("enable --now styrimp-certificate.path", (install / "calls").read_text())
+        self.assertIn("enable --now styrimp-settings.timer", (install / "calls").read_text())
+        self.assertFalse(u.read(install / "update/backup-result.json")["values"]["enabled"])
+
+    def test_backup_driver_preflights_links_and_defers_retention_until_verification(self):
+        folder = self.root / "backups"
+
+        def backup(stamp, good=True, **extra):
+            completed = subprocess.run(["bash", str(self.current / "deploy/backup.sh")], capture_output=True,
+                                       text=True, env=dict(self.environment, SKYE_BACKUP_STAMP=stamp, **extra))
+            self.assertEqual(completed.returncode == 0, good, completed.stdout + completed.stderr)
+            self.assertNotIn(TOKEN, completed.stdout + completed.stderr)
+
+        backup("20260101-000000")
+        previous = folder / "styrimp-db-20260101-000000.dump"
+        collision = folder / "skye-env-20260102-000000.env"
+        collision.symlink_to(previous)
+        backup("20260102-000000", good=False)
+        self.assertTrue(collision.is_symlink())
+        self.assertFalse((folder / "styrimp-db-20260102-000000.dump").exists())
+        backup("20260103-000000", good=False, DUMP="broken")
+        self.assertEqual(previous.read_text(), "backup\n")
+        self.assertFalse((self.private / "verified-20260103-000000").exists())
+        backup("20260104-000000")
+        self.assertFalse(previous.exists())
+        self.assertTrue(collision.is_symlink())
+        self.assertEqual((folder / "styrimp-db-20260103-000000.dump").read_text(), "broken\n")
+        self.assertTrue((self.private / "verified-20260104-000000").exists())
+
+    def test_legacy_manual_rollback_then_upgrade(self):
+        # The installed release predates the new variables and mount points.
+        compose = self.current / "deploy/docker-compose.yml"
+        compose.write_text("image: skye-api:${SKYE_VERSION}\n  client_secrets:/var/lib/skye/client-secrets\n")
+        original = self.env.read_bytes()
+        calls = self.invoke(FAIL="ready", expect=False)
+        self.assertEqual(self.env.read_bytes(), original)
+        self.assert_version(self.old)
+        self.assertIn("pg_restore -U skye -d skye", calls)
+        self.assertIn("restart normal compose --project-name skye", calls)
+        self.assertIn("${STORAGE_ROOT:?}", calls)
+        self.assertIn("${CLIENT_SECRETS_ROOT:?}", calls)
+        self.assertNotIn("/var/lib/styrimp", calls)
+        calls = self.invoke()
+        self.assert_version(VERSION)
+        self.assertIn("image tag styrimp-api:update-trial styrimp-api:" + VERSION, calls)
+        self.assertNotIn("--project-name styrimp", calls)
+
+    def test_next_console_update_after_old_driver_refresh(self):
+        # The previous driver installed the current release under legacy tags
+        # and injected only SKYE_INSTALL_ROOT into the refreshed units.
+        shutil.copytree(self.current / "deploy", self.private, dirs_exist_ok=True)
+        host = u.Updater(self.root)
+        host.reset()
+        with (self.private / "lock").open("a") as lock, patch.dict(os.environ, self.environment):
+            host.lock_fd = lock.fileno()
+            host.run_script(self.private / "update.sh", tree=self.source)
+        self.assert_version(VERSION)
+        self.assertEqual(u.read(host.status)["installedVersion"], VERSION)
+        calls = self.trace.read_text()
+        self.assertIn("image tag styrimp-web:update-trial styrimp-web:" + VERSION, calls)
+        self.assertIn("start normal compose --project-name skye", calls)
+        self.assertIn("POSTGRES_DB='skye'", self.env.read_text())
+
+    def test_external_host_and_restore_both_archive_names(self):
+        with self.env.open("a") as stream:
+            stream.write("SKYE_EXTERNAL_HOSTNAME='old.example.test'\n")
+        for host in ("new.example.test", "--clear"):
+            subprocess.run(["bash", self.source / "deploy/external-host.sh", host],
+                           env=self.environment, check=True, capture_output=True)
+            self.assertNotIn("SKYE_EXTERNAL_HOSTNAME=", self.env.read_text())
+            value = "" if host == "--clear" else host
+            self.assertIn(f"STYRIMP_EXTERNAL_HOSTNAME='{value}'", self.env.read_text())
+        for prefix in ("skye", "styrimp"):
+            files = [self.root / (prefix + "-" + name) for name in
+                     ("db-20260101-000000.dump", "storage-20260101-000000.tar.gz", "client-secrets-20260101-000000.tar.gz")]
+            for path in files:
+                path.write_bytes(b"backup")
+            self.trace.write_text("")
+            subprocess.run(["bash", self.source / "deploy/restore.sh", files[0], files[1],
+                            "--client-secrets", files[2], "--yes"], env=self.environment, check=True, capture_output=True)
+            calls = self.trace.read_text()
+            self.assertIn("pg_restore -U skye -d skye", calls)
+            self.assertIn("${STORAGE_ROOT:?}", calls)
+            self.assertIn("${CLIENT_SECRETS_ROOT:?}", calls)
+
+    def test_restored_credentials_stay_readable_for_the_web_group(self):
+        store, archive = self.root / "store", self.root / "secrets.tar.gz"
+        store.mkdir()
+        (store / "client-secrets.lock").touch(0o600)
+        secret = store / "client-secrets.json"
+        secret.write_text("{}")
+        command = next(line.strip().split("' <")[0][1:] for line in (DEPLOY / "restore.sh").read_text().splitlines() if "umask 077; cd" in line)
+        # An earlier restore closed the second store to the group, the third is open to everybody.
+        for folder_mode, mode in ((0o750, 0o640), (0o700, 0o600), (0o777, 0o666)):
+            store.chmod(folder_mode)
+            secret.chmod(mode)
+            subprocess.run(["tar", "-C", store, "-czf", archive, "."], check=True)
+            with archive.open("rb") as stream:
+                subprocess.run(["sh", "-c", command], stdin=stream, env={"PATH": "/usr/bin:/bin", "CLIENT_SECRETS_ROOT": str(store)}, check=True)
+            self.assertEqual([p.stat().st_mode & 0o7777 for p in (store, secret, store / "client-secrets.lock")], [0o2750, 0o640, 0o600])
+
+    def test_manual_order_force_retention_and_timer(self):
+        backups = self.root / "backups"
+        backups.mkdir(mode=0o700)
+        (backups / "skye-db-old.dump").write_bytes(b"old")
+        calls = self.invoke()
+        self.assert_version(VERSION)
+        # Notifications add no required environment settings to an older installation.
+        self.assertNotIn("SMTP_", self.env.read_text())
+        compose = (self.current / "deploy/docker-compose.yml").read_text()
+        self.assertNotIn("SMTP_", compose)
+        self.assertIn("STYRIMP_PUBLIC_URL: ${STYRIMP_PUBLIC_URL:-${SKYE_PUBLIC_URL:-}}", compose)
+        self.assertIn("enable --now styrimp-certificate.path", calls)
+        self.assertTrue((self.private / "certificate.py").exists())
+        self.assertTrue((self.private / "backups.py").exists())
+        self.assertIn("pg_restore --file=/dev/null", calls)
+        self.assertIn("enable --now styrimp-settings.timer", calls)
+        self.assertTrue((self.root / "update/maintenance.lock").samefile(self.private / "lock"))
+        tokens = ["build --pull", "--update-ready", "stop -t 300 caddy web api", "pg_dump",
+                  "--exit-code-from migrate", "--force-recreate api web\n", "--entrypoint sh caddy",
+                  "image tag", "--no-deps api web caddy", "exec -T caddy", "daemon-reload"]
+        self.assertEqual([calls.index(key) for key in tokens], sorted(calls.index(key) for key in tokens))
+        self.assertIn("enable --now styrimp-updater.timer", calls)
+        self.assertTrue((self.private / "updater.py").exists())
+        self.assertEqual((backups / "skye-db-old.dump").read_bytes(), b"old")
+        self.assertEqual(len(list(backups.glob("*-db-*"))), 2)
+        self.invoke(source=self.current, expect=False)
+        self.trace.write_text("")
+        calls = self.invoke("--force", source=self.current)
+        self.assertNotIn("enable --now styrimp-updater.timer", calls)
+        self.assert_version(VERSION)
+        self.assertIn("update-trial", calls)
+        self.assertNotIn("pg_restore -U", calls)
+
+    def test_update_keeps_only_the_running_and_the_previous_version(self):
+        releases = self.root / "releases"
+        for name in ("0.1.0", "0.1.0.previous", "0.2.0-dev.1111111", "my-notes"):
+            (releases / name).mkdir()
+        (releases / "0.1.1").symlink_to(self.root / "backups")
+        (self.root / "backups").mkdir(mode=0o700)
+        (self.root / "backups/keep").write_text("x")
+        tags = f"{VERSION} {self.old} update-trial 0.1.0 0.2.0-dev.1111111 my-build <none>"
+
+        # A failed update still needs everything it found.
+        calls = self.invoke(FAIL="trial", expect=False, IMAGE_TAGS=tags)
+        self.assertNotIn("image rm", calls)
+        self.assertTrue((releases / "0.1.0").exists())
+
+        self.reset()
+        calls = self.invoke(IMAGE_TAGS=tags)
+        self.assert_version(VERSION)
+        self.assertEqual({path.name for path in releases.iterdir()}, {VERSION, self.old, "my-notes", "0.1.1"})
+        self.assertEqual((self.root / "backups/keep").read_text(), "x")
+        removed = {line.split("image rm ")[1] for line in calls.splitlines() if "image rm " in line}
+        self.assertEqual(removed, {f"{repo}-{part}:{tag}" for repo in ("skye", "styrimp") for part in ("api", "web")
+                                   for tag in ("0.1.0", "0.2.0-dev.1111111")} | {"skye-api:update-trial", "skye-web:update-trial"})
+        self.assertIn("builder prune -f --filter until=24h", calls)
+
+        # A rebuild of the same version must keep the version before it.
+        self.trace.write_text("")
+        calls = self.invoke("--force", source=self.current, IMAGE_TAGS=tags)
+        self.assertNotIn("image rm", calls)
+        self.assertTrue((releases / self.old).exists())
+
+    def test_manual_dev_and_missing_systemd(self):
+        (self.source / "VERSION").write_text("0.3.0-dev.0000000")
+        calls = self.invoke(NO_SYSTEMD="1")
+        self.assert_version("0.3.0-dev.0000000")
+        self.assertNotIn("daemon-reload", calls)
+        self.assertFalse((self.root / "update/status.json").exists())
+
+    def test_reject_while_device_work_running(self):
+        with (self.root / "update/work.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            calls = self.invoke(expect=False)
+            self.assertNotIn("stop -t", calls)
+            self.assertNotIn("pg_dump", calls)
+            self.assert_version(self.old)
+
+    def test_every_precommit_failure(self):
+        for phase in ("build", "drain", "stop", "backup", "migrate", "trial", "ready"):
+            with self.subTest(phase=phase):
+                self.reset()
+                calls = self.invoke(FAIL=phase, expect=False)
+                self.assert_version(self.old)
+                self.assertEqual("pg_restore -U" in calls, phase in ("migrate", "trial", "ready"))
+                self.assertEqual("exec -T caddy" in calls, phase not in ("build", "drain"))
+                self.assertNotIn("image tag", calls)
+                self.assertNotIn("daemon-reload", calls)
+
+    def test_postcommit_failure_recovers_forward(self):
+        for phase in ("commit", "start"):
+            with self.subTest(phase=phase):
+                self.reset()
+                self.invoke(FAIL=phase, expect=False)
+                self.assertEqual(self.journal.read_text().strip(), phase)
+                calls = self.invoke("--resume")
+                self.assert_version(VERSION)
+                self.assertNotIn("pg_restore -U", calls)
+
+    def test_rollback_failure_resumes_before_reopening(self):
+        for phase in ("restore", "restart"):
+            with self.subTest(phase=phase):
+                self.reset()
+                self.invoke(FAIL="trial," + phase, expect=False)
+                self.assertEqual(self.journal.read_text().strip(), phase)
+                calls = self.invoke("--resume", expect=False)
+                self.assert_version(self.old)
+                self.assertEqual(calls.count("pg_restore -U"), 1)
+                self.assertIn("exec -T caddy", calls)
+
+    def test_power_loss_in_each_phase(self):
+        for phase in ("build", "drain", "stop", "backup", "migrate", "trial", "ready",
+                      "restore", "restart", "commit", "start", "refresh", "complete", "failed"):
+            with self.subTest(phase=phase):
+                self.reset()
+                self.invoke(CUT=phase, FAIL="trial" if phase in ("restore", "restart", "failed") else "", expect=False)
+                self.assertEqual(self.journal.read_text().strip(), phase)
+                committed = phase in ("commit", "start", "refresh", "complete")
+                calls = self.invoke("--resume", expect=committed)
+                self.assert_version(VERSION if committed else self.old)
+                self.assertEqual("pg_restore -U" in calls, phase in ("migrate", "trial", "ready", "restore", "restart", "failed"))
+
+    def test_the_earlier_service_recovers_a_manual_upgrade(self):
+        # What the 0.2.0 service does at boot: it knows only the earlier names.
+        earlier = """import os, pathlib, subprocess, sys
+root = pathlib.Path(os.environ["SKYE_INSTALL_ROOT"])
+dict(line.split("=", 1) for line in (root / "skye.env").read_text().splitlines())["SKYE_VERSION"]
+if sys.argv[1] == "recover":
+    subprocess.run(["bash", root / ".updater/operation/update-steps.sh", "resume"], env=dict(os.environ, SKYE_CONSOLE_UPDATE="1"))
+    phase = (root / ".updater/journal").read_text().strip()
+    assert phase in ("complete", "failed"), phase
+    (root / ".updater/journal").unlink()
+"""
+        for phase in ("build", "drain", "stop", "backup", "migrate", "trial", "ready", "commit", "start", "refresh", "complete"):
+            with self.subTest(phase=phase):
+                self.reset()
+                service = self.private / "updater.py"
+                service.write_text(earlier)
+                self.invoke(CUT=phase, expect=False)
+                (self.root / "update/queue.lock").touch()
+                result = subprocess.run([sys.executable, "-I", service, "recover"], env=self.environment, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                committed = phase in ("commit", "start", "refresh", "complete")
+                self.assert_version(VERSION if committed else self.old)
+                self.assertEqual(service.read_text() == earlier, not committed)
+
+    def test_different_values_for_one_setting_stop_the_update(self):
+        with self.env.open("a") as stream:
+            stream.write("STYRIMP_TLS='a'\nSKYE_TLS='b'\n")
+        calls = self.invoke(expect=False)
+        self.assertNotIn("build", calls)
+        self.env.write_text(self.env.read_text().replace("SKYE_TLS='b'", "SKYE_TLS='a'"))
+        self.invoke()
+        self.assert_version(VERSION)
+
+    def test_host_installs_only_prepared_bytes_and_recovers_in_systemd(self):
+        for failure, expected, version in (("trial", "failed", self.old), ("", "complete", VERSION)):
+            with self.subTest(failure=failure):
+                self.reset()
+                shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+                # The candidate installer must not control the running host transaction.
+                (self.source / "deploy/update.sh").write_text("exit 91")
+                host = u.Updater(self.root)
+                host.reset()
+                with tarfile.open(host.package, "w:gz") as archive:
+                    archive.add(self.source, arcname=NAME)
+                item, _ = release(host.package.read_bytes())
+                host.data.update(state="prepared", offer=u.candidate(item))
+                host.publish()
+                requested = dict(id=("a" if failure else "b") * 32, action="install", version=VERSION, releaseId=45)
+                self.publish(json.dumps(requested).encode())
+                with patch.dict(os.environ, {**self.environment, "CUT": "trial" if failure else "start"}), \
+                        patch.object(u, "claim", lambda inbox, private: claim(inbox, private, os.getuid())), \
+                        (self.private / "lock").open("a") as lock:
+                    with self.assertRaises(u.Failure):
+                        host.run("run", lock.fileno())
+                    self.assertEqual(u.read(host.status)["state"], "recovery")
+                    self.assertFalse(self.request.exists())
+                    os.environ.pop("CUT")
+                    u.Updater(self.root).run("recover", lock.fileno())
+                status = u.read(host.status)
+                self.assertEqual(status["state"], expected)
+                self.assertEqual(status["lastResult"]["id"], requested["id"])
+                self.assertEqual(status["lastResult"]["rolledBack"], bool(failure))
+                self.assertNotIn(TOKEN, host.status.read_text())
+                self.assert_version(version)
+
+    def test_missing_or_changed_prepared_archive_never_builds(self):
+        host = u.Updater(self.root)
+        host.reset()
+        item, _ = release(package())
+        for data in (None, b"wrong bytes"):
+            if data:
+                host.package.write_bytes(data)
+            host.data.update(state="prepared", offer=u.candidate(item))
+            host.execute(dict(id="c"*32, action="install", version=VERSION, releaseId=45))
+            self.assertEqual(host.data["cause"], "digest")
+            self.assertFalse(self.trace.read_text())
+
+    def test_managed_refresh_failure_never_goes_back(self):
+        shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+        (self.private / "record.json").write_text("{}")
+        result = subprocess.run(["bash", str(self.private / "update.sh")], capture_output=True,
+                                env=dict(self.environment, NO_SYSTEMD="1", STYRIMP_CONSOLE_UPDATE="1",
+                                         STYRIMP_PREPARED_TREE=str(self.source)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.journal.read_text().strip(), "refresh")
+        calls = self.invoke("--resume")
+        self.assert_version(VERSION)
+        self.assertNotIn("pg_restore -U", calls)
+
+    def test_rollback_rejects_corrupted_backup(self):
+        self.invoke(CUT="restore", FAIL="trial", expect=False)
+        next((self.root / "backups").glob("*-db-*")).write_bytes(b"corrupt")
+        calls = self.invoke("--resume", expect=False)
+        self.assertNotIn("DROP DATABASE", calls)
+        self.assertEqual(self.journal.read_text().strip(), "restore")
+
+    def test_source_script_stdin_and_remove(self):
+        script = str(self.source / "deploy/update-source.sh")
+        for action in ("set", "remove"):
+            result = subprocess.run(["bash", script, action], env=self.environment, input=TOKEN + "\n",
+                                    capture_output=True, text=True, check=True)
+            self.assertNotIn(TOKEN, result.stdout + result.stderr)
+            self.assertEqual(TOKEN in self.env.read_text(), action == "set")
+            self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        before = self.env.read_text()
+        self.inbox.mkdir(parents=True, exist_ok=True)
+        for waiting in (self.request, self.private / "claimed"):
+            waiting.write_text("{}")
+            result = subprocess.run(["bash", script, "set"], env=self.environment, input=TOKEN + "\n",
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("is waiting", result.stderr)
+            self.assertEqual(self.env.read_text(), before)
+            waiting.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

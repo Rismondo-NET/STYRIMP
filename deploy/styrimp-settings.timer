@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the local STYRIMP backup schedule
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Unit=styrimp-settings.service
+
+[Install]
+WantedBy=timers.target

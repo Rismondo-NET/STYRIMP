@@ -1,0 +1,138 @@
+import { canManagePortalModules } from "@/lib/roles"
+import { NextRequest, NextResponse } from "next/server"
+import { canProxySettings, readSettingsBody, settingsLimit } from "@/lib/settings-access"
+import { isApiPath, isCustomerModulesPath } from "@/lib/proxy-path"
+import { isSameOriginMutation } from "@/lib/client-secrets/access.mjs"
+import { safeAuth } from "@/lib/auth"
+import { getPlatformApiUrl } from "@/lib/api"
+import { canProxyNotifications, canProxySilenced, isSilencedPath, notificationLimit } from "@/lib/notification-access"
+
+type ProxyOptions = {
+  method?: string
+  body?: BodyInit | null
+  path?: string
+  requestHeaders?: HeadersInit
+}
+
+async function readRequestBody(request: NextRequest, overrideBody?: BodyInit | null) {
+  if (overrideBody !== undefined) {
+    return overrideBody
+  }
+
+  if (request.method === "GET" || request.method === "HEAD") {
+    return undefined
+  }
+
+  const body = await request.arrayBuffer()
+  return body.byteLength > 0 ? body : undefined
+}
+
+function buildForwardHeaders(
+  bearerToken: string,
+  request: NextRequest,
+  options?: ProxyOptions,
+  hasBody?: boolean,
+) {
+  const headers = new Headers(options?.requestHeaders)
+  headers.set("Authorization", `Bearer ${bearerToken}`)
+
+  const accept = request.headers.get("accept")
+  if (accept && !headers.has("accept")) {
+    headers.set("accept", accept)
+  }
+
+  const contentType = headers.get("content-type") ?? request.headers.get("content-type")
+  if (contentType && hasBody) {
+    headers.set("content-type", contentType)
+  } else {
+    headers.delete("content-type")
+  }
+
+  return headers
+}
+
+function buildResponseHeaders(response: Response) {
+  const headers = new Headers()
+
+  for (const name of ["content-type", "content-disposition", "retry-after"]) {
+    const value = response.headers.get(name)
+    if (value) {
+      headers.set(name, value)
+    }
+  }
+
+  return headers
+}
+
+export async function proxyToPlatformApi(
+  request: NextRequest,
+  path: string,
+  options?: ProxyOptions,
+) {
+  if (!isApiPath(options?.path ?? path))
+    return NextResponse.json({ message: "Use the original console link and try again." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  const session = await safeAuth()
+  const bearerToken = (session as any)?.accessToken as string | undefined
+  const url = `${getPlatformApiUrl()}${options?.path ?? path}`
+  const notifications = notificationLimit(url)
+  const silenced = isSilencedPath(url)
+  const modules = isCustomerModulesPath(options?.path ?? path)
+
+  if (!bearerToken) {
+    return NextResponse.json({ message: "You are not signed in." }, { status: 401, headers: { "Cache-Control": "no-store" } })
+  }
+
+  const method = options?.method || request.method
+  if (method !== "GET" && method !== "HEAD" && !isSameOriginMutation(request))
+    return NextResponse.json({ message: "The request origin could not be verified. Reload the console and try again." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  if (modules && (!canManagePortalModules(session?.user?.roles) || !["GET", "PUT"].includes(method)))
+    return NextResponse.json({ message: "Sign in as a customer administrator to manage portal modules." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  if (notifications && !canProxyNotifications(request, method, session?.user?.roles))
+    return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  if (silenced && !canProxySilenced(request, method))
+    return NextResponse.json({ message: "Reload the page and change your alerts there." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  const limit = settingsLimit(url)
+  if (limit && !canProxySettings(request, method, session?.user?.roles))
+    return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  const bodyLimit = limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
+  const body = bodyLimit && method !== "GET" ? await readSettingsBody(request, bodyLimit)
+    : await readRequestBody(request, options?.body)
+  if (bodyLimit && body === null)
+    return NextResponse.json({ message: "The request is too large. Check the file sizes and try again." },
+      { status: 413, headers: { "Cache-Control": "no-store" } })
+
+  // A read the browser gave up must also stop in the API. A change always runs to its end.
+  const signal = method === "GET" || method === "HEAD" ? request.signal : undefined
+  try {
+    const response = await fetch(url, {
+      method,
+      signal,
+      headers: buildForwardHeaders(
+        bearerToken,
+        request,
+        options,
+        method !== "GET" && method !== "HEAD" && body !== undefined,
+      ),
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+      ...(bodyLimit ? { redirect: "error" as const } : {}),
+      cache: "no-store",
+    })
+
+    const headers = buildResponseHeaders(response)
+    if (bodyLimit || /\/(reducible-seats|refresh|devices\/overview)$/.test(path.split("?", 1)[0])) headers.set("Cache-Control", "no-store")
+    return new NextResponse(await response.arrayBuffer(), {
+      status: response.status,
+      headers,
+    })
+  } catch (error) {
+    if (signal?.aborted) return new NextResponse(null, { status: 499 })
+    throw error
+  }
+}

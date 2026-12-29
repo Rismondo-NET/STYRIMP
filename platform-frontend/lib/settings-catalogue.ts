@@ -1,0 +1,43 @@
+import type { buildLinks } from "./navigation.ts"
+
+type Links = ReturnType<typeof buildLinks>
+export type SettingKey = "customerPricing" | "priceLists" | "region" | "clientSecrets" | "api" | "notifications" | "backups" | "general" | "certificate" | "updates"
+export type Setting = { key: SettingKey; label: string; detail: string }
+
+/** One catalogue for the start page, the tabs inside a setting and the search. */
+export const settingGroups: readonly { label: string; items: readonly Setting[] }[] = [
+  { label: "Pricing", items: [
+    { key: "customerPricing", label: "Markup and customers", detail: "Default markup, overrides and what customers see" },
+    { key: "priceLists", label: "Price lists", detail: "Upload the monthly Microsoft price list" },
+    { key: "region", label: "Region", detail: "Country and currency for prices" },
+  ] },
+  { label: "Access", items: [
+    { key: "clientSecrets", label: "Client secrets", detail: "Microsoft Entra and Partner Center, with expiry dates" },
+    { key: "api", label: "API access", detail: "Credentials for other services" },
+  ] },
+  { label: "Operations", items: [
+    { key: "notifications", label: "Notifications", detail: "Mail server and who hears about new requests" },
+    { key: "backups", label: "Backups", detail: "Daily schedule, retention and manual backups" },
+  ] },
+  { label: "Platform", items: [
+    { key: "general", label: "General", detail: "Host name, device changes and background jobs" },
+    { key: "certificate", label: "Certificate", detail: "HTTPS certificate of this console" },
+    { key: "updates", label: "Platform updates", detail: "Check and install new versions" },
+  ] },
+]
+
+export function settingLink(links: Links, key: SettingKey) {
+  return key === "customerPricing" ? links.markup : links[key]
+}
+
+export function settingGroup(key: SettingKey) {
+  return settingGroups.find(group => group.items.some(item => item.key === key))!
+}
+
+export function filterSettings(query: string) {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+  return settingGroups.map(group => ({ ...group, items: group.items.filter(item => {
+    const text = `${group.label} ${item.label} ${item.detail}`.toLowerCase()
+    return words.every(word => text.includes(word))
+  }) })).filter(group => group.items.length)
+}

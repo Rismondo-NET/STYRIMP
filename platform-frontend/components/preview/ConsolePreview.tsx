@@ -1,0 +1,151 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import AzureWorkspace from "@/components/azure/AzureWorkspace"
+import { azureInventory, commercePreview, previewRights } from "./commerce-request"
+import PortalShell from "@/components/PortalShell"
+import { buildOverview } from "@/lib/overview"
+import OrdersPage from "@/components/licenses/OrdersPage"
+import { buildLinks, canOrderLicenses } from "@/lib/navigation"
+import { everyCustomer, selectCustomer } from "@/lib/customer-selection"
+import OverviewView from "@/components/OverviewView"
+import AutopilotDevicesPage from "@/components/AutopilotDevicesPage"
+import CustomerUnavailable from "@/components/CustomerUnavailable"
+import LicenseWorkbench, { type LicenseBasketDraft } from "@/components/licenses/LicenseWorkbench"
+import { Button } from "@/components/ui/button"
+import type { LicenseCommerceActionSummary } from "@/types/customers"
+import LoginView from "@/components/LoginView"
+import RoleRequiredView from "@/components/RoleRequiredView"
+import { MissingMarkup } from "@/components/licenses/MissingMarkup"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, previewCatalog, previewPrices, previewSeats, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, groups } from "./fixtures"
+import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
+import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
+
+const interruptedWrite: typeof fetch = (input, init) => init?.method && init.method !== "GET"
+  ? Promise.reject(new TypeError("Preview connection lost")) : fixtureRequest(input, init)
+
+export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { page: string; mode?: string; mixedBasket: boolean }) {
+  const searchParams = useSearchParams()
+  const state = searchParams.get("state")
+  const [clientSecrets] = useState(() => buildClientSecretsFixture(state))
+  const [clientSecretsRequest] = useState(() => createClientSecretsFixtureRequest(clientSecrets, state))
+  const isOrders = page.endsWith("-orders")
+  const switcherCustomers = searchParams.get("customers") === "many" ? switcherPreviewCustomers
+    : isOrders || page.endsWith("-licenses") ? switcherPreviewCustomers.slice(0, 3) : autopilotCustomers
+  const audience = page.startsWith("customer-") || page === "dashboard" ? "customer" : "admin"
+  const mode = resolvePreviewMode(rawMode)
+  const syncEnabled = state !== "sync-off"
+  const selectedIds = searchParams.getAll("customerId")
+  const requested = isOrders && (selectedIds.length > 1 || selectedIds[0] === "") ? "invalid" : searchParams.get("customerId")
+  const showAll = page === "admin-orders" && requested === everyCustomer
+  const selection = selectCustomer(switcherCustomers, audience === "admin" ? requested : undefined)
+  const selectedCustomer = selection.customer?.id ?? ""
+  const [actions, setActions] = useState(state === "empty" ? [] : previewActions)
+  const [retriedCatalog, setRetriedCatalog] = useState(false)
+  const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
+  const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
+  const me = buildPreviewMe(audience, mode)
+  if (audience === "customer" && searchParams.get("role") === "viewer") me.roles = ["Customer.Viewer"]
+  const customer = switcherCustomers.find((item) => item.id === selectedCustomer) || switcherCustomers[0]
+  const admin = audience === "admin"
+  const viewer = me.roles.includes("Customer.Viewer")
+  const visibleRequests = actions.map(row => previewRights({ ...row, customerId: selectedCustomer }, admin, viewer))
+  const sender = commercePreview(visibleRequests, selectedCustomer, admin, mode)
+  const deviceCustomerId = selection.customer?.id ?? selectedCustomer
+  async function submitPreviewBasket(drafts: LicenseBasketDraft[]) {
+    const now = new Date().toISOString()
+    const created: LicenseCommerceActionSummary[] = drafts.map((draft) => ({
+      id: `preview-${draft.id}-${now}`, customerId: selectedCustomer,
+      partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
+      actionType: draft.actionType, status: mode === "approval_required" ? "pending_approval" : "approved",
+      requestedQuantity: draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
+      requestedSeatDelta: draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null,
+      targetOfferId: draft.targetOfferId || null, targetSkuId: draft.targetSkuId || null,
+      productTitle: draft.productTitle, termDuration: draft.termDuration, billingPlan: draft.billingPlan,
+      targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
+      confirmationNote: draft.confirmationNote || null, failureReason: null, providerWriteAttempted: false,
+      createdByDisplayName: me.displayName, createdByEmail: me.email, createdAt: now, updatedAt: now, executedAt: null,
+    }))
+    setActions((current) => [...created, ...current])
+    return { submittedDraftIds: drafts.map((draft) => draft.id) }
+  }
+  if (page === "login") return <LoginView preview />
+  if (page === "role-required") return <RoleRequiredView preview />
+  if (admin && !selection.customer && !showAll && page !== "client-secrets") {
+    return <PortalShell preview variant="admin" active={isOrders ? "orders" : "overview"} title={isOrders ? "Orders" : undefined} me={me} customers={switcherCustomers} unavailableId={requested ?? undefined}>
+      <CustomerUnavailable problem={selection.problem} canAdd />
+    </PortalShell>
+  }
+  if (page === "dashboard" || page === "admin-overview") {
+    const failed = { data: null, error: "Unavailable in this preview state" }
+    const uploads = devices.map((device, index) => ({ ...device, uploadedDate: new Date(Date.UTC(2026, 3, index < 12 ? 18 : 20, 12, index < 12 ? 0 : index)).toISOString() }))
+    return <OverviewView preview readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
+      canRegisterDevices={capabilities.canUploadToExistingDeviceGroup} licensesEnabled={searchParams.get("licenses") !== "disabled"} azureEnabled customerStatus={customer.status}
+      autopilotEnabled={searchParams.get("autopilot") !== "disabled"}
+      licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}
+      devices={state === "error" ? failed : { data: { items: state === "empty" ? [] : uploads, totalCount: state === "empty" ? 0 : uploads.length, deviceGroupCount: groups.length, hasMore: false, nextCursor: null, message: null, unavailableDeviceGroups: state === "partial" ? [{ deviceGroupId: groups[0].deviceGroupId, deviceGroupName: groups[0].deviceGroupName, snapshotDeviceCount: 0, snapshotSyncedAt: null }] : [] }, error: null }}
+      subscriptions={state === "error" ? failed : { data: state === "empty" || state === "unsynced" ? [] : state === "calm" ? previewSubscriptions.filter((item) => item.status === "active").map(item => ({ ...item, termEnd: null })) : previewSubscriptions, error: null }}
+      requests={{ data: state === "empty" || state === "calm" ? [] : previewActions, error: null }} />
+  }
+  const allCustomers = page === "client-secrets"
+  const scopedCustomers = showAll ? switcherCustomers.filter(item => item.status === "active") : allCustomers ? autopilotCustomers : [customer]
+  const attention = { items: scopedCustomers.flatMap(item => {
+    const links = buildLinks({ variant: audience, roles: me.roles, customerId: item.id, preview: true })
+    const missing = { data: null, error: "Preview unavailable" }
+    return buildOverview({
+      readAt: "2026-04-20T18:00:00Z", audience: audience === "admin" ? "partner" : "customer", partnerAdmin: admin, customerStatus: item.status,
+      canRequest: false, canOrder: false, canRegisterDevices: false, links,
+      licensesEnabled: item.allowedModules.includes("licenses"), licenseSync: { ...item, licensesSyncEnabled: syncEnabled },
+      subscriptions: state === "error" ? missing : { data: state === "empty" ? [] : previewSubscriptions, error: null },
+      requests: state === "error" ? missing : { data: state === "empty" ? [] : actions, error: null },
+      devices: { data: { items: devices, totalCount: devices.length, deviceGroupCount: groups.length, hasMore: false, nextCursor: null, message: null }, error: null },
+    }).attention.map(alert => ({ ...alert, id: `${item.id}:${alert.id}`, customer: item.name }))
+  }) }
+  const scope = requested && selection.customer ? { customerId: selection.customer.id } : { unavailableId: requested ?? undefined }
+  if (page === "client-secrets") return <PortalShell customers={switcherCustomers} {...scope} preview attention={attention} previewClientSecrets={clientSecrets} variant="admin" active="settings" title="Client secrets" subtitle="Partner admins can replace client secrets. Every change is audited." me={me}>
+    <ClientSecretsPage preview initialStatus={clientSecrets} request={clientSecretsRequest} />
+  </PortalShell>
+  if (page.endsWith("-azure")) return <PortalShell preview attention={attention} variant={audience} active="azure"
+    licensesEnabled azureEnabled me={me} customerId={selectedCustomer} customers={switcherCustomers}>
+    <AzureWorkspace key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
+      customers={admin ? switcherCustomers : undefined} send={sender}
+      initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
+      inventory={state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] } : azureInventory} />
+  </PortalShell>
+  const canOrder = customer.status === "active" && canOrderLicenses({ roles: me.roles, licensesEnabled: true, commerceMode: mode })
+  if (isOrders) {
+    const requestId = searchParams.get("requestId") ?? undefined
+    const rows = scopedCustomers.flatMap(item => visibleRequests.map(row => ({
+      ...row, customerId: item.id, customerName: showAll ? item.name : undefined,
+      id: showAll && item !== switcherCustomers[0] ? `${item.id}-${row.id}` : row.id,
+    }))).filter(row => state !== "calm" || row.status === "executed")
+    const links = buildLinks({ variant: audience, roles: me.roles, customerId: selectedCustomer, preview: true })
+    return <PortalShell preview attention={attention} variant={audience} active="orders" allCustomers={admin}
+      licensesEnabled azureEnabled me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
+      <OrdersPage key={`${selectedCustomer}:${requestId}`} audience={audience} allCustomers={showAll} requestId={requestId}
+        initialActions={state === "error" || (!showAll && customer.status !== "active") ? null : rows}
+        finishedLimit={showAll && state === "partial" ? 500 : undefined}
+        subscriptions={showAll ? undefined : previewSubscriptions}
+        newOrderHref={!showAll && canOrder ? links.licenses : undefined} send={commercePreview(rows, selectedCustomer, admin, mode)} />
+    </PortalShell>
+  }
+  const isLicenses = page.endsWith("licenses")
+  return <PortalShell preview attention={attention} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
+    {isLicenses ?
+      <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
+        subscriptions={state === "empty" ? [] : previewSubscriptions} canManageActions={canOrder}
+        preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}
+        isLoading={state === "loading"}
+        previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
+          : state === "catalog-error" && !retriedCatalog ? null : previewCatalog}
+        previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
+        shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" /> : null}
+        error={state === "error" ? "License data could not be loaded." : null}
+        userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
+        headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
+        initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
+      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : fixtureRequest} />}
+  </PortalShell>
+}

@@ -1,0 +1,25 @@
+# Keep the original root token for substitution by installed update scripts.
+[Unit]
+Description=Apply or recover STYRIMP general settings
+After=docker.service
+Requires=docker.service
+StartLimitIntervalSec=300
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/skye/.updater/settings.py
+ExecStart=/usr/bin/python3 -I /opt/skye/.updater/backups.py
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=3h
+UMask=0077
+LimitCORE=0
+Environment=DOCKER_CONFIG=/opt/skye/.updater/docker
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

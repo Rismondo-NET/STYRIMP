@@ -1,0 +1,76 @@
+name: Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Extract the checked build context
+        run: python3 tools/release_check.py --revision "$GITHUB_SHA" --build-context "$RUNNER_TEMP/context"
+      - name: Build Linux amd64 images and check the bundle
+        run: |
+          cd "$RUNNER_TEMP/context"
+          version="$(tr -d '[:space:]' < VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then python3 -I deploy/images.py pull; fi
+          for app in api web; do
+            docker build --platform linux/amd64 --provenance=false -f "deploy/$app.Dockerfile" -t "styrimp-$app:$version" .
+          done
+      - name: Package and load the release images
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          python3 -I deploy/images.py create --version "$version" --output dist
+          bundle="dist/styrimp-images-$version-amd64.tar.gz"
+          test "$(stat -c %s "$bundle")" -lt 2147483648
+          # Loading takes a lock in /run, which only root can write.
+          sudo python3 -I deploy/images.py load "$bundle" --version "$version"
+      - name: Check migrations, readiness and login with the packaged images
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        env:
+          STYRIMP_HOSTNAME: smoke.example.test
+          BACKGROUND_JOBS_ENABLED: "false"
+          AZURE_AD_CLIENT_SECRET: ci-placeholder
+          PARTNER_CENTER_CLIENT_SECRET: ci-placeholder
+        run: |
+          export STYRIMP_VERSION="$(tr -d '[:space:]' < VERSION)"
+          export STYRIMP_INSTALL_ROOT="$RUNNER_TEMP/smoke"
+          export AZURE_AD_TENANT_ID="$(cat /proc/sys/kernel/random/uuid)"
+          export AZURE_AD_CLIENT_ID="$(cat /proc/sys/kernel/random/uuid)"
+          export PARTNER_CENTER_TENANT_ID="$AZURE_AD_TENANT_ID" PARTNER_CENTER_CLIENT_ID="$AZURE_AD_CLIENT_ID"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)" AUTH_SECRET="$(openssl rand -hex 32)"
+          export CLIENT_SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          mkdir -p "$STYRIMP_INSTALL_ROOT/update/inbox"
+          compose() { docker compose -p smoke -f deploy/docker-compose.yml "$@"; }
+          trap 'compose down -v' EXIT
+          compose up -d --wait --pull never postgres
+          compose run --rm --no-deps --pull never migrate
+          compose up -d --no-deps --no-build --pull never api web
+          compose run --rm --no-deps --pull never --entrypoint sh caddy -ec '
+            for i in $(seq 1 60); do
+              if wget -T 5 -qO /dev/null http://api:8080/health/ready &&
+                 wget -T 5 -qO /dev/null http://web:3000/login; then exit 0; fi
+              sleep 3
+            done
+            exit 1'
+      - id: policy
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        run: python3 -I tools/publish.py policy >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: steps.policy.outputs.images == 'true'
+        with:
+          name: images-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true

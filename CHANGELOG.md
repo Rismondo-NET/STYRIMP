@@ -1,0 +1,60 @@
+# Changelog
+
+Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
+
+## 0.5.0 · not released yet
+
+### New
+
+- The sign-in page has new artwork that keeps its details visible across screen sizes.
+- Overview, Licenses and billing estimates check for fresh inventory when opened or brought back into view. A completed license request also prompts a read of the customer's subscriptions.
+- Customer administrators can turn portal modules off and back on for their organisation. Partner services continue unchanged.
+- Partner administrators can download non-binding PDF estimates from Billing using the customer’s current selling prices.
+- STYRIMP is licensed under AGPL-3.0-only. The sign-in page and the bottom of the menu link to the license and the source of the running version.
+
+### Changed
+
+- Products have neutral icons made for STYRIMP.
+- Device and license inventories sync hourly. Recent reads are reused, and Partner Center throttling pauses automatic syncs.
+- Activity records changes, failures and recoveries without repeating the same automatic sync every hour.
+- Orders and request lists update every minute while visible and when the window regains focus.
+
+## 0.4.0 · 29.12.2026
+
+### New
+
+- Subscriptions show when they renew or end, and until when Microsoft allows a cancellation. Sort and filter by date.
+- Overview warns 30 days before a subscription ends or a long term renews. A silenced warning returns for the next term.
+- The cart says whether the cancellation period is still open before someone cancels or reduces seats, how many seats can still be returned, and until when. It blocks nothing.
+- The subscription export has the cancellation deadline as its last column and follows the renewal filter.
+- The integration API lists only the requests and activity since a given time with `since`.
+- General settings links to the license texts of all included libraries.
+- `npm run demo` opens the whole console with fictional data.
+
+### Changed
+
+- License requests are checked against the active price list of the customer's market. Without a readable list the request is saved and partners see "Offer not checked".
+- Customers can look up products of their own market only.
+- The sign-in page has a new tagline.
+- New installations use the STYRIMP name for folders, settings, containers and backups. Existing installations keep their folder, data and settings. See [names in older installations](docs/INSTALL.md#names-in-older-installations).
+
+### Fixed
+
+- Restoring the encrypted client secrets no longer locks the sign-in out of them. In 0.2.0, sign-in failed after `restore.sh --client-secrets`.
+- A data deletion that was interrupted at the very end also removes its maintenance records when it is repeated.
+- After a failed build with an empty settings file, removal clears the way for a fresh installation.
+
+### After the update
+
+- Customers with Auto-sync off need one manual sync for complete renewal warnings.
+
+## 0.2.0 · 28.12.2026
+
+The first release under the STYRIMP name.
+
+- Partner console and customer portal for devices, licenses, Azure, orders, billing estimates and activity.
+- Roles for partner administrators, partner device operators and five customer roles.
+- License and Azure requests with approval, manual completion, mail and history. Nothing is ordered at Microsoft.
+- Autopilot registration, removal and moves. Off until an installation turns device changes on.
+- Price list upload with markup and comparison of two lists.
+- Guided installer with resume and removal, updates and backups from the console, certificate automation and an optional offline image bundle.

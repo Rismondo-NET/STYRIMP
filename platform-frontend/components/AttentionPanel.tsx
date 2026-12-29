@@ -1,0 +1,117 @@
+"use client"
+
+import { useEffect, useId, useRef, useState } from "react"
+import { Bell, CircleCheck, RefreshCw, X } from "lucide-react"
+import { buildLinks, type NavigationInput } from "@/lib/navigation"
+import { AttentionRows, SilencedRows } from "@/components/AttentionList"
+import { splitSilenced, useSilencedAlerts } from "@/lib/silenced-alerts"
+import { overviewDate, storedAttention, type AttentionSnapshot } from "@/lib/overview-attention"
+
+type Props = {
+  scope: NavigationInput
+  name?: string | null
+  overview?: AttentionSnapshot
+  unavailable?: boolean
+}
+
+export default function AttentionPanel({ scope, name, overview, unavailable }: Props) {
+  const panel = useRef<HTMLDialogElement>(null)
+  const bell = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [result, setResult] = useState<AttentionSnapshot | null>()
+  const [loading, setLoading] = useState(false)
+  const { customerId, variant, preview } = scope
+  const admin = scope.roles.includes("Partner.Admin")
+  const path = customerId ? `/api/v1/customers/${encodeURIComponent(customerId)}/attention` : "/api/v1/admin/attention"
+  const blocked = unavailable || (variant === "customer" && !customerId)
+  const snapshot = overview ?? result
+  const failed = blocked || snapshot === null || (preview && !overview)
+  const { silenced, silence, restore, loading: pending, error } = useSilencedAlerts()
+  const { shown: items, hidden } = splitSilenced(pending ? [] : snapshot?.items ?? [], silenced)
+  const count = items.length
+  const urgent = items.some(item => item.state === "error")
+  const links = buildLinks(scope)
+
+  useEffect(() => {
+    if (overview || blocked || preview) return
+    const controller = new AbortController()
+    async function read() {
+      try {
+        const response = await fetch(path, { cache: "no-store", signal: controller.signal })
+        if (!response.ok) throw new Error("Alerts unavailable.")
+        const data = storedAttention(await response.json(), { customerId, variant, roles: admin ? ["Partner.Admin"] : [] })
+        if (!controller.signal.aborted) setResult(data)
+      } catch {
+        if (!controller.signal.aborted) setResult(null)
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    }
+    void read()
+    return () => controller.abort()
+  }, [path, customerId, variant, admin, overview, preview, blocked, refresh])
+
+  useEffect(() => {
+    if (overview || blocked || preview) return
+    const refreshRequests = () => setRefresh(value => value + 1)
+    window.addEventListener("requests-changed", refreshRequests)
+    return () => window.removeEventListener("requests-changed", refreshRequests)
+  }, [overview, blocked, preview])
+
+  function reload() {
+    setLoading(true)
+    setRefresh(value => value + 1)
+  }
+
+  return <>
+    <button type="button" className="topbar-button" aria-label={failed ? "Needs your attention, alerts unavailable" : count ? `Needs your attention: ${count}` : "Needs your attention"}
+      aria-haspopup="dialog" aria-controls={id} aria-expanded={open} ref={bell} title="Needs your attention"
+      onClick={() => {
+        bell.current?.focus({ preventScroll: true })
+        panel.current?.showModal()
+        setOpen(true)
+        if (!overview && !blocked && !preview) reload()
+      }}>
+      <Bell aria-hidden="true" />
+      {failed || count ? <span className="topbar-count" data-urgent={urgent || failed || undefined} aria-hidden="true">{failed ? "!" : count}</span> : null}
+    </button>
+    <dialog ref={panel} id={id} className="attention-panel" aria-labelledby={`${id}-heading`}
+      onClose={() => {
+        setOpen(false)
+        bell.current?.focus({ preventScroll: true })
+      }}
+      onClick={event => {
+        if ((event.target as Element).closest("a") || (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left)) event.currentTarget.close()
+      }}>
+      <div className="attention-header">
+        <div><h2 id={`${id}-heading`}>Needs your attention</h2><p>{name || (blocked ? "Customer unavailable" : customerId ? "Selected customer" : "All customers")}</p></div>
+        <button type="button" className="topbar-button" onClick={() => panel.current?.close()} aria-label="Close alerts" autoFocus><X aria-hidden="true" /></button>
+      </div>
+      <div className="attention-body" aria-busy={loading || pending}>
+        {error && <p role="alert" className="field-error-text">{error}</p>}
+        {loading || pending || (!snapshot && !failed) ? <p role="status">Checking for alerts…</p>
+          : failed ? <p role="alert">{blocked ? "Alerts could not be loaded. Choose an available customer on Overview." : "Alerts could not be loaded. Check your connection and refresh alerts."}</p>
+          : <>
+            {(["error", "attention"] as const).map(state => {
+              const rows = items.filter(item => item.state === state)
+              if (!rows.length) return null
+              return <section key={state}>
+                <h3>{state === "error" ? "Needs action" : "For review"} <span>({rows.length})</span></h3>
+                <AttentionRows items={rows} named={!customerId} silence={silence} />
+              </section>
+            })}
+            {snapshot?.missingInventory ? <p role="status">Some device inventory has no saved copy. Open Overview to check live devices.</p>
+              : !count ? <p role="status"><CircleCheck className="state-icon is-ok" aria-hidden="true" />Nothing needs your attention</p> : null}
+            <SilencedRows items={hidden} named={!customerId} silenced={silenced} restore={restore} />
+          </>}
+      </div>
+      <div className="attention-footer">
+        {snapshot?.readAt ? <p>{snapshot.stored ? "Read from storage" : "Overview read"} <time dateTime={snapshot.readAt}>{overviewDate(snapshot.readAt)}</time></p> : null}
+        <a className="summary-link" href={links.attention}>Open Overview</a>
+        {!overview && !preview && !blocked ? <button className="ui-button ui-button-outline ui-button-size-sm" type="button" aria-disabled={loading} onClick={() => { if (!loading) reload() }}><RefreshCw aria-hidden="true" />Refresh alerts</button> : null}
+      </div>
+    </dialog>
+  </>
+}

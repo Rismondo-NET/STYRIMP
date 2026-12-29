@@ -1,0 +1,140 @@
+using Microsoft.EntityFrameworkCore;
+using Platform.API.Services;
+using Platform.Core.Infrastructure;
+using Platform.Core.Models;
+using Platform.Core.Modules.Customers;
+
+namespace Platform.API.Routes;
+
+public static class AttentionRoutes
+{
+    public static IEndpointRouteBuilder MapAttentionRoutes(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/v1/admin/attention", (HttpContext context, UpdateExchange updates, PlatformDbContext db, CancellationToken token) =>
+        {
+            if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
+                return Task.FromResult(JsonMessage(403, "You do not have access to the partner console."));
+
+            return ReadAsync(db, null, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token);
+        }).RequireAuthorization().OpenToDeviceOperators();
+
+        app.MapGet("/api/v1/customers/{customerId:guid}/attention", (Guid customerId, HttpContext context, UpdateExchange updates, PlatformDbContext db, CancellationToken token) =>
+            ReadAsync(db, customerId, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token)).RequireAuthorization().RequireCustomerScope().OpenToDeviceOperators();
+
+        SilencedAlertRoutes.Map(app);
+        return app;
+    }
+
+    private static bool HasPartnerRole(IEnumerable<string> roles) =>
+        roles.Contains("Partner.Admin", StringComparer.OrdinalIgnoreCase) ||
+        roles.Contains("Partner.DeviceOperator", StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsAdmin(HttpContext context) =>
+        context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
+
+    private static string? UpdateVersion(HttpContext context, UpdateExchange updates) =>
+        IsAdmin(context) ? updates.AnnouncedVersion() : null;
+
+    private static IResult JsonMessage(int status, string message) => Results.Json(new { message }, statusCode: status);
+
+    // Cross-module summary. Gate each projection separately, including on the partner route.
+    // One query reads stored facts only. Only the condition IDs reach the response.
+    private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, CancellationToken token)
+    {
+        try
+        {
+            var partner = viewer.IsPartnerUser && HasPartnerRole(viewer.Roles);
+            var seesLicenses = viewer.CanOpen("licenses");
+            var seesAzure = viewer.CanOpen("azure");
+            var seesDevices = viewer.CanOpen("autopilot");
+            var waiting = LicenseRequestPolicy.WaitingStates.ToArray();
+            var requests = db.LicenseCommerceActions.Where(a => db.Customers.Any(c => c.Id == a.CustomerId && c.Status == "active"));
+            var azure = LicenseRequestPolicy.AzureRequests(requests);
+            requests = LicenseRequestPolicy.VisibleRequests(requests, seesAzure);
+            var subscriptions = LicenseRequestPolicy.VisibleSubscriptions(db.LicenseSubscriptions, seesAzure);
+            var readAt = DateTimeOffset.UtcNow;
+            var today = SubscriptionDates.LocalDate(readAt);
+            // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
+            var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
+            var rows = await db.Customers.AsNoTracking()
+                .Where(c => customerId == null || c.Id == customerId)
+                .OrderBy(c => c.Name).ThenBy(c => c.Id)
+                .Select(c => new
+                {
+                    c.Id, c.Name, c.Status,
+                    Licenses = !seesLicenses ? null : new
+                    {
+                        c.LicensesSyncEnabled, c.LicensesLastSyncStatus, c.LicensesLastSyncSuccessAt,
+                        HasSubscriptions = subscriptions.Any(s => s.CustomerId == c.Id),
+                        // A single collection avoids multiplying rows across the three conditions.
+                        Subscriptions = subscriptions.Where(s => s.CustomerId == c.Id && seesLicenses &&
+                            s.Status != null &&
+                            (s.Status.Trim().ToLower() == "suspended" ||
+                             (c.Status == "active" && !s.IsAzurePlan && s.AutoRenewEnabled != null && s.Status.Trim().ToLower() == "active" &&
+                              (s.CommitmentEndAt == null || (s.CommitmentEndAt >= dueFrom && s.CommitmentEndAt <= dueUntil)))))
+                            .Select(s => new
+                            {
+                                Id = s.PartnerCenterSubscriptionId, Suspended = s.Status!.Trim().ToLower() == "suspended",
+                                s.AutoRenewEnabled, s.TermDuration, s.CommitmentEndAt,
+                                RawPayload = s.Status!.Trim().ToLower() == "suspended" ? null : s.RawPayload
+                            }).ToList(),
+                        NewestWaitingAt = requests.Where(a => a.CustomerId == c.Id && waiting.Contains(a.Status)).Max(a => (DateTimeOffset?)a.CreatedAt),
+                        NewestApprovedAt = partner ? requests.Where(a => a.CustomerId == c.Id && a.Status == "approved").Max(a => (DateTimeOffset?)a.UpdatedAt) : null,
+                        Waiting = requests.Count(a => a.CustomerId == c.Id && waiting.Contains(a.Status)),
+                        // Only administrators can complete one.
+                        Approved = partner ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0,
+                        ToOrder = admin ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0
+                    },
+                    // Orders already includes Azure when licenses are available.
+                    AzureRequests = partner || !seesAzure || seesLicenses ? null : new
+                    {
+                        Waiting = azure.Count(a => a.CustomerId == c.Id && waiting.Contains(a.Status)),
+                        ToOrder = admin ? azure.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0,
+                        NewestWaitingAt = azure.Where(a => a.CustomerId == c.Id && waiting.Contains(a.Status)).Max(a => (DateTimeOffset?)a.CreatedAt)
+                    },
+                    Devices = !seesDevices || (partner && !c.AllowedModules.Contains("autopilot")) ? null : new
+                    {
+                        Automatic = c.AutopilotPartnerCenterSyncEnabled,
+                        SyncedAt = db.AutopilotPartnerCenterDevices.Where(d => d.CustomerId == c.Id)
+                            .Max(d => (DateTimeOffset?)d.SyncedAt) ?? db.AuditEvents.Where(e => e.CustomerId == c.Id &&
+                                e.Action == "autopilot.partner_center_sync.completed").Max(e => (DateTimeOffset?)e.CreatedAt),
+                        Unidentified = db.AutopilotPartnerCenterDevices.Count(d => d.CustomerId == c.Id &&
+                            string.IsNullOrWhiteSpace(d.HardwareHash) && string.IsNullOrWhiteSpace(d.WindowsProductId) &&
+                            (string.IsNullOrWhiteSpace(d.Serial) || string.IsNullOrWhiteSpace(d.Manufacturer) || string.IsNullOrWhiteSpace(d.Model)))
+                    }
+                }).ToListAsync(token);
+
+            if (customerId.HasValue && rows.Count == 0)
+                return JsonMessage(404, "This customer is not available. Choose another customer.");
+
+            var customers = rows.Select(row =>
+            {
+                var licenses = row.Licenses;
+                var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
+                // The end day is part of the key, so an alert silenced this year returns for the next term.
+                var due = licenses?.Subscriptions.Where(s => !s.Suspended)
+                    .Select(s => (s.Id, Renews: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
+                    .Where(s => s.Dates.Matches(s.Renews ? "renewing" : "ending", s.Renews, s.TermDuration, today))
+                    .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
+                return new
+                {
+                    row.Id, row.Name, row.Status, row.AzureRequests, row.Devices,
+                    Licenses = licenses == null ? null : new
+                    {
+                        licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt,
+                        licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
+                        licenses.Waiting, licenses.Approved, licenses.ToOrder,
+                        Suspended = suspendedIds!.Length, suspendedIds,
+                        EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),
+                        RenewingKeys = due!.Where(s => s.Renews).Select(s => s.Key)
+                    }
+                };
+            }).ToArray();
+            return Results.Ok(new { readAt, updateVersion, customers });
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            return JsonMessage(500, "Alerts could not be loaded. Try again in a moment.");
+        }
+    }
+}

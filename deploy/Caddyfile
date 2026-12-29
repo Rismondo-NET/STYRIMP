@@ -1,0 +1,26 @@
+# STYRIMP reverse proxy: terminates TLS and forwards to the web container.
+# caddy-tls.sh selects internal TLS or a complete certificate and key pair.
+# STYRIMP_EXTERNAL_HOSTNAME (optional) is the Host header sent by Entra application proxy when its external URL
+# differs from the internal one. Requests for any other host name are not served.
+{
+	admin unix//run/caddy-admin.sock
+	skip_install_trust
+	http_port {$STYRIMP_HTTP_PORT}
+	https_port {$STYRIMP_HTTPS_PORT}
+}
+
+{$STYRIMP_HOSTNAME} {$STYRIMP_EXTERNAL_HOSTNAME} {
+	tls {$STYRIMP_TLS}
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy web:3000 {
+		header_up X-Console-Peer {http.request.remote.host}
+	}
+}

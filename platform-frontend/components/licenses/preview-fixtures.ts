@@ -1,0 +1,404 @@
+import { buildDraftFromCatalog, priceKey, selectedTerm, type CatalogTerm, type LicenseCatalog } from "./catalog"
+import type { PreviewPrices } from "./useOfferPrices"
+import type { LicenseBasketDraft } from "@/components/licenses/LicenseWorkbench"
+import type { CustomerListItem, LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { MeResponse } from "@/types/modules"
+
+function iso(offsetHours: number) {
+  return new Date(Date.UTC(2026, 3, 20, 18 + offsetHours, 0, 0)).toISOString()
+}
+
+export function resolvePreviewMode(value?: string | null) {
+  if (value === "view_only" || value === "approval_required" || value === "self_service") {
+    return value
+  }
+
+  return "approval_required"
+}
+
+export function buildPreviewMe(audience: "customer" | "admin", mode: string): MeResponse {
+  return {
+    userId: audience === "customer" ? "user-preview-customer" : "user-preview-admin",
+    customerId: "cust-1",
+    oid: audience === "customer" ? "preview-customer-oid" : "preview-admin-oid",
+    homeTenantId: "00000000-0000-0000-0000-000000000001",
+    displayName: audience === "customer" ? "Ava Richter" : "Robin Admin",
+    email: audience === "customer" ? "ava.richter@contoso.example" : "robin@partner.example",
+    roles: audience === "customer" ? ["Customer.Admin"] : ["Partner.Admin"],
+    customer: {
+      id: "cust-1",
+      name: "Contoso Manufacturing",
+      tenantId: "00000000-0000-0000-0000-000000000001",
+      status: "active",
+      licensesSyncEnabled: true,
+      licensesLastSyncAttemptAt: iso(-1),
+      licensesLastSyncSuccessAt: iso(-2),
+      licensesLastSyncStatus: "success",
+      licensesLastSyncError: null,
+      licensesCommerceMode: mode,
+    },
+  }
+}
+
+export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
+  {
+    id: "sub-business-premium",
+    partnerCenterSubscriptionId: "pc-sub-business-premium",
+    friendlyName: "Microsoft 365 Business Premium",
+    skuPartNumber: "MICROSOFT_365_BUSINESS_PREMIUM",
+    offerId: "CFQ7TTC0LH18",
+    quantity: 68,
+    status: "active",
+    termDuration: "P1Y",
+    billingCycle: "monthly",
+    termEnd: iso(24 * 19),
+    cancellationAllowedUntilDate: iso(-6),
+    autoRenewEnabled: true,
+    isAzurePlan: false,
+    lastSeenAt: iso(-3),
+  },
+  {
+    id: "sub-e3",
+    partnerCenterSubscriptionId: "pc-sub-e3",
+    friendlyName: "Microsoft 365 E3",
+    skuPartNumber: "MICROSOFT_365_E3",
+    offerId: "CFQ7TTC0LFLZ",
+    quantity: 210,
+    status: "active",
+    termDuration: "P1Y",
+    billingCycle: "annual",
+    termEnd: iso(24 * 25),
+    cancellationAllowedUntilDate: iso(48),
+    autoRenewEnabled: false,
+    isAzurePlan: false,
+    lastSeenAt: iso(-3),
+  },
+  {
+    id: "sub-azure-plan",
+    partnerCenterSubscriptionId: "pc-sub-azure-plan",
+    friendlyName: "Azure Plan",
+    skuPartNumber: "AZURE_PLAN",
+    offerId: "AZURE_PLAN",
+    quantity: 1,
+    status: "active",
+    termDuration: "Evergreen",
+    billingCycle: "usage based",
+    autoRenewEnabled: true,
+    noEndDate: true,
+    isAzurePlan: true,
+    lastSeenAt: iso(-2),
+  },
+  {
+    id: "sub-azure-analytics-sandbox",
+    partnerCenterSubscriptionId: "pc-sub-azure-analytics-sandbox",
+    friendlyName: "Azure subscription • Analytics Sandbox",
+    skuPartNumber: "AZURE_SUBSCRIPTION",
+    offerId: "AZURE_SUBSCRIPTION",
+    quantity: 1,
+    status: "active",
+    termDuration: "Evergreen",
+    billingCycle: "usage based",
+    autoRenewEnabled: true,
+    isAzurePlan: false,
+    lastSeenAt: iso(-2),
+  },
+  {
+    id: "sub-azure-finops-prod",
+    partnerCenterSubscriptionId: "pc-sub-azure-finops-prod",
+    friendlyName: "Azure subscription • FinOps Production",
+    skuPartNumber: "AZURE_SUBSCRIPTION",
+    offerId: "AZURE_SUBSCRIPTION",
+    quantity: 1,
+    status: "active",
+    termDuration: "Evergreen",
+    billingCycle: "usage based",
+    autoRenewEnabled: true,
+    isAzurePlan: false,
+    lastSeenAt: iso(-2),
+  },
+  {
+    id: "sub-notes",
+    partnerCenterSubscriptionId: "pc-sub-notes",
+    friendlyName: "Fictional Notes",
+    quantity: 12,
+    status: "active",
+    termDuration: "P1M",
+    billingCycle: "monthly",
+    termEnd: iso(24 * 11),
+    autoRenewEnabled: true,
+    isAzurePlan: false,
+    lastSeenAt: iso(-3),
+  },
+  {
+    id: "sub-studio",
+    partnerCenterSubscriptionId: "pc-sub-studio",
+    friendlyName: "Fictional Studio",
+    quantity: 8,
+    status: "active",
+    termDuration: "P1Y",
+    billingCycle: "monthly",
+    termEnd: iso(24 * 55),
+    autoRenewEnabled: null,
+    isAzurePlan: false,
+    lastSeenAt: iso(-3),
+  },
+  {
+    id: "sub-defender",
+    partnerCenterSubscriptionId: "pc-sub-defender-business",
+    friendlyName: "Microsoft Defender for Business",
+    skuPartNumber: "MICROSOFT_DEFENDER_FOR_BUSINESS",
+    offerId: "DEFENDER_BUSINESS",
+    quantity: 68,
+    status: "suspended",
+    termDuration: "P1Y",
+    billingCycle: "monthly",
+    autoRenewEnabled: false,
+    isAzurePlan: false,
+    lastSeenAt: iso(-8),
+  },
+  {
+    id: "sub-archive",
+    partnerCenterSubscriptionId: "pc-sub-archive",
+    friendlyName: "Fictional Archive",
+    status: "not_returned",
+    isAzurePlan: false,
+    lastSeenAt: iso(-48),
+  },
+  {
+    id: "sub-teams-exploratory",
+    partnerCenterSubscriptionId: "pc-sub-teams-exploratory",
+    friendlyName: "Teams Exploratory",
+    skuPartNumber: "TEAMS_EXPLORATORY",
+    offerId: "TEAMS_EXPLORATORY",
+    quantity: 40,
+    status: "deleted",
+    termDuration: "P1M",
+    billingCycle: "monthly",
+    autoRenewEnabled: false,
+    isAzurePlan: false,
+    lastSeenAt: iso(-72),
+  },
+]
+
+export const previewActions: LicenseCommerceActionSummary[] = [
+  {
+    id: "action-1",
+    customerId: "cust-1",
+    partnerCenterSubscriptionId: "pc-sub-e3",
+    actionType: "change_quantity",
+    status: "approved",
+    decidedAt: iso(-9),
+    decidedByDisplayName: "Robin Admin",
+    requestedQuantity: 240,
+    requestedSeatDelta: 30,
+    targetOfferId: "CFQ7TTC0LFLZ",
+    targetSkuId: "MICROSOFT_365_E3",
+    targetAzureSubscriptionName: null,
+    confirmationNote: "Increase before the May onboarding wave.",
+    failureReason: null,
+    providerWriteAttempted: false,
+    createdByDisplayName: "Ava Richter",
+    createdByEmail: "ava.richter@contoso.example",
+    createdAt: iso(-10),
+    updatedAt: iso(-10),
+    executedAt: null,
+  },
+  {
+    id: "action-2",
+    offerChecked: false,
+    customerId: "cust-1",
+    partnerCenterSubscriptionId: null,
+    actionType: "buy",
+    status: "pending_approval",
+    productTitle: "Microsoft Teams Premium",
+    termDuration: "P1Y",
+    billingPlan: "Monthly",
+    requestedQuantity: 30,
+    requestedSeatDelta: null,
+    targetOfferId: "TEAMS_PREMIUM",
+    targetSkuId: "MICROSOFT_TEAMS_PREMIUM",
+    targetAzureSubscriptionName: null,
+    confirmationNote: "Pilot for executive assistants and customer success leads.",
+    failureReason: null,
+    providerWriteAttempted: false,
+    createdByDisplayName: "Ava Richter",
+    createdByEmail: "ava.richter@contoso.example",
+    createdAt: iso(-7),
+    updatedAt: iso(-7),
+    executedAt: null,
+  },
+  {
+    id: "action-3",
+    customerId: "cust-1",
+    partnerCenterSubscriptionId: null,
+    actionType: "azure_subscription_create",
+    status: "blocked_provider_writes_disabled",
+    requestedQuantity: null,
+    requestedSeatDelta: null,
+    targetOfferId: "AZURE_SUBSCRIPTION_REQUEST",
+    targetSkuId: "AZURE_SUBSCRIPTION_REQUEST",
+    targetAzureSubscriptionName: "Data Lab Sandbox",
+    confirmationNote: "New isolated sandbox for analytics testing.",
+    failureReason: null,
+    providerWriteAttempted: false,
+    createdByDisplayName: "Ava Richter",
+    createdByEmail: "ava.richter@contoso.example",
+    createdAt: iso(-5),
+    updatedAt: iso(-5),
+    executedAt: null,
+  },
+  {
+    id: "action-4",
+    customerId: "cust-1",
+    partnerCenterSubscriptionId: null,
+    actionType: "azure_subscription_create",
+    status: "executed",
+    decidedAt: iso(-28),
+    decidedByDisplayName: "Robin Admin",
+    decisionNote: "Order confirmed in Partner Center.",
+    requestedQuantity: null,
+    requestedSeatDelta: null,
+    targetOfferId: "AZURE_SUBSCRIPTION_REQUEST",
+    targetSkuId: "AZURE_SUBSCRIPTION_REQUEST",
+    targetAzureSubscriptionName: "Finance Reporting",
+    confirmationNote: "Reviewed by the partner administrator.",
+    failureReason: null,
+    providerWriteAttempted: false,
+    createdByDisplayName: "Robin Admin",
+    createdByEmail: "robin@partner.example",
+    createdAt: iso(-30),
+    updatedAt: iso(-28),
+    executedAt: iso(-28),
+  },
+]
+
+export function buildPreviewDrafts(): LicenseBasketDraft[] {
+  const teams = previewCatalog.items.find(item => item.title === "Teams Premium")!
+  return [
+    {
+      ...buildDraftFromCatalog(teams, selectedTerm(teams), "30"),
+      confirmationNote: "Pilot for webinars and meeting recap features.",
+    },
+    {
+      id: "draft-e3-reduction",
+      source: "subscription",
+      lineKind: "existing_subscription_change",
+      title: "Microsoft 365 E3",
+      subtitle: "210 seats • annual",
+      actionType: "change_quantity",
+      partnerCenterSubscriptionId: "pc-sub-e3",
+      requestedQuantity: "200",
+      requestedSeatDelta: "-10",
+      targetOfferId: "CFQ7TTC0LFLZ",
+      targetSkuId: "MICROSOFT_365_E3",
+      targetAzureSubscriptionName: "",
+      confirmationNote: "Reduce unused seats at the next opportunity.",
+      sourceStatus: "active",
+    },
+    {
+      id: "draft-azure-sandbox",
+      source: "catalog",
+      lineKind: "new_azure_request",
+      title: "Create Azure subscription",
+      subtitle: "Azure request under existing Azure Plan",
+      actionType: "azure_subscription_create",
+      partnerCenterSubscriptionId: "",
+      requestedQuantity: "",
+      requestedSeatDelta: "",
+      targetOfferId: "AZURE_SUBSCRIPTION_REQUEST",
+      targetSkuId: "AZURE_SUBSCRIPTION_REQUEST",
+      targetAzureSubscriptionName: "Analytics Sandbox",
+      confirmationNote: "Dedicated sandbox for analytics proof work.",
+      sourceStatus: "catalog",
+    },
+  ]
+}
+
+export const previewCustomers: CustomerListItem[] = [
+  {
+    id: "cust-1",
+    name: "Contoso Manufacturing",
+    tenantId: "00000000-0000-0000-0000-000000000001",
+    emailDomain: "contoso.example",
+    status: "active",
+    userCount: 4,
+    allowedModules: ["autopilot", "licenses"],
+    autopilotPartnerCenterSyncEnabled: true,
+    autopilotPartnerCenterLastSyncedAt: iso(-2),
+    autopilotPartnerCenterDeviceCount: 16,
+    autopilotPartnerCenterSyncEligibleDeviceCount: 16,
+    licensesSyncEnabled: true,
+    licensesLastSyncAttemptAt: iso(-1),
+    licensesLastSyncSuccessAt: iso(-2),
+    licensesLastSyncStatus: "success",
+    licensesLastSyncError: undefined,
+    licensesCommerceMode: "approval_required",
+  },
+]
+
+const productFamilies = {
+  "Microsoft 365 & Office": [
+    "Microsoft 365 Business Premium", "Microsoft 365 E3", "Microsoft 365 Business Basic", "Microsoft 365 Business Standard",
+    "Microsoft 365 E5", "Microsoft 365 Apps for business", "Office 365 E1", "Office 365 E3", "Exchange Online (Plan 1)",
+    "Exchange Online (Plan 2)", "OneDrive for business", "SharePoint (Plan 1)", "Microsoft Viva Insights", "Visio Plan 2",
+    "Planner and Project Plan 3", "Microsoft Clipchamp", "Microsoft Stream",
+  ],
+  "Security & identity": [
+    "Microsoft Defender for Business", "Microsoft Defender for Office 365 (Plan 1)", "Microsoft Defender for Endpoint P2",
+    "Microsoft Defender for Identity", "Microsoft Entra ID P1", "Microsoft Entra ID P2", "Microsoft Purview Suite",
+    "Microsoft 365 E5 Information Protection and Governance", "Microsoft Cloud PKI",
+  ],
+  "Copilot & AI": ["Microsoft 365 Copilot", "Microsoft Copilot Studio", "Microsoft Dragon Copilot"],
+  "Teams & voice": ["Microsoft Teams Essentials", "Teams Premium", "Microsoft Teams Rooms Pro", "Microsoft Teams Phone Standard",
+    "Microsoft Teams Enterprise", "Microsoft Teams Domestic and International Calling Plan"],
+  "Power Platform": ["Power Apps Premium", "Power Automate Premium", "Power Pages", "Power BI Pro", "Microsoft Fabric",
+    "Power BI Premium Per User", "Dataverse Database Capacity add-on", "Power Automate Process"],
+  "Dynamics 365": ["Dynamics 365 Business Central Essentials", "Dynamics 365 Sales Enterprise", "Dynamics 365 Finance",
+    "Dynamics 365 Supply Chain Management Premium", "Dynamics 365 Field Service", "Dynamics 365 Commerce", "Dynamics 365 Customer Insights"],
+  "Windows & devices": ["Windows 365 Business", "Windows 365 Enterprise", "Windows 365 Frontline", "Microsoft Intune Suite",
+    "Microsoft Intune Plan 1", "Microsoft Intune Remote Help", "Windows 11 Enterprise E3", "Universal Print"],
+  Other: ["Sustainability Manager", "Fictional cloud support"],
+}
+
+const previewTerms: CatalogTerm[] = [
+  { termDuration: "P1M", billingPlan: "Monthly" },
+  { termDuration: "P1Y", billingPlan: "Monthly" },
+  { termDuration: "P1Y", billingPlan: "Annual" },
+  { termDuration: "P3Y", billingPlan: "Annual" },
+]
+
+// Fictional IDs and prices, with both single-term and multi-term SKUs and a second page.
+export const previewCatalog: LicenseCatalog = {
+  market: "AT",
+  listMonth: "2026-04-01",
+  items: Object.entries(productFamilies).flatMap(([category, titles]) => titles.map(title => ({ title, category })))
+    .map(({ title, category }, index) => {
+      const trial = index % 12 === 11
+      const subscription = previewSubscriptions.find(item => item.friendlyName === title)
+      return {
+        productId: subscription?.offerId || `PREVIEW-${100 + index}`, skuId: "1", title, productTitle: title, category, trial,
+        description: `Preview license for ${title}. Each seat covers one person in your organisation.`,
+        terms: trial ? [{ termDuration: "P1M", billingPlan: "None" }] : index % 5 === 4 ? [previewTerms[1]] : previewTerms,
+      }
+    }),
+}
+
+const previewUnits = new Map(previewCatalog.items.flatMap((offer, i) => offer.terms.map(term => [
+  priceKey(offer, term), i % 9 === 8 ? null : (i + 2.5) * (term.billingPlan === "Annual" ? 12 : term.termDuration === "P1M" ? 1.2 : 1),
+] as const)))
+
+export const previewPrices: PreviewPrices = selections => ({
+  currency: "EUR",
+  items: selections.map(({ product, quantity }) => {
+    const unit = previewUnits.get(product)
+    const unitPrice = unit == null ? null : Math.round(unit * (quantity >= 10 ? 90 : 100)) / 100
+    return { product, quantity, unitPrice }
+  }),
+})
+
+export function previewSeats(item: LicenseSubscriptionSummaryItem) {
+  if (item.id === "sub-e3") return {
+    reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+  }
+  return { reported: true, total: 0, windows: [] }
+}

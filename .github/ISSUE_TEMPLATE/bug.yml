@@ -1,0 +1,31 @@
+name: Something does not work
+description: A page, a request, the installer or an update behaves wrongly.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove customer names, tenant IDs, host names, secrets and tokens before you submit.
+  - type: input
+    id: version
+    attributes:
+      label: STYRIMP version
+      description: Shown at the bottom of the menu.
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Sign-in and roles, Customers, Devices, Licenses, Azure, Orders, Billing, Settings, Installation, Update or backup]
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      description: Use invented data. Say which role you were signed in with.
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Copy the message shown on the page. For the installer, add the output of `status.sh` after you have checked it for private data.
+    validations: { required: true }

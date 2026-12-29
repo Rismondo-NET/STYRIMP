@@ -1,0 +1,116 @@
+import { formatDate } from "./datetime.ts"
+
+export type SeatReport = {
+  reported: boolean
+  total: number | null
+  windows: { quantity: number; until: string }[]
+}
+
+type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
+export type SeatAnswer = { report: SeatReport | null; retryAfter?: string | null }
+
+const cacheTime = 120_000, retryDelay = 15_000, automaticRetries = 3, longestTimer = 2 ** 31 - 1
+
+/** Seconds or an HTTP date. Anything else counts as no wait. */
+export function retryAfterMs(value: string | null | undefined, now: number) {
+  if (!value) return 0
+  const wait = /^\d+$/.test(value.trim()) ? Number(value) * 1000 : Date.parse(value) - now
+  return wait > 0 ? wait : 0
+}
+
+// Outlives a reader: neither a sync nor another customer in between shortens the server's Retry-After.
+const heldEndpoints = new Map<string, number>()
+
+/**
+ * One lookup per key at a time. A key is the endpoint, "#" and the time of the last sync.
+ * The server keeps an answer for two minutes, so it is reused that long.
+ * A failed lookup is repeated three times while it is wanted, never before the server's Retry-After.
+ * After that only a later change to the cart starts another one.
+ */
+export class SeatReader {
+  private reads = new Map<string, SeatRead>()
+  private wanted = new Map<string, string>()
+  private timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private load: (id: string, signal: AbortSignal) => Promise<SeatAnswer>
+  private store: (key: string, report: SeatReport | null) => void
+  private held: Map<string, number>
+
+  constructor(load: (id: string, signal: AbortSignal) => Promise<SeatAnswer>, store: (key: string, report: SeatReport | null) => void, held = heldEndpoints) {
+    this.load = load
+    this.store = store
+    this.held = held
+  }
+
+  want(items: [id: string, key: string][]) {
+    this.wanted = new Map(items.map(([id, key]) => [key, id]))
+    for (const key of this.wanted.keys()) this.read(key)
+  }
+
+  close() {
+    for (const read of this.reads.values()) read.controller.abort()
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.reads.clear()
+    this.timers.clear()
+    this.wanted.clear()
+  }
+
+  private read(key: string) {
+    const id = this.wanted.get(key), previous = this.reads.get(key), endpoint = key.split("#")[0]
+    if (id === undefined || previous?.pending) return
+    const readyAt = Math.max(previous?.nextAt ?? 0, this.held.get(endpoint) ?? 0)
+    if (Date.now() < readyAt) {
+      if (!previous) this.store(key, null)
+      if (!previous || (previous.failures > 0 && previous.failures <= automaticRetries)) this.wake(key, readyAt)
+      return
+    }
+    clearTimeout(this.timers.get(key))
+    this.timers.delete(key)
+    this.held.delete(endpoint)
+    const read: SeatRead = { pending: true, failures: previous?.failures ?? 0, nextAt: 0, controller: new AbortController() }
+    this.reads.set(key, read)
+    void this.load(id, read.controller.signal).catch((): SeatAnswer => ({ report: null })).then(({ report, retryAfter }) => {
+      const now = Date.now(), wait = report ? 0 : retryAfterMs(retryAfter, now)
+      if (wait) this.held.set(endpoint, Math.max(this.held.get(endpoint) ?? 0, now + wait))
+      if (read.controller.signal.aborted) return
+      read.pending = false
+      read.failures = report ? 0 : read.failures + 1
+      const automatic = !report && read.failures <= automaticRetries
+      read.nextAt = now + (automatic ? retryDelay : cacheTime)
+      this.store(key, report)
+      if (automatic) this.read(key)
+    })
+  }
+
+  // A timer may fire a moment early and cannot span more than 24 days. read() then sets the next one.
+  private wake(key: string, at: number) {
+    clearTimeout(this.timers.get(key))
+    this.timers.set(key, setTimeout(() => {
+      this.timers.delete(key)
+      this.read(key)
+    }, Math.min(at - Date.now() + 1000, longestTimer)))
+  }
+}
+
+export function reductionSize(action: string, quantity: string, current?: number | null) {
+  const target = Number(quantity)
+  return action === "change_quantity" && current != null && Number.isInteger(target) && target > 0 && target < current
+    ? current - target : 0
+}
+
+export function seatNotice(report: SeatReport | null | undefined, requested: number, termEnd: string | null, now: number, renews: boolean | null = true) {
+  if (report === undefined) return "Checking how many seats can be returned…"
+  if (!report) return "Seat availability is temporarily unavailable."
+  if (!report.reported || report.total == null) return "Microsoft does not report how many seats can be returned."
+
+  const windows = report.windows.filter(w => Date.parse(w.until) > now)
+  const total = report.windows.length ? windows.reduce((sum, w) => sum + w.quantity, 0) : report.total
+  const deadlines = windows.map(w => `${w.quantity} until ${formatDate(w.until)}`).join(", ")
+  if (total < requested) {
+    const when = termEnd && Date.parse(termEnd) > now ? ` on ${formatDate(termEnd)}` : ""
+    if (!renews) return `${total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.` : "No seats can be returned now."}${renews === null ? when && ` The current term ends${when}.` : ` The subscription ends${when || " without renewal"}.`}`
+    if (!total) return `No seats can be returned now. Try again at renewal${when}.`
+    return `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}. The rest is possible at renewal${when}.`
+  }
+  const until = windows.length === 1 ? ` until ${formatDate(windows[0].until)}` : windows.length ? ` (${deadlines})` : " now"
+  return `Up to ${total} ${total === 1 ? "seat" : "seats"} can be returned${until}.`
+}

@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Tests for release_check.py with small synthetic trees."""
+import hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
+from contextlib import redirect_stdout, redirect_stderr
+from unittest.mock import patch
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
+import release_check as r
+import ci
+import publish
+
+
+class ReleaseCheck(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.tree = Path(self.temp.name)
+        for name in r.REQUIRED:
+            self.write(name, "text\n")
+        self.write(r.BINARY_LIST, "")
+        self.version("1.2.3")
+        self.write("CHANGELOG.md", "# Changelog\n\n## 1.2.3 · 01.02.2027\n\n- New.\n\n## 1.2.2\n\n- Old.\n")
+
+    def write(self, name, text):
+        path = self.tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    def version(self, value, package=None):
+        self.write("VERSION", value + "\n")
+        self.write("platform-frontend/package.json", json.dumps({"version": package or value}))
+        self.write("platform-frontend/package-lock.json", json.dumps({"version": package or value, "packages": {"": {"version": package or value}}}))
+
+    def test_consistent_tree_passes(self):
+        self.assertEqual([], r.check_versions(self.tree, "v1.2.3", ["v1.2.2", "images-v9.0.0", "v2.0.0-rc.1"]) + r.check_tree(self.tree))
+        self.assertEqual("- New.", r.changelog(self.tree, "1.2.3"))
+
+    def test_version_drift(self):
+        self.assertEqual(1, len(r.check_versions(self.tree, "v1.2.4")))
+        self.assertEqual(1, len(r.check_versions(self.tree, None, ["v1.10.0"])))
+        self.version("1.2.3", "0.0.1")
+        self.assertEqual(3, len(r.check_versions(self.tree)))
+        self.version("1.2.30")
+        self.assertEqual(["CHANGELOG.md: no notes for VERSION"], r.check_versions(self.tree))
+        self.write("CHANGELOG.md", "## 1.2.31 · 02.02.2027\n\n- Newer.\n\n## 1.2.30 · not released yet\n\n- New.\n")
+        self.assertEqual(["CHANGELOG.md: the first section is not VERSION"], r.check_versions(self.tree))
+        self.write("CHANGELOG.md", "## 1.2.30 · not released yet\n\n- New.\n")
+        self.assertEqual([], r.check_versions(self.tree))
+        self.assertEqual(["CHANGELOG.md: the release has no date"], r.check_versions(self.tree, "v1.2.30"))
+        for bad, good in (("99.99.0000", False), ("1.1.2027", False), ("not released yet · 01.01.2027", False), ("01.01.2027", True)):
+            self.write("CHANGELOG.md", f"## 1.2.30 · {bad}\n\n- New.\n")
+            self.assertEqual(good, not r.check_versions(self.tree, "v1.2.30"), bad)
+        for bad in ("1.2", "01.2.3", "1.2.3-rc.1", "v1.2.3"):
+            self.version(bad)
+            self.assertTrue(r.check_versions(self.tree))
+
+    def test_every_dependency_has_a_notice(self):
+        self.write("src/A/A.csproj", '<PackageReference Include="Some.Library" Version="1" />')
+        self.assertEqual(["THIRD-PARTY-NOTICES.md: Some.Library is missing"], r.check_versions(self.tree))
+        self.write("THIRD-PARTY-NOTICES.md", "| Some.Library | MIT |\n")
+        self.assertEqual([], r.check_versions(self.tree))
+
+    def test_findings_name_the_place_and_not_the_text(self):
+        for name, text, reason in (
+                ("a.md", "ok\nhost 192.168" + ".7.9\n", "a.md:2: private network"), ("b.cs", "x@real-company" + ".com", "b.cs:1: mail"),
+                ("c.md", "see docs/PLAN.md", "c.md:1: names a file"), ("d.txt", "Internal Name", "d.txt:1: private identifier"),
+                ("j.txt", "Internal host 192.168" + ".7.9.", "j.txt:1: private network"), ("install/styrimp.env", "A=1", "install/styrimp.env: generated or private"),
+                ("one.ppm", b"P6 1 1 255\nABC", "one.ppm: unreviewed binary"), ("noext", "text", "noext: unreviewed binary"),
+                ("i.svg", "<image href='data:image/png;base64,AAAA'/>", "i.svg: unreviewed binary"),
+                ("e.png", b"\x89PNG tEXt", "e.png: image with metadata"), (".env", "A=1", ".env: generated or private"),
+                ("f.md", "[x](gone.md)", "f.md:1: link to a missing file"), ("g.md", "[x](#gone)", "g.md:1: link to a missing heading"),
+                ("h.md", '<img src="../../etc/passwd">', "h.md:1: link to a missing file")):
+            with self.subTest(name):
+                self.write(name, text)
+                found = r.check_tree(self.tree, ["docs/PLAN.md"], [re.compile("internal name", re.I)])
+                self.assertEqual(1, len(found), found)
+                self.assertTrue(found[0].startswith(reason), found)
+                self.assertNotIn("real-company", found[0])
+                (self.tree / name).unlink()
+
+    def test_drawings_cannot_hide_embedded_content(self):
+        picture = "<rect fill='url(%s)'/>"
+        for text in ("<a href='data:image/png;BASE64,AAAA'/>", "<a href='data:image/png;base64&#44;AAAA'/>", "<a href='da&#x74;a&colon;image/png,A'/>",
+                     "<a href='da\nta:image/png,A'/>", picture % "\\64 ata:x", "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>",
+                     "<svg:image href='https://example.com/a.png'/>", "<feImage/>", "<foreignObject/>", "<script/>", "<STYLE/>"):
+            with self.subTest(text):
+                self.write("i.svg", text)
+                self.assertEqual(["i.svg: unreviewed binary file"], r.check_tree(self.tree, [], []))
+        self.write("i.svg", "<svg><title>Styles, scripts and images</title><path d='M0 0h1'/></svg>")
+        self.assertEqual([], r.check_tree(self.tree, [], []))
+
+    def test_private_names_and_unreviewed_binaries(self):
+        for name in ("log-192.168" + ".7.9.txt", "a@real-company" + ".com.txt", "thread:" + "delegated-task:notes"):
+            self.write(name, "ok")
+        self.write("new.jpg", b"\xff\xd8\xffprivate marker")
+        self.write("bad.woff2", b"broken")
+        self.write("changed.png", r.SIGNATURES[".png"] + b"changed")
+        self.write(r.BINARY_LIST, hashlib.sha256(b"broken").hexdigest() + "  bad.woff2\n" + "0" * 64 + "  changed.png\n")
+        findings = r.check_tree(self.tree)
+        self.assertEqual(findings.count("Private identifier in a file name"), 3)
+        self.assertIn("bad.woff2: invalid binary signature", findings)
+        for name in ("changed.png", "new.jpg"):
+            self.assertIn(f"{name}: new or changed binary needs review", findings)
+
+    def test_tree_rejects_root_link_and_special_entries(self):
+        link = self.tree / "link"
+        link.symlink_to(self.tree)
+        for path in (link, self.tree):
+            if path == self.tree:
+                link.unlink()
+                os.mkfifo(self.tree / "pipe")
+            with patch.object(sys, "argv", ["check", "--public", "--tree", str(path), "--patterns", str(self.tree / "VERSION")]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                r.main()
+
+    def test_context_rejects_ignored_ancestor(self):
+        self.write("hidden/data", "text")
+        result = subprocess.CompletedProcess([], 0, "hidden\0export-ignore\0set\0")
+        with patch.object(subprocess, "run", return_value=result) as git:
+            self.assertTrue(r.check_context(self.tree, "HEAD"))
+            self.assertIn("hidden", git.call_args.kwargs["input"].split("\0"))
+
+    def test_snapshot_only_hands_over_a_checked_tree(self):
+        self.write("LICENSE", "terms")
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "snapshot"
+            target.mkdir()
+            patterns = Path(work) / "patterns"
+            patterns.write_text("withheld fixture")
+
+            def extract(tree, revision):
+                shutil.copytree(self.tree, tree)
+                return []
+
+            with patch.object(r, "git", return_value=""), patch.object(r, "export", extract), \
+                    patch.object(r.shutil, "which", return_value="true"), \
+                    patch.object(sys, "argv", ["check", "--patterns", str(patterns), "--snapshot", str(target)]), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.write("README.md", "withheld fixture")
+                self.assertEqual(1, r.main())
+                self.assertFalse(list(target.iterdir()))
+                self.write("README.md", "public")
+                with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], -9)):
+                    self.assertEqual(1, r.main())
+                    self.assertFalse(list(target.iterdir()))
+                self.assertEqual(0, r.main())
+                with self.assertRaises(SystemExit):
+                    r.main()
+                self.assertEqual("public", (target / "README.md").read_text())
+
+    def test_pr_paths(self):
+        for name in ("deploy/install.sh", "deploy/tests/updater_test.py", "deploy/update-trial.yml"):
+            self.assertEqual({"installer"}, ci.selected([name]))
+        self.assertNotIn("images", ci.selected(["docker-compose.yml"]))
+        for name in ("src/Core/a.cs", "platform-frontend/app/page.tsx", "platform-frontend/package-lock.json",
+                     "deploy/web.Dockerfile", "deploy/new.Dockerfile", "deploy/images.lock", "deploy/guest.py"):
+            self.assertIn("images", ci.selected([name]), name)
+        # --no-renames reports the deleted path even when moved outside the build context.
+        self.assertIn("images", ci.selected(["deploy/images.lock", "docs/archive"]))
+        for name in (".github/workflows/release.yml", "tools/ci.py"):
+            self.assertEqual(set(ci.PATHS), ci.selected([name]))
+
+        for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
+            self.assertEqual({"frontend", "images"}, ci.selected([name]))
+        self.assertEqual(set(ci.PATHS), ci.selected(["docs/INSTALL.md", "unknown/input"]))
+        self.assertEqual(set(), ci.selected(["docs/INSTALL.md", ".github/ISSUE_TEMPLATE/bug.yml"]))
+        for name in (".gitattributes", "nested/.gitattributes", "tools/release_check.py"):
+            self.assertIn("images", ci.selected([name]))
+
+    def test_summary_requires_jobs_selections_and_results(self):
+        choices = {name: "true" for name in ci.PATHS}
+        jobs = {name: {"result": "success"} for name in ci.PATHS}
+        jobs["repository"] = {"result": "success", "outputs": choices}
+        ci.summary(jobs)
+        for name in ci.PATHS:
+            with self.assertRaises(SystemExit):
+                ci.summary({k: v for k, v in jobs.items() if k != name})
+            del choices[name]
+            with self.assertRaises(SystemExit):
+                ci.summary(jobs)
+            choices[name] = "unknown"
+            with self.assertRaises(SystemExit):
+                ci.summary(jobs)
+            choices[name] = "true"
+            for value in ("skipped", "failure", "cancelled"):
+                with self.assertRaises(SystemExit):
+                    ci.summary({**jobs, name: {"result": value}})
+            choices[name] = "false"
+            jobs[name]["result"] = "skipped"
+            ci.summary(jobs)
+
+    def test_workflow_dependencies(self):
+        folder = r.ROOT / ".github/workflows"
+        release = (folder / "release.yml").read_text()
+        for job, workflow in (("backend", "backend"), ("frontend", "frontend"), ("installer", "deploy"), ("images", "images")):
+            self.assertIn(f"  {job}:\n    needs: prepare\n    uses: ./.github/workflows/{workflow}.yml\n", release)
+        self.assertIn("  publish:\n    needs: [prepare, backend, frontend, installer, images]\n", release)
+        # The group must not contain the tag, or two releases could publish at the same time.
+        self.assertIn("    concurrency:\n      group: publish-release\n      queue: max\n", release.split("\n  publish:\n")[1])
+        self.assertIn("needs: [repository, backend, frontend, installer, images]", (folder / "repository.yml").read_text())
+
+    def test_diagnostic_tools_fail_closed(self):
+        lint = json.dumps([{"filePath": str(ci.WEB / "one.ts"), "messages": []}])
+
+        def result(code, text):
+            return subprocess.CompletedProcess([], code, text)
+
+        for index in (0, 1):
+            for bad in (FileNotFoundError(), result(-9, ""), result(0, "unreadable"), result(1, lint if index == 0 else "")):
+                tools = [result(0, lint), result(0, "")]
+                tools[index] = bad
+                with self.subTest(index=index, bad=bad), patch.object(subprocess, "run", side_effect=tools), \
+                        redirect_stdout(io.StringIO()), self.assertRaises((FileNotFoundError, SystemExit, ValueError)):
+                    ci.frontend()
+
+    def test_image_selection_covers_all_local_copy_sources(self):
+        for dockerfile in (r.ROOT / "deploy").glob("*.Dockerfile"):
+            ci.check_copy(dockerfile)
+        self.write("test.Dockerfile", "COPY VERSION another/input ./")
+        with self.assertRaises(ValueError):
+            ci.check_copy(self.tree / "test.Dockerfile")
+
+    def test_exact_diagnostic_baseline(self):
+        text = "Unexpected any. Specify a different type."
+        item = ("lib/auth.ts", 2, "@typescript-eslint/no-explicit-any", text)
+        lint = [{"filePath": str(ci.WEB / item[0]), "messages": [
+            {"ruleId": item[2], "severity": 2, "message": text, "line": 1}]}]
+        with redirect_stdout(io.StringIO()):
+            counts = ci.diagnostics(json.dumps(lint), "lib/auth.ts(1,1): error TS2345: test\n  detail")
+        self.assertEqual(counts[item], 1)
+        self.assertEqual(counts["lib/auth.ts", 2, "TS2345", "test\n  detail"], 1)
+        ci.check_baseline(ci.BASELINE.copy())
+        for replacement in (None, ("other.ts", *item[1:]), (*item[:3], "different error")):
+            changed = ci.BASELINE.copy()
+            changed[item] -= 1
+            if replacement:
+                changed[replacement] += 1
+            with self.assertRaises(SystemExit):
+                ci.check_baseline(changed)
+
+    def test_order_of_a_union_does_not_change_a_known_type_error(self):
+        text = "Argument of type '{{ id: string | undefined; }}' is not assignable to type '{}'."
+        self.assertEqual(ci.union_order(text.format("string | A[] | B")), ci.union_order(text.format("B | string | A[]")))
+        self.assertNotEqual(ci.union_order(text.format("string | A[]")), ci.union_order(text.format("string | B")))
+
+    def test_edits_above_a_known_diagnostic_do_not_change_it(self):
+        text = "Error: Avoid this\n\nfile.tsx:{0}:5\n> {0} |     setPage({1})\n      |     ^"
+        self.assertEqual(ci.diagnostic_text(text.format(9, 1)), ci.diagnostic_text(text.format(123, 1)))
+        self.assertNotEqual(ci.diagnostic_text(text.format(9, 1)), ci.diagnostic_text(text.format(9, 2)))
+
+    def test_harmless_content_passes(self):
+        self.write("ok.md", "# One\n\n## Two words, *more*\n\na@example.test b@sub.example.com 203.0.113.7 1.10.0.1.2\n"
+                   "[in](#two-words-more) [site](https://example.org/x#y)\n```\n[not](a-link)\n```\n")
+        self.write(".env.example", "A=\n")
+        self.assertEqual([], r.check_tree(self.tree))
+
+
+class Publication(unittest.TestCase):
+    tag = "v1.2.3"
+    commit = "a" * 40
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for directory, name in (("dist", "styrimp-1.2.3.tar.gz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz")):
+            archive = self.root / directory / name
+            archive.parent.mkdir()
+            archive.write_bytes(b"fixture")
+            archive.with_name(name + ".sha256").write_text(hashlib.sha256(b"fixture").hexdigest() + "  " + name + "\n")
+        self.reset()
+        self.enterContext(patch.object(publish, "gh", self.gh))
+
+    def reset(self):
+        self.refs = {self.tag: self.commit}
+        self.releases = {}
+        self.writes = []
+        self.stop = None
+
+    def gh(self, command, *args):
+        if command == "release":
+            self.assertEqual(args[0], "create")
+            tag = args[1]
+            self.assertIn("--draft", args)
+            files = [Path(name) for name in args[2:4]]
+            assets = [dict(name=f.name, state="uploaded", digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]
+            self.releases[tag] = dict(id=len(self.releases) + 1, tag_name=tag, target_commitish=args[args.index("--target") + 1],
+                                      draft=True, prerelease="--prerelease" in args, assets=assets)
+            self.writes.append("draft " + tag)
+        elif "--slurp" in args:
+            return json.dumps([list(self.releases.values())])
+        elif "/matching-refs/" in args[0]:
+            return json.dumps([{"ref": "refs/tags/" + tag, "object": {"type": "commit", "sha": sha}}
+                               for tag, sha in self.refs.items()])
+        else:
+            self.assertIn("draft=false", args)
+            release = next(r for r in self.releases.values() if args[0].endswith("/" + str(r["id"])))
+            release["draft"] = False
+            tag = release["tag_name"]
+            self.refs[tag] = release["target_commitish"]
+            self.writes.append("publish " + tag)
+        if self.stop == len(self.writes):
+            raise InterruptedError()
+
+    def run_release(self, private=True):
+        images = publish.include_images({"repository": {"private": private}})
+        publish.publish(self.tag, self.commit, images, self.root)
+
+    def test_interruption_after_each_write_and_repeated_success(self):
+        expected = ["draft v1.2.3", "draft images-v1.2.3", "publish images-v1.2.3", "publish v1.2.3"]
+        for stop in range(5):
+            self.reset()
+            if stop:
+                self.stop = stop
+                with self.assertRaises(InterruptedError):
+                    self.run_release()
+            self.run_release()
+            self.run_release()
+            self.assertEqual(self.writes, expected)
+
+    def test_conflict_detected_before_any_change(self):
+        for conflict in ("tag", "files", "checksum", "target"):
+            self.reset()
+            self.stop = 2 if conflict == "target" else 1
+            with self.assertRaises(InterruptedError):
+                self.run_release()
+            draft = self.releases["images-" + self.tag if conflict == "target" else self.tag]
+            if conflict == "tag":
+                self.refs[self.tag] = "b" * 40
+            elif conflict == "files":
+                draft["assets"][0]["name"] = "other"
+            elif conflict == "checksum":
+                draft["assets"][1]["digest"] = "wrong"
+            else:
+                draft["target_commitish"] = "main"
+            with self.assertRaises(SystemExit):
+                self.run_release()
+            self.assertEqual(self.writes, ["draft v1.2.3", "draft images-v1.2.3"][:self.stop])
+
+    def test_a_late_repeat_never_replaces_a_newer_release(self):
+        newer = dict(id=99, tag_name="v1.10.0", target_commitish="main", draft=False, prerelease=False, assets=[])
+        for stop in (1, 3):
+            self.reset()
+            self.stop = stop
+            with self.assertRaises(InterruptedError):
+                self.run_release()
+            self.releases["v1.10.0"] = newer
+            with self.assertRaises(SystemExit):
+                self.run_release()
+            self.assertEqual(len(self.writes), stop)
+            self.assertTrue(self.releases[self.tag]["draft"])
+        self.reset()
+        self.run_release()
+        self.releases["v1.10.0"] = newer
+        self.run_release()
+
+    def test_a_newer_release_between_drafts_stops_the_next_write(self):
+        newer = dict(id=99, tag_name="v1.10.0", target_commitish="main", draft=False, prerelease=False, assets=[])
+
+        def gh(*args):
+            result = self.gh(*args)
+            if args[0] == "release":
+                self.releases["v1.10.0"] = newer
+            return result
+
+        with patch.object(publish, "gh", gh), self.assertRaises(SystemExit):
+            self.run_release()
+        self.assertEqual(self.writes, ["draft v1.2.3"])
+
+    def test_a_newer_prerelease_does_not_block(self):
+        self.releases["v1.10.0"] = dict(id=99, tag_name="v1.10.0", target_commitish="main", draft=False, prerelease=True, assets=[])
+        self.run_release()
+        self.assertEqual(self.writes[-1], "publish v1.2.3")
+
+    def test_public_release_needs_no_image_artifact(self):
+        (self.root / "images").rename(self.root / "unavailable")
+        self.run_release(private=False)
+        self.assertEqual(self.writes, ["draft v1.2.3", "publish v1.2.3"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,43 @@
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+
+namespace Platform.Core.Services;
+
+public sealed class ClientSecretRotationAudit(IAuditService auditService, PlatformDbContext dbContext) : IClientSecretRotationAudit
+{
+    private const string Prefix = "client_secret.";
+
+    public async Task WriteAsync(ClientSecretOperation operation, string phase, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await auditService.WriteAsync(null, operation.UserId, Prefix + phase, "client_secret",
+                operation.Revision, phase == "success" ? "success" : phase == "prepare" ? "prepared" : "failure",
+                new
+                {
+                    credential = operation.Key,
+                    previousRevision = operation.PreviousRevision,
+                    revision = operation.Revision,
+                    source = operation.Source,
+                    reason = operation.Reason,
+                    expiresAt = operation.ExpiresAt,
+                    requestedAt = operation.RequestedAt
+                }, cancellationToken);
+        }
+        catch
+        {
+            // A failed SaveChanges must not accidentally persist a stale prepare on the next audit attempt.
+            foreach (var entry in dbContext.ChangeTracker.Entries<AuditEvent>()
+                .Where(entry => entry.State == EntityState.Added && entry.Entity.TargetId == operation.Revision))
+            {
+                entry.State = EntityState.Detached;
+            }
+            throw;
+        }
+    }
+
+    public Task<bool> ExistsAsync(Guid revision, string phase, CancellationToken cancellationToken) =>
+        dbContext.AuditEvents.AsNoTracking().AnyAsync(entry => entry.TargetId == revision &&
+            entry.TargetType == "client_secret" && entry.Action == Prefix + phase, cancellationToken);
+}
