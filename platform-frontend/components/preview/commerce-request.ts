@@ -30,14 +30,14 @@ export function previewRights(row: Row, admin: boolean, viewer: boolean) {
 
 /** Synthetic data stays inside this preview, including new Azure rows. */
 export function commercePreview(rows: RequestItem[], customerId: string, admin: boolean, mode: string, state?: string | null): RequestSender {
-  let failNext = state === "partial"
+  let failNext = state === "partial" || state === "expired"
   const records = new Map(rows.map(row => [row.id, row]))
   return async (path, init) => {
     if (path.startsWith("/api/v1/admin/requests/")) {
       const query = new URLSearchParams(path.split("?")[1])
       if (state === "error" || failNext && query.has("cursor")) {
         failNext = false
-        return new Response(null, { status: 503 })
+        return new Response(null, { status: state === "expired" ? 400 : 503 })
       }
       return previewPage(Array.from(records.values()), query)
     }

@@ -29,9 +29,11 @@ export default async function AdminOrdersRoute(props: {
 
   const { requestId } = await props.searchParams
   if (!customer) {
+    // A damaged link still opens the list.
+    const linked = requestId && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId) ? requestId : undefined
     return <PortalShell variant="admin" active="orders" allCustomers {...shell}>
-      <OrdersPage userId={me.userId} key={`all:${requestId}`} audience="admin" allCustomers initialActions={null}
-        requestId={requestId} />
+      <OrdersPage userId={me.userId} key={`all:${linked}`} audience="admin" allCustomers initialActions={null}
+        requestId={linked} />
     </PortalShell>
   }
 

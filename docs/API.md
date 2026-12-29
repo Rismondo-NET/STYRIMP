@@ -764,11 +764,11 @@ summaries with `customerName`. The following optional parameters also apply to e
 - `sort` accepts `updated` (default), `created`, `request`, `customer`, `status`, `quantity` or
   `creator`. `direction` accepts `desc` (default) or `asc`. Ties always use ascending request ID.
 
-Only the page endpoint accepts `requestId` and `cursor`. A nonempty UUID in `requestId`
+Only the page endpoint accepts `requestId` and `cursor`. `requestId`, a UUID,
 looks up a separate `linked` summary for an active customer, even outside the filter.
 Otherwise `linked` is null. Pass the opaque `nextCursor` unchanged (up to 4,096 characters)
 with the same filters and order. Null ends the list. Each page uses a consistent database
-snapshot. Later pages reflect later changes. A server restart expires cursors.
+snapshot. Later pages reflect later changes. A server restart expires cursors. Then start again without one.
 Invalid, duplicate or unknown parameters and mismatched cursors return 400.
 
 Export requires `columns`, a comma-separated list of distinct sort keys or `actions` in the

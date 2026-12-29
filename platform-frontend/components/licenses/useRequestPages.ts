@@ -34,20 +34,31 @@ export function useRequestPages(enabled: boolean, view: View, requestId?: string
     let cursor = append ? old.nextCursor : null
     const rows = new Map((append ? old.items : []).map(row => [row.id, row]))
     let linked = append ? old.linked : null
+    let wanted = append ? 0 : old.items.length
+    let restarted = false
     try {
       let data: Page
-      do {
+      for (;;) {
         const params = new URLSearchParams(query)
         if (cursor) params.set("cursor", cursor)
         else if (requestId) params.set("requestId", requestId)
         const response = await send(base + "page?" + params, { signal: controller.signal, cache: "no-store" })
+        if (response.status === 400 && append && !restarted) {
+          // A page mark expires when the server restarts. Read the list again, up to the page asked for.
+          restarted = true
+          cursor = null
+          rows.clear()
+          wanted = old.items.length + 1
+          continue
+        }
         if (!response.ok) throw new Error()
         data = await response.json()
         if (controller.signal.aborted) return
         if (!cursor) linked = data.linked
         for (const row of data.items) rows.set(row.id, row)
         cursor = data.nextCursor
-      } while (!append && cursor && rows.size < old.items.length)
+        if (!cursor || rows.size >= wanted) break
+      }
       current.current = { ...data, linked, items: Array.from(rows.values()) }
       setResult({ query, page: current.current })
     } catch {
@@ -94,6 +105,10 @@ export function useRequestPages(enabled: boolean, view: View, requestId?: string
       const params = new URLSearchParams(query)
       params.set("columns", keys.join(","))
       const response = await send(base + "export?" + params, { cache: "no-store" })
+      if (response.status === 400) {
+        setExportError((await response.json()).message)
+        return
+      }
       if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error()
       const link = document.createElement("a")
       link.href = URL.createObjectURL(await response.blob())

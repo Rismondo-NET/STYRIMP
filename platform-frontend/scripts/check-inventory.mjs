@@ -269,6 +269,13 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await button("Customer", "thead ")
   await wait('document.querySelector("th[aria-sort=ascending]")?.innerText.includes("Customer")')
   await wait('document.body.innerText.includes("End of results.")')
+  // A restarted server refuses the page mark. The list continues without a click, a gap or a duplicate.
+  await visit("admin-orders?customerId=all&state=expired")
+  await count(50)
+  await evaluate("scrollTo(0, document.body.scrollHeight)")
+  await count(100)
+  assert.ok(await evaluate('!document.body.innerText.includes("Retry page")'))
+  assert.equal(await evaluate(`new Set(Array.from(${rows}, r => r.cells[1].innerText + r.cells[2].innerText)).size`), 100)
 
   async function checkWidths(page) {
     for (const width of [360, 690]) {
