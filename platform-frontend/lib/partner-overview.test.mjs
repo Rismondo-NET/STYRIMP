@@ -31,6 +31,15 @@ test("a failed alert source or changed scope cannot report zero orders or all cl
   assert.deepEqual(ok.snapshot.items, [])
 })
 
+test("a customer access pause leads the alerts, even when the others are unavailable", () => {
+  for (const data of [null, { readAt, accessPaused: true, customers: rows }]) for (const state of [true, null]) {
+    const { items } = partnerSummary(customers, data, scope, state).snapshot
+    assert.equal(items[0].id, "access-recovery")
+    assert.equal(items[0].customer, undefined)
+    assert.equal(items.filter(item => item.id === "access-recovery").length, 1)
+  }
+})
+
 test("failures precede approvals and deadlines, with links scoped to each customer", () => {
   const failed = { ...customers[1], autopilotPartnerCenterLastFailedAt: "2026-04-20T18:16:00Z" }
   const data = { readAt, customers: [{ ...rows[0], oldestPendingAt: readAt, licenses: { ...rows[0].licenses, renewingKeys: ["id:2026-05-01"] } }, rows[1]] }

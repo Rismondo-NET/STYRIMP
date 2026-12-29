@@ -9,12 +9,12 @@ import { needsSetup, partnerSummary, type Setup, type StoredOverview } from "@/l
 import type { CustomerListItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
 
-export default function PartnerOverview({ me, customers, setup, data, preview }: {
-  me: MeResponse; customers: CustomerListItem[]; setup: Setup | null; data: StoredOverview | null; preview?: boolean
+export default function PartnerOverview({ me, customers, setup, data, accessPaused, preview }: {
+  me: MeResponse; customers: CustomerListItem[]; setup: Setup | null; data: StoredOverview | null; accessPaused: boolean | null; preview?: boolean
 }) {
   const scope = { variant: "admin" as const, roles: me.roles, preview }
   const links = buildLinks(scope)
-  const { active, registered, orders, snapshot } = partnerSummary(customers, data, scope)
+  const { active, registered, orders, snapshot } = partnerSummary(customers, data, scope, accessPaused)
   const starting = setup && needsSetup(setup)
   const showAlerts = snapshot.items.length > 0 || (setup && !starting && customers.length > 0)
   const figures = [

@@ -1,0 +1,35 @@
+.page { display: grid; min-width: 0; gap: 16px; font-size: var(--font-size-body); overflow-wrap: anywhere; }
+.page > header, .page small, .page > section > div > div > small { color: var(--muted-foreground); }
+.page small { display: block; font-size: var(--font-size-label); }
+.page > header h1 { color: var(--foreground); }
+.page > header a { color: var(--primary-strong); }
+.page > header > div { margin-block: 4px; flex-wrap: wrap; }
+.page h2, .page h3 { font-weight: 600; font-size: 16px; }
+.notice, .panel { padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+.notice { background: color-mix(in srgb, var(--console-warning-surface) 55%, var(--card)); border-inline-start: 4px solid var(--console-warning-foreground); }
+.notice:has(.ok) { background: var(--card); border-inline-start-color: var(--success-foreground); }
+.notice p { margin: 4px 0 0; }
+.panel { padding-block: 0; }
+.panel > div, .evidence > div, .warning, .verify { display: flex; align-items: center; gap: 12px; }
+.panel > .record { flex-wrap: nowrap; }
+.record button { flex: none; color: var(--primary-strong); }
+.panel > div, .evidence > div { justify-content: space-between; padding-block: 12px; }
+.panel > * + *, .evidence > div, .verify { border-top: 1px solid var(--table-row-border); }
+.panel > p, .panel details, .evidence h3, .evidence p { padding-block: 12px; margin: 0; }
+.panel summary { cursor: pointer; }
+.panel > div > div, .evidence > div > * { min-width: 0; }
+.name { flex: 1; }
+.warning { color: var(--console-warning-foreground); gap: 8px; }
+.warning svg { flex: none; }
+.ok { display: flex; align-items: center; gap: 8px; color: var(--success-foreground); }
+.verify { align-items: flex-start; padding-top: 16px; cursor: pointer; }
+.verify input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
+.page :is(button, a, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .page :is(button, a, summary) { min-height: 44px; min-width: 44px; }
+  .page > header a { display: inline-flex; align-items: center; }
+  .panel { padding-inline: 12px; }
+  .panel > div { gap: 8px; flex-wrap: wrap; }
+  .name { flex-basis: 110px; }
+  .page button { white-space: normal; height: auto; }
+}

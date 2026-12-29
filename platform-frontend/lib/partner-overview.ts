@@ -1,6 +1,6 @@
 import { formatDate, viennaDayNumber } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
-import { storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
+import { recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
@@ -32,11 +32,13 @@ export function deviceIssue(customer: CustomerListItem, scope: NavigationInput):
     href: admin ? links.customer + "#sync" : links.devices, action: admin ? "Review device sync" : "Open devices" }]
 }
 
-export function partnerSummary(customers: CustomerListItem[], data: StoredOverview | null, scope: NavigationInput): { active: number; registered: number | null; orders: number | null; snapshot: AttentionSnapshot } {
+export function partnerSummary(customers: CustomerListItem[], data: StoredOverview | null, scope: NavigationInput, accessPaused: boolean | null = false): { active: number; registered: number | null; orders: number | null; snapshot: AttentionSnapshot } {
   const active = customers.filter(c => c.status === "active")
   const devices = active.filter(c => c.allowedModules.includes("autopilot"))
   const registered = devices.length && devices.every(c => !deviceSyncFailed(c) && c.autopilotPartnerCenterLastSyncedAt && Number.isInteger(c.autopilotPartnerCenterDeviceCount))
     ? devices.reduce((sum, c) => sum + c.autopilotPartnerCenterDeviceCount, 0) : null
+  // The pause has its own read, so it stays on top even when the other alerts are unavailable.
+  const paused = accessPaused === false ? [] : [recoveryAttention(buildLinks(scope), accessPaused)]
   const issues = customers.flatMap(c => deviceIssue(c, scope))
   const figures = { active: active.length, registered }
   try {
@@ -44,7 +46,7 @@ export function partnerSummary(customers: CustomerListItem[], data: StoredOvervi
     const rows = new Map(data.customers.map(c => [c.id, c]))
     if (rows.size !== customers.length || data.customers.length !== customers.length ||
         customers.some(c => rows.get(c.id)?.status !== c.status)) throw new Error("Customer list changed")
-    const snapshot = storedAttention(data, scope)
+    const snapshot = storedAttention({ ...data, accessPaused: false }, scope)
     const orders = active.reduce((sum, c) => {
       const licenses = rows.get(c.id)?.licenses
       if (licenses?.waiting == null || licenses.toOrder == null || !Number.isInteger(licenses.waiting) || !Number.isInteger(licenses.toOrder)) throw new Error("Missing order counts")
@@ -59,9 +61,9 @@ export function partnerSummary(customers: CustomerListItem[], data: StoredOvervi
       return areas.length ? [{ id: c.id + ":unsynced", state: "attention" as const, customer: c.name, transient: true as const,
         text: "No saved sync for " + areas.join(" and ") + ".", href: buildLinks({ ...scope, customerId: c.id }).customer + "#sync", action: "Review sync" }] : []
     })
-    return { ...figures, orders, snapshot: { ...snapshot, items: prioritize([...issues, ...snapshot.items, ...missing], data.readAt) } }
+    return { ...figures, orders, snapshot: { ...snapshot, items: [...paused, ...prioritize([...issues, ...snapshot.items, ...missing], data.readAt)] } }
   } catch {
-    return { ...figures, orders: null, snapshot: { items: [...issues, { id: "alerts-unavailable", transient: true as const,
+    return { ...figures, orders: null, snapshot: { items: [...paused, ...issues, { id: "alerts-unavailable", transient: true as const,
       state: "error" as const, text: "Could not check requests and service alerts. Reload Overview to try again.",
       action: "Reload Overview", href: buildLinks({ ...scope, customerId: "all" }).overview }] } }
   }

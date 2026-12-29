@@ -91,7 +91,7 @@ export function buildConsoleLinks(input: NavigationInput) {
   const links = buildLinks(input)
   const customerId = input.customerId ?? input.unavailableId
   if (input.variant === "admin" && customerId) {
-    for (const key of ["customers", "settings", "customerSignIn", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
+    for (const key of ["customers", "settings", "customerSignIn", "recovery", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
       links[key] = withQuery(links[key], { customerId })
   }
   return links

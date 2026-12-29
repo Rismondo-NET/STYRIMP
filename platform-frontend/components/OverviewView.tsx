@@ -52,7 +52,7 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
 
   // The same identity as in the alerts of the other pages, so one that was silenced there stays silent here.
   const scopeId = variant === "admin" ? customerId : me.customerId
-  const attention = overview.attention.map((item) => item.id.startsWith("update:") ? item : { ...item, id: `${scopeId}:${item.id}` })
+  const attention = overview.attention.map((item) => item.id.startsWith("update:") || item.id === "access-recovery" ? item : { ...item, id: `${scopeId}:${item.id}` })
 
   const partnerAdmin = variant === "admin" && me.roles.includes("Partner.Admin")
   if (partnerAdmin) {
