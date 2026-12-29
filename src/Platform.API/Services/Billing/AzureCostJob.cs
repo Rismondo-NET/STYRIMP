@@ -56,7 +56,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
         var deadline = now.AddMinutes(2);
         SyncProblem? issue = null;
-        var retry = TimeSpan.Zero;
+        var failed = new HashSet<string>();
         foreach (var period in new[] { "current", "last" })
         {
             db.ChangeTracker.Clear();
@@ -69,9 +69,9 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                var problem = ex as SyncProblem ?? new SyncProblem(ex is HttpRequestException or TaskCanceledException ? "temporary" : "invalid");
+                var problem = ex as SyncProblem ?? new SyncProblem(ex is HttpRequestException or OperationCanceledException ? "temporary" : "invalid");
                 if (issue == null || problem.Code is "permission" or "signin") issue = problem;
-                if (problem.Retry > retry) retry = problem.Retry.Value;
+                failed.Add(period);
                 var restart = problem.Code != "temporary";
                 // Keep Microsoft's waiting time for this period, also when someone asks for a sync earlier.
                 var wait = problem.Retry > TimeSpan.Zero ? DateTimeOffset.UtcNow + problem.Retry : null;
@@ -89,6 +89,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var daily = new DateTimeOffset(now.UtcDateTime.Date.AddHours(3), TimeSpan.Zero);
         if (daily <= now) daily = daily.AddDays(1);
         var pending = await db.Set<AzureCostOperation>().Where(x => !x.Completed).ToListAsync(token);
+        var backoff = daily;
         if (issue != null)
         {
             status.Problem = issue.Code;
@@ -102,23 +103,26 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 _ => "The usage export could not be verified. Stored estimates are unchanged for the affected period."
             };
             status.FailureCount++;
-            status.NextAttemptAt = issue.Code is "permission" or "signin" ? daily :
-                now.AddMinutes(Math.Min(240, 5 << Math.Min(status.FailureCount - 1, 6)));
-            if (retry > status.NextAttemptAt - now) status.NextAttemptAt = now + retry;
+            if (issue.Code is not ("permission" or "signin"))
+                backoff = now.AddMinutes(Math.Min(240, 5 << Math.Min(status.FailureCount - 1, 6)));
             if (status.FailureCount == 1)
                 await audit.WriteAsync(null, null, "billing.azure_sync.failed", "azure_sync", null, "failure", new { status.Problem }, token);
         }
         else if (pending.Count == 0)
         {
             status.LastSuccessAt = now;
-            status.NextAttemptAt = daily;
             status.UserErrorReason = status.Problem = null;
             await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false), token);
             if (status.FailureCount > 0)
                 await audit.WriteAsync(null, null, "billing.azure_sync.recovered", "azure_sync", null, "success", new { }, token);
             status.FailureCount = 0;
         }
-        else status.NextAttemptAt = pending.Min(x => x.PollAt) ?? now.AddMinutes(5);
+        // Wake for the first period that may continue. A waiting time holds back only its own period.
+        status.NextAttemptAt = pending.Select(x =>
+        {
+            var next = failed.Contains(x.Period) ? backoff : now.AddMinutes(5);
+            return x.PollAt is { } poll && (poll > next || !failed.Contains(x.Period)) ? poll : next;
+        }).Append(daily).Min();
         await db.SaveChangesAsync(token);
         await finish.CommitAsync(token);
     }

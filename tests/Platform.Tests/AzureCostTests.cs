@@ -55,9 +55,9 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             sasToken = "?sig=sas-marker", blobCount = 2, blobs = new[] { new { name }, new { name = "b.gz" } }
         });
 
-    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache) =>
+    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache);
+        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache) { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1) };
 
     private Task Run(Fake fake) => host.UseDatabaseAsync(async db =>
     {
@@ -72,6 +72,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var admin = await host.AddPartnerAsync();
         foreach (var enabled in new[] { false, true })
             (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Due();
         return admin;
     }
 
@@ -183,6 +184,46 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.DoesNotContain("marker", error.ToString());
     }
 
+    private sealed class Stalled : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.Delay(Timeout.Infinite);
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token) => Task.Delay(Timeout.Infinite, token);
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+
+    [Fact]
+    public async Task Stalled_body_ends()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new Stalled() }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache, TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.Step("current", "EUR", "test", Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [Fact]
+    public async Task Waiting_time_holds_back_only_its_period_and_survives_the_switch()
+    {
+        var admin = await Start();
+        var exports = 0;
+        using var fake = new Fake(async request =>
+        {
+            exports++;
+            var last = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString() == "last";
+            var response = last ? Accepted("test") : new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(last ? TimeSpan.FromMinutes(3) : TimeSpan.FromHours(8));
+            return response;
+        });
+        await Run(fake);
+        var next = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().Select(x => x.NextAttemptAt).SingleAsync());
+        Assert.True(next < DateTimeOffset.UtcNow.AddMinutes(4));
+        foreach (var enabled in new[] { false, true })
+            (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Run(fake);
+        Assert.Equal(2, exports);
+    }
+
     [Fact]
     public async Task Lost_operation_restarts_and_refused_token_is_replaced()
     {
@@ -275,7 +316,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         using var fake = new Fake(async request =>
         {
             if (request.Method == HttpMethod.Post) { requests++; return Accepted("test"); }
-            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "succeeded", resourceLocation = Manifest() });
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "completed", resourceLocation = Manifest() });
             if (request.RequestUri.AbsolutePath.EndsWith("b.gz"))
             {
                 reached.TrySetResult();

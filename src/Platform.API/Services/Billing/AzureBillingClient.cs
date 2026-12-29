@@ -25,10 +25,15 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     private static TimeSpan? Retry(HttpResponseMessage response) =>
         response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow;
 
-    private static async Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token)
+    // HttpClient stops counting once the headers arrive. A stalled body must not hold the job lock.
+    internal TimeSpan BodyTimeout { get; init; } = TimeSpan.FromMinutes(1);
+
+    private async Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token)
     {
-        await response.Content.LoadIntoBufferAsync(1024 * 1024, token);
-        return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(token),
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(BodyTimeout);
+        await response.Content.LoadIntoBufferAsync(1024 * 1024, timeout.Token);
+        return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(timeout.Token),
             new JsonSerializerOptions { AllowDuplicateProperties = false });
     }
 
@@ -93,8 +98,9 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
         var body = await Json(response, token);
         if (NoData(body)) return default;
-        // Graph may return the manifest inline or expose its navigation link.
-        if (body.GetProperty("status").GetString() == "succeeded" && !body.TryGetProperty("resourceLocation", out _))
+        // Microsoft documents both success words, and the manifest inline or as a navigation link.
+        var status = body.GetProperty("status").GetString();
+        if (status is "succeeded" or "completed" && !body.TryGetProperty("resourceLocation", out _))
         {
             const string manifests = Root + "manifests/";
             var link = body.GetProperty("resourceLocation" + NavigationLink).GetString();
@@ -110,9 +116,9 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", Retry(manifest));
             return (null, await Json(manifest, token), null);
         }
-        return body.GetProperty("status").GetString() switch
+        return status switch
         {
-            "succeeded" => (null, body.GetProperty("resourceLocation"), null),
+            "succeeded" or "completed" => (null, body.GetProperty("resourceLocation"), null),
             "running" or "notStarted" => (operation, null, retry ?? TimeSpan.FromSeconds(10)),
             _ => throw new SyncProblem("failed", retry)
         };
