@@ -747,6 +747,18 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         self.assertIn("start normal compose --project-name skye", calls)
         self.assertIn("POSTGRES_DB='skye'", self.env.read_text())
 
+    def test_manual_downgrade(self):
+        for candidate, installed in (("0.1.99", self.old), ("0.2.0-dev.1234567", VERSION), ("0.9.0", "0.10.0")):
+            (self.source / "VERSION").write_text(candidate)
+            self.env.write_text(f"SKYE_VERSION='{installed}'\n")
+            for args in ([], ["--force"]):
+                result = subprocess.run(["bash", self.source / "deploy/update.sh", *args],
+                                        env=self.environment, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("older than installed version", result.stderr)
+                self.assertFalse(self.journal.exists())
+                self.assertEqual(self.env.read_text(), f"SKYE_VERSION='{installed}'\n")
+
     def test_external_host_and_restore_both_archive_names(self):
         with self.env.open("a") as stream:
             stream.write("SKYE_EXTERNAL_HOSTNAME='old.example.test'\n")

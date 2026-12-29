@@ -1,6 +1,8 @@
 """Guided setup. All answers and certificate material stay in memory until consent."""
 import base64
 import getpass
+from http.client import HTTPSConnection, HTTPException
+import json
 import os
 from pathlib import Path
 import re
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 import warnings
+from urllib.parse import urlencode
 
 import guest
 from certificate import openssl
@@ -31,7 +34,7 @@ FIELDS = {
     HTTPS: ("HTTPS port", "The browser connects here. Use 443 unless already taken.", "443"),
     HTTP: ("HTTP port", "Caddy redirects this port to HTTPS. Usually 80.", "80"),
     EXTERNAL: ("External DNS name", "Only for a different Entra application proxy URL, e.g. app.example.org.", ""),
-    MODE: ("Certificate mode", "Use pem or pfx from your CA. Internal uses a lab-only local CA.", "internal"),
+    MODE: ("Certificate mode", "Use pem or pfx from your CA. Choose internal only for labs. Browsers will warn."),
     CERT: ("PEM chain", "Full chain from your CA, leaf first, e.g. /root/fullchain.pem."),
     PRIVATE: ("PEM key", "Matching unencrypted key from your CA export, e.g. /root/tls.key."),
     PFX: ("PFX file", "Certificate and key from your CA, e.g. /root/portal.pfx."),
@@ -57,6 +60,10 @@ SECRET = {KEY, PASS, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "
 
 class Problem(Exception):
     pass
+
+
+class ResumeCorrection(Problem):
+    """Saved credentials need interactive correction."""
 
 
 def read_answers(path):
@@ -142,7 +149,7 @@ def validate(key, value, a):
         if value == a.get(HTTPS if key == HTTP else HTTP):
             return "Use different HTTP and HTTPS ports."
         if not guest.free(int(value)):
-            return f"Port {value} is in use or unavailable. Choose another or type check again."
+            return f"Port {value} is unavailable.{guest.listener(value)} Choose another or type check again."
     elif key == MODE and value not in ("pem", "pfx", "internal"):
         return "Choose pem, pfx or internal."
     elif key in (CERT, PRIVATE, PFX):
@@ -165,7 +172,7 @@ def validate(key, value, a):
         return "Use a base64-encoded 32-byte key."
 
 
-def ask(key, a, unattended, edit=False):
+def ask(key, a, unattended, edit=False, correcting=False):
     label, reason, *defaults = FIELDS[key]
     default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
     if key == HOST and not unattended:
@@ -180,7 +187,9 @@ def ask(key, a, unattended, edit=False):
         if value is None and not unattended:
             print(reason)
             clearable = key in (EXTERNAL, "UPDATE_GITHUB_TOKEN", KEY)
-            if edit and clearable:
+            if correcting:
+                prompt = label + " (enter a replacement or type cancel): "
+            elif edit and clearable:
                 prompt = label + " (Enter keeps it, none clears it): "
             elif edit and key in SECRET:
                 prompt = label + " (Enter keeps the current value): "
@@ -197,6 +206,11 @@ def ask(key, a, unattended, edit=False):
                         raise Problem("Cannot hide the secret. Use a private terminal or answers file.")
             else:
                 value = input(prompt)
+            if correcting and value.lower() == "cancel":
+                return False
+            if correcting and not value:
+                value = None
+                continue
             if edit and clearable and value.lower() == "none":
                 a[key] = ""
                 return
@@ -226,13 +240,87 @@ def ask(key, a, unattended, edit=False):
             error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
         if not error:
             a[key] = value
-            return
+            return True
         if unattended:
             raise Problem(f"{key} — {error}")
         print(error)
         if key in (CERT, PRIVATE, PASS, PFX):
             print("Type review to correct another item or change certificate mode.")
         previous, value = value, None
+
+
+REFUSALS = {
+    90002: ("TENANT_ID", "Tenant not found. Copy the Directory (tenant) ID from Overview."),
+    900023: ("TENANT_ID", "Invalid tenant. Copy the Directory (tenant) ID from Overview."),
+    700016: ("CLIENT_ID", "Application not found. Check the Application (client) ID and Directory (tenant) ID."),
+    7000112: ("CLIENT_ID", "Application disabled. Ask an administrator to enable it or correct the client ID."),
+    7000215: ("CLIENT_SECRET", "Invalid secret. Copy the secret Value from Certificates & secrets, not the Secret ID."),
+    7000222: ("CLIENT_SECRET", "This client secret has expired in Entra. Create a new secret and paste its Value."),
+}
+
+
+def token_check(a, prefix, scope):
+    # Never follow redirects or pass credentials to another process.
+    tenant = a[prefix + "TENANT_ID"]
+    body = urlencode(dict(grant_type="client_credentials", scope=scope,
+                          client_id=a[prefix + "CLIENT_ID"], client_secret=a[prefix + "CLIENT_SECRET"]))
+    conn = None
+    try:
+        conn = HTTPSConnection("login.microsoftonline.com", timeout=8)
+        conn.request("POST", f"/{tenant}/oauth2/v2.0/token", body,
+                     {"Content-Type": "application/x-www-form-urlencoded"})
+        response = conn.getresponse()
+        data = json.loads(response.read(65536))
+        if isinstance(data, dict):
+            token = data.get("access_token")
+            if response.status == 200 and isinstance(token, str) and token.strip():
+                return True
+            codes = data.get("error_codes")
+            if response.status in (400, 401, 403) and isinstance(codes, list) and codes and type(codes[0]) is int:
+                return REFUSALS.get(codes[0])
+    except (OSError, HTTPException, ValueError, RecursionError):
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def check_credentials(a, unattended, *, resume=False, retained=False):
+    print("A token does not verify roles, admin consent or Partner Center access.")
+    for prefix, app, scope in (("AZURE_AD_", "Sign-in", "https://graph.microsoft.com/.default"),
+                               ("PARTNER_CENTER_", "Partner Center", "https://api.partnercenter.microsoft.com/.default")):
+        while True:
+            result = token_check(a, prefix, scope)
+            if result is True:
+                print(f"passed     {app} app received a token.")
+                break
+            if not result:
+                print(f"attention  Credentials were not checked. {app} app. Check Microsoft connectivity and retry later.")
+                if guest.proxy_configured():
+                    print("A configured proxy is not used for this check.")
+                break
+            field, reason = result
+            key = prefix + field
+            if retained and field == "CLIENT_SECRET":
+                print(f"attention  Microsoft rejected the {app} bootstrap secret. The console may hold a newer secret.")
+                break
+            if unattended:
+                if resume:
+                    raise ResumeCorrection(f"{key} — {reason} Correct the saved value in guided setup.")
+                raise Problem(f"{key} — {reason} Correct the setting and retry.")
+            print(app, "app —", reason)
+            if not resume:
+                return False
+            if result == REFUSALS[700016]:
+                print("Saved tenant ID", a[prefix + "TENANT_ID"])
+                choice = input("Edit tenant or client ID? Type tenant, client or cancel [cancel]: ").strip().lower()
+                if choice not in ("tenant", "client"):
+                    return False
+                if choice == "tenant":
+                    key = prefix + "TENANT_ID"
+            if not ask(key, a, False, edit=True, correcting=True):
+                return False
+    return True
 
 
 def docker_review():
@@ -266,6 +354,9 @@ def review(a, root, version, adding, bundle=None):
 
 
 def wizard(a, root, version, adding, unattended, bundle=None):
+    if unattended and not a.get(MODE):
+        print("attention  No certificate mode supplied. Using internal TLS for labs. Browsers will warn.")
+        a[MODE] = "internal"
     for key in FIELDS:
         if relevant(key, a):
             if key in SECTIONS and not unattended:
@@ -273,6 +364,7 @@ def wizard(a, root, version, adding, unattended, bundle=None):
             ask(key, a, unattended)
             if not unattended and (key == HTTPS or (key == EXTERNAL and a[key])):
                 redirects(a)
+    guest.check_dns(a[HOST])
     while True:
         keys = review(a, root, version, adding, bundle)
         invalid = False
@@ -290,10 +382,14 @@ def wizard(a, root, version, adding, unattended, bundle=None):
         if action == "install" and not invalid:
             if adding and not unattended and input("Install Docker as shown? Type yes [no]: ") != "yes":
                 return False
-            return True
+            if check_credentials(a, unattended):
+                return True
+            continue
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
             ask(key, a, False, True)
+            if key == HOST:
+                guest.check_dns(a[HOST])
             if key == MODE:
                 for dependent in (CERT, PRIVATE, PFX, PASS):
                     if relevant(dependent, a) and dependent not in a:
