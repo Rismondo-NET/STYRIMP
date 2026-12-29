@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Platform.Core.Services;
 using System.Globalization;
 using System.Text.Json.Serialization;
@@ -22,7 +23,7 @@ public static class ActivityRoutes
         app.MapGet("/api/v1/customers/{customerId:guid}/activity", (Guid customerId, HttpContext context,
             PlatformDbContext db, CancellationToken token) =>
             ReadAsync(context, db, customerId, ActivityAudience.Customer, token))
-            .RequireAuthorization().RequireCustomerScope().OpenToDeviceOperators();
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().OpenToDeviceOperators();
 
         app.MapGet("/api/v1/admin/activity", (HttpContext context, PlatformDbContext db, CancellationToken token) =>
         {

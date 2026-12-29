@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -111,7 +112,7 @@ public static class BillingRoutes
             RegionAsync(http, db, audit, false, token));
 
         var own = app.MapGroup("/api/v1/customers/{customerId:guid}/billing")
-            .RequireAuthorization().RequireCustomerScope().RequireModule("costs");
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("costs");
         own.AddEndpointFilter(async (context, next) =>
         {
             var user = context.HttpContext.GetRequiredResolvedRequestContext();
@@ -122,7 +123,7 @@ public static class BillingRoutes
             Results.Ok((await estimates.EstimateAsync(customerId, token)).ForCustomer()));
         // Prices in the license store have their own switch, independent of the Billing page.
         var store = app.MapGroup("/api/v1/customers/{customerId:guid}/billing")
-            .RequireAuthorization().RequireCustomerScope().RequireModule("prices");
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("prices");
         store.AddEndpointFilter(HandleAsync);
         store.MapGet("/price", async (Guid customerId, string? productId, string? skuId, string? termDuration,
             string? billingPlan, string? segment, int? quantity, EstimateService estimates, CancellationToken token) =>

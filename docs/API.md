@@ -27,9 +27,47 @@ Read this before changing controllers, DTOs, or frontend API calls.
 
 ---
 
+## Customer portal sign-in
+
+These routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
+The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
+app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
+The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
+Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
+
+- `GET /api/v1/customer-sign-in` checks access without saving anything.
+- `POST /api/v1/customer-sign-in` takes no body. It requests access or refreshes the last sign-in time.
+  The API allows 10 attempts per person, 120 per connecting address and 300 overall each UTC minute per process.
+  A proxy can share one address across users. A 429 means to try again next minute.
+- Both require the customer scheme and return `{ status, message }`. Status is `pending`, `approved` or
+  `refused`. A refusal does not distinguish an unknown tenant from an unknown person. Missing MFA
+  evidence returns 401 with a sign-in instruction. Access stays closed if the restore check is unavailable.
+- Only an approved person of an active customer with sign-in enabled and no access hold can open the
+  customer routes, profile, modules and alert preferences. Role and module changes apply on the next request.
+
+Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
+GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
+`lastSignInAt`, `decidedAt` and `guestBlocked`. POST to `/{identityId}/{action}` under this path with
+`expectedState` copied from the list. Success returns 204. Invalid input returns 400 and a stale or
+unavailable change returns 409. Reload the list before trying again.
+
+| Action | Expected state | Additional fields |
+| --- | --- | --- |
+| `approve` | Pending | `role`, optional `guestId` of an existing user of this customer |
+| `reject` | Pending | |
+| `change-role` | Approved | `role` |
+| `suspend` | Approved | |
+| `reactivate` | Suspended | |
+| `revoke` | Approved or Suspended | |
+| `allow-request` | Rejected or Revoked | |
+| `return-to-guest` | Approved | Requires a linked, blocked guest |
+
+The existing customer detail and role routes use the approved sign-in role for these people. A role
+change there expects Approved. Returning to guest sign-in restores the previous guest role workflow.
+
 ## Request context and role model
 
-- Entra app roles in the access token are authoritative at runtime
+- Staff and existing guests use Entra app roles in the access token. Customer portal sign-in uses the approved database role on each request.
 - A customer role opens only its own areas, and only the modules enabled for its customer:
 
 | Role | Opens | May change |
