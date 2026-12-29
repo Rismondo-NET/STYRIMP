@@ -80,13 +80,13 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i => i.Id == identityId), token);
         var identity = await db.CustomerIdentities.SingleOrDefaultAsync(i => i.Id == identityId && i.CustomerId == customerId, token);
         if (customer == null || identity == null || identity.Status != expected ||
-            IdentityStates.After(expected, change) is not { } next || !SameTenant(customer.TenantId, identity.TenantId))
+            IdentityStates.After(expected, change) is not { } next)
             return false;
 
-        if (change is IdentityChange.Approve or IdentityChange.ChangeRole or IdentityChange.Reactivate or IdentityChange.ReturnToGuest)
-        {
-            if (customer.Status != "active" || await hold.IsHeldAsync(token)) return false;
-        }
+        // Only a change that opens access has conditions. Suspend, revoke and reject work even when the linked data no longer fits.
+        var grants = change is IdentityChange.Approve or IdentityChange.ChangeRole or IdentityChange.Reactivate or IdentityChange.ReturnToGuest;
+        if (grants && (customer.Status != "active" || !SameTenant(customer.TenantId, identity.TenantId) || await hold.IsHeldAsync(token)))
+            return false;
         var assignsRole = change is IdentityChange.Approve or IdentityChange.ChangeRole;
         if (assignsRole ? !IdentityStates.IsAssignable(role) : role != null) return false;
         if (guestId != null && (change != IdentityChange.Approve || identity.UserId != null && identity.UserId != guestId))
@@ -96,7 +96,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         var now = DateTimeOffset.UtcNow;
         var previousRole = identity.Role;
         User? user = null;
-        if ((identity.UserId ?? guestId) is { } userId)
+        if (grants && (identity.UserId ?? guestId) is { } userId)
         {
             await RefreshAsync(db.Users.Local.SingleOrDefault(u => u.Id == userId), token);
             user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId && u.CustomerId == customerId, token);
@@ -149,8 +149,8 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         }
         else if (identity.UserId == null || identity.GuestKey != null && !identity.GuestBlocked)
         {
-            if (await db.UserRoles.AnyAsync(r => r.UserId == user.Id && r.Role.ToLower().StartsWith("partner."), token)
-                || await db.CustomerIdentities.AnyAsync(i => i.UserId == user.Id && i.Id != identity.Id, token)
+            // Partner staff are stored without a customer, so the caller's lookup by customer never returns them.
+            if (await db.CustomerIdentities.AnyAsync(i => i.UserId == user.Id && i.Id != identity.Id, token)
                 || identity.GuestKey != null && (identity.GuestKey != user.EntraOid || identity.GuestHomeTenant != user.HomeTenantId))
                 return false;
             identity.GuestKey = user.EntraOid;

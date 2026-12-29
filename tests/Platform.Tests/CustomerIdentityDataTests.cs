@@ -1,5 +1,7 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -136,11 +138,11 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         Assert.True(await Change(s, second, Revoked, AllowRequest));
         Assert.False(await Change(s, second, Pending, Approve, s.Guest.Id));
 
-        await host.UseDatabaseAsync(db =>
-        {
-            db.UserRoles.Add(new() { UserId = other.Guest.Id, Role = "Partner.DeviceOperator" });
-            return db.SaveChangesAsync(Token);
-        });
+        // The guest became partner staff. Their next sign-in takes the row out of the customer.
+        var home = Guid.NewGuid().ToString();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection([new("PartnerCenter:TenantId", home)]).Build();
+        await host.UseDatabaseAsync(db => new IdentityAccessService(db, null!, new AuditService(db), configuration, NullLogger<IdentityAccessService>.Instance)
+            .GetCurrentUserAsync(new() { EntraOid = other.Guest.EntraOid, TenantId = other.Guest.HomeTenantId, LoginTenantId = home, TokenRoles = ["Partner.DeviceOperator"] }, Token));
         Assert.False(await Change(other, (await Request(other.Person))!.Id, Pending, Approve, other.Guest.Id));
     }
 
@@ -173,6 +175,21 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
             return true;
         });
+    }
+
+    [Fact]
+    public async Task Restrictions_work_even_when_the_linked_user_left_the_customer()
+    {
+        var s = await Setup();
+        var id = (await Request(s.Person))!.Id;
+        Assert.True(await Change(s, id, Pending, Approve, s.Guest.Id));
+        await host.UseDatabaseAsync(db => db.Users.Where(u => u.Id == s.Guest.Id)
+            .ExecuteUpdateAsync(b => b.SetProperty(u => u.CustomerId, (Guid?)null), Token));
+        Assert.False(await Change(s, id, Approved, ChangeRole));
+        Assert.True(await Change(s, id, Approved, Suspend));
+        Assert.False(await Change(s, id, Suspended, Reactivate));
+        Assert.True(await Change(s, id, Suspended, Revoke));
+        Assert.True((await Get(id)).GuestBlocked);
     }
 
     [Fact]
@@ -231,29 +248,30 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
     {
         var s = await Setup();
         var id = (await Request(s.Person))!.Id;
-        Task<int>? oldInsert = null;
+        Task<int>? oldInsert = null, staffInsert = null;
         Task<HttpStatusCode>? login = null;
         await host.UseDatabaseAsync(async db =>
         {
             var audit = new DuringAudit(db, async () =>
             {
                 oldInsert = host.UseDatabaseAsync(other => InsertGuest(other, s.Guest));
+                staffInsert = host.UseDatabaseAsync(other => InsertGuest(other, new User
+                    { EntraOid = s.Guest.EntraOid, HomeTenantId = s.Guest.HomeTenantId, CustomerId = null }));
                 login = GuestLogin(s.Guest);
-                // Both the earlier INSERT and today's lookup must be waiting on this transaction.
+                // Both earlier INSERTs and today's lookup must be waiting on this transaction.
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(10));
                 while (await db.Database.SqlQueryRaw<int>("""
-                    SELECT count(DISTINCT pid)::int AS "Value" FROM pg_locks
-                    WHERE relation = 'customers'::regclass AND cardinality(pg_blocking_pids(pid)) > 0
-                    """).SingleAsync(timeout.Token) < 2)
+                    SELECT count(DISTINCT pid)::int AS "Value" FROM pg_locks WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                    """).SingleAsync(timeout.Token) < 3)
                     await Task.Delay(20, timeout.Token);
             });
             var service = new CustomerIdentityService(db, audit, new Hold(false));
             Assert.True(await service.ChangeAsync(s.Customer.Id, id, s.Actor, Pending, Approve, CustomerRoles.Viewer, s.Guest.Id, Token));
             return true;
         });
-        var error = await Assert.ThrowsAsync<PostgresException>(() => oldInsert!);
-        Assert.Equal("ck_users_guest_key", error.ConstraintName);
+        foreach (var insert in new[] { oldInsert!, staffInsert! })
+            Assert.Equal("ck_users_guest_key", (await Assert.ThrowsAsync<PostgresException>(() => insert)).ConstraintName);
         Assert.Equal(HttpStatusCode.Forbidden, await login!);
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.Users.CountAsync(u => u.CustomerId == s.Customer.Id, Token)));
 

@@ -96,13 +96,36 @@ namespace Platform.Core.Migrations
                 column: "user_id",
                 unique: true);
 
-            migrationBuilder.Sql("CREATE FUNCTION public.check_guest_key() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n    PERFORM 1 FROM public.customers WHERE id = NEW.customer_id FOR NO KEY UPDATE;\n    IF EXISTS (SELECT 1 FROM public.customer_identities\n               WHERE guest_blocked AND guest_key = NEW.entra_oid AND guest_home_tenant = NEW.home_tenant_id) THEN\n        RAISE EXCEPTION 'Guest sign-in is blocked.' USING ERRCODE = '23514', CONSTRAINT = 'ck_users_guest_key';\n    END IF;\n    RETURN NEW;\nEND;\n$$;\nCREATE TRIGGER check_guest_key BEFORE INSERT OR UPDATE OF entra_oid, home_tenant_id ON public.users\nFOR EACH ROW EXECUTE FUNCTION public.check_guest_key();");
+            // After the write, not before it: an insert first waits on the unique key of a guest who is being linked, and only
+            // then sees the committed block. This also covers rows without a customer and older STYRIMP versions.
+            migrationBuilder.Sql("""
+                CREATE FUNCTION public.check_guest_key() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM public.customer_identities
+                               WHERE guest_blocked AND guest_key = NEW.entra_oid AND guest_home_tenant = NEW.home_tenant_id) THEN
+                        RAISE EXCEPTION 'Guest sign-in is blocked.' USING ERRCODE = '23514', CONSTRAINT = 'ck_users_guest_key';
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$;
+                CREATE TRIGGER check_guest_key AFTER INSERT OR UPDATE OF entra_oid, home_tenant_id ON public.users
+                FOR EACH ROW EXECUTE FUNCTION public.check_guest_key();
+                """);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql("DROP TRIGGER check_guest_key ON public.users; DROP FUNCTION public.check_guest_key();");
+            // The table holds the only copy of the original keys of linked guests.
+            migrationBuilder.Sql("""
+                DO $$ BEGIN
+                    IF EXISTS (SELECT 1 FROM public.customer_identities WHERE guest_blocked) THEN
+                        RAISE EXCEPTION 'Return every linked guest to guest sign-in before this downgrade.';
+                    END IF;
+                END $$;
+                DROP TRIGGER check_guest_key ON public.users;
+                DROP FUNCTION public.check_guest_key();
+                """);
 
             migrationBuilder.DropTable(
                 name: "customer_identities");

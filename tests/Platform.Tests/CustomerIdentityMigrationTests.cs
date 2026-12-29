@@ -100,6 +100,11 @@ public sealed class CustomerIdentityMigrationTests(DatabaseFactory host) : IClas
             var error = await Assert.ThrowsAsync<PostgresException>(() =>
                 db.Database.ExecuteSqlAsync($"UPDATE users SET entra_oid = {identity.GuestKey} WHERE id = {user.Id}", Token));
             Assert.Equal("ck_users_guest_key", error.ConstraintName);
+
+            // Going back would throw away the original key of this guest.
+            await Assert.ThrowsAsync<PostgresException>(() => db.GetService<IMigrator>().MigrateAsync(Previous, Token));
+            Assert.Contains(Current, await db.Database.GetAppliedMigrationsAsync(Token));
+            Assert.True(await db.CustomerIdentities.AnyAsync(i => i.Id == identity.Id && i.GuestBlocked, Token));
             return true;
         });
     }
