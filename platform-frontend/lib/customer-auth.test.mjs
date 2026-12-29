@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { generateKeyPairSync, randomBytes, sign, createHash } from "node:crypto"
-import { maxHeaderSize } from "node:http"
+import { createServer, maxHeaderSize } from "node:http"
 import { Auth } from "@auth/core"
-import { decode } from "next-auth/jwt"
+import { refreshLimit } from "./customer-refresh.ts"
+import { decode, encode } from "next-auth/jwt"
 import { customerApp, customerConfig, customerStatus, clearOtherSession, needsConsent } from "./customer-auth.ts"
 
 const app = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: randomBytes(32).toString("hex") }
@@ -23,11 +25,18 @@ process.env.PLATFORM_API_URL = "http://api.test"
 
 // The only transport is this in-memory issuer and API. Run the installed Auth.js
 // authorization code path, including real sealed cookies and signed ID tokens.
-async function login({ tid = first, override = {}, status = "approved", missing, wrongKey = false } = {}) {
+async function login({ tid = first, override = {}, status = "approved", missing, wrongKey = false, barrier, partner } = {}) {
   const jar = new Map([["__Secure-authjs.session-token.0", "previous"], ["__Host-authjs.csrf-token", "x".repeat(150)]])
-  let auth, posts = 0, access, refresh
+  if (partner) {
+    jar.delete("__Secure-authjs.session-token.0")
+    for (let i = 0; i < partner.length; i += 3936)
+      jar.set("__Secure-authjs.session-token." + i / 3936, partner.slice(i, i + 3936))
+    jar.set("__Secure-authjs.callback-url", encodeURIComponent("https://portal.example.test/signed-in"))
+  }
+  let auth, posts = 0, access, refresh, problem
   const send = async (url, init) => {
     if (url === microsoft + "/organizations/oauth2/v2.0/token") {
+      if (barrier) await barrier()
       const body = init.body
       assert.equal(body.get("client_secret"), app.clientSecret)
       assert.equal(createHash("sha256").update(body.get("code_verifier")).digest("base64url"), auth.get("code_challenge"))
@@ -45,12 +54,13 @@ async function login({ tid = first, override = {}, status = "approved", missing,
     assert.equal(init.headers.Authorization, "Bearer " + access)
     assert.equal(init.method, "POST")
     posts++
+    if (status instanceof Response) return status
     return status === "down" ? new Response(null, { status: 503 }) : Response.json({ status })
   }
   const cookie = () => [...jar].map(([k, v]) => k + "=" + v).join("; ")
   const run = async (path, form) => {
     const req = new Request(base + path, { headers: { cookie: cookie() }, ...(form && { method: "POST", body: new URLSearchParams(form) }) })
-    const response = await Auth(req, customerConfig(app, true, send))
+    const response = await Auth(req, customerConfig(app, true, send, state => { problem = state }))
     if (path.startsWith("callback/")) clearOtherSession(req, response, true)
     for (const header of response.headers.getSetCookie()) {
       const [name, value] = header.split(";", 1)[0].split("=")
@@ -66,10 +76,13 @@ async function login({ tid = first, override = {}, status = "approved", missing,
   assert.equal(auth.get("code_challenge_method"), "S256")
   for (const name of ["csrf", "callback", "state", "nonce", "pkce"]) assert.ok(jar.has("__Host-customer." + name))
   if (missing) jar.delete("__Host-customer." + missing)
-  const result = await run("callback/customer?code=local&state=" + auth.get("state"))
+  const path = "callback/customer?code=" + "a".repeat(1200) + "&state=" + auth.get("state")
+  const callbackCookie = cookie()
+  const headerBytes = Buffer.byteLength("GET /api/customer-auth/" + path + " HTTP/1.1\r\nHost: portal.example.test\r\nCookie: " + cookie() + "\r\n\r\n")
+  const result = await run(path)
   const value = [...jar].filter(([key]) => key.startsWith("__Host-customer.session")).map(([, v]) => v).join("")
   const token = value && await decode({ token: value, secret: customerConfig(app, true).secret, salt: "__Host-customer.session" })
-  return { token, posts, jar, run, access, refresh, location: result.headers.get("location"), bytes: Buffer.byteLength(cookie()) }
+  return { token, posts, jar, run, access, refresh, problem, headerBytes, callbackCookie, path, location: result.headers.get("location"), bytes: Buffer.byteLength(cookie()) }
 }
 
 test("two organisation issuers, fixed return, separate cookies and compact session", async t => {
@@ -120,19 +133,29 @@ test("pending and refused sessions end at access expiry, API outage issues no se
 })
 
 test("refresh distinguishes outage and rejection", async () => {
-  const token = { accessTokenExpiresAt: 0, refreshToken: "fixture" }
+  const token = { accessTokenExpiresAt: 0, accessToken: mint({ tid: first, oid }), refreshToken: "fixture" }
   const refresh = send => customerConfig(app, true, send).callbacks.jwt({ token })
   assert.equal(await refresh(async () => Response.json({ error: "invalid_grant" }, { status: 400 })), null)
-  assert.equal((await refresh(async () => { throw Error() })).error, "RefreshAccessTokenError")
+  assert.equal(await refresh(async () => { throw Error() }), null)
+  token.refreshToken = "outage"
+  let calls = 0
+  for (let i = 0; i < 2; i++)
+    assert.equal((await refresh(async () => { calls++; throw Error() })).error, "RefreshAccessTokenError")
+  assert.equal(calls, 2)
 })
 
-test("absent or half configured app is off and staff login clears customer chunks", () => {
+test("absent or half configured app is off and staff login clears customer chunks", t => {
+  const warn = t.mock.method(console, "warn", () => {})
   delete process.env.CUSTOMER_PORTAL_CLIENT_ID
   delete process.env.CUSTOMER_PORTAL_CLIENT_SECRET
   assert.equal(customerApp(), null)
   process.env.CUSTOMER_PORTAL_CLIENT_ID = app.clientId
   assert.equal(customerApp(), null)
   process.env.CUSTOMER_PORTAL_CLIENT_SECRET = app.clientSecret
+  process.env.AZURE_AD_CLIENT_ID = " " + app.clientId + " "
+  assert.equal(customerApp(), null)
+  assert.equal(warn.mock.callCount(), 1)
+  delete process.env.AZURE_AD_CLIENT_ID
   assert.deepEqual(customerApp(), app)
   const request = new Request(base, { headers: { cookie: "__Host-customer.session.0=a; __Host-customer.session.1=b" } })
   const response = new Response(null, { headers: { "Set-Cookie": "__Secure-authjs.session-token=value" } })
@@ -151,12 +174,13 @@ test("refresh rotates credentials only for the same organisation and user", asyn
   const renew = tid => customerConfig(app, true, async (url, init) => {
     assert.equal(url, microsoft + "/organizations/oauth2/v2.0/token")
     assert.equal(init.body.get("grant_type"), "refresh_token")
-    assert.equal(init.body.get("refresh_token"), "before")
+    assert.equal(init.body.get("refresh_token"), token.refreshToken)
     return Response.json({ access_token: mint({ tid, oid }), refresh_token: "after", expires_in: 3600 })
   }).callbacks.jwt({ token })
   const renewed = await renew(first)
   assert.equal(renewed.refreshToken, "after")
   assert.ok(renewed.accessTokenExpiresAt > Date.now())
+  token.refreshToken = "different"
   assert.equal(await renew(second), null)
 })
 
@@ -165,4 +189,75 @@ test("customer redirects stay on this portal even for a console URL on the same 
   const { redirect } = customerConfig(app, true).callbacks
   for (const url of ["https://other.example.test", "//other.example.test", "/msp", baseUrl + "/msp/overview"])
     assert.equal(redirect({ baseUrl, url }), baseUrl + "/dashboard")
+})
+
+test("MFA and other token refusals differ from service failures and issue no session", async () => {
+  for (const [status, expected] of [[Response.json({ code: "mfa_required" }, { status: 401 }), "mfa"],
+    [new Response(null, { status: 401 }), "denied"], [new Response(null, { status: 429 }), undefined],
+    [new Response(null, { status: 502 }), undefined]]) {
+    const result = await login({ status })
+    assert.equal(result.posts, 1)
+    assert.equal(result.problem, expected)
+    assert.ok(!result.token)
+  }
+})
+
+test("interleaved callbacks keep separate tenant issuers", async () => {
+  let release
+  const started = new Promise(resolve => { release = resolve })
+  const a = login({ barrier: () => started })
+  const b = login({ tid: second, barrier: () => { release() } })
+  for (const result of await Promise.all([a, b])) assert.ok(result.token)
+})
+
+test("refresh shares work, respects identity, expiry, sign-out and the size bound", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const accessToken = mint({ tid: first, oid })
+  const token = { accessToken, refreshToken: "shared", accessTokenExpiresAt: 0 }
+  let calls = 0
+  const config = customerConfig(app, true, async () => {
+    calls++
+    return Response.json({ access_token: accessToken, expires_in: 3600 })
+  })
+  const run = (input = token) => config.callbacks.jwt({ token: input })
+  await Promise.all([run(), run(), run()])
+  t.mock.timers.tick(3539999)
+  await run()
+  assert.equal(calls, 1)
+  t.mock.timers.tick(1)
+  await run()
+  assert.equal(calls, 2)
+  assert.equal(await run({ ...token, accessToken: mint({ tid: second, oid }) }), null)
+  assert.equal(calls, 3)
+  await config.events.signOut({ token })
+  await run()
+  assert.equal(calls, 4)
+  for (let i = 0; i < refreshLimit; i++) await run({ ...token, refreshToken: "other-" + i })
+  await run()
+  assert.equal(calls, refreshLimit + 5)
+})
+
+test("the web image accepts a customer callback with a full partner session still in the browser", async t => {
+  const claims = { tid: first, oid, aud: app.clientId, sub: oid, iss: microsoft + "/" + first + "/v2.0",
+    preferred_username: "staff@example.test", roles: ["Partner.Admin"] }
+  const partner = await encode({ secret: process.env.AUTH_SECRET, salt: "__Secure-authjs.session-token", token: {
+    tid: first, oid, sub: oid, name: "Staff member", email: claims.preferred_username, roles: claims.roles,
+    rawClaims: claims, accessTokenClaims: { ...claims, scp: "access_as_user" },
+    accessToken: "a".repeat(4096), refreshToken: "r".repeat(2048), idToken: "i".repeat(2048), accessTokenExpiresAt: Date.now() + 3600000,
+  } })
+  const { headerBytes, callbackCookie, path } = await login({ partner })
+  t.diagnostic("Partner JWE bytes " + partner.length + ", callback bytes including request line, Host and Cookie " + headerBytes)
+  async function check(limit) {
+    const server = createServer({ maxHeaderSize: limit }, (_, res) => res.end())
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/customer-auth/" + path,
+        { headers: { cookie: callbackCookie } })
+      return response.status
+    } finally {
+      server.close()
+    }
+  }
+  const image = readFileSync(new URL("../../deploy/web.Dockerfile", import.meta.url), "utf8")
+  assert.equal(await check(Number(image.match(/--max-http-header-size=(\d+)/)[1])), 200)
 })

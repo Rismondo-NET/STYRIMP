@@ -94,10 +94,18 @@ export async function proxyToPlatformApi(
       { status: 403, headers: { "Cache-Control": "no-store" } })
   let moduleRoles = session?.user?.roles
   if (modules && session?.kind === "customer") {
-    const me = await fetch(getPlatformApiUrl() + "/api/me", { headers: { Authorization: "Bearer " + bearerToken },
-      cache: "no-store", redirect: "error" }).catch(() => null)
-    if (!me?.ok) return new NextResponse(null, { status: me?.status === 403 ? 403 : 503 })
-    moduleRoles = (await me.json()).roles
+    const unavailable = (status: number) => new NextResponse(null, {
+      status: status === 401 || status === 403 ? status : 503, headers: { "Cache-Control": "no-store" },
+    })
+    try {
+      const me = await fetch(getPlatformApiUrl() + "/api/me", { headers: { Authorization: "Bearer " + bearerToken },
+        cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) })
+      if (!me.ok) return unavailable(me.status)
+      moduleRoles = (await me.json()).roles
+      if (!Array.isArray(moduleRoles)) return unavailable(503)
+    } catch {
+      return unavailable(503)
+    }
   }
   if (modules && (!canManagePortalModules(moduleRoles) || !["GET", "PUT"].includes(method)))
     return NextResponse.json({ message: "Sign in as a customer administrator to manage portal modules." },

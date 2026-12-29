@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic"
 export default async function Preview({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   const { state } = await searchParams
-  if (state === "pending" || state === "refused" || state === "failed" || state === "consent")
-    return <CustomerAccessView preview state={state} account={state === "consent" ? undefined :
+  if (state === "mfa" || state === "pending" || state === "refused" || state === "failed" || state === "consent")
+    return <CustomerAccessView preview state={state} account={state === "mfa" || state === "consent" ? undefined :
       { email: "member@example.test", tid: "11111111-2222-3333-4444-555555555555" }} />
   return <LoginView organisation={state !== "off"} preview />
 }

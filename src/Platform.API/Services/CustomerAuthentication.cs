@@ -87,7 +87,7 @@ internal static class CustomerAuthentication
                     if (context.HttpContext.Features.Get<Refused>()?.Reason != TokenRefusal.NoMfa) return;
                     context.HandleResponse();
                     context.Response.StatusCode = 401;
-                    await context.Response.WriteAsJsonAsync(new { message = "Sign in again with multifactor authentication." });
+                    await context.Response.WriteAsJsonAsync(new { code = "mfa_required", message = "Sign in again with multifactor authentication." });
                 };
             });
     }

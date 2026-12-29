@@ -1,7 +1,7 @@
 import NextAuth from "next-auth"
 import type { NextRequest } from "next/server"
 import { withForwardedOrigin } from "@/lib/auth-origin"
-import { clearOtherSession, customerApp, customerConfig, needsConsent } from "@/lib/customer-auth"
+import { clearOtherSession, customerApp, customerConfig, customerCookies, needsConsent } from "@/lib/customer-auth"
 
 async function handle(request: NextRequest) {
   const app = customerApp()
@@ -13,8 +13,10 @@ async function handle(request: NextRequest) {
     : !["/api/customer-auth/signin/customer", "/api/customer-auth/signout"].includes(path)))
     return new Response(null, { status: 404 })
   const forwarded = withForwardedOrigin(request)
-  let consent = false
-  const { handlers } = NextAuth(customerConfig(app, forwarded.nextUrl.protocol === "https:", fetch, () => { consent = true }))
+  const secure = forwarded.nextUrl.protocol === "https:"
+  let problem: string | undefined
+  // Each request needs its own NextAuth instance because discovery metadata changes with the tenant.
+  const { handlers } = NextAuth(customerConfig(app, secure, fetch, state => { problem = state }))
   if (!get) {
     if (request.nextUrl.search) return new Response(null, { status: 400 })
     return handlers.POST(forwarded)
@@ -22,8 +24,16 @@ async function handle(request: NextRequest) {
   const response = await handlers.GET(forwarded)
   if (!callback) return response
   const params = request.nextUrl.searchParams
-  if (consent || needsConsent(params.get("error"), params.get("error_description")))
-    return Response.redirect(new URL("/customer-access?error=consent", forwarded.url), 303)
+  if (needsConsent(params.get("error"), params.get("error_description"))) problem = "consent"
+  if (problem) {
+    const headers = new Headers({ Location: new URL("/customer-access?error=" + problem, forwarded.url).href })
+    for (const line of response.headers.getSetCookie()) headers.append("Set-Cookie", line)
+    // Auth.js may drop its cleanup cookies when the provider returns an error.
+    const cookies = customerCookies(secure)
+    for (const cookie of [cookies.state, cookies.nonce, cookies.pkceCodeVerifier])
+      headers.append("Set-Cookie", cookie.name + "=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : ""))
+    return new Response(null, { status: 303, headers })
+  }
   return clearOtherSession(request, response, true)
 }
 

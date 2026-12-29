@@ -1,7 +1,7 @@
 import { createHmac, createPublicKey, verify } from "node:crypto"
 import { customFetch } from "@auth/core"
 import type { NextAuthConfig } from "next-auth"
-import type { JWT } from "next-auth/jwt"
+import { forgetRefresh, identity, refreshCustomer } from "./customer-refresh.ts"
 import { getPlatformApiUrl } from "./api.ts"
 
 const microsoft = "https://login.microsoftonline.com"
@@ -12,12 +12,15 @@ const personal = "9188040d-6c67-4c5b-b112-36a304b66dad"
 const guid = (value: unknown): value is string => typeof value === "string" &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) && !/^0[-0]+$/.test(value)
 
+const runtime = globalThis as typeof globalThis & { customerConfigWarned?: boolean }
+
 export function customerApp() {
   const clientId = process.env.CUSTOMER_PORTAL_CLIENT_ID?.trim().toLowerCase()
   const clientSecret = process.env.CUSTOMER_PORTAL_CLIENT_SECRET?.trim()
   if (!clientId && !clientSecret) return null
-  if (!guid(clientId) || !clientSecret || clientId === process.env.AZURE_AD_CLIENT_ID?.toLowerCase()) {
-    console.warn("Customer sign-in disabled. Check CUSTOMER_PORTAL_CLIENT_ID and CUSTOMER_PORTAL_CLIENT_SECRET.")
+  if (!guid(clientId) || !clientSecret || clientId === process.env.AZURE_AD_CLIENT_ID?.trim().toLowerCase()) {
+    if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check CUSTOMER_PORTAL_CLIENT_ID and CUSTOMER_PORTAL_CLIENT_SECRET.")
+    runtime.customerConfigWarned = true
     return null
   }
   return { clientId, clientSecret }
@@ -104,6 +107,10 @@ export async function customerStatus(access: string, method: "POST" | "GET", sen
     const response = await send(getPlatformApiUrl() + "/api/v1/customer-sign-in", {
       method, headers: { Authorization: "Bearer " + access }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
     })
+    if (response.status === 401) {
+      const problem = await response.json().catch(() => null)
+      return problem?.code === "mfa_required" ? "mfa" as const : "denied" as const
+    }
     if (response.ok) {
       const { status } = await response.json()
       if (status === "pending" || status === "approved" || status === "refused") return status as "pending" | "approved" | "refused"
@@ -112,30 +119,28 @@ export async function customerStatus(access: string, method: "POST" | "GET", sen
   return "failed" as const
 }
 
-export function customerConfig(app: NonNullable<ReturnType<typeof customerApp>>, secure: boolean, send = fetch, consent = () => {}): NextAuthConfig {
+export function customerConfig(app: NonNullable<ReturnType<typeof customerApp>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied") => void = () => {}): NextAuthConfig {
   const root = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET
   if (!root) throw new Error("Missing session secret.")
   const scope = "openid profile email offline_access api://" + app.clientId + "/access_as_user"
-  async function refresh(token: JWT) {
-    if (!token.refreshToken) return Date.now() < Number(token.accessTokenExpiresAt) ? token : null
-    if (Date.now() < Number(token.accessTokenExpiresAt) - 60000) return token
+  async function renew(access: string, refreshToken: string) {
     try {
       const response = await send(endpoint, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
         body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret,
-          grant_type: "refresh_token", refresh_token: String(token.refreshToken), scope }),
+          grant_type: "refresh_token", refresh_token: refreshToken, scope }),
       })
       const data = await response.json()
-      if (["invalid_grant", "interaction_required", "login_required", "consent_required"].includes(data.error)) return null
+      if (["invalid_grant", "interaction_required", "login_required", "consent_required"].includes(data.error)) return "rejected" as const
       if (response.ok && data.access_token && data.expires_in > 0) {
-        const previous = payload(String(token.accessToken))
-        const next = payload(data.access_token)
-        if (previous.oid !== next.oid || previous.tid !== next.tid) return null
-        return { ...token, accessToken: data.access_token, accessTokenExpiresAt: Date.now() + data.expires_in * 1000,
-          refreshToken: data.refresh_token ?? token.refreshToken, error: undefined }
+        const previous = identity(access)
+        const next = identity(data.access_token)
+        if (previous.oid !== next.oid || previous.tid !== next.tid) return "mismatch" as const
+        return { accessToken: data.access_token, accessTokenExpiresAt: Date.now() + data.expires_in * 1000,
+          refreshToken: data.refresh_token ?? refreshToken }
       }
     } catch { /* Keep the session through a temporary outage. */ }
-    return { ...token, error: "RefreshAccessTokenError" }
+    return "outage" as const
   }
   return {
     basePath: "/api/customer-auth", trustHost: true, cookies: customerCookies(secure),
@@ -145,20 +150,29 @@ export function customerConfig(app: NonNullable<ReturnType<typeof customerApp>>,
     providers: [{
       id: "customer", name: "Customer", type: "oidc", issuer: authority + "/v2.0", ...app,
       client: { token_endpoint_auth_method: "client_secret_post" },
-      checks: ["pkce", "state", "nonce"], [customFetch]: customerFetch(send, consent),
+      checks: ["pkce", "state", "nonce"], [customFetch]: customerFetch(send, () => problem("consent")),
       authorization: { url: authority + "/oauth2/v2.0/authorize", params: { scope, prompt: "select_account" } },
       profile(profile) {
         return { id: profile.oid, name: profile.name ?? profile.preferred_username, email: profile.preferred_username ?? profile.email }
       },
     }],
+    events: {
+      signOut(event) {
+        if ("token" in event && event.token) forgetRefresh(app.clientId, event.token)
+      },
+    },
     callbacks: {
       redirect({ baseUrl, url }) {
         return baseUrl + (url === "/login" || url === baseUrl + "/login" ? "/login" : "/dashboard")
       },
       async jwt({ token, account, user }) {
-        if (!account) return refresh(token)
+        if (!account) return refreshCustomer(app.clientId, token, () => renew(String(token.accessToken), String(token.refreshToken)))
         if (!account.access_token || !account.expires_at) throw new Error("Incomplete sign-in.")
         const status = await customerStatus(account.access_token, "POST", send)
+        if (status === "mfa" || status === "denied") {
+          problem(status)
+          throw new Error("Customer sign-in refused.")
+        }
         if (status === "failed") throw new Error("Access check unavailable.")
         return { name: user.name, email: user.email, accessToken: account.access_token,
           accessTokenExpiresAt: account.expires_at * 1000,

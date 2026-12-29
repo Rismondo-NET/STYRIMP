@@ -59,7 +59,7 @@ SECTIONS = {HOST: "Console and network",
             TENANT: "1. Sign-in app | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
             "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Partner Center > Settings > Account settings > App management\nA separate app, not the sign-in app. Example client ID format\n22222222-2222-2222-2222-222222222222",
             "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
-SECRET = {KEY, PASS, PORTAL, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
+SECRET = {KEY, PASS, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
 
 
 class Problem(Exception):
@@ -97,6 +97,10 @@ def redirects(a):
     print(address(a) + "/api/auth/callback/azure-ad")
     if a.get(EXTERNAL):
         print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
+    if a.get(PORTAL) and a.get(PORTAL_SECRET):
+        print("Customer portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
+        if a.get(EXTERNAL):
+            print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
 
 
 def relevant(key, a):
@@ -142,6 +146,8 @@ def check_names(chain, a):
 def validate(key, value, a):
     if "'" in value or not value.isprintable():
         return "Remove single quotes and control characters."
+    if key == PORTAL_SECRET and value and not value.strip():
+        return "Enter the customer app secret or leave it empty."
     if key in (HOST, EXTERNAL):
         if len(value) > 253 or "." not in value or not all(
                 re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
@@ -356,11 +362,7 @@ def review(a, root, version, adding, bundle=None):
             value = "entered" if value else "generate" if key == KEY else "skipped"
         print(textwrap.fill(f"{i:2}. {FIELDS[key][0]}  {value or 'none'}", width=79))
     redirects(a)
-    if a[PORTAL] and a[PORTAL_SECRET]:
-        print("Customer portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
-        if a.get(EXTERNAL):
-            print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
-    elif a[PORTAL] or a[PORTAL_SECRET]:
+    if bool(a[PORTAL]) != bool(a[PORTAL_SECRET]):
         print(f"Customer sign-in stays off. Set both {PORTAL} and {PORTAL_SECRET}.")
     return keys
 

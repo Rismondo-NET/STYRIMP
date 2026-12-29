@@ -764,6 +764,16 @@ UPDATE_GITHUB_TOKEN={TOKEN}
                 self.assertFalse(self.journal.exists())
                 self.assertEqual(self.env.read_text(), f"SKYE_VERSION='{installed}'\n")
 
+    def test_external_customer_callback(self):
+        for key in ("CUSTOMER_PORTAL_CLIENT_ID", "CUSTOMER_PORTAL_CLIENT_SECRET"):
+            with self.env.open("a") as stream:
+                stream.write(f"{key}='customer-fixture'\n")
+            result = subprocess.run(["bash", self.source / "deploy/external-host.sh", "new.example.test"],
+                                    env=self.environment, check=True, capture_output=True, text=True)
+            self.assertEqual("https://new.example.test/api/customer-auth/callback/customer" in result.stdout,
+                             key.endswith("_SECRET"))
+            self.assertNotIn("customer-fixture", result.stdout)
+
     def test_external_host_and_restore_both_archive_names(self):
         with self.env.open("a") as stream:
             stream.write("SKYE_EXTERNAL_HOSTNAME='old.example.test'\n")

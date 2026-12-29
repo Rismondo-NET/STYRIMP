@@ -114,8 +114,14 @@ esac
             file.write(f"CUSTOMER_PORTAL_CLIENT_ID={portal}\nCUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
         out = self.invoke(args=AUTO)
         self.assertIn("/api/customer-auth/callback/customer", out)
-        self.assertNotIn(portal, out)
+        self.assertIn(portal, out)
+        self.assertIn("/api/customer-auth/callback/customer", out.split("Installed. Local API")[-1])
         self.assertIn(f"CUSTOMER_PORTAL_CLIENT_SECRET='{SECRET}'", self.env.read_text())
+
+    def test_customer_secret_cannot_be_spaces(self):
+        with (self.base / "answers").open("a") as file:
+            file.write("CUSTOMER_PORTAL_CLIENT_SECRET='   '\n")
+        self.assertIn("Enter the customer app secret", self.invoke(args=AUTO, ok=False))
 
     def test_partial_customer_app(self):
         with (self.base / "answers").open("a") as file:

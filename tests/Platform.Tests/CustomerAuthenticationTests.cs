@@ -150,6 +150,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         var response = await noMfa.PostAsync(SignIn, null, Token);
         Assert.Equal(Unauthorized, response.StatusCode);
         Assert.Contains("multifactor", await response.Content.ReadAsStringAsync(Token));
+        Assert.Equal("mfa_required", (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Token)).GetProperty("code").GetString());
 
         using var other = Create(factory, keyTenant: b);
         using var wrongKey = Client(other, Jwt(a));

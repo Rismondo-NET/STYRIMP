@@ -35,7 +35,8 @@ function answer(request, response) {
   if (url.pathname === "/organizations/oauth2/v2.0/token") return send(200, state.exchange)
   if (url.pathname === "/common/discovery/v2.0/keys") return send(200, { keys: [state.key] })
   if (url.pathname.endsWith("/oauth2/v2.0/token")) return state.refreshError ? send(400, state.refreshError) : send(200, { access_token: `x.${Buffer.from(JSON.stringify(state.claims)).toString("base64url")}.x`, expires_in: 3600 })
-  if (url.pathname === "/api/v1/customer-sign-in") return send(200, { status: state.access })
+  if (url.pathname === "/api/v1/customer-sign-in") return send(state.signInStatus ?? 200, { status: state.access, code: state.signInCode })
+  if (url.pathname === "/api/me" && state.nonJson) return response.end("unavailable")
   if (url.pathname === "/api/me" && state.meStatus) return send(state.meStatus, {})
   if (url.pathname === "/api/auth/sync-login" && state.syncReady) return send(200, { userId: "u" })
   if (state.refusal) return send(403, { message: state.refusal })
@@ -571,6 +572,7 @@ test("optional organisation login, portal access withdrawal and console separati
       access_token: ("x." + part({ ...identity, roles: ["Partner.Admin"] }) + ".").padEnd(4096, "x"),
       refresh_token: "r".repeat(2048), token_type: "Bearer", expires_in: 3600 } }
   calls.length = 0
+  const before = new Map(jar)
   const callback = await action("callback/customer?code=local&state=" + params.get("state"))
   assert.equal(callback.headers.get("location"), "http://portal.example.test/dashboard")
   assert.equal(calls.filter(path => path === "POST /api/v1/customer-sign-in").length, 1)
@@ -578,12 +580,42 @@ test("optional organisation login, portal access withdrawal and console separati
   const cookie = cookies()
   assert.ok(cookie.length > 8192 && cookie.length < 12288)
   assert.equal((await page("/dashboard", cookie)).status, 200)
+  for (const [status, code, error, text] of [[401, "mfa_required", "mfa", "multifactor authentication"],
+    [401, undefined, "denied", "You cannot open the customer portal"], [429, undefined, null, "Sign-in not finished"]]) {
+    jar.clear()
+    for (const [key, value] of before) jar.set(key, value)
+    state.signInStatus = status
+    state.signInCode = code
+    const failed = await action("callback/customer?code=local&state=" + params.get("state"))
+    assert.ok(![...jar.keys()].some(name => name.startsWith("customer.session")))
+    const target = new URL(failed.headers.get("location"))
+    assert.equal(target.pathname, "/customer-access")
+    if (error) assert.equal(target.searchParams.get("error"), error)
+    const body = await (await page(target.pathname + target.search, cookie)).text()
+    assert.ok(body.includes(text))
+    assert.ok(body.includes('href="/login"'))
+  }
+  state.signInStatus = undefined
+  assert.ok((await (await page("/customer-access?error=consent", cookie)).text()).includes('href="/login"'))
+  assert.ok((await (await page("/customer-access?error=check", cookie)).text()).includes('href="/dashboard"'))
+  assert.equal((await page("/login", cookie)).status, 200)
+  for (const name of ["state", "pkce", "nonce"])
+    assert.ok(consent.headers.getSetCookie().some(line => line.startsWith("customer." + name + "=;")))
   assert.equal((await page("/msp/overview", cookie)).headers.get("location"), "/dashboard")
   assert.equal((await page("/api/v1/admin/customers", cookie)).status, 403)
   const modules = "/api/v1/customers/" + customer + "/modules"
   assert.equal((await page(modules, cookie)).status, 403)
   state.roles = ["Customer.Admin"]
   assert.equal((await page(modules, cookie)).status, 200)
+  for (const status of [401, 403, 502, 429]) {
+    state.meStatus = status
+    const result = await page(modules, cookie)
+    assert.equal(result.status, [401, 403].includes(status) ? status : 503)
+    assert.equal(result.headers.get("cache-control"), "no-store")
+  }
+  state.nonJson = true
+  assert.equal((await page(modules, cookie)).status, 503)
+  state.nonJson = false
   state.meStatus = 403
   for (const path of ["/dashboard", "/orders", "/activity", "/licenses", "/azure", "/billing", "/settings/modules", "/devices/autopilot/devices"])
     assert.equal((await page(path, cookie)).headers.get("location"), "/customer-access", path)

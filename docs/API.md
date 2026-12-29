@@ -45,7 +45,7 @@ The web server calls the status routes below directly. Its general browser proxy
   again next minute.
 - Both require the customer scheme and return `{ status, message }`. Status is `pending`, `approved` or
   `refused`. A refusal does not distinguish an unknown tenant from an unknown person. Missing MFA
-  evidence returns 401 with a sign-in instruction.
+  evidence returns 401 with `code` set to `mfa_required` and a sign-in instruction.
 - Only an approved person of an active customer with sign-in enabled and no access hold can open the
   customer routes, profile, modules and alert preferences. Role and module changes apply on the next request.
 

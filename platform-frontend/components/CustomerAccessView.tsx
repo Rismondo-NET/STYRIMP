@@ -4,7 +4,8 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 
 const messages = {
   pending: ["Pending approval", "You requested access to the customer portal. Your partner will decide whether to approve your request."],
-  refused: ["Access refused", "Access to the customer portal was refused. Contact your partner for help."],
+  refused: ["Access refused", "You cannot open the customer portal. Contact your partner."],
+  mfa: ["Multifactor authentication needed", "Sign in again with multifactor authentication to open the customer portal."],
   failed: ["Sign-in not finished", "STYRIMP could not check your access. Try again in a moment."],
   consent: ["Administrator approval needed", "Ask your organisation’s Microsoft administrator to approve this app. Then try signing in again."],
 }
@@ -27,8 +28,8 @@ export default function CustomerAccessView({ state, account, preview = false }: 
           <strong>Account</strong><p>{account?.email || account?.name || "Name unavailable"}</p>
           <strong>Organisation (tenant ID)</strong><p>{account?.tid}</p>
         </div>}
-        {state !== "refused" && <a className="ui-button ui-button-default ui-button-size-default auth-secondary-button"
-          href={preview ? "?state=on" : account ? "/dashboard" : "/login"}>{state === "pending" ? "Check again" : "Try again"}</a>}
+        {(state !== "refused" || !account) && <a className="ui-button ui-button-default ui-button-size-default auth-secondary-button"
+          href={preview ? "?state=on" : account ? "/dashboard" : "/login"}>{state === "pending" ? "Check again" : state === "mfa" || state === "refused" ? "Sign in again" : "Try again"}</a>}
         {account && <SignOutButton organisation preview={preview} />}
       </CardContent>
     </Card>
