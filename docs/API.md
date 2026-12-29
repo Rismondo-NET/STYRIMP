@@ -1833,6 +1833,10 @@ without contacting FLYTIMP or starting a refresh. Each row has `customerId`, `na
 `status`, `linked`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`, `showToCustomer`,
 `summaryAt`, `lastAttemptAt`, `userErrorReason`, `state`, `ready` and `readyReason`.
 Unlinked customers have null connection details and visibility off.
+The list and partner status may also include `portalVisible`. This indicates whether the report
+is available to signed-in customer users. It requires `showToCustomer`, active customer status
+and no installation or customer access hold. Software has no separate portal module switch.
+A failed refresh does not withdraw access to a saved report.
 
 The list and partner status share the same readiness rules. A successful report is required.
 A rejected or unreadable credential, a customer mismatch or an expiry date before today in

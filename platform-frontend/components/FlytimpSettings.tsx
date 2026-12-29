@@ -12,29 +12,31 @@ import { formatDate, formatDateTime } from "@/lib/datetime"
 import { statusCategories } from "@/lib/inventory-table"
 import { buildConsoleLinks } from "@/lib/navigation"
 
-const labels = { not_configured: "Not set up", ready: "Ready", needs_attention: "Needs attention", unavailable: "Unavailable" }
+import { connectionLabels as labels, FlytimpStatus, portalVisibility, reportAge, useReportClock } from "./FlytimpStatus"
+
 type Connection = {
   customerId: string; name: string; tenantId: string; status: string
   linked: boolean; state: keyof typeof labels; readyReason: string | null; userErrorReason: string | null
-  baseUrl: string | null; flytimpCustomerName: string | null; showToCustomer: boolean
+  baseUrl: string | null; flytimpCustomerName: string | null; showToCustomer: boolean; portalVisible?: boolean
   credentialExpiresAt: string | null; summaryAt: string | null; lastAttemptAt: string | null
 }
 type Row = Connection & { id: string }
 type Match = { flytimpCustomerId: string; flytimpCustomerName: string; tenantId: string }
 const status = (row: Row) => labels[row.state]
-const columns: Column<Row>[] = [
+const columns = (now: number): Column<Row>[] => [
   { key: "customer", label: "Customer", width: 240, min: 145, max: 440, text: row => row.name },
-  { key: "state", label: "Status", width: 158, min: 130, max: 280, text: status,
+  { key: "state", label: "Connection", width: 158, min: 130, max: 280, text: status,
     cell: row => <Badge variant={row.state === "ready" ? "success" : row.state === "needs_attention" ? "pending" : row.state === "unavailable" ? "destructive" : "neutral"}>{status(row)}</Badge> },
   { key: "workspace", label: "FLYTIMP customer", width: 185, min: 125, max: 400, text: row => row.flytimpCustomerName },
   { key: "address", label: "Address", width: 240, min: 120, max: 500, text: row => row.baseUrl },
   { key: "expiry", label: "Credential expiry", width: 162, min: 120, max: 300, text: row => formatDate(row.credentialExpiresAt), sort: row => row.credentialExpiresAt },
-  { key: "report", label: "Last report (Vienna time)", width: 224, min: 125, max: 300, text: row => formatDateTime(row.summaryAt), sort: row => row.summaryAt },
-  { key: "visible", label: "Shown to customer", width: 178, min: 120, max: 300, text: row => row.showToCustomer ? "Yes" : "No" },
+  { key: "report", label: "Saved report", width: 174, min: 125, max: 300, text: row => reportAge(row.summaryAt, now), sort: row => row.summaryAt },
+  { key: "visible", label: "Customer portal", width: 210, min: 120, max: 300, text: row => portalVisibility(row, row.status === "active") },
 ]
 const defaults = { keys: ["customer", "state", "workspace", "report", "visible"], widths: {}, height: 56 }
 
 export default function FlytimpSettings({ userId, request = fetch, preview = false }: { userId: string; request?: typeof fetch; preview?: boolean }) {
+  const now = useReportClock()
   const params = useSearchParams()
   const customer = params.get("customerId")
   const opened = params.get("setup") === "1" && customer ? customer : undefined
@@ -62,7 +64,7 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
     {list.isError ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
       : !list.data ? <p>Loading FLYTIMP connections...</p>
       : <InventoryTable selectable={false} key={customer} noun="customers" label="FLYTIMP connections" storageKey={`styrimp:inventory:flytimp:${userId}`}
-        rows={category.rows} detailRows={all} columns={columns} defaults={defaults} opened={opened}
+        rows={category.rows} detailRows={all} columns={columns(now)} defaults={defaults} opened={opened}
         category={{ ...category, label: "Connection status", change: setView }} filters={[]}
         search={search} placeholder="Search customers or addresses" onSearch={setSearch}
         clear={() => { setSearch(""); setView("") }}
@@ -128,15 +130,14 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
     {suspended && <p className="notice-banner notice-banner-warning">This customer is suspended. Reactivate the customer before setting up or checking FLYTIMP.</p>}
     {error && <p role="alert" className="field-error-text">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    <FlytimpStatus data={row} active={!suspended} />
     {row.linked && <>
       <div>
         <h3>FLYTIMP customer {row.flytimpCustomerName}</h3>
         <p className="detail-mono">{row.baseUrl}</p>
       </div>
       <div>
-        <strong>{status(row)}</strong>
         <p>{row.readyReason || row.userErrorReason}</p>
-        <p className="table-secondary-text">Last report (Vienna time) {formatDateTime(row.summaryAt, "unknown")}</p>
         <p className="table-secondary-text">Last read attempt {formatDateTime(row.lastAttemptAt, "unknown")}</p>
         <p className="table-secondary-text">Credential expiry {formatDate(row.credentialExpiresAt, "not recorded")}</p>
       </div>

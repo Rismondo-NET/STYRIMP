@@ -5,6 +5,7 @@ import type { AttentionItem } from "@/lib/overview-attention"
 import { useQuery } from "@tanstack/react-query"
 import { CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import type { connectionLabels } from "./FlytimpStatus"
 import { formatDateTime } from "@/lib/datetime"
 
 type Summary = {
@@ -20,7 +21,8 @@ export type SoftwareStatus = {
   linked?: boolean
   ready?: boolean
   readyReason?: string | null
-  state?: string
+  state?: keyof typeof connectionLabels
+  portalVisible?: boolean
   summary: Summary | null
   summaryAt: string | null
   unavailable: boolean
@@ -108,7 +110,7 @@ export function SoftwareSummary({ data, settings, disabled, refresh }: {
     </div>
     <div>
       <p>{report ? `${report.total ?? "Unknown"} ${report.total === 1 ? "app" : "apps"} · ${counts(report)} · ${report.openIssues ?? "Unknown"} open update ${report.openIssues === 1 ? "issue" : "issues"}` : "No data yet"}</p>
-      <p className="table-secondary-text">Newest report {formatDateTime(report?.newestReportAt, "unknown")} · Last read {formatDateTime(data.summaryAt, "unknown")}</p>
+      <p className="table-secondary-text">Newest report {formatDateTime(report?.newestReportAt, "unknown")}</p>
     </div>
     {report?.apps?.length ? <details>
       <summary>App status ({report.apps.length} shown)</summary>

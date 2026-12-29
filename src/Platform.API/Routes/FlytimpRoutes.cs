@@ -39,16 +39,18 @@ public static class FlytimpRoutes
                               orderby customer.Name, customer.Id
                               select new
                               {
-                                  customerId = customer.Id, customer.Name, customer.TenantId, customer.Status,
+                                  customerId = customer.Id, customer.Name, customer.TenantId, customer.Status, customer.AccessHold,
                                   linked = link != null, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
                                   showToCustomer = link != null && link.ShowToCustomer,
                                   link.SummaryAt, link.LastAttemptAt, link.UserErrorReason
                               }).ToListAsync(token);
+            var paused = await db.Access.IsHeldAsync(token);
             return Results.Ok(rows.Select(row =>
             {
                 var health = FlytimpHealth.Check(row.linked, row.SummaryAt, row.CredentialExpiresAt, row.UserErrorReason);
                 return new { row.customerId, row.Name, row.TenantId, row.Status, row.linked, row.BaseUrl,
                     row.FlytimpCustomerName, row.CredentialExpiresAt, row.showToCustomer, row.SummaryAt,
+                    portalVisible = row.showToCustomer && row.Status == "active" && !row.AccessHold && !paused,
                     row.LastAttemptAt, row.UserErrorReason, health.State, health.Ready, health.ReadyReason };
             }));
         }).RequireAuthorization().WithMetadata(new NoStore());
@@ -70,8 +72,9 @@ public static class FlytimpRoutes
 
         async Task<IResult> Status(Guid id, PlatformDbContext db, FlytimpRefresh refresh, bool portal, bool manual, CancellationToken token, bool storedOnly = false)
         {
-            var status = await db.Customers.Where(c => c.Id == id).Select(c => c.Status).SingleOrDefaultAsync(token);
-            if (status == null) return jsonMessage(404, "Customer not found. Choose another customer.");
+            var customer = await db.Customers.Where(c => c.Id == id).Select(c => new { c.Status, c.AccessHold }).SingleOrDefaultAsync(token);
+            if (customer == null) return jsonMessage(404, "Customer not found. Choose another customer.");
+            var status = customer.Status;
             if (manual && status != "active") return jsonMessage(409, "Reactivate the customer before refreshing software.");
             if (manual && await refresh.Run(id, true) is { } refusal) return jsonMessage(refusal.Status, refusal.Message);
             var link = await db.FlytimpLinks.AsNoTracking().SingleOrDefaultAsync(l => l.CustomerId == id, token);
@@ -81,13 +84,14 @@ public static class FlytimpRoutes
             if (link == null)
             {
                 var baseUrl = await db.FlytimpLinks.OrderByDescending(l => l.CreatedAt).Select(l => l.BaseUrl).FirstOrDefaultAsync(token);
-                return Results.Ok(new { linked = false, baseUrl, health.State, health.Ready, health.ReadyReason });
+                return Results.Ok(new { linked = false, portalVisible = false, baseUrl, health.State, health.Ready, health.ReadyReason });
             }
             var refreshing = !storedOnly && !manual && status == "active" && refresh.Due(link);
             if (refreshing) _ = refresh.Run(id, false);
             var summary = FlytimpClient.Current(link.Summary, link.SummaryAt);
             if (portal) return Results.Ok(new { summary, link.SummaryAt, refreshing, unavailable = link.UserErrorReason != null });
-            return Results.Ok(new { linked = true, health.State, health.Ready, health.ReadyReason, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
+            var portalVisible = link.ShowToCustomer && status == "active" && !customer.AccessHold && !await db.Access.IsHeldAsync(token);
+            return Results.Ok(new { linked = true, portalVisible, health.State, health.Ready, health.ReadyReason, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
                 link.ShowToCustomer, summary, link.SummaryAt, link.LastAttemptAt, link.UserErrorReason, refreshing,
                 unavailable = link.UserErrorReason != null });
         }

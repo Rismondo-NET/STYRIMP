@@ -274,7 +274,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
     private Task<HttpResponseMessage> Show(bool show = true) =>
         admin.PutAsJsonAsync(path + "/visibility", new { showToCustomer = show }, Token);
 
-    private async Task CheckState(string state, bool ready, bool shown)
+    private async Task CheckState(string state, bool ready, bool shown, bool? visible = null)
     {
         var list = await admin.GetAsync(ListPath, Token);
         Assert.True(list.Headers.CacheControl?.NoStore);
@@ -288,8 +288,23 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
             Assert.Equal(state, value.GetProperty("state").GetString());
             Assert.Equal(ready, value.GetProperty("ready").GetBoolean());
             Assert.Equal(ready, value.GetProperty("readyReason").GetString() == null);
+            Assert.Equal(visible ?? shown, value.GetProperty("portalVisible").GetBoolean());
             Assert.Equal(shown, value.TryGetProperty("showToCustomer", out var flag) && flag.GetBoolean());
         }
+    }
+
+    [Theory]
+    [InlineData("suspended", false)]
+    [InlineData("active", true)]
+    public async Task A_closed_portal_preserves_permission_and_connection_health(string status, bool held)
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        await CheckState("ready", true, true);
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, status).SetProperty(c => c.AccessHold, held), Token));
+        await CheckState("ready", true, true, visible: false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(portal, Token)).StatusCode);
     }
 
     [Fact]
