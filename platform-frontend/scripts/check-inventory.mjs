@@ -19,7 +19,9 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await resize(1280)
   await visit(page)
   // Before the width is known, the page must not draw every field below the name.
-  assert.ok(!(await evaluate("fetch(location.href).then(response => response.text())")).includes("<tbody"))
+  const [status, html] = await evaluate("fetch(location.href).then(async response => [response.status, await response.text()])")
+  assert.equal(status, 200)
+  assert.ok(!html.includes("<tbody"))
   await count(50)
   await button("Seats / units")
   await wait(`${first}.querySelector("small").textContent === "BUSINESS_1"`)
@@ -88,4 +90,51 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait('location.search.includes("customerId=")')
   await count(50)
   assert.equal(await evaluate('document.querySelectorAll("tbody input:checked").length'), 0)
+
+  await resize(1280)
+  await visit("admin-devices?state=inventory")
+  await count(50)
+  await wait(`${first}.innerText.includes("DEMO-120")`)
+  for (const [last, total] of [[49, 100], [99, 120]]) {
+    await evaluate(`${rows}[${last}].scrollIntoView()`)
+    await count(total)
+  }
+  await evaluate("scrollTo(0,0)")
+  await click("tbody input")
+  await click("details:has(select) summary")
+  await change("details select", "preview-office")
+  await count(50)
+  await wait('document.body.innerText.includes("1 selected (1 outside this view)")')
+  await button("Serial")
+  await wait(`${first}.innerText.includes("DEMO-001")`)
+  await button("Show selected")
+  await count(1)
+  assert.ok(await evaluate(`${first}.innerText.includes("DEMO-120")`))
+  await button("Show all results")
+  await count(50)
+  // Read the generated blob without saving a browser download.
+  await evaluate(`document.addEventListener("click", event => {
+    if (!event.target.matches("a[download]")) return
+    event.preventDefault()
+    window.csv = fetch(event.target.href).then(response => response.text())
+  }, true)`)
+  await click(".device-exports summary")
+  await button("Filtered devices (60)")
+  const csv = await evaluate("window.csv")
+  assert.deepEqual(csv.split("\n").slice(1).map(line => line.split(",")[0]),
+    Array.from({ length: 60 }, (_, i) => '"DEMO-' + String(2 * i + 1).padStart(3, "0") + '"'))
+  await click(".device-exports summary")
+  await button("Selected devices (1)")
+  assert.equal((await evaluate("window.csv")).split("\n")[1].split(",")[0], '"DEMO-120"')
+  for (const width of [360, 690]) {
+    await resize(width)
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px devices overflow")
+    if (width === 360) await wait('!document.querySelector("th [role=separator]")')
+  }
+  await visit("customer-devices?state=inventory")
+  await count(50)
+  await click("tbody button[aria-haspopup=dialog]")
+  await wait('document.querySelector("dialog[open] h2")?.innerText === "DEMO-120"')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
 }

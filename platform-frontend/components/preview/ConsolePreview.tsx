@@ -21,7 +21,7 @@ import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
 import { buildPreviewDrafts, buildPreviewMe, previewActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
-import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, groups } from "./fixtures"
+import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, groups } from "./fixtures"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
 
@@ -148,6 +148,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
         initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
-      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : fixtureRequest} />}
+      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
   </PortalShell>
 }
