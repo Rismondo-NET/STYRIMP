@@ -29,6 +29,29 @@ public sealed class ClientSecretCommandTests
     }
 
     [Fact]
+    public async Task Check_accepts_only_a_store_the_current_key_can_read_and_changes_nothing()
+    {
+        using var fixture = new RotationFixture();
+        await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-current");
+        var path = Path.Combine(fixture.Root, EncryptedClientSecretStore.FileName);
+        var good = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        async Task<int> Check(string? key = null)
+        {
+            var configuration = new ConfigurationBuilder().AddConfiguration(fixture.Configuration)
+                .AddInMemoryCollection(key == null ? [] : [new("CLIENT_SECRETS_ENCRYPTION_KEY", key)]).Build();
+            using var services = Services(configuration, fixture.Validator, fixture.Audit);
+            return await ClientSecretCommand.RunAsync(["--client-secrets", "check"], services);
+        }
+        Assert.Equal(0, await Check());
+        Assert.Equal(good, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
+        Assert.Equal(1, await Check(Convert.ToBase64String(Enumerable.Repeat((byte)9, 32).ToArray())));
+        await File.WriteAllBytesAsync(path, good[..(good.Length / 2)], TestContext.Current.CancellationToken);
+        Assert.Equal(1, await Check());
+        File.Delete(path);
+        Assert.Equal(0, await Check());
+    }
+
+    [Fact]
     public async Task Missing_environment_configuration_returns_only_a_safe_cli_error()
     {
         var configuration = new ConfigurationBuilder().Build();

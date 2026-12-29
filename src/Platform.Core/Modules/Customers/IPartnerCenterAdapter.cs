@@ -31,6 +31,8 @@ public sealed class PartnerCenterCustomerResult
     public string? Domain { get; init; }
     public string? ProviderErrorRaw { get; init; }
     public bool IsTransientError { get; init; }
+    /// <summary>Partner Center refused the integration app itself (401, 403 or a failed sign-in), so waiting will not help.</summary>
+    public bool IsCredentialRejected { get; init; }
 }
 
 public sealed class PartnerCenterDeviceBatchResult
