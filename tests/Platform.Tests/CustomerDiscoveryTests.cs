@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Routes;
 using Platform.Core.Modules.Customers;
 
 namespace Platform.Tests;
@@ -38,7 +40,7 @@ public sealed class CustomerDiscoveryTests(DatabaseFactory host) : IClassFixture
         var counts = await Counts();
         foreach (var code in new[] { 429, 401, 500 })
         {
-            host.PartnerCenter.Customers = () => throw new PartnerCenterApiException("private text", "private text", (HttpStatusCode)code, "12");
+            host.PartnerCenter.Customers = _ => throw new PartnerCenterApiException("private text", "private text", (HttpStatusCode)code, "12");
             var error = await admin.GetAsync(Path, Token);
             Assert.Equal(code == 429 ? 429 : 502, (int)error.StatusCode);
             if (code == 429) Assert.Equal("12", error.Headers.RetryAfter?.ToString());
@@ -47,7 +49,7 @@ public sealed class CustomerDiscoveryTests(DatabaseFactory host) : IClassFixture
 
         var pending = new TaskCompletionSource<IReadOnlyCollection<PartnerCenterCustomer>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.PartnerCenter.Customers = () => { started.TrySetResult(); return pending.Task; };
+        host.PartnerCenter.Customers = _ => { started.TrySetResult(); return pending.Task; };
         var first = admin.GetAsync(Path, Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
         var second = admin.GetAsync(Path, Token);
@@ -79,6 +81,52 @@ public sealed class CustomerDiscoveryTests(DatabaseFactory host) : IClassFixture
         Assert.Equal(added.Customer.Id, again.GetProperty("items")[2].GetProperty("customerId").GetGuid());
         Assert.Equal(before + 4, host.PartnerCenter.Calls.Count);
         Assert.All(host.PartnerCenter.Calls.Skip(before), call => Assert.Equal(nameof(IPartnerCenterAdapter.GetCustomersAsync), call.Method));
+    }
+}
+
+public sealed class CustomerDiscoveryEdgeTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private const string Path = "/api/v1/admin/customers/partner-center";
+
+    [Fact]
+    public async Task One_tenant_with_several_records_or_notations_is_one_complete_row()
+    {
+        var admin = await host.AddPartnerAsync();
+        var tenant = Guid.Parse("00000000-0000-0000-0000-0000000000aa");
+        await host.AddCustomerAsync(configure: c => { c.TenantId = tenant.ToString().ToUpperInvariant(); c.Status = "suspended"; });
+        var active = (await host.AddCustomerAsync(configure: c => c.TenantId = tenant.ToString())).Customer;
+        host.PartnerCenter.Customers = _ => Task.FromResult<IReadOnlyCollection<PartnerCenterCustomer>>([
+            new(tenant, null, null, "reseller"), new(tenant, "Alpine", "alpine.example", "advisor"),
+            new(Guid.Parse("00000000-0000-0000-0000-0000000000ab"), "alpine", null, null)]);
+        var rows = (await admin.GetFromJsonAsync<JsonElement>(Path, Token)).GetProperty("items");
+        Assert.Equal(2, rows.GetArrayLength());
+        Assert.Equal(active.Id, rows[0].GetProperty("customerId").GetGuid());
+        Assert.Equal("Alpine", rows[0].GetProperty("name").GetString());
+        Assert.Equal("alpine.example", rows[0].GetProperty("domain").GetString());
+        Assert.Equal("reseller, advisor", rows[0].GetProperty("relationship").GetString());
+        Assert.All(rows.EnumerateArray(), row => Assert.Contains("same name", row.GetProperty("duplicateReason").GetString()));
+        var refused = await (await host.AddPartnerAsync("Partner.DeviceOperator")).GetAsync(Path, Token);
+        Assert.True(refused.Headers.CacheControl?.NoStore);
+    }
+
+    [Fact]
+    public async Task Waiting_requests_share_a_read_that_survives_the_first_request()
+    {
+        var pending = new TaskCompletionSource<IReadOnlyCollection<PartnerCenterCustomer>>();
+        host.PartnerCenter.Customers = token => pending.Task.WaitAsync(token);
+        using var scope = host.Factory.Services.CreateScope();
+        var adapter = scope.ServiceProvider.GetRequiredService<IPartnerCenterAdapter>();
+        var cache = ActivatorUtilities.CreateInstance<CustomerDiscoveryCache>(host.Factory.Services);
+        var before = host.PartnerCenter.Calls.Count;
+        using var closed = new CancellationTokenSource();
+        var first = cache.ReadAsync(adapter, closed.Token);
+        var second = cache.ReadAsync(adapter, Token);
+        Assert.Equal(before + 1, host.PartnerCenter.Calls.Count);
+        closed.Cancel();
+        pending.SetResult([]);
+        Assert.Same(await first, await second);
+        Assert.Equal(before + 1, host.PartnerCenter.Calls.Count);
     }
 }
 
@@ -142,7 +190,30 @@ public sealed class CustomerPageTests
         Assert.Equal(2, page);
     }
 
+    [Fact]
+    public async Task An_empty_page_may_follow_the_advertised_total()
+    {
+        var page = 0;
+        using var adapter = Create(_ => ++page < 3
+            ? Json(new { totalCount = 2, items = new[] { Item(page) }, continuationToken = $"page{page}" })
+            : Json(new { totalCount = 0, items = Array.Empty<object>(), continuationToken = "" }));
+        Assert.Equal(2, (await adapter.GetCustomersAsync(Token)).Count);
+        Assert.Equal(3, page);
+    }
+
+    [Fact]
+    public async Task A_link_with_its_seek_in_the_address_and_no_total_is_followed()
+    {
+        using var adapter = Create(request => request.RequestUri!.Query.Contains("seek=two")
+            ? Json(new { items = new[] { Item(2) } })
+            : Json(new { totalCount = (int?)null, items = new[] { Item(1) },
+                links = new { next = new { uri = "/v1/customers?seek=two", method = "get", headers = (object?)null } } }));
+        Assert.Equal(2, (await adapter.GetCustomersAsync(Token)).Count);
+    }
+
     [Theory]
+    [InlineData("again")]
+    [InlineData("surplus")]
     [InlineData("repeat")]
     [InlineData("endless")]
     [InlineData("missing")]
@@ -158,6 +229,8 @@ public sealed class CustomerPageTests
             Assert.InRange(page, 1, 100);
             return fault switch
             {
+                "again" => Json(new { totalCount = 2, items = new[] { Item(1) }, continuationToken = page == 1 ? "next" : null }),
+                "surplus" => Json(new { totalCount = 2, items, continuationToken = page < 3 ? $"page{page}" : null }),
                 "broken" => new(HttpStatusCode.OK) { Content = new StringContent("{") },
                 "tenant" => Json(new { totalCount = 1, items = new[] { new { id = "unrelated", companyProfile = new { } } } }),
                 "missing" => Json(new { totalCount = 2, items }),

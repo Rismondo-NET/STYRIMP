@@ -5,7 +5,7 @@ using Platform.Core.Modules.Customers;
 
 namespace Platform.API.Routes;
 
-internal sealed class CustomerDiscoveryCache
+internal sealed class CustomerDiscoveryCache(IHostApplicationLifetime lifetime)
 {
     internal sealed record Snapshot(DateTimeOffset ReadAt, IReadOnlyCollection<PartnerCenterCustomer> Customers);
     private readonly SemaphoreSlim gate = new(1);
@@ -17,7 +17,8 @@ internal sealed class CustomerDiscoveryCache
         try
         {
             if (snapshot != null && snapshot.ReadAt.AddMinutes(1) > DateTimeOffset.UtcNow) return snapshot;
-            var customers = await adapter.GetCustomersAsync(token);
+            // Others may wait for this read, so it does not end with the request that started it.
+            var customers = await adapter.GetCustomersAsync(lifetime.ApplicationStopping);
             return snapshot = new(DateTimeOffset.UtcNow, customers);
         }
         finally { gate.Release(); }
@@ -31,7 +32,6 @@ internal static class CustomerDiscoveryRoutes
         app.MapGet("/api/v1/admin/customers/partner-center", async (HttpContext http, PlatformDbContext db,
             IPartnerCenterAdapter adapter, CustomerDiscoveryCache cache, CancellationToken token) =>
         {
-            http.Response.Headers.CacheControl = "no-store";
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
                 return jsonMessage(403, "Only partner administrators can list Partner Center customers.");
 
@@ -48,17 +48,24 @@ internal static class CustomerDiscoveryRoutes
             }
 
             var local = (await db.Customers.AsNoTracking().Select(c => new { c.TenantId, c.Id, c.Status }).ToListAsync(token))
-                .Where(c => Guid.TryParse(c.TenantId, out _)).ToDictionary(c => Guid.Parse(c.TenantId));
-            var groups = snapshot.Customers.GroupBy(c => c.TenantId).ToArray();
-            static string Normalize(string? name) => string.Join(" ", (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            var names = groups.Select(g => Normalize(g.First().Name)).Where(n => n.Length > 0)
-                .CountBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(StringComparer.OrdinalIgnoreCase);
-            var items = groups.Select(group =>
+                .Where(c => Guid.TryParse(c.TenantId, out _))
+                // Older rows may hold one tenant in two notations.
+                .GroupBy(c => Guid.Parse(c.TenantId)).ToDictionary(g => g.Key, g => g.OrderBy(c => c.Status != "active").ThenBy(c => c.Id).First());
+            // A tenant with several partner records is shown once with everything that is known.
+            var groups = snapshot.Customers.GroupBy(c => c.TenantId).Select(g => new
             {
-                var customer = group.First();
+                TenantId = g.Key, Count = g.Count(), Name = g.Select(c => c.Name).FirstOrDefault(n => !string.IsNullOrEmpty(n)),
+                Domain = g.Select(c => c.Domain).FirstOrDefault(d => !string.IsNullOrEmpty(d)),
+                Relationship = string.Join(", ", g.Select(c => c.Relationship).Where(r => !string.IsNullOrEmpty(r)).Distinct()) is { Length: > 0 } all ? all : null
+            }).ToArray();
+            static string Normalize(string? name) => string.Join(" ", (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var names = groups.Select(g => Normalize(g.Name)).Where(n => n.Length > 0)
+                .CountBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(StringComparer.OrdinalIgnoreCase);
+            var items = groups.Select(customer =>
+            {
                 var match = local.GetValueOrDefault(customer.TenantId);
                 var reasons = new List<string>();
-                if (group.Count() > 1) reasons.Add("Partner Center returned this tenant more than once. Shown once.");
+                if (customer.Count > 1) reasons.Add("Partner Center returned this tenant more than once. Shown once.");
                 if (names.GetValueOrDefault(Normalize(customer.Name)) > 1) reasons.Add("Another tenant has the same name.");
                 return new
                 {
@@ -68,6 +75,6 @@ internal static class CustomerDiscoveryRoutes
                 };
             });
             return Results.Ok(new { snapshot.ReadAt, items });
-        }).RequireAuthorization();
+        }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
     }
 }

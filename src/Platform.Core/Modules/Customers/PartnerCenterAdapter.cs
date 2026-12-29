@@ -219,7 +219,8 @@ public sealed partial class PartnerCenterAdapter(
         }
 
         if (token is not null) AddToken(token);
-        if (root.TryGetProperty("continuationToken", out var bodyToken) && bodyToken.ValueKind != JsonValueKind.Null)
+        if (root.TryGetProperty("continuationToken", out var bodyToken) && bodyToken.ValueKind != JsonValueKind.Null
+            && !bodyToken.ValueEquals(""))
         {
             AddToken(bodyToken.GetString());
         }
@@ -236,13 +237,13 @@ public sealed partial class PartnerCenterAdapter(
                 || target.UserInfo.Length != 0 || target.Fragment.Length != 0
                 || !(target.AbsolutePath.Equals(expected.AbsolutePath, StringComparison.OrdinalIgnoreCase)
                     || target.AbsolutePath.Equals(path, StringComparison.OrdinalIgnoreCase))
-                || (next.TryGetProperty("method", out var method) && method.GetString() != "GET"))
+                || (next.TryGetProperty("method", out var method) && !string.Equals(method.GetString() ?? "GET", "GET", StringComparison.OrdinalIgnoreCase)))
             {
                 throw unreadable();
             }
 
             query = target.Query;
-            if (next.TryGetProperty("headers", out var headers))
+            if (next.TryGetProperty("headers", out var headers) && headers.ValueKind != JsonValueKind.Null)
             {
                 foreach (var header in headers.EnumerateArray())
                 {

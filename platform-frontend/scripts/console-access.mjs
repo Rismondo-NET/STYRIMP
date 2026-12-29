@@ -296,6 +296,9 @@ test("only partner administrators see discovery and its list is never cached", a
   const reply = await get(path)
   assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
   assert.match((await get("/admin/customers")).body, /Partner Center customers/)
+  calls.length = 0
+  assert.ok((await get(path, { method: "POST", headers: { origin: web, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}" })).status >= 400)
+  assert.deepEqual(calls, [])
 })
 
 test("only partner administrators reach estimate prices, which are never cached", async () => {

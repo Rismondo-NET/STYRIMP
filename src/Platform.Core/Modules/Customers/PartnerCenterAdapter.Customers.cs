@@ -11,21 +11,23 @@ public sealed partial class PartnerCenterAdapter
             new("Partner Center did not return a complete list of customers.", null);
 
         var customers = new List<PartnerCenterCustomer>();
-        var tokens = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<(string, string?)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         int? expected = null;
-        string? token = null;
-        do
+        (string Path, string? Token)? page = ("/customers?size=500", null);
+        while (page is { } current)
         {
-            if (tokens.Count >= 100) throw Incomplete();
-            var response = await SendGetAsync("/customers?size=500", token, token != null, cancellationToken);
+            if (visited.Count >= 100 || !visited.Add(current)) throw Incomplete();
+            var response = await SendGetAsync(current.Path, current.Token, cancellationToken: cancellationToken);
             try
             {
                 using var document = JsonDocument.Parse(response.Body);
                 var root = document.RootElement;
                 var items = root.GetProperty("items");
                 var length = items.GetArrayLength();
-                var count = root.GetProperty("totalCount").GetInt32();
-                if (response.StatusCode != HttpStatusCode.OK || count < length)
+                // The total is optional. Once it is reached, only an empty last page may follow.
+                var count = root.TryGetProperty("totalCount", out var total) && total.ValueKind != JsonValueKind.Null ? total.GetInt32() : length;
+                if (response.StatusCode != HttpStatusCode.OK || count < length || length > 0 && customers.Count >= expected)
                     throw Incomplete();
 
                 // Some collections count just this page. Check any larger advertised total before collapsing tenants.
@@ -34,6 +36,10 @@ public sealed partial class PartnerCenterAdapter
                     expected ??= count;
                     if (expected != count) throw Incomplete();
                 }
+                // A page sent twice would hide the customers of the missing page. A tenant with two partner records differs in one of them.
+                var texts = items.EnumerateArray().Select(item => item.GetRawText()).ToArray();
+                if (length > 0 && texts.All(seen.Contains)) throw Incomplete();
+                seen.UnionWith(texts);
                 foreach (var item in items.EnumerateArray())
                 {
                     var profile = item.GetProperty("companyProfile");
@@ -43,17 +49,15 @@ public sealed partial class PartnerCenterAdapter
                         ReadId(item, "relationshipToPartner")));
                 }
 
-                // Customer seeks require a token. Always construct the GET locally, even for a linked token.
-                var next = NextPage("/customers", root, response.ContinuationToken, Incomplete);
-                token = next?.Token;
-                if (next != null && (token == null || !tokens.Add(token) || length == 0 || customers.Count >= expected))
-                    throw Incomplete();
+                page = NextPage("/customers", root, response.ContinuationToken, Incomplete);
+                if (page != null && length == 0) throw Incomplete();
+                if (page?.Path == "/customers?seekOperation=Next") page = ("/customers?size=500&seekOperation=Next", page.Value.Token);
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
             {
                 throw Incomplete();
             }
-        } while (token != null);
+        }
 
         if (expected != null && customers.Count != expected) throw Incomplete();
         return customers;
