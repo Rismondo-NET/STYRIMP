@@ -21,16 +21,25 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True)
 
 
-def assets(directory, filename):
+def pair(directory, filename):
     archive = directory / filename
     checksum = directory / (filename + ".sha256")
-    if set(directory.iterdir()) != {archive, checksum}:
-        raise SystemExit(f"Unexpected files in {directory}")
+    if not archive.is_file() or not checksum.is_file() or archive.stat().st_size >= 2 << 30:
+        raise SystemExit(f"Missing or oversized asset for {filename}")
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if checksum.read_text() != f"{digest}  {filename}\n":
         raise SystemExit(f"Checksum mismatch for {filename}")
     return {archive: "sha256:" + digest, checksum: "sha256:" + hashlib.sha256(checksum.read_bytes()).hexdigest()}
+
+
+def assets(directory, *names):
+    files = {}
+    for filename in names:
+        files.update(pair(directory, filename))
+    if set(directory.iterdir()) != set(files):
+        raise SystemExit(f"Unexpected files in {directory}")
+    return files
 
 
 def verify_tag(tag, commit, required):
@@ -77,7 +86,8 @@ def publish(tag, commit, images, root=Path(".")):
     version = tag[1:]
     expected = {tag: assets(root / "dist", f"styrimp-{version}.tar.gz")}
     if images:
-        expected["images-" + tag] = assets(root / "images", f"styrimp-images-{version}-amd64.tar.gz")
+        expected["images-" + tag] = assets(root / "images", f"styrimp-images-{version}-amd64.tar.gz",
+                                           f"styrimp-sources-{version}-amd64.tar")
 
     for name, files in expected.items():
         # The state can change between two writes, so read it again before each one.
@@ -107,6 +117,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["policy"]:
         print("images=" + str(images).lower())
     elif sys.argv[1:] == ["publish"]:
+        images = images and os.environ.get("IMAGE_COMPANION") == "true"
         sha = os.environ["GITHUB_SHA"]
         gh("run", "download", os.environ["GITHUB_RUN_ID"], "--name", "source-" + sha)
         if images:

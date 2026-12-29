@@ -2,6 +2,9 @@ name: Images
 
 on:
   workflow_call:
+    outputs:
+      companion:
+        value: ${{ jobs.images.outputs.companion }}
   workflow_dispatch:
 
 permissions:
@@ -10,7 +13,9 @@ permissions:
 jobs:
   images:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
+    outputs:
+      companion: ${{ steps.upload.outcome == 'success' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,9 +71,28 @@ jobs:
       - id: policy
         if: github.ref_type == 'tag' && github.event_name == 'push'
         run: python3 -I tools/publish.py policy >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      - name: Collect and verify sources from the tested image archive
+        id: sources
         if: steps.policy.outputs.images == 'true'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          images="dist/styrimp-images-$version-amd64.tar.gz"
+          sources="dist/styrimp-sources-$version-amd64.tar"
+          cache="$RUNNER_TEMP/sources"
+          python3 -I tools/image_sources.py inventory "$images" "$cache"
+          python3 -I tools/image_sources.py fetch "$cache"
+          python3 -I tools/image_sources.py bundle "$cache" "$sources"
+          python3 -I tools/image_sources.py verify "$sources" "$images"
+      - name: Withhold images if corresponding sources are incomplete
+        if: steps.sources.outcome == 'failure'
+        run: echo "::warning::Image sources failed verification. Publishing the application archive only."
+      - id: upload
+        if: steps.sources.outcome == 'success'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
+          compression-level: 0
           name: images-${{ github.sha }}
           path: dist/
           if-no-files-found: error
