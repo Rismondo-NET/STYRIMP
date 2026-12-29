@@ -4,10 +4,16 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## Unreleased
 
-- Staff can start sign-in at `/msp/login` so the application proxy can prompt first.
-- After sign-in, bookmarks and email links take you back to the requested page.
-- A personal Microsoft account is told to use a work or school account. It used to say that access could not be checked.
-- When a background request finds that sign-in has ended, the page keeps your input until you reload it.
+### New
+
+- **Staff sign in at `/msp/login`.** With one host name and two application proxy apps, the proxy prompt now comes first. `/login` stays for customers and guests.
+- **Sign-in leads back to the page you wanted.** Bookmarks and links from emails open that page instead of the overview.
+
+### Fixed
+
+- **An ended sign-in is no longer mistaken for missing data.** When a background request finds that the sign-in or the proxy session has ended, the console says so. What you typed stays on the page so that you can copy it.
+- **Personal Microsoft accounts get a clear answer** when they try to open the customer portal.
+- **Long device lists read Partner Center once.** The console loads devices in pages of 200 and read the whole list from Partner Center for every page. With 1,000 devices that was five full reads. All pages now come from the same read, so no device is missing or doubled when the list changes in between.
 
 ## 0.4.6 · 29.12.2026
 
