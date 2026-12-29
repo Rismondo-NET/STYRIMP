@@ -132,6 +132,24 @@ def classify(data):
     return counts
 
 
+def redact(data, values):
+    if values:
+        for key, value in sorted(values.items(), key=lambda item: len(item[1]), reverse=True):
+            if value and (key.endswith(("SECRET", "PASSWORD", "_KEY", "_TOKEN")) or
+                          (len(value) >= 5 and value not in ("true", "false"))):
+                data = data.replace(value.encode(), b"[redacted]")
+    return data
+
+
+def restore_output(first):
+    # Filter before writing anything, even on failure. Keep the same bounded tail as setup.
+    path = PRIVATE / "restore-private.log"
+    values = config()
+    tail = collections.deque((redact(line, values)[-4096:] for line in sys.stdin.buffer), maxlen=80)
+    previous = b"PRIVATE - DO NOT SHARE\n" if first else path.read_bytes()
+    certificate.replace(path, previous + b"".join(tail))
+
+
 def run(*args):
     # Never relay uncontrolled Docker, package-manager or systemd output.
     counts = collections.Counter()
@@ -159,12 +177,7 @@ def run(*args):
         if STEP in ("start", "readiness"):
             logs = guest.output(*shell("compose logs --no-color --tail 60 migrate api web caddy"))
             data += b"\nService logs\n" + (logs or "No service output available.").encode()
-        if ENV.exists():
-            values = config()
-            for key, value in sorted(values.items(), key=lambda item: len(item[1]), reverse=True):
-                if value and (key.endswith(("SECRET", "PASSWORD", "_KEY", "_TOKEN")) or
-                              (len(value) >= 5 and value not in ("true", "false"))):
-                    data = data.replace(value.encode(), b"[redacted]")
+        data = redact(data, config() if ENV.exists() else {})
         certificate.replace(DETAILS, b"PRIVATE - DO NOT SHARE\n" + data)
         print(f"Private command output (do not share): {DETAILS}", file=sys.stderr)
     if result.returncode in (130, -signal.SIGINT):
@@ -438,7 +451,7 @@ def install(args):
         JOURNAL.rename(PRIVATE / "installed")
         certificate.sync(PRIVATE)
     print("Installed. Local API and web ready. Waiting for Entra setup or verification.")
-    print("Console", a["STYRIMP_PUBLIC_URL"])
+    print("Console", a["STYRIMP_PUBLIC_URL"].rstrip("/") + "/msp/login")
     print(f"Save a protected copy of {ENV} off this machine now.")
     print("If setup generated the encryption key, this file holds its only copy.")
     if not (PRIVATE / "installed/retained").exists():
@@ -447,6 +460,8 @@ def install(args):
         print("Check the daily backup schedule in Settings > Backups.")
     if a["STYRIMP_TLS"] == "internal":
         print("Lab TLS. Compare the CA SHA-256 fingerprint before trusting its public root.")
+        prefix = "" if ROOT == Path("/opt/styrimp") else f"STYRIMP_INSTALL_ROOT={ROOT} "
+        print(f"Fetch the public root: sudo {prefix}{ROOT}/current/deploy/certificate-reload.sh authority > styrimp-root.crt")
         fingerprint = guest.output(*shell("compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt | "
                                           "openssl x509 -noout -fingerprint -sha256"))
         print(fingerprint if fingerprint and re.fullmatch(r"(?i)sha256 fingerprint=[A-F0-9:]{95}", fingerprint)
@@ -508,7 +523,14 @@ def status(diagnostics):
             report["certificate expiry"] = expiry[9:]
     if not diagnostics:
         for key, value in report.items():
-            print(key, value or "none")
+            if key == "services" and value:
+                print("services")
+                for name, state in value.items():
+                    print(f"  {name:<10} {state}")
+            else:
+                print(key, value or "none")
+            if key == "certificate expiry" and a.get("STYRIMP_TLS") == "internal" and CURRENT.is_dir():
+                print("  Caddy renews the internal certificate automatically.")
         return
     if not PRIVATE.is_dir():
         raise Problem(f"Missing {PRIVATE}. Run {INSTALL} --check.")

@@ -89,6 +89,6 @@ export default function AccessPreview({ settings, mode, customerId }: { settings
     values: { externalHostname: "access.example.test", customerHostname: "customers.example.test", deviceChanges: false, backgroundJobs: true },
     lastResult: null, pending: false, recovering: false, dnsNames: null,
   })
-  return settings ? <CustomerSignIn initial={initial} redirects={redirects} request={request} preview /> :
+  return settings ? <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview /> :
     <AccessRequests userId="preview" customerId={customerId} request={request} preview />
 }

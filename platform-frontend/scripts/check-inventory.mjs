@@ -361,6 +361,14 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait('document.querySelector("dialog[open] [role=switch]:enabled")')
   assert.equal(await evaluate('document.querySelector("dialog[open] [role=alert]")'), null)
 
+  await visit("admin-overview?state=empty")
+  const find = '[...document.links].find(a => a.innerText === "Find customers")'
+  await wait(find)
+  await evaluate(find + ".click()")
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("Cedar Logistics")')
+  await button("Cancel", "dialog ")
+  await wait('!document.querySelector("dialog[open]") && !location.search.includes("add=")')
+
   await visit("customers")
   await count(2)
   for (const exit of ["cancel", "close"]) {

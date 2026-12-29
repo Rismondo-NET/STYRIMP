@@ -14,5 +14,5 @@ export default async function DashboardPage() {
   const access = await loadModuleAccess()
   const data = await loadOverview({ audience: "customer", customerId: me.customerId, ...access, autopilotEnabled: customerCanView(me.roles, "devices") ? access.autopilotEnabled : false })
 
-  return <OverviewView variant="customer" me={me} {...access} licenseSync={me.customer} {...data} />
+  return <OverviewView variant="customer" me={me} {...access} disabledModules={me.customer?.disabledModules} licenseSync={me.customer} {...data} />
 }

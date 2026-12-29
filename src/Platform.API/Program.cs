@@ -710,6 +710,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
                 name = item.Name,
                 tenantId = item.TenantId,
                 status = item.Status,
+                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext.Roles),
                 licensesSyncEnabled = licenses && item.LicensesSyncEnabled,
                 licensesLastSyncAttemptAt = licenses ? item.LicensesLastSyncAttemptAt : null,
                 licensesLastSyncSuccessAt = licenses ? item.LicensesLastSyncSuccessAt : null,

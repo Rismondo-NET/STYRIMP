@@ -15,7 +15,9 @@ See [names in older installations](#names-in-older-installations) if you are not
 
 Use a dedicated Linux VM. Run every operation inside
 that guest. A system container with working local Docker also
-works. If Docker cannot run there, use a dedicated Linux VM.
+works. In a container, install Docker Engine and the Compose plugin yourself from
+download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the installer again.
+If Docker cannot run there, use a dedicated Linux VM from your hosting team.
 The following are supported installer targets and capacity recommendations.
 Installation, backup, restore and removal were rehearsed on x86-64 in system containers with
 Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, AlmaLinux 9 and Rocky Linux 9. The
@@ -173,7 +175,9 @@ returns to the review menu so you can edit the relevant item or cancel.
 Unattended setup stops. The token check connects directly and ignores proxy
 settings. If Microsoft is unreachable
 or the response is inconclusive, setup reports **Credentials were not checked**
-and continues. Verify both apps when connectivity returns.
+and continues. When Microsoft is reachable, sign in at `/msp/login` as **Partner.Admin**
+to check the sign-in app. Open **Customers > Add customer** and check that the Partner Center
+list loads to verify the integration app. You can cancel without adding a customer.
 
 ### Unattended installation
 
@@ -611,6 +615,10 @@ sudo bash -c '. ./lib.sh; compose logs -f api'
 ```
 
 ### Restore safely
+
+The restore shows progress and keeps redacted migration and readiness output in
+`$ROOT/.updater/restore-private.log` (root only). If a check fails, the script shows
+the private output and its path. Keep it private.
 
 Use the newest version for every restore. A restore replaces the current data for good.
 If you may need it again, run `backup.sh` first. Keep the newest `styrimp-access-<time>.json`

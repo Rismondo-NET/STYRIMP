@@ -261,7 +261,7 @@ test("a customer role sees only its own areas, without a hint that something is 
   assert.deepEqual(unknown.standing.map((item) => [item.topic, item.headline]), [["Billing", "Unavailable"]])
   assert.equal(unknown.attention.length, 1)
   const off = build({ licensesEnabled: false, autopilotEnabled: false, canOrder: false, canRequest: false, views: { licenses: false, devices: false } })
-  assert.deepEqual(off.standing.map((item) => [item.topic, item.headline, item.proof]), [["Billing", "Not enabled", "Ask your organisation’s administrator"]])
+  assert.deepEqual(off.standing.map((item) => [item.topic, item.headline, item.proof]), [["Billing", "Not enabled", "Ask your partner"]])
   for (const overview of [operator, manager, billing]) assert.doesNotMatch(JSON.stringify(overview.standing), /Not enabled/)
 })
 
@@ -338,7 +338,7 @@ test("stored devices age after 48 hours and an unknown inventory never claims ze
 })
 
 test("Azure off hides even previously loaded plans, alerts and request activity", () => {
-  const overview = build({ azureEnabled: false, moduleSettings: "/settings/modules",
+  const overview = build({ azureEnabled: false, disabledModules: ["azure"], moduleSettings: "/settings/modules",
     subscriptions: loaded([subscription("plan", { isAzurePlan: true }), subscription("hidden", { isAzurePlan: true, status: "suspended" })]),
     requests: loaded([request("plan", { actionType: "azure_plan_create" }), request("change", { actionType: "cancel", azureSubscription: true })]) })
   assert.equal(cell(overview, "Azure").headline, "Not enabled")
@@ -347,4 +347,23 @@ test("Azure off hides even previously loaded plans, alerts and request activity"
   assert.deepEqual(overview.services, [])
   assert.deepEqual(overview.attention, [])
   assert.ok(!overview.activity.some(item => ["plan", "change"].includes(item.id)))
+})
+
+test("only a module still permitted by the partner can be restored locally", () => {
+  const input = { licensesEnabled: false, azureEnabled: false, disabledModules: ["azure"] }
+  const viewer = build(input)
+  assert.equal(cell(viewer, "Licenses").proof, "Ask your partner")
+  for (const topic of ["Azure", "Orders"]) assert.equal(cell(viewer, topic).proof, "Ask your organisation’s administrator")
+  const admin = build({ ...input, moduleSettings: "/settings" })
+  assert.equal(cell(admin, "Azure").href, "/settings")
+  assert.equal(cell(admin, "Licenses").href, undefined)
+  assert.equal(cell(admin, "Licenses").proof, "Ask your partner")
+})
+
+test("first sync is offered only for permitted services and existing partner data stays visible", () => {
+  const input = { audience: "partner", licensesEnabled: false, azureEnabled: false, licenseSync: null }
+  const empty = build({ ...input, subscriptions: loaded([]) })
+  for (const topic of ["Licenses", "Azure"]) assert.equal(cell(empty, topic).headline, "Not enabled")
+  assert.doesNotMatch(JSON.stringify(empty), /run the first sync/)
+  assert.equal(cell(build(input), "Licenses").headline, "10 seats")
 })

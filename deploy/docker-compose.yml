@@ -5,6 +5,8 @@
 # Only Caddy publishes ports; PostgreSQL, the API and the web server stay on the internal network.
 
 x-api-environment: &api-environment
+  # The local PostgreSQL service uses password authentication and has no Kerberos service.
+  PGGSSENCMODE: disable
   ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-styrimp};Username=${POSTGRES_USER:-styrimp};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
   AZURE_AD_TENANT_ID: ${AZURE_AD_TENANT_ID:?AZURE_AD_TENANT_ID is required}
   AZURE_AD_CLIENT_ID: ${AZURE_AD_CLIENT_ID:?AZURE_AD_CLIENT_ID is required}

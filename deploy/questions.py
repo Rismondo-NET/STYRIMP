@@ -324,7 +324,7 @@ def check_credentials(a, unattended, *, resume=False, retained=False):
                 print(f"passed     {app} app received a token.")
                 break
             if not result:
-                print(f"attention  Credentials were not checked. {app} app. Check Microsoft connectivity and retry later.")
+                print(f"attention  Credentials were not checked. {app} app. When Microsoft is reachable, sign in at /msp/login and open Customers > Add customer to load Partner Center.")
                 if guest.proxy_configured():
                     print("A configured proxy is not used for this check.")
                 break

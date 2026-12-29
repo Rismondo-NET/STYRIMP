@@ -156,6 +156,10 @@ esac
                         "OpenSSL", "Docker Engine", "Compose", "Docker disk", "Installation disk", "api.nuget.org"]:
             self.assertTrue(any("blocked" in line and message in line for line in out.splitlines()), out)
         self.assertIn("dedicated Linux VM", out)
+        blocked = self.invoke(args=["--check", "--install-docker"], block="container,missing,compose", ok=False)
+        self.assertIn("download.docker.com", blocked)
+        self.assertIn("deploy/install-docker.sh", blocked)
+        self.assertNotIn("Will install after review", blocked)
         self.assertIn("attention", self.invoke(args=["--check", "--install-docker"], block="missing,compose"))
         self.assertIn("blocked", self.invoke(args=["--check"], block="foreign", ok=False))
         self.assertFalse(self.root.exists())
@@ -175,6 +179,8 @@ esac
         for block in ("unreachable", "malformed", "123456", "proxy,unreachable"):
             out = self.invoke(args=AUTO, block=block + ",build", ok=False)
             self.assertIn("attention  Credentials were not checked.", out)
+            self.assertIn("/msp/login", out)
+            self.assertIn("Customers > Add customer", out)
             self.assertIn("Installing — build", out)
             self.assertEqual("A configured proxy is not used for this check." in out, "proxy" in block)
 
@@ -473,10 +479,14 @@ def cleanup_imports():
         self.assertEqual(self.calls.read_text().count("build --pull"), 1)
 
     def test_status_and_diagnostics(self):
-        self.invoke(args=AUTO)
+        installed = self.invoke(args=AUTO)
+        self.assertIn("certificate-reload.sh authority", installed)
+        self.assertIn("/msp/login", installed)
         out = self.invoke("status")
         self.assertIn("local API and web ready", out)
         self.assertIn("certificate expiry", out)
+        self.assertIn("Caddy renews", out)
+        self.assertIn("services\n  postgres", out)
         self.invoke("diagnostics")
         report = next(self.private.glob("diagnostics-*.json"))
         self.assertEqual(report.stat().st_mode & 0o777, 0o600)

@@ -6,9 +6,11 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import SettingsNav from "@/components/SettingsNav"
 import { formatDateTime } from "@/lib/datetime"
-import { backupMessages, backupSize, validSchedule, type BackupStatus, type BackupValues } from "@/lib/backups"
+import { sourceLink } from "@/lib/source"
+import { backupMessages, backupSize, backupStamp, validSchedule, type BackupStatus, type BackupValues } from "@/lib/backups"
 import styles from "./GeneralSettings.module.css"
 
+const guide = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/GETTING-STARTED.md#test-a-restore"
 const base = "/api/v1/admin/backups"
 
 export default function PlatformBackups({ initial, preview = false }: { initial: BackupStatus | null; preview?: boolean }) {
@@ -126,16 +128,19 @@ export default function PlatformBackups({ initial, preview = false }: { initial:
       <section className={styles.panel}>
         <h2>Existing backups</h2>
         {status.backups.length ? <div className="table-wrap">
-          <table className="ui-table" aria-label="Existing backups">
+          <table className={`ui-table ${styles.backups}`} aria-label="Existing backups">
             <thead><tr><th>Date (Vienna time)</th><th>Size</th><th>Verification</th></tr></thead>
             <tbody>{status.backups.map(row => <tr key={row.at}>
-              <td>{formatDateTime(row.at)}</td><td>{backupSize(row.sizeBytes)}</td>
+              <td>{formatDateTime(row.at)}
+                <span className="table-secondary-text">File stamp (UTC) <code>{backupStamp(row.at)}</code></span>
+              </td>
+              <td>{backupSize(row.sizeBytes)}</td>
               <td><Badge variant={row.verified ? "success" : "neutral"}>{row.verified ? "Verified" : "Unverified"}</Badge></td>
             </tr>)}</tbody>
           </table>
         </div> : <p className={styles.note}>No backups found. Select Back up now to create the first backup.</p>}
         {status.total > status.backups.length && <p className={styles.note}>Showing the latest {status.backups.length} of {status.total} backups.</p>}
-        <p className={styles.note}>Backups stay on the host. Ask the host administrator to restore a verified backup.</p>
+        <p className={styles.note}>Backups stay on the host. See <a className="summary-link" href={guide} target="_blank" rel="noreferrer">Test a restore</a> before restoring a verified backup.</p>
       </section>
     </div>}
   </div>

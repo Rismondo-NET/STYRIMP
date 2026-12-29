@@ -81,6 +81,9 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
         Assert.All(options, option => Assert.False(option.Enabled));
         var manifest = await client.GetFromJsonAsync<Option[]>("/api/v1/modules", Token);
         Assert.All(manifest!, option => Assert.False(option.Enabled));
+        var me = await viewer.GetFromJsonAsync<JsonElement>("/api/v1/me", Token);
+        var disabled = me.GetProperty("customer").GetProperty("disabledModules").Deserialize<string[]>();
+        Assert.Equal(new[] { "autopilot", "azure", "licenses", "prices" }, disabled!.Order());
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(subscriptions, Token)).StatusCode);
         foreach (var route in new[] { "/billing/estimate", "/azure/costs", "/billing/prices", "/devices/overview", "/azure/actions" })
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + route, Token)).StatusCode);

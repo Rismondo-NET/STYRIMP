@@ -1,3 +1,9 @@
+export function consentAddress(tenantId: string | undefined, clientId: string | null | undefined) {
+  const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  if (!tenantId || !clientId || !guid.test(tenantId) || !guid.test(clientId)) return null
+  return `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${clientId}`
+}
+
 export type SignInCustomer = {
   id: string; name: string; status: string; enabled: boolean; paused: boolean
   pending: number; approved: number; oldestPendingAt: string | null

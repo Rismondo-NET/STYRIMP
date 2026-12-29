@@ -1,7 +1,16 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { availableActions } from "./access-requests.ts"
+import { consentAddress, availableActions } from "./access-requests.ts"
 import { accessAttention } from "./overview-attention.ts"
+
+test("consent uses only a known tenant and configured app", () => {
+  const tenant = "00000000-0000-0000-0000-000000000001"
+  const app = "00000000-0000-0000-0000-000000000002"
+  assert.equal(consentAddress(tenant, app), `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${app}`)
+  assert.equal(consentAddress(undefined, app), null)
+  assert.equal(consentAddress(tenant, null), null)
+  assert.equal(consentAddress("common", app), null)
+})
 
 const customer = { id: "example", name: "Example customer", status: "active", oldestPendingAt: "2026-05-01T10:00:00Z" }
 for (const [status, expected] of Object.entries({

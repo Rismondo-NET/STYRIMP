@@ -204,7 +204,7 @@ Important CSV rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/me` | Return authenticated user context from the access token |
+| GET | `/api/v1/me` | Return authenticated user context from the access token. Optional `customer.disabledModules` lists services the organisation has turned off that the partner still permits and the role can view. It grants no access. |
 | GET | `/api/v1/modules` | All modules with `enabled` for the authenticated user. `comingSoon` is kept for compatibility and is false for every built module |
 | GET | `/api/v1/devices/autopilot/template` | Download the current Autopilot CSV template |
 | POST | `/api/v1/customers/{customerId}/devices/autopilot/batches` | Create a local platform upload batch from a CSV |

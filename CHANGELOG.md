@@ -23,6 +23,11 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Overview shows software problems** and says when device totals are out of date.
 - **Orders shows subscription names** instead of IDs, for every customer. A failed read can be retried.
 - **The phone menu keeps the keyboard focus inside.** Approve and Reject stay visible while you review an access request.
+- **A restore shows its progress and nothing else.** Database and check output goes to a private log and appears only if a step fails. The guide now says that customers stay paused until you lift the pause.
+- **The first installation leaves fewer questions open.** The installer explains Docker in a container, how to check the credentials later and how to fetch the root certificate. `status.sh` lists each service. The guide covers outbound access, starting over and backup names in UTC.
+- **Backups show the UTC stamp of their files** next to the Vienna time.
+- **Setup goes straight to the right place.** **Find customers** opens the Partner Center list, the customer app dialog names the wrong field, and each customer has a finished consent link.
+- **Overview asks the right person.** Customers are sent to their partner for services that only the partner can turn on. Partners no longer see a first sync for services that are not permitted.
 
 ## 0.4.6 · 29.12.2026
 

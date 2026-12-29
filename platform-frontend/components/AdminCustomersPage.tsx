@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { AddCustomer } from "./PartnerCenterCustomers"
 import CustomerInventory from "./CustomerInventory"
 import type { Customer as Pricing } from "@/lib/billing"
@@ -32,7 +32,16 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
   const router = useRouter()
   const [access, setAccess] = useState<Record<string, string[]>>({})
   const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
-  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const params = useSearchParams()
+  const [isCreateOpen, setIsCreateOpen] = useState(params.get("add") === "1")
+  function closeCreate() {
+    setIsCreateOpen(false)
+    if (params.get("add") === "1") {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("add")
+      window.history.replaceState(null, "", url)
+    }
+  }
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
 
   async function sendRequest(input: string, init?: RequestInit) {
@@ -77,6 +86,6 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
       pricing={pricing} access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
       : customersUnavailable ? null : <div className="empty-panel" role="status">No customers yet. Add a customer tenant to manage portal access, prices and devices.</div>}
 
-    {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={() => setIsCreateOpen(false)} onAdded={onAdded} />}
+    {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={closeCreate} onAdded={onAdded} />}
   </div>
 }

@@ -34,12 +34,12 @@ case "$action $*" in
     printf '%s\n' "$text" | "$@" ;;
   "exec -T postgres"*) shift 2; exec "$@" ;;
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
-  "run "*" migrate --migrate --stage-restore") fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
+  "run "*" migrate --migrate --stage-restore") echo "migration details $TEST_SECRET"; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
     ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" ;;
   "run "*"--entrypoint sh web "*) shift 6; fail web; exec sh "$@" ;;
-  "run "*"--entrypoint sh caddy "*) fail ready; grep -qx api "$T/running" ;;
+  "run "*"--entrypoint sh caddy "*) echo "probe details" >&2; fail ready; grep -qx api "$T/running" ;;
   "stop "*) for s in "$@"; do sed -i "/^$s\$/d" "$T/running"; done ;;
   "up -d") printf '%s\n' postgres api web caddy > "$T/running" ;;
   "up "*postgres) echo postgres >> "$T/running" ;;
@@ -173,6 +173,21 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory"'), ["first", "installed"])
         self.assertEqual((site.t / "secrets/client-secrets.lock").stat().st_ino, inode)
         self.assertEqual([(site.t / "secrets" / name).stat().st_mode & 0o7777 for name in (".", "new", "sub")], [0o2750, 0o640, 0o2750])
+
+    def test_private_output_is_redacted_and_shown_only_on_failure(self):
+        key = base64.b64encode(bytes(32)).decode()
+        for part in ("migrate", "ready", ""):
+            with self.subTest(part=part):
+                result = self.site.restore(FAIL=part, TEST_SECRET=key)
+                log = self.site.journal.parent / "restore-private.log"
+                self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(key, log.read_text() + result.stdout + result.stderr)
+                self.assertIn("migration details [redacted]", log.read_text())
+                self.assertEqual("probe details" in log.read_text(), part != "migrate")
+                self.assertEqual(result.returncode, int(bool(part)))
+                self.assertEqual(str(log) in result.stderr, bool(part))
+                self.assertEqual("migration details" in result.stderr, bool(part))
+                self.assertNotIn("details", result.stdout)
 
     def test_only_the_named_parts_are_replaced(self):
         site = self.site

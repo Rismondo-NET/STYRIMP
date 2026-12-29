@@ -22,6 +22,12 @@ export const backupMessages = {
   failed: "The backup failed. Check disk space and database access, then try again.",
 }
 
+// Inventory timestamps come from the UTC stamp in the dump name.
+export function backupStamp(at: string) {
+  const date = new Date(at)
+  return Number.isNaN(date.getTime()) ? "—" : date.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")
+}
+
 export function backupSize(bytes: number) {
   const scale = bytes < 1024 ? 0 : Math.min(Math.floor(Math.log2(bytes) / 10), 4)
   return `${Number((bytes / 1024 ** scale).toFixed(1))} ${["B", "KiB", "MiB", "GiB", "TiB"][scale]}`

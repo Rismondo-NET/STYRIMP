@@ -18,6 +18,15 @@ export function expiryStatus(credential: ClientSecretStatus, now = Date.now()): 
   return { label: `Expires in ${days} ${days === 1 ? "day" : "days"}`, tone: credential.expiresSoon || days <= 30 ? "pending" : "success" }
 }
 
+export function customerAppProblem(clientId: string, value: string, expiresAt: string | null) {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId) || /^0{8}(-0{4}){3}-0{12}$/.test(clientId))
+    return "Enter the client (application) ID from Entra, including the hyphens."
+  if (!value || looksLikeSecretId(value)) return "Paste the secret value from Entra. The Secret ID will not work."
+  if (!expiresAt) return "Enter the expiry date as DD.MM.YYYY."
+  if (Date.parse(expiresAt) <= Date.now()) return "Enter a future expiry date as DD.MM.YYYY."
+  return null
+}
+
 export function secretExpiry(text: string) {
   const day = parseDate(text)
   return day ? new Date(Date.parse(viennaTime(day, "00:00", 1)) - 1).toISOString() : null

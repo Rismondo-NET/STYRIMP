@@ -24,6 +24,7 @@ export type MeResponse = {
     name: string
     tenantId: string
     status: string
+    disabledModules?: string[]
     licensesSyncEnabled: boolean
     licensesLastSyncAttemptAt?: string | null
     licensesLastSyncSuccessAt?: string | null
