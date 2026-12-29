@@ -307,6 +307,7 @@ echo "$*" >> "$SKYE_INSTALL_ROOT/calls"
         self.check("applied", TARGET)
         calls = (self.root / "calls").read_text()
         self.assertIn("run --rm --no-deps -T api --update-ready", calls)
+        self.assertNotIn("update-trial", calls)
         self.assertIn("--no-deps --no-build --force-recreate -t 300 api caddy", calls)
         self.assertIn("http://api:8080/health/ready", calls)
         self.assertIn("http://web:3000/login", calls)

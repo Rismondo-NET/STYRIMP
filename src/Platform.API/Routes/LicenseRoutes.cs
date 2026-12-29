@@ -22,7 +22,7 @@ public static class LicenseRoutes
             }).RequireAuthorization();
 
         app.MapGet("/api/v1/customers/{customerId:guid}/licenses/catalog", CatalogAsync)
-            .RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         app.MapGet("/api/v1/admin/licenses/sync/schedule", (HttpContext context, IConfiguration configuration) =>
         {
@@ -212,7 +212,7 @@ public static class LicenseRoutes
             {
                 return Results.Problem("Could not load license SKUs right now.");
             }
-        }).RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+        }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         app.MapGet("/api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus/{skuId}/availabilities", async (Guid customerId, string productId, string skuId, HttpContext context, ILicenseCommerceService licenseCommerceService, PlatformDbContext db, string country, CancellationToken cancellationToken) =>
         {
@@ -247,7 +247,7 @@ public static class LicenseRoutes
             {
                 return Results.Problem("Could not load license availabilities right now.");
             }
-        }).RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+        }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         app.MapGet("/api/v1/customers/{customerId:guid}/licenses/capabilities", async (Guid customerId, HttpContext context, ICustomerAdminService customerAdminService, IOptions<LicenseOptions> licenseOptions, CancellationToken cancellationToken) =>
         {
@@ -268,7 +268,7 @@ public static class LicenseRoutes
                         ? "Provider execution is disabled. Actions are saved locally and are not submitted to Microsoft."
                         : "License requests are turned off for this customer."
             });
-        }).RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+        }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions", async (Guid customerId, HttpContext context, ILicenseCommerceService licenseCommerceService, CancellationToken cancellationToken) =>
         {
@@ -283,7 +283,7 @@ public static class LicenseRoutes
             {
                 return Results.Problem("Could not load subscriptions right now.");
             }
-        }).RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+        }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats",
             (Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats) =>
@@ -294,7 +294,7 @@ public static class LicenseRoutes
             }).RequireAuthorization();
 
         app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats", ReadSeatsAsync)
-            .RequireAuthorization().RequireCustomerScope().RequireModule("licenses");
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         return app;
     }

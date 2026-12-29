@@ -24,7 +24,7 @@ UNITS = ("styrimp-updater.timer", "styrimp-settings.timer",
          "styrimp-updater.path", "styrimp-settings.path", "styrimp-certificate.path",
          "styrimp-updater.service", "styrimp-settings.service", "styrimp-certificate.service")
 SYSTEM = Path("/etc/systemd/system")
-VOLUMES = ("pgdata", "storage", "client_secrets", "caddy_data", "caddy_config")
+VOLUMES = ("pgdata", "storage", "client_secrets", "access_record", "caddy_data", "caddy_config")
 
 
 def command(root, operation, *args):

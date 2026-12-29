@@ -8,9 +8,10 @@ public enum RestoreResult { Hold, CatchUp, Normal, Initialize }
 /// <param name="DatabaseInstallation">Null when the database never had a counter.</param>
 /// <param name="RecordExists">A record is there, readable or not.</param>
 /// <param name="RecordInstallation">Null when there is no readable record.</param>
+/// <param name="AwaitingFrom">The record's counter when the database began waiting to write it, null when nothing waits.</param>
 /// <param name="UpdateInPlace">Proof that this very database was running just before the migration.</param>
 public sealed record RestoreFacts(bool HoldSet, bool HasData, Guid? DatabaseInstallation, long? DatabaseCounter,
-    bool RecordExists, Guid? RecordInstallation, long? RecordCounter, bool UpdateInPlace);
+    bool RecordExists, Guid? RecordInstallation, long? RecordCounter, bool UpdateInPlace, long? AwaitingFrom = null);
 
 /// <summary>
 /// Restrictions are counted in the database and in a record outside it. A database behind that record came from a
@@ -28,6 +29,8 @@ public static class RestoreCheck
                 0 => RestoreResult.Normal,
                 // The database commits first, so a crash can leave it one ahead. The record is written before anyone enters.
                 1 => RestoreResult.CatchUp,
+                // Several changes were saved while the record could not be written, for example on a full disk.
+                > 1 when recorded == facts.AwaitingFrom => RestoreResult.CatchUp,
                 // A record further behind was itself replaced and proves nothing.
                 _ => RestoreResult.Hold
             };

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
+using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Customers;
 using Platform.Core.Models;
 
@@ -53,6 +54,7 @@ namespace Platform.Core.Services
 
             if (!isPartnerTenantUser)
             {
+                if (await dbContext.Access.IsHeldAsync(cancellationToken)) throw new AccessRejectedException(AccessRecovery.Message);
                 customer = await FindOrVerifyCustomerAsync(input.TenantId, cancellationToken);
 
                 if (customer == null)
@@ -62,6 +64,7 @@ namespace Platform.Core.Services
                     throw new AccessRejectedException("Your organisation is not registered. Please contact your partner.");
                 }
 
+                if (customer.AccessHold) throw new AccessRejectedException(AccessRecovery.Message);
                 if (IsSuspended(customer.Status))
                 {
                     logger.LogWarning("Tenant {TenantId} is suspended", input.TenantId);
@@ -74,15 +77,34 @@ namespace Platform.Core.Services
                 logger.LogInformation("Allowing partner-tenant login for tenant {TenantId}", input.TenantId);
             }
 
+            // The customer, the user and their audit events are stored together or not at all.
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+            // Serialize the lookup itself with linking, even when the profile needs no update.
+            if (customer != null && dbContext.Entry(customer).State != EntityState.Detached)
+            {
+                await dbContext.Database.ExecuteSqlAsync(
+                    $"SELECT 1 FROM customers WHERE id = {customer.Id} FOR NO KEY UPDATE", cancellationToken);
+            }
+            // There is no customer row to lock on a first sign-in. Serialize creation with pause/open.
+            // While any customer is still under review, an unknown one may have been suspended after the backup.
+            if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
+            {
+                await dbContext.Access.Lock(cancellationToken);
+                if (await dbContext.Customers.AnyAsync(c => c.AccessHold, cancellationToken))
+                    throw new AccessRejectedException(AccessRecovery.Message);
+            }
+            if (customer != null && (await dbContext.Access.IsHeldAsync(cancellationToken) ||
+                await dbContext.Customers.AnyAsync(c => c.Id == customer.Id && c.AccessHold, cancellationToken)))
+                throw new AccessRejectedException(AccessRecovery.Message);
+            await CheckGuestAsync(input, cancellationToken);
+
             var user = await dbContext.Users.FirstOrDefaultAsync(
                 u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId,
                 cancellationToken);
             var isProvisioned = user == null;
             var now = DateTime.UtcNow;
             user ??= new User { Id = Guid.NewGuid(), EntraOid = input.EntraOid, HomeTenantId = input.TenantId, CreatedAt = now };
-
-            // The customer, the user and their audit events are stored together or not at all.
-            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
             if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
             {
@@ -152,6 +174,9 @@ namespace Platform.Core.Services
         {
             var isPartnerUser = IsPartnerUser(input.TokenRoles);
 
+            if (!isPartnerUser && await dbContext.Access.IsHeldAsync(cancellationToken))
+                throw new AccessRejectedException(AccessRecovery.Message);
+            await CheckGuestAsync(input, cancellationToken);
             var user = await dbContext.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u =>
@@ -177,6 +202,7 @@ namespace Platform.Core.Services
                     throw new AccessRejectedException("Your customer access could not be resolved.");
                 }
 
+                if (customer.AccessHold) throw new AccessRejectedException(AccessRecovery.Message);
                 if (IsSuspended(customer.Status))
                 {
                     throw new AccessRejectedException("Your account has been suspended. Please contact your partner.");
@@ -267,6 +293,13 @@ namespace Platform.Core.Services
             var known = await dbContext.Customers.Select(c => new { c.Id, c.TenantId }).ToListAsync(cancellationToken);
             var match = known.FirstOrDefault(c => CustomerVerification.IsSameTenant(c.TenantId, tenantId));
             return match == null ? null : await dbContext.Customers.FirstOrDefaultAsync(c => c.Id == match.Id, cancellationToken);
+        }
+
+        private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
+        {
+            if (await dbContext.CustomerIdentities.AnyAsync(i => i.GuestBlocked &&
+                i.GuestKey == input.EntraOid && i.GuestHomeTenant == input.TenantId, token))
+                throw new AccessRejectedException("Guest sign-in is disabled for this account. Sign in through your organisation.");
         }
 
         private static bool IsUniqueConstraintViolation(DbUpdateException exception, string constraintName)

@@ -20,15 +20,17 @@ using Platform.API.Services.Notifications;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Files;
 using Platform.Core.Services;
 using Platform.Devices.Modules.Autopilot;
 
 DotNetEnv.Env.Load();
 
+var accessCommand = args.FirstOrDefault() == "--access";
 var isClientSecretCommand = args.Contains("--client-secrets", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(isClientSecretCommand ? Array.Empty<string>() : args);
-if (isClientSecretCommand)
+var builder = WebApplication.CreateBuilder(accessCommand || isClientSecretCommand ? Array.Empty<string>() : args);
+if (accessCommand || isClientSecretCommand)
 {
     // Recovery only prints the CLI's safe outcome; provider/EF diagnostics must not leak through stderr.
     builder.Logging.ClearProviders();
@@ -77,6 +79,34 @@ builder.Services.AddDbContext<PlatformDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<IAuditService, AuditService>();
 
+builder.Services.AddSingleton(new AccessRecordStore(builder.Configuration["ACCESS_RECORD_ROOT"] ??
+    Path.Combine(AppContext.BaseDirectory, "access-record")));
+builder.Services.AddScoped<ICustomerAccessHold>(sp => sp.GetRequiredService<PlatformDbContext>().Access);
+builder.Services.AddScoped<CustomerIdentityService>();
+
+if (accessCommand)
+{
+    using var commandHost = builder.Build();
+    using var scope = commandHost.Services.CreateScope();
+    var access = scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access;
+    try
+    {
+        var success = args switch
+        {
+            [_, "status" or "pause"] => await access.RunAsync(args[1], output: Console.Out),
+            [_, "use-record"] => await access.RunAsync("use-record", copy: Console.OpenStandardInput(), output: Console.Out),
+            [_, "open", "--all"] => await access.RunAsync("open"),
+            [_, "open", "--customer", var id] when Guid.TryParse(id, out var tenant) => await access.RunAsync("open", tenant),
+            _ => false
+        };
+        if (success) return;
+    }
+    catch (Exception) { /* Keep database diagnostics off the terminal. */ }
+    Console.Error.WriteLine(access.Problem ?? "Could not complete the access check. Check that the database is running, then run access.sh status.");
+    Environment.ExitCode = 1;
+    return;
+}
+
 // Recovery is independent of OAuth and hosted jobs, including when the current sign-in secret has expired.
 if (isClientSecretCommand)
 {
@@ -98,6 +128,12 @@ var clientId = azureAdSection["ClientId"] ?? throw new InvalidOperationException
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApi(azureAdSection);
 
+var portalApp = builder.Configuration["CustomerPortal:ClientId"];
+if (!string.IsNullOrWhiteSpace(portalApp))
+{
+    builder.Services.AddCustomerAuthentication(portalApp, clientId, tenantId);
+    builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
+}
 builder.Services.AddAuthorization();
 builder.Services.AddCertificateServices(builder.Configuration);
 // The addresses hold customer IDs, so requests are not logged.
@@ -118,6 +154,8 @@ var generalSettings = new GeneralSettingsExchange("/var/lib/styrimp/update");
 builder.Services.AddSingleton(generalSettings);
 if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<SettingsObserver>();
 if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<UpdateObserver>();
+if (!args.Contains("--update-ready") && !args.Contains("--migrate"))
+    builder.Services.AddHostedService<AccessStartup>();
 builder.Services.AddHangfire(config => config.UseFilter(new UpdateGuard(updateExchange, generalSettings)).UsePostgreSqlStorage(options => options.UseNpgsqlConnection(hangfireConnectionString)));
 
 // The API hosts the background job server. Tests disable it so the host starts without a database.
@@ -190,6 +228,8 @@ if (args.Contains("--update-ready", StringComparer.Ordinal))
     using var scope = app.Services.CreateScope();
     Environment.ExitCode = await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
         scope.ServiceProvider.GetRequiredService<DeviceOperationReader>(), CancellationToken.None) ? 1 : 0;
+    if (Environment.ExitCode == 0 && builder.Configuration["STYRIMP_VERSION"] == "update-trial")
+        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access.MarkUpdateAsync();
     return;
 }
 
@@ -199,6 +239,7 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
     await migrationDbContext.Database.MigrateAsync();
+    await migrationDbContext.Access.RunAsync(args.Contains("--stage-restore") ? "stage" : "migrate");
     Console.WriteLine("Database migrations applied.");
     return;
 }
@@ -232,6 +273,7 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseAuthentication();
+if (!string.IsNullOrWhiteSpace(portalApp)) app.Use(CustomerAuthentication.Guard);
 app.UseAuthorization();
 app.Use(UpdateGuard.ProtectWrites);
 app.Use(async (context, next) =>
@@ -261,23 +303,29 @@ app.Use(async (context, next) =>
         return;
     }
 
-    var input = BuildAuthenticatedUserInput(context.User);
-    if (input is null)
-    {
-        await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, "You are not signed in.");
-        return;
-    }
-
-    if (input.TokenRoles.Count == 0)
-    {
-        await WriteJsonAsync(context, StatusCodes.Status403Forbidden, "No application role is assigned to your account.");
-        return;
-    }
-
     try
     {
-        var identityAccessService = context.RequestServices.GetRequiredService<IIdentityAccessService>();
-        var requestContext = await identityAccessService.ResolveRequestContextAsync(input, context.RequestAborted);
+        ResolvedRequestContext requestContext;
+        if (context.Features.Get<CustomerPerson>() is { } person)
+            requestContext = await CustomerAuthentication.ResolveAsync(context, person);
+        else
+        {
+            var input = BuildAuthenticatedUserInput(context.User);
+            if (input is null)
+            {
+                await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, "You are not signed in.");
+                return;
+            }
+
+            if (input.TokenRoles.Count == 0)
+            {
+                await WriteJsonAsync(context, StatusCodes.Status403Forbidden, "No application role is assigned to your account.");
+                return;
+            }
+
+            var identityAccessService = context.RequestServices.GetRequiredService<IIdentityAccessService>();
+            requestContext = await identityAccessService.ResolveRequestContextAsync(input, context.RequestAborted);
+        }
         context.SetResolvedRequestContext(requestContext);
 
         var customerScope = endpoint.Metadata.GetMetadata<RequireCustomerScopeMetadata>();
@@ -800,6 +848,7 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 });
 
 app.MapLicenseRoutes();
+if (!string.IsNullOrWhiteSpace(portalApp)) app.MapCustomerIdentityRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapRequestRoutes(HasPartnerRole, JsonMessage);
@@ -820,10 +869,10 @@ app.MapIntegrationRoutes();
 app.MapGeneralSettingsRoutes();
 app.MapBackupRoutes();
 
-app.MapGet("/api/me", meHandler).RequireAuthorization().OpenToDeviceOperators();
-app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToDeviceOperators();
+app.MapGet("/api/me", meHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
+app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
 
-app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
+var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
 {
     var input = BuildAuthenticatedUserInput(context.User);
     if (input is null)
@@ -866,9 +915,16 @@ app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessS
         return Results.Problem("Could not finish sign-in right now.");
     }
 }).RequireAuthorization().SkipResolvedRequestContext();
+if (!string.IsNullOrWhiteSpace(portalApp))
+{
+    // Check the scheme already selected. Re-authenticating here could retry a rejected token as staff.
+    syncLogin.RequireAuthorization(policy => policy.RequireAssertion(auth =>
+        auth.Resource is HttpContext http && http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticateResultFeature>()
+            ?.AuthenticateResult?.Ticket?.AuthenticationScheme == JwtBearerDefaults.AuthenticationScheme));
+}
 
-app.MapGet("/api/modules", modulesHandler).RequireAuthorization().OpenToDeviceOperators();
-app.MapGet("/api/v1/modules", modulesHandler).RequireAuthorization().OpenToDeviceOperators();
+app.MapGet("/api/modules", modulesHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
+app.MapGet("/api/v1/modules", modulesHandler).RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
 
 app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/batches", async (Guid customerId, HttpContext context, IAutopilotBatchService autopilotBatchService, CancellationToken cancellationToken) =>
 {
@@ -912,7 +968,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/batches", asy
     {
         return Results.Problem("Could not upload the CSV right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/batches/{batchId:guid}", async (Guid customerId, Guid batchId, IAutopilotBatchService autopilotBatchService, CancellationToken cancellationToken) =>
 {
@@ -938,11 +994,11 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/batches/{batch
     {
         return Results.Problem("Could not load the batch right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/devices/autopilot/template", () =>
     Results.File(System.Text.Encoding.UTF8.GetBytes(AutopilotCsvTemplate.Content), "text/csv", AutopilotCsvTemplate.FileName))
-    .AllowAnonymous();
+    .AllowAnonymous().OpenToCustomers();
 
 app.MapGet("/api/v1/customers/{customerId:guid}/ping", (Guid customerId, HttpContext context) =>
 {
@@ -956,7 +1012,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/ping", (Guid customerId, HttpCon
         homeTenantId = requestContext.HomeTenantId,
         roles = requestContext.Roles
     });
-}).RequireAuthorization().RequireCustomerScope().OpenToDeviceOperators();
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().OpenToDeviceOperators();
 
 app.MapGet("/api/admin/customers", async (HttpContext context, ICustomerAdminService customerAdminService, CancellationToken cancellationToken) =>
 {
@@ -1246,6 +1302,21 @@ app.MapPost("/api/admin/customers/{customerId:guid}/users/{userId:guid}/role", a
 
     try
     {
+        var db = context.RequestServices.GetRequiredService<PlatformDbContext>();
+        var identity = await db.CustomerIdentities.AsNoTracking().SingleOrDefaultAsync(i => i.CustomerId == customerId &&
+            i.UserId == userId && (i.GuestKey == null || i.GuestBlocked), cancellationToken);
+        if (identity != null)
+        {
+            if (!requestContext.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return JsonMessage(403, "Customer access cannot be changed. Contact your administrator.");
+            if (!IdentityStates.IsAssignable(request.Role))
+                return JsonMessage(400, "Choose a customer role.");
+            if (!await context.Identities().ChangeAsync(customerId, identity.Id, requestContext.UserId, IdentityState.Approved,
+                IdentityChange.ChangeRole, request.Role, token: cancellationToken))
+                return JsonMessage(409, "Reload the user and check their sign-in status.");
+            var detail = await customerAdminService.GetCustomerAsync(customerId, cancellationToken);
+            return Results.Ok(detail!.Users.Single(u => u.UserId == userId));
+        }
         var user = await customerAdminService.ChangeCustomerUserRoleAsync(customerId, userId, request.Role, ToActorContext(requestContext), cancellationToken);
         return user is null
             ? Results.NotFound(new { message = "Customer user not found." })
@@ -1266,7 +1337,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/capabilities",
     _ = customerId;
     _ = context.GetRequiredResolvedRequestContext();
     return Results.Ok(CreateAutopilotCapabilitiesResponse(DeviceProviderWrites.AreEnabled(configuration), context.RequestServices.GetRequiredService<DeviceOperationQueue>().Enabled));
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/capabilities", (Guid customerId, HttpContext context, IConfiguration configuration) =>
 {
@@ -1302,7 +1373,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/
     {
         return Results.Problem("Could not load rename readiness right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups/{sourceDeviceGroupId}/rename-preflight", async (Guid customerId, string sourceDeviceGroupId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, CancellationToken cancellationToken) =>
 {
@@ -1358,7 +1429,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups"
     {
         return Results.Problem("Could not load Device Groups right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups", async (Guid customerId, HttpContext context, IPartnerCenterDeviceDiscoveryService deviceDiscoveryService, CancellationToken cancellationToken) =>
 {
@@ -1416,7 +1487,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
     {
         return Results.Problem("Could not load devices right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices", async (Guid customerId, int? limit, string? cursor, HttpContext context, IPartnerCenterDeviceDiscoveryService deviceDiscoveryService, CancellationToken cancellationToken) =>
 {
@@ -1488,7 +1559,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     {
         return Results.Problem("Could not upload devices right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapPost("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices/upload", async (Guid customerId, string deviceGroupId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, IConfiguration configuration, CancellationToken cancellationToken) =>
 {
@@ -1597,7 +1668,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     {
         return Results.Problem("Could not create the Device Group right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapPost("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups", async (Guid customerId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, IConfiguration configuration, CancellationToken cancellationToken) =>
 {
@@ -1703,7 +1774,7 @@ app.MapDelete("/api/v1/customers/{customerId:guid}/devices/autopilot/device-grou
     {
         return Results.Problem("Could not remove devices right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapDelete("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices", async (Guid customerId, string deviceGroupId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, IConfiguration configuration, CancellationToken cancellationToken) =>
 {
@@ -1775,7 +1846,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/devices/move"
     {
         return Results.Problem("Could not move devices right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapPost("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices/move", async (Guid customerId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, CancellationToken cancellationToken) =>
 {
@@ -1846,7 +1917,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     {
         return Results.Problem("Could not rename the Device Group right now.");
     }
-}).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+}).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
 app.MapPost("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-groups/{sourceDeviceGroupId}/rename", async (Guid customerId, string sourceDeviceGroupId, HttpContext context, IPartnerCenterDeviceGroupCommandService commandService, CancellationToken cancellationToken) =>
 {
