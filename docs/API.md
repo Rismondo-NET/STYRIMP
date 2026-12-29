@@ -963,6 +963,33 @@ Notes:
 - Commerce action forms are safe-mode only. They save local records and explicitly warn that no Microsoft purchase or subscription change is made.
 - Action tables now include the human-readable `requested by` fields from the backend summary.
 
+### Subscription pages and saved requests
+
+These GET routes read the local inventory only. Append each suffix to
+`/api/v1/admin/customers/{customerId}/licenses/subscriptions` (Partner.Admin, also for a suspended customer)
+or `/api/v1/customers/{customerId}/licenses/subscriptions` (customer scope and Licenses access).
+All three apply the same Azure visibility as the full subscription list.
+
+- `/page` returns `{ items, total, counts, current, nextCursor }` with up to 50 ordinary subscription
+  summaries. `current` counts all subscriptions except deleted and unlisted ones before filtering.
+  `counts` gives `all`, `active`, `suspended` and `deleted` after search and renewal filtering.
+  `total` is the count for the selected status. The filters match the partner CSV above, with
+  `status=active` by default. Search takes at most 256 characters without control characters.
+  `sort` accepts `default` (current, suspended, historical, then largest quantity and name),
+  `name`, `status`, `quantity`, `renewal`, `request` (available action), `billing`, `term`, `sku`,
+  `offer`, `id` or `seen`. `direction` accepts `asc` (default) or `desc`. Missing values come
+  last and ties use ascending local subscription ID. Text follows the database order, so "Plan 10"
+  comes before "Plan 9". Pass the opaque `nextCursor` as `cursor`
+  with the same customer, audience, access, filters and order. A null cursor ends the list.
+  Restart from the first page after a 400 for an expired or mismatched cursor.
+- `/lookup?id=…&id=…` accepts 1–50 Partner Center subscription IDs and returns an array of
+  visible matching summaries, independent of the current list filters. A failed read leaves
+  the saved requests unchecked.
+- `/ownership` returns `{ items, total, hasAzurePlan }` for the catalogue, excluding deleted and
+  unlisted subscriptions. Items group by `offerId`, `skuPartNumber`, `friendlyName` and
+  `isAzurePlan` and include the summed `quantity` and subscription `count`. The name supports
+  legacy offers without a SKU variant.
+
 ### Seats available for reduction
 
 - `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.

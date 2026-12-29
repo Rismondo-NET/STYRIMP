@@ -5,7 +5,7 @@ import { Match, SearchField } from "@/components/ui/search"
 import { month, validQuantity } from "@/lib/billing"
 import { buildDraftFromCatalog, catalogResults, catalogBatch, pageSize, defaultFilters, offerId, priceKey, selectedTerm, termId, termLabel,
   type CatalogFilters, type LicenseCatalog } from "./catalog"
-import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { OwnershipItem } from "./catalog"
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
 import { ProductMark } from "./ProductMark"
 import { useOfferPrices, type PreviewPrices } from "./useOfferPrices"
@@ -46,7 +46,7 @@ export function CatalogQuantityControl({
 type ShopProps = {
   canRequest: boolean
   catalog: LicenseCatalog
-  subscriptions: LicenseSubscriptionSummaryItem[]
+  subscriptions: OwnershipItem[]
   priceCustomerId?: string | null
   previewPrices?: PreviewPrices
   disabled: boolean

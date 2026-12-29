@@ -13,6 +13,19 @@ namespace Platform.Tests;
 /// </summary>
 public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
 {
+    [Theory]
+    [InlineData("page")]
+    [InlineData("lookup")]
+    [InlineData("ownership")]
+    public void Subscription_reads_are_never_shared_with_device_operators(string operation)
+    {
+        foreach (var prefix in new[] { "", "admin/" })
+        {
+            var route = Assert.Single(_endpoints, e => RoutePattern(e) == $"/api/v1/{prefix}customers/{{customerId:guid}}/licenses/subscriptions/{operation}");
+            Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+        }
+    }
+
     private const string CustomerRoutePrefix = "/api/v1/customers/";
 
     // Endpoints that are intentionally reachable without a signed-in user.

@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.10 · 29.12.2026
+
+### New
+
+- **Subscriptions open faster.** The list under **Licenses** loads 50 rows at a time while you scroll. Search, filters, counts and order cover all subscriptions. Saved requests are checked even if their subscription is not on the screen yet.
+
 ## 0.4.9 · 29.12.2026
 
 ### New

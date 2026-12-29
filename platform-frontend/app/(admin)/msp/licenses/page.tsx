@@ -3,8 +3,6 @@ import AdminLicensesPage from "@/components/AdminLicensesPage"
 import { requirePageSession } from "@/lib/page-session"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import { legacyOrdersHref } from "@/lib/navigation"
-import { loadOptionalJson } from "@/lib/overview-loader"
-import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import { loadPartnerScope } from "@/lib/partner-scope"
 import { notFound, redirect } from "next/navigation"
 
@@ -44,9 +42,6 @@ export default async function AdminLicensesRoute({ searchParams }: PageProps) {
   }
 
   const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(resolvedSearchParams?.customerId)
-  const subscriptions = customer
-    ? await loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`/api/v1/admin/customers/${encodeURIComponent(customer.id)}/licenses/subscriptions`)
-    : null
 
   return (
     <PortalShell
@@ -57,7 +52,7 @@ export default async function AdminLicensesRoute({ searchParams }: PageProps) {
       customers={customers} hasCustomers={hasCustomers} unavailableId={unavailableId}
       title={customer ? undefined : "Licenses"}
     >
-      {customer ? <AdminLicensesPage key={customer.id} me={me} customer={customer} subscriptions={subscriptions?.data ?? null} />
+      {customer ? <AdminLicensesPage key={customer.id} me={me} customer={customer} />
         : <CustomerUnavailable problem={problem} canAdd={session.user.roles.includes("Partner.Admin")} />}
     </PortalShell>
   )

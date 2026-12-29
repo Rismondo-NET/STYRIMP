@@ -1,3 +1,4 @@
+import { lookupSubscriptions } from "../components/licenses/subscription-lookup.ts"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { draftKeys, readDrafts, saveDrafts } from "../components/licenses/draft-storage.ts"
@@ -31,4 +32,21 @@ test("customer export always specifies scope and carries visible subscription fi
   assert.equal(exportPath("example"), "/api/v1/admin/licenses/export?customerId=example")
   const url = new URL(exportPath("a&b", "suspended", " Test & more "), "https://example.test")
   assert.deepEqual(Object.fromEntries(url.searchParams), { customerId: "a&b", status: "suspended", search: "Test & more" })
+})
+
+test("saved subscription checks deduplicate, encode and bound every batch and reject incomplete reads", async () => {
+  const ids = Array.from({ length: 103 }, (_, n) => "id&=" + n)
+  const sizes = []
+  const send = async path => {
+    const batch = new URL(path, "https://example.test").searchParams.getAll("id")
+    sizes.push(batch.length)
+    return Response.json(batch.map(partnerCenterSubscriptionId => ({ partnerCenterSubscriptionId })))
+  }
+  const signal = new AbortController().signal
+  const rows = await lookupSubscriptions("/subscriptions", [...ids, ids[0]], send, signal)
+  assert.deepEqual(rows.map(row => row.partnerCenterSubscriptionId), ids)
+  assert.deepEqual(sizes, [50, 50, 3])
+  await assert.rejects(lookupSubscriptions("/subscriptions", ids,
+    path => path.includes("id%26%3D50") ? new Response(null, { status: 503 }) : send(path), signal))
+  await assert.rejects(lookupSubscriptions("/subscriptions", ids, () => Response.json({}), signal))
 })
