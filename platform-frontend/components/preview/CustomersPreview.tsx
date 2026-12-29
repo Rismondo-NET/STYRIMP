@@ -9,6 +9,7 @@ import type { CustomerListItem } from "@/types/customers"
 import { buildLinks } from "@/lib/navigation"
 import type { Customer, Settings } from "@/lib/billing"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
+import { discoveryPage } from "./discovery-page"
 import { createCustomerFixtureRequest } from "./customer-request"
 import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
 
@@ -23,19 +24,20 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const [request] = useState(() => createCustomerFixtureRequest(state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers, customerUsers))
   const send: typeof fetch = async (input, init) => {
     if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
-    if (input === "/api/v1/admin/customers/partner-center") {
+    if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
+      performance.mark(String(input))
       if (state === "error" || state === "down" || state === "denied") return Response.json({}, { status: state === "denied" ? 403 : 502 })
       if (state === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
       const duplicateReason = "Another tenant has the same name."
       const items = autopilotCustomers.map(({ name, id, tenantId, status, emailDomain }, index) => ({
-        name, tenantId, domain: emailDomain, customerId: id, status, relationship: "reseller",
+        name, tenantId, domain: emailDomain ?? null, customerId: id, status, relationship: "reseller",
         possibleDuplicate: index === 1, duplicateReason: index === 1 ? duplicateReason : null,
       }))
       const other = { customerId: null, status: null, relationship: "advisor" }
-      return Response.json({ readAt: "2026-04-21T02:30:00Z", items: state === "empty" ? [] : [...items,
+      return Response.json(discoveryPage(String(input), state === "empty" ? [] : [...items,
         { ...other, tenantId: "00000000-0000-0000-0000-000000000004", name: "Fabrikam Services", domain: "fabrikam-east.example", possibleDuplicate: true, duplicateReason },
         { ...other, tenantId: "00000000-0000-0000-0000-000000000005", name: "Cedar Logistics", domain: "cedar.example", possibleDuplicate: false, duplicateReason: null },
-      ] })
+      ], state === "inventory"))
     }
     return request(input, init)
   }

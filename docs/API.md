@@ -237,6 +237,7 @@ Customer route rules:
 | Method | Route | Purpose |
 |--------|-------|---------|
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
+| GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last 15 minutes on this API instance, including when another administrator reloads. An invalid or expired mark returns 400. Reload explicitly to start a new list. |
 | POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
@@ -249,6 +250,11 @@ Customer route rules:
 | POST | `/api/v1/admin/customers/{customerId}/devices/autopilot/moves` | Start a background move of up to 100 devices |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations` | List recent moves and Partner Center uploads |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/operations/{operationId}` | Read progress and individual device results |
+
+Discovery pages accept `search` (name, domain or tenant ID, up to 256 characters), `status` (active or suspended),
+`relationship` (one returned option), `view` (local, other, duplicates or empty for all), `sort` (customer, status,
+relationship, duplicate, tenant or domain), `direction` (asc or desc), `readAt` and `cursor`. Counts include all
+views after search and filters. Unknown, repeated or invalid parameters return 400.
 
 Partner route rules:
 - `Partner.Admin` or `Partner.DeviceOperator`
@@ -1837,6 +1843,15 @@ The list and partner status may also include `portalVisible`. This indicates whe
 is available to signed-in customer users. It requires `showToCustomer`, active customer status
 and no installation or customer access hold. Software has no separate portal module switch.
 A failed refresh does not withdraw access to a saved report.
+
+`GET /api/v1/admin/flytimp/page` uses the same permissions and stored data. It returns up to 50
+`items` (same fields plus `id` equal to `customerId`), `total`, `counts`, `nextCursor`, the ten most
+frequent `addresses` and `linked` (the row for optional `customerId`, independent of filters, or null).
+`search` matches name, tenant ID, address or FLYTIMP customer name literally, ignoring case (256 characters maximum).
+`counts` includes the matching total under the empty key and counts by state before applying `view`
+(one state or empty for all). Use `sort` (customer, state, workspace, address, expiry, report or visible),
+`direction` (asc or desc) and `cursor` for subsequent pages. Invalid marks, unknown, repeated or invalid
+parameters return 400.
 
 The list and partner status share the same readiness rules. A successful report is required.
 A rejected or unreadable credential, a customer mismatch or an expiry date before today in

@@ -3,36 +3,48 @@
 import type { CustomerListItem } from "@/types/customers"
 import { registerTenant } from "@/lib/partner-center-page"
 import { moduleLabels } from "@/lib/customers"
-import { useQuery } from "@tanstack/react-query"
+import { useServerPages, type ServerPage } from "./inventory/useServerPages"
 import { Building2 } from "lucide-react"
-import { useState } from "react"
-import { CopyValue, Drawer, InventoryTable, type Column } from "@/components/inventory/InventoryTable"
+import { useCallback, useRef, useState } from "react"
+import { CopyValue, Drawer, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDateTime } from "@/lib/datetime"
 import { buildLinks } from "@/lib/navigation"
-import { discoveryView, relationshipsOf, type DiscoveredCustomer } from "@/lib/partner-center-customers"
+import type { DiscoveredCustomer } from "@/lib/partner-center-customers"
 
-type Snapshot = { readAt: string; items: DiscoveredCustomer[] }
+type Row = DiscoveredCustomer & { id: string }
+type Snapshot = ServerPage<Row> & { readAt: string; relationships: string[]; available: number }
 type Props = { userId: string; preview?: boolean; request?: typeof fetch; onAdded?: (customer: CustomerListItem) => void }
 const defaults = { keys: ["customer", "status", "relationship", "duplicate", "open"], widths: {}, height: 56 }
 const guidance = "Adding a customer gives nobody portal access."
 // Microsoft returns "reseller" or "microsoft_support".
 const words = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ")
 
-function useDiscovery(userId: string, preview: boolean | undefined, request: typeof fetch) {
-  return useQuery({
-    queryKey: ["partner-center-customers", userId, preview], retry: false, gcTime: 0,
-    queryFn: async ({ signal }): Promise<Snapshot> => {
-      const response = await request("/api/v1/admin/customers/partner-center", { cache: "no-store", signal })
-        .catch(() => { throw new Error("Could not reach STYRIMP. Check your connection and try again.") })
-      const result = await response.json().catch(() => null)
-      if (response.status === 403) throw new Error("You need partner administrator access to list customers. Check your account.")
-      if (!response.ok || !Array.isArray(result?.items)) throw new Error(result?.message || "Could not load Partner Center customers.")
-      return result
-    },
-  })
+function useDiscovery(request: typeof fetch, filters: Record<string, string>, enabled = true) {
+  const snapshot = useRef<string>("")
+  const send = useCallback(async (url: string, init?: RequestInit) => {
+    if (snapshot.current) url += "&readAt=" + encodeURIComponent(snapshot.current)
+    const response = await request(url, init).catch(() => Response.json({
+      message: "Could not reach STYRIMP. Check your connection and try again.",
+    }, { status: 503 }))
+    if (response.status === 403) return Response.json({
+      message: "You need partner administrator access to list customers. Check your account.",
+    }, { status: 403 })
+    if (response.ok && !snapshot.current) {
+      const first = await response.clone().json()
+      if (!init?.signal?.aborted) snapshot.current = first.readAt
+    }
+    return response
+  }, [request])
+  const list = useServerPages<Row, Snapshot>("/api/v1/admin/customers/partner-center/page",
+    new URLSearchParams(filters).toString(), send, { enabled, live: false })
+  const retry = () => {
+    snapshot.current = ""
+    void list.refresh()
+  }
+  return { ...list, retry, error: list.failure && (list.message || "Could not load Partner Center customers.") }
 }
 
 export default function PartnerCenterCustomers({ userId, preview, request = fetch, onAdded }: Props) {
@@ -41,10 +53,12 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   const [status, setStatus] = useState("")
   const [relationship, setRelationship] = useState("")
   const [selected, setSelected] = useState<DiscoveredCustomer | null | undefined>()
-  const { data, isError, isFetching, error, refetch } = useDiscovery(userId, preview, request)
-  const items = data?.items ?? []
-  const { rows, counts } = discoveryView(items, search, view, status, relationship)
-  const relationships = Object.fromEntries(items.flatMap(relationshipsOf).map(value => [value, words(value)]))
+  const [sort, setSort] = useState<InventorySort>()
+  const list = useDiscovery(request, { search, view, status, relationship, sort: sort?.key ?? "", direction: sort?.descending ? "desc" : "asc" })
+  const { page: data, error } = list
+  const [options, setOptions] = useState<string[]>()
+  if (data && data.relationships !== options) setOptions(data.relationships)
+  const relationships = Object.fromEntries((options ?? []).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
     ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer}>Open customer</a>
     : <Button onClick={() => setSelected(row)}>Select</Button>
@@ -61,21 +75,22 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   return <div className="portal-page-stack customers-page">
     <header className="autopilot-page-header">
       <div><h1 className="page-heading">Partner Center customers</h1>
-        {data && !isError && <p className="autopilot-stats">Read {formatDateTime(data.readAt)}. {guidance}</p>}
+        {data && !error && <p className="autopilot-stats">Read {formatDateTime(data.readAt)}. {guidance}</p>}
       </div>
       <a className="ui-button ui-button-outline ui-button-size-default" href={buildLinks({ variant: "admin", roles: [], preview }).customers}>Back to Customers</a>
     </header>
     <section><Button variant="outline" onClick={() => setSelected(null)}>Enter tenant ID manually</Button></section>
     {selected !== undefined && <AddCustomer initial={selected} userId={userId} preview={preview} request={request} close={() => setSelected(undefined)} onAdded={onAdded} />}
-    {isError ? <div className="notice-banner notice-banner-error" role="alert">
-      <p>{error.message}</p>
-      <Button variant="outline" disabled={isFetching} onClick={() => refetch()}>{isFetching ? "Loading customers..." : "Try again"}</Button>
-    </div> : !data ? <div className="table-skeleton" role="status" aria-label="Loading Partner Center customers">
+    {error ? <div className="notice-banner notice-banner-error" role="alert">
+      <p>{error}</p>
+      <Button variant="outline" disabled={list.loading} onClick={list.retry}>{list.loading ? "Loading customers..." : "Try again"}</Button>
+    </div> : !options ? <div className="table-skeleton" role="status" aria-label="Loading Partner Center customers">
       {[1, 2, 3, 4].map(key => <Skeleton className="table-skeleton-row" key={key} />)}
-    </div> : !items.length ? <div className="empty-panel" role="status">Partner Center returned no customers. Check your customer relationships in Partner Center.</div>
+    </div> : data?.available === 0 ? <div className="empty-panel" role="status">Partner Center returned no customers. Check your customer relationships in Partner Center.</div>
       : <InventoryTable noun="customers" label="Partner Center customers" selectable={false}
-        storageKey={`styrimp:inventory:partner-center-customers:${userId}`} rows={rows} columns={columns} defaults={defaults}
-        category={{ label: "Customer registration", value: view, change: setView, initial: "", counts,
+        storageKey={`styrimp:inventory:partner-center-customers:${userId}`} rows={data?.items ?? []} total={data?.total ?? 0} columns={columns}
+        server={{ ...list, nextCursor: data?.nextCursor ?? null }} order={{ sort: sort ?? { key: "customer", descending: false }, change: setSort }} defaults={defaults}
+        category={{ label: "Customer registration", value: view, change: setView, initial: "", counts: data?.counts ?? {},
           options: { "": "All", local: "In STYRIMP", other: "Not in STYRIMP", duplicates: "Possible duplicates" } }}
         filters={[
           { label: "STYRIMP status", value: status, change: setStatus, options: { "": "All statuses", active: "Active", suspended: "Suspended" } },
@@ -97,10 +112,11 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
 
 type AddProps = Props & { initial?: DiscoveredCustomer | null; close: () => void }
 
-export function AddCustomer({ initial, close, userId, preview, request = fetch, onAdded }: AddProps) {
+export function AddCustomer({ initial, close, preview, request = fetch, onAdded }: AddProps) {
   const [selection, select] = useState(initial)
   const [search, setSearch] = useState("")
-  const { data, error, isFetching, refetch } = useDiscovery(userId, preview, request)
+  const list = useDiscovery(request, { search }, initial === undefined)
+  const { page: data, error } = list
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
   if (selection !== undefined) return <VerifyCustomer selection={selection} request={request} close={close}
     back={initial === undefined ? () => select(undefined) : close} added={customer => {
@@ -109,15 +125,15 @@ export function AddCustomer({ initial, close, userId, preview, request = fetch, 
       else window.location.assign(address(customer.id) + "&added=1")
     }} />
 
-  const { rows } = discoveryView(data?.items ?? [], search, "", "", "")
+  const rows = data?.items ?? []
   return <Drawer title="Add customer" close={close} footer={<Button variant="outline" onClick={close}>Cancel</Button>}>
     <section className="portal-page-stack">
       <p>Choose a customer from Partner Center. {guidance}</p>
       <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={setSearch} />
       {error ? <div role="alert" className="notice-banner notice-banner-error">
-        <p>{error.message}</p><Button variant="outline" disabled={isFetching} onClick={() => refetch()}>Retry loading</Button>
+        <p>{error}</p><Button variant="outline" disabled={list.loading} onClick={list.retry}>Retry loading</Button>
       </div> : !data ? <p role="status">Loading Partner Center customers...</p>
-        : !data.items.length ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
+        : !data.available ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
         : !rows.length ? <p role="status">No matches. Try another name, domain or tenant ID.</p>
         : <div className="customer-discovery">{rows.map(row => <div key={row.id} className="customers-toggle-row">
           <span><strong>{row.name || row.domain || "Unnamed customer"}</strong>
@@ -126,7 +142,11 @@ export function AddCustomer({ initial, close, userId, preview, request = fetch, 
           </span>
           {row.customerId ? <a className="summary-link" href={address(row.customerId)}>Already added</a>
             : <Button onClick={() => select(row)}>Select</Button>}
-        </div>)}</div>}
+        </div>)}
+          {data.nextCursor && <Button variant="outline" disabled={list.loading} onClick={list.more}>
+            {list.loading ? "Loading customers..." : "Load more customers"}
+          </Button>}
+        </div>}
       <div><Button variant="outline" onClick={() => select(null)}>Enter tenant ID manually</Button></div>
     </section>
   </Drawer>
