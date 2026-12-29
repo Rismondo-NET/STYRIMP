@@ -83,14 +83,13 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
                     failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
-                try { await Save(op, generation, token); }
-                catch (SyncProblem off) when (off.Code == "off") { return; }
+                // Stored first, so it also counts when the switch changed meanwhile.
                 if (problem.Shared && op.PollAt is { } poll)
-                {
                     await db.Set<AzureCostOperation>().Where(x => x.PollAt == null || x.PollAt < poll)
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), token);
-                    break;
-                }
+                try { await Save(op, generation, token); }
+                catch (SyncProblem off) when (off.Code == "off") { return; }
+                if (problem.Shared && op.PollAt != null) break;
             }
         }
         db.ChangeTracker.Clear();

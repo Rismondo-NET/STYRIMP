@@ -37,12 +37,12 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     {
         public CurrentClientSecret GetCurrent(string key) => new("secret-marker", Guid.Empty);
         internal Action? SignedIn { get; init; }
-        internal Func<HttpResponseMessage>? SignIn { get; init; }
+        internal Func<Task<HttpResponseMessage>>? SignIn { get; init; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (request.RequestUri!.Host != "login.microsoftonline.com") return send(request);
             SignedIn?.Invoke();
-            if (SignIn != null) return Task.FromResult(SignIn());
+            if (SignIn != null) return SignIn();
             return Task.FromResult(Json(new { access_token = "token-marker", expires_in = 3600 }));
         }
     }
@@ -274,16 +274,27 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddMinutes(2))));
     }
 
-    [Fact]
-    public async Task Throttled_sign_in_holds_back_both_periods()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Throttled_sign_in_holds_back_both_periods(bool switched)
     {
-        await Start();
+        var admin = await Start();
         var tokens = 0;
         using var fake = new Fake(_ => throw new InvalidOperationException())
         {
             SignedIn = () => tokens++,
-            SignIn = () => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) } }
+            SignIn = async () =>
+            {
+                if (switched)
+                {
+                    foreach (var enabled in new[] { false, true })
+                        (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+                }
+                return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) } };
+            }
         };
+        await Run(fake);
         await Run(fake);
         Assert.Equal(1, tokens);
         Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddHours(4))));
