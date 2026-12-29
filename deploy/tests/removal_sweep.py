@@ -126,6 +126,7 @@ if __name__ == "__main__":
         guest.space = lambda _: 32000
         # No worker threads before fork. Connectivity has separate tests.
         guest.BUILD = ()
+        guest.MICROSOFT = {}
         guest.free = guest.shutil.which = lambda _: True
         installer.run = lambda *args: sys.audit("fixture.command", *args)
         sys.argv = ["installer.py", "install", "--check"]

@@ -15,6 +15,9 @@ from updater import env_file
 
 BUILD = ("auth.docker.io", "registry-1.docker.io", "production.cloudflare.docker.com",
          "mcr.microsoft.com", "api.nuget.org", "registry.npmjs.org")
+MICROSOFT = {"login.microsoftonline.com": "Entra sign-in and app tokens",
+             "graph.microsoft.com": "Microsoft Graph directory access",
+             "api.partnercenter.microsoft.com": "Partner Center customer and device access"}
 VM = "Use a dedicated Linux VM provided by your MSP."
 UNITS = ("styrimp-updater.timer", "styrimp-settings.timer",
          "styrimp-updater.path", "styrimp-settings.path", "styrimp-certificate.path",
@@ -55,6 +58,26 @@ def free(port):
         return True
     except OSError:
         return False
+
+
+def listener(port):
+    details = output("ss", "-H", "-ltnp", "sport", "=", ":" + port) or ""
+    names = sorted(set(re.findall(r'\("([\w.+-]+)",pid=', details)))
+    return " Listening program: " + ", ".join(names) + "." if names else ""
+
+
+def check_dns(name):
+    interfaces = output("ip", "-o", "address", "show")
+    local = set(re.findall(r"\binet6? ([^/ ]+)/", interfaces or "")) or set((output("hostname", "-I") or "").split())
+    try:
+        addresses = {item[4][0] for item in socket.getaddrinfo(name, None)}
+    except (OSError, UnicodeError):
+        addresses = set()
+    if addresses & local:
+        return
+    result = "resolves to " + ", ".join(sorted(addresses)) if addresses else "does not resolve"
+    print(f"attention  {name} {result}. Guest addresses: {', '.join(sorted(local)) or 'unknown'}.")
+    print("Check DNS and browser access. Different addresses can be normal behind a proxy or NAT.")
 
 
 def supported():
@@ -278,9 +301,11 @@ def check(root, answers, install_docker, resume, check_only, unattended, built=F
     for key, default in (("STYRIMP_HTTP_PORT", "80"), ("STYRIMP_HTTPS_PORT", "443")):
         port = answers.get(key) or default
         valid = re.fullmatch("[1-9][0-9]{0,4}", port) and int(port) <= 65535
-        report(bool(valid and free(int(port))), f"{key} {port if valid else 'invalid'}",
-               "May belong to Caddy. Check before resuming." if resume else
-               "Unavailable. Choose another port or free it and check again.",
+        available = valid and free(int(port))
+        owner = listener(port) if valid and not available else ""
+        report(bool(available), f"{key} {port if valid else 'invalid'}",
+               "Unavailable." + owner + (" Check before resuming." if resume else
+                                        " Choose another port or free it and check again."),
                resume or not (check_only or unattended))
     hosts = (() if bundle else BUILD) + (("download.docker.com",) if adding else ())
     if bundle:
@@ -291,12 +316,19 @@ def check(root, answers, install_docker, resume, check_only, unattended, built=F
         report(bundle.name == expected, "Bundle name", f"Use {expected}. " + hint, built)
         report(Path(str(bundle) + ".sha256").is_file(), "Bundle checksum",
                f"Copy {bundle}.sha256 beside the bundle. " + hint, built)
+    if (check_only or resume) and answers.get("STYRIMP_HOSTNAME"):
+        check_dns(answers["STYRIMP_HOSTNAME"])
+    if check_only:
+        hosts += tuple(MICROSOFT)
     if not hosts:
         return blocked, adding
     print("Checking outbound DNS and HTTPS...", flush=True)
     indirect = proxy_configured()
     with concurrent.futures.ThreadPoolExecutor(len(hosts)) as pool:
         for host, ok in zip(hosts, pool.map(reachable, hosts)):
+            if host in MICROSOFT:
+                report(ok, f"{host} for {MICROSOFT[host]}", "Check DNS, proxy and HTTPS access before use.", True)
+                continue
             use = {"api.nuget.org": "NuGet packages", "registry.npmjs.org": "npm packages",
                    "mcr.microsoft.com": ".NET images", "download.docker.com": "Docker packages"}.get(host, "Docker images")
             report(ok, host, f"Two connections failed for {use}. Check DNS, proxy and HTTPS access.",

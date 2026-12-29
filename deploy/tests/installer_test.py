@@ -19,7 +19,7 @@ TENANT = "10000000-0000-0000-0000-000000000001"
 CLIENT = "10000000-0000-0000-0000-000000000002"
 PARTNER = "10000000-0000-0000-0000-000000000003"
 SECRET = "fixture_hidden_value"
-GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "", "bad", TENANT, CLIENT,
+GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "internal", "bad", TENANT, CLIENT,
           SECRET, "", PARTNER, SECRET, "", "", "", SECRET, "", "3", "8080"]
 AUTO = ["--config", "answers", "--non-interactive"]
 
@@ -51,6 +51,8 @@ UPDATE_GITHUB_TOKEN={SECRET}
         self.bin = self.base / "bin"
         self.bin.mkdir()
         self.stub("id", 'if [[ $BLOCK == *root* ]]; then echo 1; else echo 0; fi')
+        self.stub("ip", "echo 1: eth0 inet 192.0.2.1/24")
+        self.stub("ss", """echo 'users:(("fixture-proxy",pid=123,fd=6))'""")
         self.stub("hostname", "echo guest.example.test")
         self.stub("systemd-detect-virt", '[[ $BLOCK == *container* ]] && echo lxc')
         self.stub("systemctl", '[[ $BLOCK != *systemd* ]]')
@@ -79,7 +81,7 @@ case "$*" in
    touch "$CALLS.started"
    while true; do /bin/sleep 0.1; done
  fi
- if [[ $BLOCK == build ]]; then echo "no space left fixture_hidden_value"; exit 2; fi ;;
+ if [[ ,$BLOCK, == *,build,* ]]; then echo "no space left fixture_hidden_value"; exit 2; fi ;;
  *"up -d"*) if [[ $BLOCK == failedstart ]]; then echo "migration failed"; exit 1; fi; if [[ $BLOCK == start ]]; then kill -INT "$PPID"; exit 130; fi ;;
  *"logs "*) echo "error token fixture_hidden_value"; cat "$STYRIMP_INSTALL_ROOT/styrimp.env" ;;
  compose*"ps -a "*) echo running ;;
@@ -118,6 +120,64 @@ esac
         self.assertIn("blocked", self.invoke(args=["--check"], block="foreign", ok=False))
         self.assertFalse(self.root.exists())
 
+    def test_credential_refusals(self):
+        for code, field, reason in [(90002, "TENANT_ID", "Tenant not found"), (900023, "TENANT_ID", "Invalid tenant"),
+                                    (700016, "CLIENT_ID", "Application not found"), (7000112, "CLIENT_ID", "disabled"),
+                                    (7000215, "CLIENT_SECRET", "Secret ID"), (7000222, "CLIENT_SECRET", "expired")]:
+            with self.subTest(code=code):
+                out = self.invoke(args=AUTO, block=str(code), ok=False)
+                self.assertIn("AZURE_AD_" + field, out)
+                self.assertIn(reason, out)
+                self.assertFalse(self.root.exists())
+        self.assertNotIn(SECRET, self.calls.read_text())
+
+    def test_credentials_unknown(self):
+        for block in ("unreachable", "malformed", "123456"):
+            out = self.invoke(args=AUTO, block=block + ",build", ok=False)
+            self.assertIn("attention  Credentials were not checked.", out)
+            self.assertIn("Installing — build", out)
+
+    def test_credentials_on_resume(self):
+        self.invoke(args=AUTO, block="build", ok=False)
+        before = self.env.read_text()
+        out = self.invoke(args=AUTO, block="partner,7000222", ok=False)
+        self.assertIn("PARTNER_CENTER_CLIENT_SECRET", out)
+        self.assertEqual(self.env.read_text(), before)
+        out = self.invoke(lines=["corrected_secret"], block="partner,7000222")
+        self.assertNotIn("corrected_secret", out + self.calls.read_text())
+        self.assertEqual(self.env.read_text(), before.replace("PARTNER_CENTER_CLIENT_SECRET='" + SECRET,
+                                                              "PARTNER_CENTER_CLIENT_SECRET='corrected_secret"))
+
+    def test_guided_credentials(self):
+        lines = GUIDED.copy()
+        lines.insert(6, "")
+        out = self.invoke(lines=lines + ["install", "corrected_secret"], block="7000215")
+        self.assertIn("A value is required.", out)
+        self.assertIn("Invalid secret", out)
+        self.assertNotIn("corrected_secret", out + self.calls.read_text())
+        self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
+        self.assertIn("Daily backups are off", out)
+        self.assertIn(str(self.env), out)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("https://graph.microsoft.com/.default"), 2)
+        self.assertEqual(calls.count("https://api.partnercenter.microsoft.com/.default"), 1)
+
+    def test_dns_and_runtime_hosts(self):
+        bundle = self.bundle()
+        bundle.touch()
+        args = ["--check", "--config", "answers", "--images", str(bundle)]
+        out = self.invoke(args=args, block="network,no-dns")
+        for host in ("login.microsoftonline.com", "graph.microsoft.com", "api.partnercenter.microsoft.com"):
+            self.assertIn("attention  " + host, out)
+        self.assertIn("console.example.test does not resolve", out)
+        self.assertIn("192.0.2.1", out)
+        out = self.invoke(args=args, block="wrong-dns")
+        self.assertIn("console.example.test resolves to 192.0.2.9", out)
+        self.assertIn("192.0.2.1", out)
+        self.assertIn("proxy or NAT", out)
+        self.assertNotIn("attention  console", self.invoke(args=args))
+        self.assertNotIn("token ", self.calls.read_text())
+
     def test_separate_image_store(self):
         out = self.invoke(args=["--check"], block="store", ok=False)
         self.assertIn("passed     Docker disk", out)
@@ -127,6 +187,7 @@ esac
     def test_guided_correction_and_cancel(self):
         out = self.invoke(lines=GUIDED + ["cancel"])
         self.assertIn("Port 8443", out)
+        self.assertIn("fixture-proxy", out)
         self.assertIn("Port 9443", out)
         self.assertIn("complete GUID", out)
         self.assertIn("https://console.example.test:9443/api/auth/callback/azure-ad", out)
@@ -449,7 +510,7 @@ def cleanup_imports():
         self.assertIn("Conflicting values", self.invoke(args=AUTO, ok=False))
         self.assertFalse(self.root.exists())
         answers.write_text(base.replace("STYRIMP_", "SKYE_"))
-        self.invoke(args=AUTO)
+        self.assertIn("Using internal TLS for labs", self.invoke(args=AUTO))
         self.assertNotIn("SKYE_", self.env.read_text())
         self.assertIn("POSTGRES_DB='styrimp'", self.env.read_text())
         self.assertIn("POSTGRES_USER='styrimp'", self.env.read_text())
@@ -697,7 +758,7 @@ def cleanup_imports():
         folder.mkdir()
         for op, args in (("install", ["--check"]), ("uninstall", [])):
             out = self.invoke(op, args, ok=False)
-            self.assertIn(str(folder), " ".join(out.split()))
+            self.assertIn(str(folder), "".join(out.split()))
             self.assertIn("move it", " ".join(out.split()))
             self.assertTrue(folder.exists())
 

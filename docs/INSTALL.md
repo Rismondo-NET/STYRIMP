@@ -114,16 +114,34 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    makes no changes. It tests guest connectivity to the main build hosts,
    without downloading images or proving access from inside a build. If the
    default ports are busy, choose alternatives in guided setup or supply them
-   in an answers file with the check.
+   in an answers file with the check. Setup names the listening program when
+   available. The check also tests HTTPS to Microsoft for sign-in, Graph and
+   Partner Center. Failures here are warnings, including on offline guests.
+   With `--check --config /root/answers.env`, setup also compares the console
+   DNS record with guest addresses. It sends no app credentials during `--check`.
 3. Run `sudo ./deploy/install.sh`. On a VM missing Docker, use
    `sudo ./deploy/install.sh --install-docker` instead. Review the Docker
    repository, packages and service change before confirming. This step may
    leave packages and a running Docker service after interruption.
 4. Choose the DNS name and ports. Copy the printed Web redirect URI including
    any custom HTTPS port. For an occupied port, enter another or free it and
-   type **check again**. Complete the certificate and two app sections. Enter
+   type **check again**. Choose **pem** or **pfx** for your CA certificate.
+   Choose **internal** only for a lab. Complete the two app sections. Enter
    a review item number to change it, **cancel** to leave the guest unchanged,
    or **install** to approve the listed exposure, files, downloads and services.
+
+Setup warns if the console name does not resolve or points elsewhere.
+A proxy or NAT can explain a different address. Check that the name works
+from a browser on the intended network.
+
+After approval and before changing the guest, setup requests a token from
+`login.microsoftonline.com` for each app. It uses the Graph scope for sign-in
+app validation and the Partner Center scope for the integration app. A token
+does not confirm user roles, admin consent or Partner Center access. If
+Microsoft rejects the tenant, app or secret with a known error, guided setup
+asks for that value again. Unattended setup stops. If Microsoft is unreachable
+or the response is inconclusive, setup reports **Credentials were not checked**
+and continues. Verify both apps when connectivity returns.
 
 ### Unattended installation
 
@@ -134,6 +152,8 @@ settings and defaults without prompting. Adding `--install-docker` also approves
 the Docker repository, packages and service changes. Remove the answers file
 securely after success. Set `STYRIMP_HOSTNAME` explicitly. Setup reads answers
 from the file and ignores exported answer variables. Unknown keys stop setup.
+Set `STYRIMP_TLS_MODE` explicitly. For compatibility, unattended setup warns
+and uses the lab certificate if this setting is missing or empty.
 A shared client ID for both apps raises a warning in unattended mode for
 compatibility with 0.1.1. Guided setup requires separate IDs. Replace expired
 certificates and include both configured DNS names before retrying. At a
@@ -148,10 +168,14 @@ sudo ./deploy/install.sh --config /root/answers.env --non-interactive
 
 ### First sign-in and first task
 
+Save a protected copy of `$ROOT/styrimp.env` off the guest now. It holds the
+only copy of the generated encryption key. Daily backups start disabled.
+Turn them on in **Settings > Backups** and arrange secure off-guest copies.
+
 1. **Installed** means the local stack and helpers were set up. **Local ready**
    means the API checked PostgreSQL and storage and the web login page answered
    from Caddy. **Waiting for Entra setup or verification** remains until you
-   confirm sign-in. These probes cannot verify either Microsoft connection.
+   confirm sign-in. Local readiness does not confirm Microsoft access.
 2. For internal TLS, obtain the public root over a trusted guest session.
    Compare its SHA-256 fingerprint with the installer output before trusting
    the public root on a lab client. Check the browser certificate chain and
@@ -182,11 +206,13 @@ tail in `$ROOT/.updater/failure-private.log` is root-only and may contain
 sensitive output. A failed start or readiness check includes recent logs from
 migrate, API, web and Caddy when available. Never share this file. A successful installation removes it.
 Rerun the same verified release to resume. Setup ignores new answers on
-resume and reuses the saved configuration, keys and database. After building,
+resume and reuses the saved configuration, keys and database. It rechecks
+both saved app credentials. If Microsoft rejects one, rerun without
+`--non-interactive` to correct the rejected field. After building,
 low build space and unavailable build hosts are warnings. A configured proxy
 or registry mirror may satisfy a download even when the direct check fails.
 
-If an answer was wrong, use the removal command below. Plain removal preserves
+For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
 and both confirmations. This erases live data. Start again with corrected answers.
 For a failed 0.1.1 certificate step, use plain removal to clear the listed
@@ -608,6 +634,9 @@ timers stay disabled on upgrade. Manual checks remain available.
    A prepared release pauses automatic checks until installed or discarded.
 
 ### Update manually
+
+The update script refuses older versions, even with `--force`. A stable release
+can replace a development build of the same version.
 
 Extract the new release on the host and use its update script. On the first
 upgrade from a release without the work lock, pause users and confirm no device
