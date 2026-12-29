@@ -16,6 +16,7 @@ WEB = REPO / "platform-frontend"
 TARGET = WEB / "public/third-party-licenses.txt"
 NUGET = Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget/packages"))
 TEXTS = REPO / "tools/license-texts"
+PINS = json.loads((REPO / "tools/image-sources.lock").read_text())
 FILE = re.compile(r"(licen[cs]e|copying|notices?|third-?party-?notices?)([._-].*)?$", re.I)
 LINE = "=" * 100
 
@@ -105,9 +106,28 @@ def nuget():
         if name == "Hangfire.PostgreSql":
             texts.append(read(TEXTS / "LGPL-3.0.txt"))
         if name.startswith("Hangfire"):
+            project = "Hangfire.PostgreSql" if name == "Hangfire.PostgreSql" else "Hangfire"
+            if project + "@" + version not in PINS:
+                raise SystemExit(f"Pin sources for {name} {version} before regenerating notices")
             # Only the packages of Hangfire itself also allow later versions.
             license = "LGPL-3.0" if name == "Hangfire.PostgreSql" else "LGPL-3.0-or-later"
         yield name, license or "see text", texts
+
+
+def hangfire_sources():
+    lines = ["The Hangfire libraries are unmodified, separate DLL files in the API image, so you can replace them.",
+             "The matching sources are available at:"]
+    for key, pin in PINS.items():
+        name, version = key.split("@", 1)
+        if not name.startswith("Hangfire"):
+            continue
+        packages = [name] if name != "Hangfire" else ["Hangfire.Core", "Hangfire.AspNetCore", "Hangfire.NetCore"]
+        for package in packages:
+            spec = read(next((NUGET / package.lower() / version).glob("*.nuspec")))
+            if f'commit="{pin["revision"]}"' not in spec:
+                raise SystemExit(f"Check the source commit for {package} {version}")
+        lines.append(f"{name} {version}  https://github.com/{pin['repository']}/tree/{pin['revision']}")
+    return lines
 
 
 def main():
@@ -123,8 +143,7 @@ def main():
            "STYRIMP includes or is built with the libraries below. Each keeps its own license. The numbers after a",
            "library are the texts that apply to it. Where a package names its license without including the text,",
            "the published text of that license is printed with the copyright line of the package.", "",
-           "The Hangfire libraries are unmodified, separate DLL files in the API image, so you can replace them. Their",
-           "source: https://github.com/HangfireIO/Hangfire and https://github.com/hangfire-postgres/Hangfire.PostgreSql."]
+           *hangfire_sources()]
     for title, packages in sections:
         out += ["", LINE, title, LINE, ""]
         for name, license, texts in sorted(set((n, l, tuple(t)) for n, l, t in packages), key=lambda row: row[0].lower()):

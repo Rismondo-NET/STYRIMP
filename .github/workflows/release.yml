@@ -72,6 +72,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     env:
+      IMAGE_COMPANION: ${{ needs.images.outputs.companion }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:

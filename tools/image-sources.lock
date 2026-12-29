@@ -1,0 +1,52 @@
+{
+  "Hangfire.PostgreSql@1.21.1": {
+    "repository": "hangfire-postgres/Hangfire.PostgreSql",
+    "revision": "e0a4001c6627695d61a0eea19d4403882e4cea34",
+    "sha256": "9be3801c716d66ff6d24ec2fb25083793e4573aa5645ce9343917601371922b7"
+  },
+  "Hangfire@1.8.25": {
+    "repository": "HangfireIO/Hangfire",
+    "revision": "1d4778c23410b365b5f9ce35458202efe0b0f3ea",
+    "sha256": "32c2f7ec590879fb120c90385ada75314058302e503b1dbe81e6a1a0d9cf0296"
+  },
+  "caddy-docker@sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c": {
+    "repository": "caddyserver/caddy-docker",
+    "revision": "d322e6686bbce5622d98a04c84fadd43b5eb8c58",
+    "sha256": "1ad4ad530127c94108b0614f5057caea46e7ca691adfcc7a928bedf979d61855"
+  },
+  "caddy@0d98caea58f794f88e709b1bef2880996a471bca": {
+    "repository": "caddyserver/caddy",
+    "revision": "0d98caea58f794f88e709b1bef2880996a471bca",
+    "sha256": "7b8de20699ec38a43c97d70dd5347ed8e19d3db96d0c9d76ded020f018cb6e5e"
+  },
+  "go@go1.24.6": {
+    "repository": "golang/go",
+    "revision": "go1.24.6",
+    "sha256": "d6f58fd519d140b7656b115ec9c57788d82346504149c262ba2e0e8eb78745ca"
+  },
+  "go@go1.27.3": {
+    "repository": "golang/go",
+    "revision": "go1.27.3",
+    "sha256": "79c0fe60909817414323a8973e51e531de087bdafa06db8101f45d24155f6ac3"
+  },
+  "gosu@1.20": {
+    "repository": "tianon/gosu",
+    "revision": "29b939aa5bd4dc588af765b8248f6e39150d2565",
+    "sha256": "2b70da8a5480fafedc16bb1fc91b572f064d03df736cbd91a616af2f1b66ab51"
+  },
+  "license-list-data@v3.26.0": {
+    "repository": "spdx/license-list-data",
+    "revision": "v3.26.0",
+    "sha256": "71eb720dffab6a8fd7a0d61f38bf6e8b4ce72cf05e6d21e7be34b8a47a16cd62"
+  },
+  "node@24.24.0": {
+    "repository": "nodejs/node",
+    "revision": "v24.24.0",
+    "sha256": "5efdd267675c97578a670e6fcf504feb77d8c913239b3aaf5d03410bddda5293"
+  },
+  "postgres@sha256:d476eb14946f8bdb46d61e914fdba97ba0d471db07f0d96b111235dff4b1489c": {
+    "repository": "docker-library/postgres",
+    "revision": "5f4fd2610c1a678ef1bc7ec2962e39f32d895387",
+    "sha256": "629b0b723fb5ab8884f00a4e00ee8c54929cc998ee008b0e3b23fc11db92804a"
+  }
+}
