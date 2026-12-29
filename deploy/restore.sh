@@ -49,7 +49,8 @@ kept="styrimp_restore_old"
 journal="$STYRIMP_PRIVATE/restore-journal"
 
 # stage: only copies exist. swap: current data is being replaced, go back. commit: the restored data counts, go forward.
-# The volumes this restore replaces follow the phase, so recovery never touches anything else.
+# Then follow whether there was a database before ("database" or "missing") and the volumes this restore replaces,
+# so recovery never touches anything else.
 record() {
   printf '%s\n' "$1" > "$journal.new"
   sync -f "$STYRIMP_PRIVATE"
@@ -79,6 +80,7 @@ SQL
 
 undo_database() {
   sql <<SQL
+SELECT '$before' = 'missing' AND EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') AS missing \gset
 SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'old') AS swapped,
        EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') AS live \gset
 \if :swapped
@@ -90,6 +92,13 @@ ALTER DATABASE :"db" RENAME TO :"new";
 \endif
 ALTER DATABASE :"old" RENAME TO :"db";
 COMMIT;
+\elif :missing
+SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'new') AS waiting \gset
+\if :waiting
+\else
+$disconnect
+ALTER DATABASE :"db" RENAME TO :"new";
+\endif
 \endif
 DROP DATABASE IF EXISTS :"new" WITH (FORCE);
 SQL
@@ -121,6 +130,7 @@ has_credentials() { grep -q 'client_secrets:' "$STYRIMP_INSTALL_ROOT/current/dep
 in_transaction() { [ "${STYRIMP_IN_TRANSACTION:-}" = 1 ]; }
 # Runs one step in every volume named in $parts. The rollback of an update names none.
 parts=""
+before=database
 in_stores() {
   local part
   for part in $parts; do "in_$part" "$1" || return 1; done
@@ -139,7 +149,7 @@ start_platform() {
 
 recover() {
   local phase
-  read -r phase parts < "$journal"
+  read -r phase before parts < "$journal"
   case "$phase" in
     stage)
       printf 'DROP DATABASE IF EXISTS :"new" WITH (FORCE);\n' | sql
@@ -149,7 +159,8 @@ recover() {
       if ! in_transaction; then compose stop -t 60 caddy web api; fi
       undo_database
       in_stores "$store_undo"
-      if ! in_transaction; then start_platform; fi
+      # Without a database there was nothing to run.
+      if ! in_transaction && [ "$before" != missing ]; then start_platform; fi
       ;;
     commit)
       printf 'DROP DATABASE IF EXISTS :"old" WITH (FORCE);\n' | sql
@@ -162,12 +173,17 @@ recover() {
   sync -f "$STYRIMP_PRIVATE"
 }
 
+say_previous() {
+  if [ "$before" = missing ]; then echo "There was no database before this restore. Uploaded files and credentials are unchanged. STYRIMP needs a successful restore."
+  else echo "$1"; fi
+}
+
 if [ -e "$journal" ]; then
   if ! in_transaction && [ "$recover_only" -ne 1 ]; then die "A restore was interrupted. Run: sudo $0 --recover"; fi
   read -r phase _ < "$journal"
   recover
   if [ "$recover_only" -eq 1 ]; then
-    if [ "$phase" = commit ]; then log "The restored data is in use."; else log "The data from before the restore is in use."; fi
+    if [ "$phase" = commit ]; then log "The restored data is in use."; else log "$(say_previous "The data from before the restore is in use.")"; fi
     exit 0
   fi
 elif [ "$recover_only" -eq 1 ]; then
@@ -194,7 +210,8 @@ fi
 # Transaction rollback never recreates PostgreSQL and must work offline.
 if ! in_transaction; then
   ensure_runtime_images "$STYRIMP_INSTALL_ROOT/current"
-  compose up -d --no-deps --wait postgres
+  # A running database is not restarted before the backup has been checked.
+  compose up -d --no-deps --no-recreate --wait postgres
 fi
 
 log "Reading the backup"
@@ -226,12 +243,14 @@ compose exec -T postgres pg_restore --file=/dev/null < "$db_dump" > /dev/null 2>
   || die "Data of another restore is still present: the database $staged or $kept, or .restore- entries in a volume. Nothing was changed. See Restore safely in docs/INSTALL.md."
 
 copy=""
+if [ "$(sql <<< "SELECT count(*) FROM pg_database WHERE datname = :'db'")" = 0 ]; then before=missing; fi
 if ! in_transaction; then
   mib() { echo $(($1 >> 20)); }
   live="$(sql <<< "SELECT coalesce((SELECT pg_database_size(datname) FROM pg_database WHERE datname = :'db'), 0)")"
   dump_size=$(($(stat -c %s "$db_dump") * 5))
   need=$((size + (live > dump_size ? live : dump_size) + (512 << 20)))
-  if [ -n "$unproven" ] && [ "$without_copy" -ne 1 ] && [ "$live" -gt 0 ]; then
+  if [ -n "$unproven" ] && [ "$without_copy" -ne 1 ] && [ "$before$parts" != missing ]; then
+    (umask 077; mkdir -p "$STYRIMP_INSTALL_ROOT/backups")
     copy="$STYRIMP_INSTALL_ROOT/backups/before-restore-$(date -u +%Y%m%d-%H%M%S)"
     need=$((need + live + $(in_storage 'du -sk .' | awk '{ print $1 }') * 1024))
     free=$(($(df -Pk "$STYRIMP_INSTALL_ROOT/backups" | awk 'END { print $4 }') * 1024))
@@ -250,10 +269,11 @@ if [ -n "$copy" ]; then
   warn "No checksum for$unproven. Backups of version 0.4.2 and earlier have none, so damage may stay unnoticed."
   log "Keeping a copy of the current data in $copy"
   umask 077
-  mkdir -p "$copy"
+  # Never reuse a folder. It could hold the copy of an earlier restore.
+  mkdir "$copy" || die "The folder for the copy could not be created. Nothing was changed. Try again."
   # An if would switch off errexit inside the function.
   set +e
-  (set -e; write_backup_set "$copy" "${copy##*before-restore-}"; sync -f "$copy")
+  (set -e; write_backup_set "$copy" "${copy##*before-restore-}" "$before"; sync -f "$copy")
   code=$?
   set -e
   if [ "$code" -ne 0 ]; then
@@ -275,12 +295,12 @@ finish() {
     warn "The restore failed. Keeping the previous data."
     set +e
     (set -e; recover)
-    if [ $? -eq 0 ]; then warn "The previous data is unchanged and in use."
+    if [ $? -eq 0 ]; then warn "$(say_previous "The previous data is unchanged and in use.")"
     else warn "The previous data is safe, but STYRIMP is not running with it yet. Correct the problem, then run: sudo $0 --recover"; fi
   fi
   exit "$code"
 }
-record "stage $parts"
+record "stage $before $parts"
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
@@ -309,7 +329,7 @@ if [ -n "$credentials_archive" ]; then
     || die "The credentials in $credentials_archive cannot be read with the key in $STYRIMP_ENV_FILE. Set CLIENT_SECRETS_ENCRYPTION_KEY from the matching env backup, then restore again."
 fi
 
-record "swap $parts"
+record "swap $before $parts"
 log "Replacing the current data"
 if in_transaction; then compose stop web api; else compose stop -t 60 caddy web api; fi
 swap_database
@@ -332,7 +352,7 @@ if ! in_transaction; then
   fi
 fi
 
-record "commit $parts"
+record "commit $before $parts"
 recover
 # The updater journals the end of restoration before re-opening the old stack.
 if in_transaction; then exit 0; fi

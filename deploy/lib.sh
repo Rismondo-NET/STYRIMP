@@ -323,10 +323,10 @@ refresh_updater() {
   fi
 }
 
-# Writes one backup set into a folder, notes its checksums and reads every archive to the end.
+# Writes one backup set into a folder (without the database if there is none, "$3" = missing), notes its checksums and reads every archive to the end.
 write_backup_set() {
   local folder="$1" stamp="$2" name
-  local files=("styrimp-db-$stamp.dump" "styrimp-storage-$stamp.tar.gz")
+  local files=("styrimp-storage-$stamp.tar.gz")
   # Capture credentials under the same flock used by .NET FileShare.None.
   # Do this before pg_dump so the database snapshot includes their prepare audit.
   if grep -q 'client_secrets:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.yml"; then
@@ -336,8 +336,11 @@ write_backup_set() {
       'umask 077; exec flock -x -w 30 "${CLIENT_SECRETS_ROOT:?}"/client-secrets.lock tar --exclude=./client-secrets.lock -czf - -C "${CLIENT_SECRETS_ROOT:?}" .' \
       > "$folder/styrimp-client-secrets-$stamp.tar.gz"
   fi
-  log "Backing up database '$(env_value POSTGRES_DB)'"
-  compose exec -T postgres pg_dump -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Fc > "$folder/styrimp-db-$stamp.dump"
+  if [ "${3:-}" != missing ]; then
+    log "Backing up database '$(env_value POSTGRES_DB)'"
+    files+=("styrimp-db-$stamp.dump")
+    compose exec -T postgres pg_dump -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Fc > "$folder/styrimp-db-$stamp.dump"
+  fi
   log "Backing up uploaded files"
   compose run --rm --no-deps -T --entrypoint sh api -c 'exec tar -czf - -C "${STORAGE_ROOT:?}" .' \
     > "$folder/styrimp-storage-$stamp.tar.gz"

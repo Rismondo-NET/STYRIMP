@@ -175,10 +175,34 @@ class RestoreTests(unittest.TestCase):
         self.assertTrue((site.t / "storage/old").exists() and (site.t / "secrets/old").exists())
 
     def test_a_missing_database_can_be_restored(self):
-        self.site.sql("postgres", "DROP DATABASE styrimp")
-        result = self.site.restore()
+        site = self.site
+        site.sql("postgres", "DROP DATABASE styrimp")
+        # A failure never leaves the restored database next to the old files.
+        for part in ("storage", "ready"):
+            result = site.restore(FAIL=part)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("There was no database before this restore", result.stderr)
+            self.assertEqual(site.sql("postgres", "SELECT datname FROM pg_database WHERE datname LIKE 'styrimp%'"), [])
+            self.assertEqual(((site.t / "storage/same").read_text(), (site.t / "secrets/same").read_text()), ("old", "old"))
+        self.assertNotIn("api", (site.t / "running").read_text())
+        site.checksums.unlink()
+        result = site.restore()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.site.state(), "new")
+        self.assertEqual(site.state(), "new")
+        # What survived is copied although the database is gone.
+        copy, = site.copies()
+        self.assertEqual(sorted(path.name.split("-2")[0] for path in copy.iterdir()), ["styrimp-checksums", "styrimp-client-secrets", "styrimp-storage"])
+
+    def test_an_earlier_copy_is_never_reused_or_removed(self):
+        site = self.site
+        site.checksums.unlink()
+        (site.t / "bin/date").write_text("#!/bin/bash\necho 20260101-000000\n")
+        (site.t / "bin/date").chmod(0o700)
+        earlier = site.root / "backups/before-restore-20260101-000000"
+        earlier.mkdir()
+        (earlier / "kept").touch()
+        self.assert_old(site.restore(FAIL="copy"), "could not be created. Nothing was changed")
+        self.assertTrue((earlier / "kept").exists())
 
     def test_damaged_archives_change_nothing_and_never_stop_the_service(self):
         site = self.site
@@ -283,7 +307,7 @@ class RestoreTests(unittest.TestCase):
         site = self.site
         site.sql("postgres", "CREATE DATABASE styrimp_restore_old")
         (site.t / "storage/.restore-moved").touch()
-        site.journal.write_text("stage storage credentials\n")
+        site.journal.write_text("stage database storage credentials\n")
         self.assertEqual(site.run("--recover").returncode, 0)
         (site.t / "storage/.restore-moved").unlink()
         site.sql("postgres", "DROP DATABASE styrimp_restore_old")
@@ -312,7 +336,7 @@ class RestoreTests(unittest.TestCase):
 
     def test_an_interrupted_restore_blocks_other_work_until_it_is_recovered(self):
         site = self.site
-        site.journal.write_text("stage storage credentials\n")
+        site.journal.write_text("stage database storage credentials\n")
         for script in ("restore.sh", "backup.sh", "update.sh"):
             args = [str(site.dump), "--yes"] if script == "restore.sh" else []
             result = subprocess.run(["bash", str(site.root / "current/deploy" / script), *args], env=site.environment, capture_output=True, text=True)

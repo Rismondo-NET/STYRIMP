@@ -592,7 +592,10 @@ case "$*" in
   *" psql "*)
     sql=$(cat)
     [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
-    if [[ "$sql" = *pg_database_size* || "$sql" = *"count(*) FROM pg_database"* ]]; then echo 0; fi ;;
+    case "$sql" in
+      *"count(*) FROM pg_database WHERE datname = "*) echo 1 ;;
+      *pg_database_size*|*"count(*) FROM pg_database"*) echo 0 ;;
+    esac ;;
   *"pg_dump"*) echo "${DUMP:-backup}" ;;
   *"pg_restore"*) grep -q backup ;;
   *"docker-compose.yml"*"build --pull"*) touch "$root/built" ;;
@@ -963,7 +966,7 @@ if sys.argv[1] == "recover":
         subprocess.run(["bash", str(self.private / "update.sh")], capture_output=True,
                        env=dict(self.environment, FAIL="trial", NO_RENAME="1", STYRIMP_CONSOLE_UPDATE="1", STYRIMP_PREPARED_TREE=str(self.source)))
         restore = self.private / "restore-journal"
-        self.assertEqual((self.journal.read_text().split(), restore.read_text().split()), (["restore"], ["swap"]))
+        self.assertEqual((self.journal.read_text().split(), restore.read_text().split()), (["restore"], ["swap", "database"]))
         # Standalone recovery would forget the update, so it points to the update instead.
         alone = subprocess.run(["bash", str(self.current / "deploy/restore.sh"), "--recover"], env=self.environment, capture_output=True, text=True)
         self.assertIn("An update needs recovery first", alone.stderr)

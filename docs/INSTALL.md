@@ -522,7 +522,8 @@ change both.
 byte may not be. `restore.sh` therefore first copies the current data to
 `backups/before-restore-<time>` and names the folder at the end. Restore from it in the same way if
 something is wrong. Retention never removes these folders. Delete them yourself when STYRIMP works as
-expected, they contain customer data. If the current data is already lost and cannot be copied, add
+expected, they contain customer data. If the database is already gone,
+the copy holds only the uploaded files and credentials. If the current data cannot be copied at all, add
 `--without-copy`.
 
 If `restore.sh` reports **Data of another restore is still present** and there is no interrupted
@@ -543,9 +544,10 @@ sudo ./backup.sh
 now=20260102-030000   # the time backup.sh printed
 sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$now" "$keep"
 sudo bash -c '. ./lib.sh; set -e
+  for time in "$2" "$3"; do ls "$1"/*-db-"$time".dump "$1"/*-storage-"$time".tar.gz "$1"/*-env-"$time".env; done
   for file in "$1"/*.dump; do compose exec -T postgres pg_restore --file=/dev/null < "$file"; done
   for file in "$1"/*.tar.gz; do tar -tzf "$file" > /dev/null; done
-  echo "Every archive can be read."' bash "$keep"
+  echo "Every archive can be read."' bash "$keep" "$stamp" "$now"
 ```
 
 Continue only after **Every archive can be read.** and restore from the files in `$keep`. This finds a
