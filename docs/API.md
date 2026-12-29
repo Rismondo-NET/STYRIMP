@@ -793,7 +793,7 @@ summaries with `customerName`. `standing` counts all `waiting` and `approved` re
 - `sort` accepts `updated` (default), `created`, `request`, `customer`, `status`, `quantity` or
   `creator`. `direction` accepts `desc` (default) or `asc`. Ties always use ascending request ID.
 
-For one customer, `actions/page` adds `types` (distinct visible action types before
+For one customer, `actions/page` also returns `standing` and adds `types` (distinct visible action types before
 filters) and `hasActions` (whether any matching row offers a decision, completion
 or withdrawal) to the same envelope. The filter parameters are the same. Each item and
 the linked request have exactly the fields and permissions of the corresponding `actions`

@@ -287,9 +287,11 @@ test("a month without the selected subscription explains itself and keeps the mo
 test("a customer with Azure but without Licenses finds its requests on Orders", async () => {
   state = { roles: ["Customer.Admin"], modules: ["azure"] }
   calls.length = 0
-  assert.equal((await get("/orders")).status, 200)
-  assert.ok(calls.some(call => call.includes("/azure/actions")))
-  assert.ok(!calls.some(call => call.includes("/licenses/actions")))
+  const page = await get("/orders")
+  assert.equal(page.status, 200)
+  // The browser reads the list. The page only has to ask for the Azure one.
+  assert.match(page.body, /\\"audience\\":\\"customer\\"[^}]*\\"azure\\":true/)
+  assert.ok(!calls.some(call => call.includes("/actions")))
 })
 test("a billing reader that opens /activity reads that the role does not include it", async () => {
   state = { roles: ["Customer.BillingReader"], modules: ["costs"] }
