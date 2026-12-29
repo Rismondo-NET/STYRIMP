@@ -38,6 +38,7 @@ public sealed class CustomerRequestPageTests(DatabaseFactory host) : IClassFixtu
         var foreign = Enumerable.Range(0, 53).Select(_ => Row(b.Customer)).ToArray();
         var azure = Row(a.Customer, "azure_plan_create", "approved");
         var done = Row(a.Customer, "buy", "executed");
+        done.UpdatedAt = now.AddDays(-1);
         await host.UseDatabaseAsync(db =>
         {
             db.LicenseCommerceActions.AddRange(rows.Concat(foreign).Append(azure).Append(done));
@@ -82,6 +83,18 @@ public sealed class CustomerRequestPageTests(DatabaseFactory host) : IClassFixtu
         Assert.Equal(HttpStatusCode.Forbidden, (await a.Client.GetAsync(partner + "/export?columns=request", Token)).StatusCode);
         var csv = await admin.GetStringAsync(partner + "/export?columns=request&type=buy", Token);
         Assert.Equal(102, csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.CustomerId == a.Customer.Id
+            && e.Action == "licenses.requests.exported", Token)));
+        foreach (var (query, expected) in new Dictionary<string, bool> { ["status=open"] = true, ["status=all"] = true, ["status=approved"] = true,
+            ["status=rejected"] = false, ["status=executed"] = false, ["status=all&search=nothing"] = false })
+            Assert.Equal(expected, (await Get(admin, partner + "/page?" + query)).GetProperty("hasActions").GetBoolean());
+        foreach (var filter in new[] { "", "?search=nothing", "?type=azure_plan_create" })
+        {
+            var standing = (await Get(a.Client, page + filter)).GetProperty("standing");
+            Assert.Equal((101, 1), (standing.GetProperty("waiting").GetInt32(), standing.GetProperty("approved").GetInt32()));
+        }
+        var total = (await Get(admin, "/api/v1/admin/requests/page?search=nothing")).GetProperty("standing");
+        Assert.True(total.GetProperty("waiting").GetInt32() >= 154);
         foreach (var sort in new[] { "creator", "quantity", "request", "status", "created", "updated" })
         foreach (var direction in new[] { "asc", "desc" })
         {
@@ -99,6 +112,7 @@ public sealed class CustomerRequestPageTests(DatabaseFactory host) : IClassFixtu
         Assert.Equal(["buy"], restricted.GetProperty("types").EnumerateArray().Select(v => v.GetString()));
         Assert.Equal(JsonValueKind.Null, restricted.GetProperty("linked").ValueKind);
         Assert.Equal(0, Total(await Get(a.Client, page + "?search=Azure")));
+        Assert.Equal(0, (await Get(a.Client, page + "?search=Azure")).GetProperty("standing").GetProperty("approved").GetInt32());
         Assert.Empty(host.PartnerCenter.Calls);
     }
 
@@ -139,6 +153,15 @@ public sealed class CustomerRequestPageTests(DatabaseFactory host) : IClassFixtu
         Assert.Equal(1, Total(refreshed));
         Assert.False(refreshed.GetProperty("hasActions").GetBoolean());
         Assert.Equal("cancelled", refreshed.GetProperty("linked").GetProperty("status").GetString());
+        // A request of someone else is not theirs to withdraw.
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer.Id, Status = "draft", CreatedAt = now, UpdatedAt = now });
+            return db.SaveChangesAsync(Token);
+        });
+        var others = await Get(owner.Client, path + "/page");
+        Assert.Equal(1, others.GetProperty("counts").GetProperty("pending_approval").GetInt32());
+        Assert.False(others.GetProperty("hasActions").GetBoolean());
     }
 
     [Fact]

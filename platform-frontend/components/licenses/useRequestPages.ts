@@ -3,7 +3,9 @@ import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
 import type { RequestItem, RequestSender, View } from "./RequestsTable"
 
-type Page = ServerPage<RequestItem> & { linked: RequestItem | null; types?: string[]; hasActions?: boolean }
+type Page = ServerPage<RequestItem> & { linked: RequestItem | null; types?: string[]; hasActions?: boolean
+  /** Open requests without search and type filter. */
+  standing?: { waiting: number; approved: number } }
 const defaultSort = { key: "updated", descending: true }
 const empty: Page = { items: [], total: 0, counts: {}, linked: null, nextCursor: null }
 

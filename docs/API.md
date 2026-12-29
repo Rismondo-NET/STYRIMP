@@ -767,8 +767,8 @@ also includes that request if older and still available for an active customer.
 Select one customer to read its full history through the existing actions route.
 
 The all-customers Orders page uses `/api/v1/admin/requests/page`. Its response is
-`{ items, nextCursor, total, counts, linked }`. Each page contains up to 50 partner
-summaries with `customerName`. The following optional parameters also apply to export.
+`{ items, nextCursor, total, counts, linked, standing }`. Each page contains up to 50 partner
+summaries with `customerName`. `standing` counts all `waiting` and `approved` requests, whatever the filters. The following optional parameters also apply to export.
 
 - `status` selects `open` (default, waiting or approved), `pending_approval` (including
   legacy waiting states), `approved`, `executed`, `rejected`, `cancelled`, `failed` or `all`.

@@ -39,11 +39,11 @@ public static class RequestRoutes
                 var total = page.Counts[query.Filter.Status];
                 var nextCursor = query.Cursor(page.Next);
                 if (scope != null)
-                    return Results.Ok(new { page.Items, page.Counts, page.Linked, total, nextCursor, page.Types, page.HasActions });
+                    return Results.Ok(new { page.Items, page.Counts, page.Linked, total, nextCursor, page.Types, page.HasActions, page.Standing });
                 return Results.Ok(new
                 {
                     items = page.Items.Cast<PartnerRequestSummary>(), page.Counts,
-                    linked = (PartnerRequestSummary?)page.Linked, total, nextCursor
+                    linked = (PartnerRequestSummary?)page.Linked, total, nextCursor, page.Standing
                 });
             });
         }

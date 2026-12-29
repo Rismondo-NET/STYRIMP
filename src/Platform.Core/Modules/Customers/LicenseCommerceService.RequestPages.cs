@@ -9,7 +9,9 @@ public sealed record RequestScope(Guid CustomerId, bool AdminRoute, bool Partner
 public sealed record RequestFilter(string Status, string Type, string Search, string Sort, bool Descending, RequestScope? Scope);
 public sealed record RequestPosition(Guid Id, string Key);
 public sealed record RequestPage(LicenseCommerceActionSummary[] Items, Dictionary<string, int> Counts,
-    RequestPosition? Next, LicenseCommerceActionSummary? Linked, string[] Types, bool HasActions);
+    RequestPosition? Next, LicenseCommerceActionSummary? Linked, string[] Types, bool HasActions, RequestStanding Standing);
+/// <summary>Open requests without search and type filter, for the page header.</summary>
+public sealed record RequestStanding(int Waiting, int Approved);
 
 public sealed partial class LicenseCommerceService
 {
@@ -126,6 +128,11 @@ public sealed partial class LicenseCommerceService
         foreach (var key in new[] { "pending_approval", "approved", "executed", "rejected", "cancelled", "failed" })
             counts[key] = groups.FirstOrDefault(g => g.Key == key)?.Count ?? 0;
         counts["open"] = counts["pending_approval"] + counts["approved"];
+        var visible = filter.Scope is { } target ? ScopedActions(target, actor)
+            : dbContext.LicenseCommerceActions.Where(a => dbContext.Customers.Any(c => c.Id == a.CustomerId && c.Status == "active"));
+        var standing = filter is { Search: "", Type: "" } ? new RequestStanding(counts["pending_approval"], counts["approved"])
+            : new(await visible.CountAsync(a => LicenseRequestPolicy.WaitingStates.Contains(a.Status), token),
+                await visible.CountAsync(a => a.Status == "approved", token));
         // The default action column and type menu must also account for later pages.
         var types = filter.Scope == null ? [] : await ScopedActions(filter.Scope, actor)
             .Select(a => a.ActionType).Distinct().Order().ToArrayAsync(token);
@@ -140,7 +147,7 @@ public sealed partial class LicenseCommerceService
         var rows = await ReadRequestsAsync(actor, filter.Scope, requestId is Guid id ? [.. ids, id] : ids, token);
         await tx.CommitAsync(token);
         var next = keys.Count > PageSize ? new RequestPosition(ids[^1], keys[PageSize - 1].SortKey) : null;
-        return new(ids.Select(id => rows[id]).ToArray(), counts, next, requestId.HasValue ? rows.GetValueOrDefault(requestId.Value) : null, types, hasActions);
+        return new(ids.Select(id => rows[id]).ToArray(), counts, next, requestId.HasValue ? rows.GetValueOrDefault(requestId.Value) : null, types, hasActions, standing);
     }
 
     public async Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token)

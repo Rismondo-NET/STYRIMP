@@ -22,14 +22,15 @@ export default function OrdersPage({ userId, audience, customerId, requestId, ne
   const params = useSearchParams()
   const { view, setView, server } = useRequestList({ audience, customerId, azure, requestId, send },
     requestView({ status: params.get("status"), search: params.get("search"), type: params.get("type") }))
-  const { pending_approval: waiting, approved } = server.counts
+  const [standing, setStanding] = useState(server.standing)
+  if (server.standing && server.standing !== standing) setStanding(server.standing)
 
   return <div className="portal-page-stack license-console-page">
     <header className="autopilot-page-header">
       <div>
         <h1 className="page-heading">Orders</h1>
-        {waiting != null && <div className="autopilot-stats" aria-live="polite">
-          <span><b>{waiting}</b> waiting for approval</span><span><b>{approved}</b> {audience === "admin" ? "to order" : "waiting for your partner to order"}</span>
+        {standing && <div className="autopilot-stats" aria-live="polite">
+          <span><b>{standing.waiting}</b> waiting for approval</span><span><b>{standing.approved}</b> {audience === "admin" ? "to order" : "waiting for your partner to order"}</span>
         </div>}
       </div>
       {audience === "admin" && <div ref={setExportTarget} />}

@@ -98,6 +98,7 @@ function previewPage(rows: RequestItem[], query: URLSearchParams) {
   const start = ordered.findIndex(row => row.id === query.get("cursor")) + 1
   const items = ordered.slice(start, start + 50)
   return Response.json({ items, counts, total: ordered.length,
+    standing: { waiting: rows.filter(awaitsApproval).length, approved: rows.filter(row => row.status === "approved").length },
     types: Array.from(new Set(rows.map(row => row.actionType))),
     hasActions: ordered.some(row => row.canDecide || row.canComplete || row.canCancel),
     linked: rows.find(row => row.id === query.get("requestId")) ?? null,
