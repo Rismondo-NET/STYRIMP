@@ -47,10 +47,21 @@ internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore sto
 
     internal async Task<WebhookResult> Send(Webhook hook, Guid id, AuditEvent? item, ActivityAction? action, CancellationToken token)
     {
+        Uri? url;
+        byte[] secret;
         try
         {
-            var url = Address(store.Address(hook));
-            if (url == null || url.IdnHost != hook.Host) return new("Replace the receiver address.");
+            url = Address(store.Address(hook));
+            secret = store.Secret(hook);
+        }
+        catch
+        {
+            // Usually a restored database with another encryption key. Nothing has left STYRIMP.
+            return new("Nothing was sent. STYRIMP cannot read the saved address or signing secret. Restore the original encryption key, or enter the address again and rotate the secret.");
+        }
+        if (url == null || url.IdnHost != hook.Host) return new("Nothing was sent. Enter the receiver address again.");
+        try
+        {
             var now = DateTimeOffset.UtcNow;
             var timestamp = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             var body = JsonSerializer.Serialize(new
@@ -60,7 +71,7 @@ internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore sto
                 result = item == null ? "success" : Result(item),
                 message = action?.Message ?? "This is a test from STYRIMP."
             });
-            var mac = HMACSHA256.HashData(store.Secret(hook), Encoding.UTF8.GetBytes($"{id}.{timestamp}.{body}"));
+            var mac = HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes($"{id}.{timestamp}.{body}"));
             using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")

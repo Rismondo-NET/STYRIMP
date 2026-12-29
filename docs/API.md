@@ -1593,12 +1593,12 @@ an empty object where there are no fields. The base is `/api/v1/admin/webhooks`.
 
 | Method and suffix | Behaviour |
 | --- | --- |
-| GET base | Returns `jobsEnabled`, `customers` (ID and name) and `receivers` with ID, name, host, customerId, areas, enabled, expiresAt, updatedAt, lastDelivery (last acceptance) and failingSince (first unresolved event time). |
-| POST base | Create with `name` (1–100 characters), `address`, `customerId` (null for all), nonempty `areas`, optional UTC `expiresAt`. Always starts off. Returns `id` and the one-time `secret`. |
-| POST /{id}/update | Replace settings including `enabled`. Omit or send null for `address` to keep it. Send the listed `updatedAt` to reject stale edits with 409. |
-| POST /{id}/rotate | Immediately replace the signing key and return `id` and `secret` once. |
+| GET base | Returns `jobsEnabled`, `customers` (ID, name and tenant ID) and `receivers` with ID, name, host, customerId, areas, enabled, expiresAt, updatedAt, lastDelivery (last acceptance) and failingSince (first unresolved event time). |
+| POST base | Create with `name` (1–100 characters), `address`, `customerId` (null for all), nonempty `areas`, optional UTC `expiresAt`. Always starts off. Returns `id`, `updatedAt` and the one-time `secret`. |
+| POST /{id}/update | Replace settings including `enabled`. Omit or send null for `address` to keep it. Send the listed `updatedAt`. Another value is a stale edit and returns 409. |
+| POST /{id}/rotate | Needs `updatedAt` like an update. Immediately replace the signing key and return `id`, `updatedAt` and `secret` once. |
 | POST /{id}/test | Send a signed `test` immediately, even when off or jobs are stopped. No customer data, no retries. An expired receiver or suspended customer prevents the test. Returns `id` and `error` (null on success). |
-| POST /{id}/delete | Remove the receiver and its history. |
+| POST /{id}/delete | Needs `updatedAt` like an update. Remove the receiver and its history. |
 | GET /{id}/deliveries | Newest 20 events with id, type, createdAt, attempts, nextAttemptAt, deliveredAt, failedAt and a safe lastError. |
 
 Addresses may contain a path and query, up to 2,048 characters in total.
@@ -1625,16 +1625,21 @@ events. Tests use type and area `test`. Use the read-only integration API with
 its own credential for details. Names, actors, audit details and provider text
 are never sent.
 
-Delivery is at least once with no ordering guarantee. Deduplicate by event ID.
+Delivery is retried for a limited time, can repeat and has no guaranteed order.
+Deduplicate by event ID. An event that cannot be delivered within 24 hours is given
+up, even without an attempt when background jobs were off that long. Use the
+integration API to fill such a gap.
 Only events recorded while enabled are queued. Each minute workers take up to
-100 events, with a ten-second timeout per attempt. Any 2xx succeeds. HTTP 410
+100 events, with a ten-second timeout per attempt. After a failure
+a receiver rests until the next run, and a run starts no attempt after 40 seconds. Any 2xx succeeds. HTTP 410
 turns the receiver off. Other failures retry after 1, 5, 15, 60 and 180 minutes,
 then every six hours until 24 hours after the event. A longer Retry-After delays
 the attempt up to six hours. Delivery stops while background jobs are off.
 Turning off, replacing the address, changing customer or removing an area clears
 all waiting events of the receiver.
 Workers recheck expiry, scope, areas and customer status before each attempt and drop
-what no longer matches. Suspending a customer drops all its earlier events for good. Completed and failed records expire
+what no longer matches. Suspending a customer drops all its earlier events for good.
+The suspension itself is not sent. Completed and failed records expire
 after 30 days.
 
 ### Verify before processing

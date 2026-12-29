@@ -7,6 +7,7 @@
 .page { font-size: 14px; line-height: 1.5; }
 .page h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .page p { margin: 0; overflow-wrap: anywhere; }
+.page label { min-width: 0; overflow-wrap: anywhere; }
 .page :is(button, input:not([type="checkbox"]), select) { min-height: 44px; min-width: 0; }
 .panel {
   background: var(--card);
@@ -40,6 +41,9 @@
   gap: var(--space-3);
 }
 .stack { gap: var(--space-4); }
+.stack h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.panelList { display: grid; min-width: 0; gap: var(--space-3); }
+.panelList:empty { display: none; }
 .brand { border: 0; margin: 0; padding: 0; }
 .color { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--space-2); }
 .color input[type="color"] { padding: 4px; cursor: pointer; }

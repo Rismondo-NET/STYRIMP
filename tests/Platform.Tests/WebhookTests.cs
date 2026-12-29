@@ -31,6 +31,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         public ConcurrentQueue<Post> Posts { get; } = new();
         public HttpStatusCode Status = HttpStatusCode.Accepted;
         public TimeSpan? RetryAfter;
+        public string? Fails;
         public Task Answer = Task.Delay(20);
         public HttpClient CreateClient(string name) => new(this, false);
 
@@ -40,7 +41,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             Posts.Enqueue(new(Header("webhook-id"), Header("webhook-timestamp"), Header("webhook-signature"),
                 await request.Content!.ReadAsStringAsync(token)));
             await Answer.WaitAsync(token);
-            var response = new HttpResponseMessage(Status) { Content = new StringContent("private-response") };
+            var failed = Fails != null && Posts.Any(p => p.Id == Header("webhook-id") && p.Body.Contains(Fails));
+            var response = new HttpResponseMessage(failed ? HttpStatusCode.InternalServerError : Status) { Content = new StringContent("private-response") };
             if (RetryAfter is { } delay) response.Headers.RetryAfter = new(delay);
             return response;
         }
@@ -59,6 +61,14 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var api = app.CreateClient();
         api.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
         return api;
+    }
+
+    /// <summary>Sends a change with the version the administrator sees.</summary>
+    private async Task<HttpResponseMessage> Change(HttpClient api, Guid id, string operation, object? settings = null)
+    {
+        var body = JsonSerializer.SerializeToNode(settings ?? new { }, JsonSerializerOptions.Web)!.AsObject();
+        body["updatedAt"] = await host.UseDatabaseAsync(db => db.Webhooks.Where(h => h.Id == id).Select(h => h.UpdatedAt).SingleAsync(Token));
+        return await api.PostAsJsonAsync($"{Path}/{id}/{operation}", body, Token);
     }
 
     private async Task<Webhook> Add()
@@ -240,9 +250,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var hook = await Add();
         await using var app = App();
         using var api = await Admin(app);
-        var path = $"{Path}/{hook.Id}/update";
-        async Task Update(string[] areas, string? address = null) => (await api.PostAsJsonAsync(path,
-            new { name = "Desk", areas, hook.CustomerId, address, enabled = true }, Token)).EnsureSuccessStatusCode();
+        async Task Update(string[] areas, string? address = null) => (await Change(api, hook.Id, "update",
+            new { name = "Desk", areas, hook.CustomerId, address, enabled = true })).EnsureSuccessStatusCode();
         // Hold the edit at its audit record, after it cleared the waiting deliveries.
         await host.UseDatabaseAsync(async db =>
         {
@@ -304,8 +313,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             await using var tx = await db.Database.BeginTransactionAsync(Token);
             await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {hook.CustomerId} FOR UPDATE", Token);
             // Moving the receiver away and back makes the second edit wait for the locked customer.
-            (await api.PostAsJsonAsync(path + "/update", new { name = "Desk", hook.Areas, enabled = true }, Token)).EnsureSuccessStatusCode();
-            edit = api.PostAsJsonAsync(path + "/update", new { name = "Desk", hook.Areas, hook.CustomerId, enabled = true }, Token);
+            (await Change(api, hook.Id, "update", new { name = "Desk", hook.Areas, enabled = true })).EnsureSuccessStatusCode();
+            edit = Change(api, hook.Id, "update", new { name = "Desk", hook.Areas, hook.CustomerId, enabled = true });
             await Task.Delay(500, Token);
             Assert.False(edit.IsCompleted);
             await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
@@ -316,7 +325,7 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var test = api.PostAsJsonAsync(path + "/test", new { }, Token);
         while (receiver.Posts.IsEmpty) await Task.Delay(10, Token);
         await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(5), Token);
-        (await api.PostAsJsonAsync(path + "/update", new { name = "Renamed", hook.Areas, hook.CustomerId, enabled = true }, Token)).EnsureSuccessStatusCode();
+        (await Change(api, hook.Id, "update", new { name = "Renamed", hook.Areas, hook.CustomerId, enabled = true })).EnsureSuccessStatusCode();
         Assert.False(test.IsCompleted);
         receiver.Status = HttpStatusCode.Gone;
         release.SetResult();
@@ -344,6 +353,12 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var stale = await api.PostAsJsonAsync($"{Path}/{hook.Id}/update",
             new { name = "Desk", hook.Areas, hook.CustomerId, enabled = false, updatedAt = hook.UpdatedAt.AddMinutes(-1) }, Token);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        foreach (var operation in new[] { "rotate", "delete" })
+        {
+            var outdated = await api.PostAsJsonAsync($"{Path}/{hook.Id}/{operation}", new { updatedAt = hook.UpdatedAt.AddMinutes(-1) }, Token);
+            Assert.Equal(HttpStatusCode.Conflict, outdated.StatusCode);
+        }
+        Assert.Equal(store.Secret(hook), store.Secret(await host.UseDatabaseAsync(db => db.Webhooks.SingleAsync(h => h.Id == hook.Id, Token))));
         Assert.True(await host.UseDatabaseAsync(db => db.Webhooks.AnyAsync(h => h.Id == hook.Id && h.Enabled, Token)));
     }
 
@@ -378,22 +393,51 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         using var api = app.CreateClient();
         api.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
         var path = $"{Path}/{hook.Id}";
-        var rotated = await api.PostAsJsonAsync(path + "/rotate", new { }, Token);
+        var rotated = await Change(api, hook.Id, "rotate", new { });
         var key = (await rotated.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("secret").GetString()!;
         Assert.NotEqual(original, Convert.FromBase64String(key[6..]));
         Assert.Equal(Convert.FromBase64String(key[6..]), store.Secret(await host.UseDatabaseAsync(db =>
             db.Webhooks.SingleAsync(h => h.Id == hook.Id, Token))));
         foreach (var enabled in new[] { false, true })
         {
-            var result = await api.PostAsJsonAsync(path + "/update", new { name = "Desk", hook.Areas, hook.CustomerId, enabled }, Token);
+            var result = await Change(api, hook.Id, "update", new { name = "Desk", hook.Areas, hook.CustomerId, enabled });
             result.EnsureSuccessStatusCode();
             Assert.DoesNotContain(key, await result.Content.ReadAsStringAsync(Token));
         }
         Assert.Empty(await api.GetFromJsonAsync<JsonElement[]>(path + "/deliveries", Token) ?? throw new InvalidOperationException());
         await Emit(hook.CustomerId);
         Assert.Single(await api.GetFromJsonAsync<JsonElement[]>(path + "/deliveries", Token) ?? throw new InvalidOperationException());
-        (await api.PostAsJsonAsync(path + "/delete", new { }, Token)).EnsureSuccessStatusCode();
+        (await Change(api, hook.Id, "delete", new { })).EnsureSuccessStatusCode();
         Assert.False(await host.UseDatabaseAsync(db => db.WebhookDeliveries.AnyAsync(d => d.WebhookId == hook.Id, Token)));
+    }
+
+    [Fact]
+    public async Task A_failing_receiver_rests_until_the_next_run_and_a_healthy_one_is_served()
+    {
+        var failing = await Add();
+        var healthy = await Add();
+        receiver.Fails = failing.CustomerId.ToString();
+        foreach (var hook in new[] { failing, healthy })
+            for (var i = 0; i < 3; i++) await Emit(hook.CustomerId);
+        await Job.RunAsync(Token);
+        int Count(Webhook hook) => receiver.Posts.Count(p => p.Body.Contains(hook.CustomerId!.Value.ToString()));
+        Assert.Equal(3, Count(healthy));
+        Assert.Equal(1, Count(failing));
+        await Job.RunAsync(Token);
+        Assert.Equal(2, Count(failing));
+    }
+
+    [Fact]
+    public async Task Another_encryption_key_sends_nothing_and_says_how_to_recover()
+    {
+        var hook = await Add();
+        var restored = new WebhookStore(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        var result = await new WebhookSender(receiver, restored).Send(hook, Guid.NewGuid(), null, null, Token);
+        Assert.Empty(receiver.Posts);
+        Assert.Contains("Nothing was sent", result.Error);
+        restored.SetAddress(hook, new Uri(Address));
+        restored.Rotate(hook);
+        Assert.Null((await new WebhookSender(receiver, restored).Send(hook, Guid.NewGuid(), null, null, Token)).Error);
     }
 
     [Fact]

@@ -10,6 +10,11 @@ namespace Platform.Core.Services;
 public sealed class WebhookStore(string? encodedKey)
 {
     private byte[] Key() => SecretEnvelope.DecodeKey(encodedKey ?? "");
+    public bool Ready
+    {
+        get { try { Key(); return true; } catch { return false; } }
+    }
+
     private static byte[] Purpose(Guid id, string field) =>
         JsonSerializer.SerializeToUtf8Bytes(new { purpose = "styrimp:webhook:v1", id, field });
 

@@ -13,6 +13,7 @@ internal static class WebhookRoutes
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Change(string Name, string? Address, Guid? CustomerId, string[] Areas,
         DateTimeOffset? ExpiresAt, bool Enabled, DateTimeOffset? UpdatedAt);
+    private sealed record Version(DateTimeOffset? UpdatedAt);
 
     public static void MapWebhookRoutes(this IEndpointRouteBuilder app)
     {
@@ -46,11 +47,11 @@ internal static class WebhookRoutes
         {
             h.Id, h.Name, h.Host, h.CustomerId, h.Areas, h.Enabled, h.ExpiresAt, h.UpdatedAt,
             lastDelivery = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id).Max(d => d.DeliveredAt),
-            failingSince = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id && d.LastError != null &&
+            failingSince = db.WebhookDeliveries.Where(d => d.WebhookId == h.Id && d.Revision == h.Revision && d.LastError != null &&
                 (d.NextAttemptAt != null || !db.WebhookDeliveries.Any(s => s.WebhookId == h.Id && s.DeliveredAt > d.FailedAt)))
                 .Min(d => (DateTimeOffset?)d.CreatedAt)
         }).ToListAsync(token);
-        var customers = await db.Customers.OrderBy(c => c.Name).Select(c => new { c.Id, c.Name }).ToListAsync(token);
+        var customers = await db.Customers.OrderBy(c => c.Name).Select(c => new { c.Id, c.Name, c.TenantId }).ToListAsync(token);
         return Results.Ok(new { receivers, customers, mail.JobsEnabled });
     }
 
@@ -68,21 +69,26 @@ internal static class WebhookRoutes
         var audit = services.GetRequiredService<IAuditService>();
         var actor = http.GetRequiredResolvedRequestContext().UserId;
         var change = operation is "create" or "update" ? await http.Request.ReadFromJsonAsync<Change>(token) : null;
+        var seen = change?.UpdatedAt ?? (operation is "rotate" or "delete" ? (await http.Request.ReadFromJsonAsync<Version>(token))?.UpdatedAt : null);
         await using var tx = await db.Database.BeginTransactionAsync(token);
         // Only a deletion may block the audit writer. Other changes leave its KEY SHARE lock free.
         var hook = id == null ? new Webhook { CreatedAt = DateTimeOffset.UtcNow } : (await (operation == "delete"
             ? db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR UPDATE")
             : db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR NO KEY UPDATE")).ToListAsync(token)).SingleOrDefault();
         if (hook == null) return Error(404, "This receiver no longer exists. Reload the page.");
+        if (id != null && seen != hook.UpdatedAt)
+            return Error(409, "This receiver has changed. Reload the page before changing it again.");
+        // PostgreSQL stores microseconds. The answer must equal the stored value.
         var now = DateTimeOffset.UtcNow;
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
         string? secret = null;
+        if ((id == null || operation == "rotate" || change?.Address != null) && !store.Ready)
+            return Error(409, "Secret storage is not configured. Set CLIENT_SECRETS_ENCRYPTION_KEY on the server first.");
         if (operation is "create" or "update")
         {
             if (string.IsNullOrWhiteSpace(change?.Name) || change.Name.Length > 100 || change.Name.Any(char.IsControl) ||
                 change.Areas is not { Length: > 0 and <= 5 } || change.Areas.Any(a => !WebhookEvents.Areas.Contains(a)))
                 return Error(400, "Enter a name of up to 100 characters and select at least one valid area.");
-            if (id != null && change.UpdatedAt != null && change.UpdatedAt != hook.UpdatedAt)
-                return Error(409, "This receiver has changed. Reload the page before editing it again.");
             if (change.CustomerId != null && !await db.Customers.AnyAsync(c => c.Id == change.CustomerId, token))
                 return Error(400, "Choose an existing customer.");
             if (id == null || change.Address != null)
@@ -110,7 +116,7 @@ internal static class WebhookRoutes
         await audit.WriteAsync(null, actor, "webhook.changed", "webhook", hook.Id, "success",
             new { operation, hook.Enabled, hook.CustomerId, hook.Areas, hook.ExpiresAt }, token);
         await tx.CommitAsync(token);
-        return secret != null ? Results.Ok(new { hook.Id, secret }) : Results.Ok(new { hook.Id, error = (string?)null });
+        return secret != null ? Results.Ok(new { hook.Id, secret, hook.UpdatedAt }) : Results.Ok(new { hook.Id, error = (string?)null });
     }
 
     // Holds no lock while the receiver answers.

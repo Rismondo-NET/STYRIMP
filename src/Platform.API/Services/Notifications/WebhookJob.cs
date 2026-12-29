@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
@@ -9,6 +10,7 @@ namespace Platform.API.Services.Notifications;
 
 internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender sender)
 {
+    private static readonly TimeSpan RunLimit = TimeSpan.FromSeconds(40);
     private sealed record Due(Guid Id, Guid WebhookId);
 
     [AutomaticRetry(Attempts = 0)]
@@ -16,6 +18,7 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var watch = Stopwatch.StartNew();
         var now = DateTimeOffset.UtcNow;
         var cutoff = now.AddDays(-30);
         await using (var cleanup = await db.Database.BeginTransactionAsync(token))
@@ -40,17 +43,17 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var queue = new ConcurrentQueue<Queue<Due>>(due.GroupBy(x => x.WebhookId).Select(group => new Queue<Due>(group)));
         await Task.WhenAll(Enumerable.Range(0, Math.Min(4, queue.Count)).Select(_ => Drain()));
 
+        // A run holds the maintenance lease. Hanging receivers must not keep updates waiting:
+        // a receiver that failed waits for the next run, and no attempt starts after the limit.
         async Task Drain()
         {
-            while (queue.TryDequeue(out var batch))
-            {
-                await Attempt(batch.Dequeue(), token);
-                if (batch.Count != 0) queue.Enqueue(batch);
-            }
+            while (watch.Elapsed < RunLimit && queue.TryDequeue(out var batch))
+                if (await Attempt(batch.Dequeue(), token) && batch.Count != 0) queue.Enqueue(batch);
         }
     }
 
-    private async Task Attempt(Due due, CancellationToken token)
+    /// <summary>False when the receiver should rest until the next run.</summary>
+    private async Task<bool> Attempt(Due due, CancellationToken token)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
@@ -60,12 +63,12 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var hook = (await db.Webhooks.FromSql($"""
             SELECT * FROM webhooks WHERE id = {due.WebhookId} FOR NO KEY UPDATE SKIP LOCKED
             """).ToListAsync(token)).SingleOrDefault();
-        if (hook == null) return;
+        if (hook == null) return false;
         var now = DateTimeOffset.UtcNow;
         var row = (await db.WebhookDeliveries.FromSql($"""
             SELECT * FROM webhook_deliveries WHERE id = {due.Id} AND next_attempt_at <= {now} FOR UPDATE SKIP LOCKED
             """).ToListAsync(token)).SingleOrDefault();
-        if (row == null) return;
+        if (row == null) return true;
         var item = await db.AuditEvents.SingleAsync(e => e.Id == row.AuditEventId, token);
         var action = await WebhookEvents.Describe(db, item, token);
         var deadline = item.CreatedAt.AddDays(1);
@@ -111,6 +114,7 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
                 "webhook", hook.Id, "failure", new { row.Id, row.Attempts, row.FailedAt, hook.Enabled }, token);
         else await db.SaveChangesAsync(token);
         await tx.CommitAsync(token);
+        return row.LastError == null;
     }
 
     internal static TimeSpan Delay(int attempts, TimeSpan? retry)
