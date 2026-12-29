@@ -3,12 +3,11 @@ import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
 import type { RequestItem, RequestSender, View } from "./RequestsTable"
 
-type Page = ServerPage<RequestItem> & { linked: RequestItem | null }
+type Page = ServerPage<RequestItem> & { linked: RequestItem | null; types?: string[]; hasActions?: boolean }
 const defaultSort = { key: "updated", descending: true }
 const empty: Page = { items: [], total: 0, counts: {}, linked: null, nextCursor: null }
-const base = "/api/v1/admin/requests/"
 
-export function useRequestPages(enabled: boolean, view: View, requestId?: string, send: RequestSender = fetch) {
+export function useRequestPages(base: string, view: View, requestId?: string, send: RequestSender = fetch, enabled = true) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" }).toString()
   const { page = empty, ...pages } = useServerPages<RequestItem, Page>(base + "page", query, send,
@@ -38,7 +37,6 @@ export function useRequestPages(enabled: boolean, view: View, requestId?: string
       setExporting(false)
     }
   }
-  if (!enabled) return
   return {
     ...page, ...pages,
     order: { sort, change: (next?: InventorySort) => setSort(next ?? defaultSort) },

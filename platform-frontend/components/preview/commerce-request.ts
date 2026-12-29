@@ -33,7 +33,8 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
   let failNext = state === "partial" || state === "expired"
   const records = new Map(rows.map(row => [row.id, row]))
   return async (path, init) => {
-    if (path.startsWith("/api/v1/admin/requests/")) {
+    if (path.startsWith("/api/v1/admin/requests/") || path.includes("/actions/page?") || path.includes("/actions/export?")) {
+      performance.mark(path)
       const query = new URLSearchParams(path.split("?")[1])
       if (state === "error" || failNext && query.has("cursor")) {
         failNext = false
@@ -96,6 +97,9 @@ function previewPage(rows: RequestItem[], query: URLSearchParams) {
   }
   const start = ordered.findIndex(row => row.id === query.get("cursor")) + 1
   const items = ordered.slice(start, start + 50)
-  return Response.json({ items, counts, total: ordered.length, linked: rows.find(row => row.id === query.get("requestId")) ?? null,
+  return Response.json({ items, counts, total: ordered.length,
+    types: Array.from(new Set(rows.map(row => row.actionType))),
+    hasActions: ordered.some(row => row.canDecide || row.canComplete || row.canCancel),
+    linked: rows.find(row => row.id === query.get("requestId")) ?? null,
     nextCursor: start + 50 < ordered.length ? items.at(-1)?.id : null })
 }

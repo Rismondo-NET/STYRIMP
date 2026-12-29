@@ -5,14 +5,15 @@ using Platform.Core.Models;
 
 namespace Platform.Core.Modules.Customers;
 
-public sealed record RequestFilter(string Status, string Type, string Search, string Sort, bool Descending);
+public sealed record RequestScope(Guid CustomerId, bool AdminRoute, bool Partner, bool Licenses, bool Azure, bool AzureOnly);
+public sealed record RequestFilter(string Status, string Type, string Search, string Sort, bool Descending, RequestScope? Scope);
 public sealed record RequestPosition(Guid Id, string Key);
-public sealed record PartnerRequestPage(PartnerRequestSummary[] Items, Dictionary<string, int> Counts,
-    RequestPosition? Next, PartnerRequestSummary? Linked);
+public sealed record RequestPage(LicenseCommerceActionSummary[] Items, Dictionary<string, int> Counts,
+    RequestPosition? Next, LicenseCommerceActionSummary? Linked, string[] Types, bool HasActions);
 
 public sealed partial class LicenseCommerceService
 {
-    private sealed record IndexRow(Guid Id, string Category, string SortKey);
+    private sealed record IndexRow(Guid Id, string Category, string SortKey, bool Own);
     private const int PageSize = 50;
     public const int RequestExportLimit = 10000;
     public static readonly IReadOnlyList<string> RequestColumns = ["request", "customer", "status", "quantity", "creator", "updated", "created", "actions"];
@@ -21,10 +22,10 @@ public sealed partial class LicenseCommerceService
     // Fixed-width UTC and shifted integer keys keep chronological and signed numeric order.
     private IQueryable<IndexRow> RequestIndex(AuthenticatedUserContext actor, RequestFilter filter)
     {
-        if (!LicenseRequestPolicy.IsAdmin(actor))
+        if (!LicenseRequestPolicy.IsAdmin(actor) && (filter.Scope is not { AdminRoute: false } scope || actor.Customer?.Id != scope.CustomerId))
             throw new LicenseRequestRejectedException("Only a partner administrator can view all requests.", true);
-        return dbContext.Database.SqlQuery<IndexRow>($"""
-            SELECT id AS "Id", category AS "Category",
+        var index = dbContext.Database.SqlQuery<IndexRow>($"""
+            SELECT id AS "Id", category AS "Category", created_by_user_id IS NOT DISTINCT FROM {actor.UserId} AS "Own",
                 CASE {filter.Sort}
                   WHEN 'customer' THEN lower(customer)
                   WHEN 'request' THEN lower(title)
@@ -32,12 +33,14 @@ public sealed partial class LicenseCommerceService
                   WHEN 'quantity' THEN lpad((coalesce(requested_quantity, requested_seat_delta, -2147483648)::bigint + 2147483648)::text, 10, '0')
                   WHEN 'created' THEN to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
                   WHEN 'updated' THEN to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
-                  ELSE CASE category WHEN 'approved' THEN 'Approved, to order' WHEN 'pending_approval' THEN 'Waiting for approval'
-                    WHEN 'executed' THEN 'Completed' WHEN 'cancelled' THEN 'Withdrawn' WHEN 'executing' THEN 'In progress'
+                  ELSE CASE category WHEN 'approved' THEN {(actor.IsPartnerUser ? "Approved, to order" : "Awaiting order")} WHEN 'pending_approval' THEN 'Waiting for approval'
+                    WHEN 'executed' THEN 'Completed' WHEN 'cancelled' THEN 'Withdrawn' WHEN 'executing' THEN {(actor.IsPartnerUser ? "In progress" : "Awaiting an update")}
                     WHEN 'failed' THEN 'Failed' WHEN 'rejected' THEN 'Rejected' ELSE 'Unknown' END
                 END AS "SortKey"
             FROM (
-                SELECT a.*, c.name AS customer, coalesce(nullif(u.display_name, ''), nullif(u.email, ''), 'Not recorded') AS creator,
+                SELECT a.*, CASE WHEN {filter.Scope == null} THEN c.name END AS customer,
+                    CASE WHEN NOT {actor.IsPartnerUser} AND u.id IS NOT NULL AND u.customer_id IS DISTINCT FROM a.customer_id
+                         THEN 'Your partner' ELSE coalesce(nullif(u.display_name, ''), nullif(u.email, ''), 'Not recorded') END AS creator,
                     CASE WHEN a.status = ANY({LicenseRequestPolicy.WaitingStates.ToArray()}) THEN 'pending_approval' ELSE a.status END AS category,
                     CASE WHEN a.action_type = 'azure_plan_create' THEN 'Azure plan'
                          WHEN a.action_type = 'azure_subscription_create' OR a.metadata->>'azureSubscription' = 'true'
@@ -51,14 +54,25 @@ public sealed partial class LicenseCommerceService
                 FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id AND c.status = 'active'
                 LEFT JOIN license_subscriptions s ON s.customer_id = a.customer_id
                     AND s.partner_center_subscription_id = a.partner_center_subscription_id
+                    AND ({actor.CanOpenAzure} OR (NOT s.is_azure_plan AND
+                        (s.raw_payload IS NULL OR NOT s.raw_payload @> {AzureInventoryService.PlanType}::jsonb)))
                     AND a.action_type IN ('change_quantity', 'suspend', 'reactivate', 'cancel')
                 LEFT JOIN users u ON u.id = a.created_by_user_id
-                WHERE ({filter.Type} = '' OR a.action_type = {filter.Type})
+                WHERE ({filter.Scope == null} OR a.customer_id = {filter.Scope?.CustomerId ?? Guid.Empty})
+                    AND ({filter.Type} = '' OR a.action_type = {filter.Type})
             ) r
             WHERE {filter.Search} = '' OR strpos(lower(concat_ws(' ', customer, title, kind, creator, partner_center_subscription_id,
                 target_offer_id, target_sku_id, confirmation_note, metadata->'decisions'->-1->>'note')), lower({filter.Search})) > 0
             """);
+        if (filter.Scope is not { } target) return index;
+        if (actor.CanOpenAzure && !target.AzureOnly) return index;
+        var visible = ScopedActions(target, actor).Select(a => a.Id);
+        return index.Where(r => visible.Contains(r.Id));
     }
+
+    private IQueryable<Entities.LicenseCommerceAction> ScopedActions(RequestScope target, AuthenticatedUserContext actor) =>
+        LicenseRequestPolicy.VisibleRequests(dbContext.LicenseCommerceActions, actor.CanOpenAzure, target.AzureOnly)
+            .Where(a => a.CustomerId == target.CustomerId);
 
     private static IQueryable<IndexRow> Ordered(IQueryable<IndexRow> query, RequestFilter filter, RequestPosition? after)
     {
@@ -74,8 +88,15 @@ public sealed partial class LicenseCommerceService
         return (filter.Descending ? query.OrderByDescending(r => r.SortKey) : query.OrderBy(r => r.SortKey)).ThenBy(r => r.Id);
     }
 
-    private async Task<Dictionary<Guid, PartnerRequestSummary>> ReadRequestsAsync(AuthenticatedUserContext actor, Guid[] ids, CancellationToken token)
+    private async Task<Dictionary<Guid, LicenseCommerceActionSummary>> ReadRequestsAsync(AuthenticatedUserContext actor,
+        RequestScope? scope, Guid[] ids, CancellationToken token)
     {
+        if (scope != null)
+        {
+            // Apply the same visibility and projection to the linked row, even outside the current filter.
+            var scoped = await ReadActionsAsync(scope.CustomerId, actor, scope.AzureOnly, ids, token);
+            return scoped.ToDictionary(r => r.Id);
+        }
         var rows = await (from action in dbContext.LicenseCommerceActions.AsNoTracking()
                           join customer in dbContext.Customers on action.CustomerId equals customer.Id
                           where customer.Status == "active" && ids.Contains(action.Id)
@@ -91,30 +112,41 @@ public sealed partial class LicenseCommerceService
         {
             var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title);
             item.CustomerName = r.Name;
-            return item;
+            return (LicenseCommerceActionSummary)item;
         });
     }
 
-    public async Task<PartnerRequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter,
+    public async Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter,
         RequestPosition? after, Guid? requestId, CancellationToken token)
     {
         var index = RequestIndex(actor, filter);
         await using var tx = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var groups = await index.GroupBy(r => r.Category).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(token);
+        var groups = await index.GroupBy(r => r.Category).Select(g => new { g.Key, Count = g.Count(), Own = g.Any(r => r.Own) }).ToListAsync(token);
         var counts = new Dictionary<string, int> { ["all"] = groups.Sum(g => g.Count) };
         foreach (var key in new[] { "pending_approval", "approved", "executed", "rejected", "cancelled", "failed" })
             counts[key] = groups.FirstOrDefault(g => g.Key == key)?.Count ?? 0;
         counts["open"] = counts["pending_approval"] + counts["approved"];
+        // The default action column and type menu must also account for later pages.
+        var types = filter.Scope == null ? [] : await ScopedActions(filter.Scope, actor)
+            .Select(a => a.ActionType).Distinct().Order().ToArrayAsync(token);
+        var waiting = groups.FirstOrDefault(g => g.Key == "pending_approval");
+        var hasActions = LicenseRequestPolicy.IsAdmin(actor)
+            ? (filter.Status is "all" or "open" or "approved" or "pending_approval") && counts[filter.Status] > 0 &&
+              counts["open"] > 0
+            : (filter.Status is "all" or "open" or "pending_approval") && waiting != null &&
+              CustomerRoles.CanRequestLicenses(actor.Roles) && (waiting.Own || actor.Roles.Contains(CustomerRoles.Admin));
         var keys = await Ordered(index, filter, after).Take(PageSize + 1).ToListAsync(token);
         var ids = keys.Take(PageSize).Select(k => k.Id).ToArray();
-        var rows = await ReadRequestsAsync(actor, requestId is Guid id ? [.. ids, id] : ids, token);
+        var rows = await ReadRequestsAsync(actor, filter.Scope, requestId is Guid id ? [.. ids, id] : ids, token);
         await tx.CommitAsync(token);
         var next = keys.Count > PageSize ? new RequestPosition(ids[^1], keys[PageSize - 1].SortKey) : null;
-        return new(ids.Select(id => rows[id]).ToArray(), counts, next, requestId.HasValue ? rows.GetValueOrDefault(requestId.Value) : null);
+        return new(ids.Select(id => rows[id]).ToArray(), counts, next, requestId.HasValue ? rows.GetValueOrDefault(requestId.Value) : null, types, hasActions);
     }
 
     public async Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token)
     {
+        if (!LicenseRequestPolicy.IsAdmin(actor))
+            throw new LicenseRequestRejectedException("Only a partner administrator can export requests.", true);
         var query = Ordered(RequestIndex(actor, filter), filter, null);
         await using var tx = await dbContext.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var ids = await query.Take(RequestExportLimit + 1).Select(r => r.Id).ToArrayAsync(token);
@@ -123,19 +155,19 @@ public sealed partial class LicenseCommerceService
         var csv = new StringBuilder().AppendLine(string.Join(',', columns));
         foreach (var batch in ids.Chunk(500))
         {
-            var rows = await ReadRequestsAsync(actor, batch, token);
+            var rows = await ReadRequestsAsync(actor, filter.Scope, batch, token);
             foreach (var id in batch)
                 csv.AppendLine(string.Join(',', columns.Select(key => EscapeCsv(RequestCell(rows[id], key)))));
         }
-        await auditService.WriteAsync(null, actor.UserId, "licenses.requests.exported", "license_commerce_action", null, "success",
+        await auditService.WriteAsync(filter.Scope?.CustomerId, actor.UserId, "licenses.requests.exported", "license_commerce_action", null, "success",
             new { columns, count = ids.Length, filter.Status, filter.Type, searched = filter.Search.Length > 0 }, token);
         await tx.CommitAsync(token);
         return Encoding.UTF8.GetBytes(csv.ToString());
     }
 
-    private static string? RequestCell(PartnerRequestSummary row, string key) => key switch
+    private static string? RequestCell(LicenseCommerceActionSummary row, string key) => key switch
     {
-        "customer" => row.CustomerName,
+        "customer" when row is PartnerRequestSummary partner => partner.CustomerName,
         "request" when row.ActionType == "azure_plan_create" => "Azure plan",
         "request" when row.AzureSubscription || row.ActionType == "azure_subscription_create" =>
             row.TargetAzureSubscriptionName ?? row.PartnerCenterSubscriptionId ?? "Azure subscription",

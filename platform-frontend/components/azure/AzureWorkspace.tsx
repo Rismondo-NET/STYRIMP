@@ -9,7 +9,6 @@ import RequestsTable, { type RequestSender } from "@/components/licenses/Request
 import RequestDialog from "@/components/licenses/RequestDialog"
 import { formatDateTime } from "@/lib/datetime"
 import { customerCanView, outsideRole } from "@/lib/roles"
-import type { LicenseCommerceActionSummary } from "@/types/customers"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
 import { labels, PlanSubscriptions, Status, type Draft, type Plan } from "./AzureControls"
 import styles from "./Azure.module.css"
@@ -86,12 +85,11 @@ export type WorkspaceProps = {
 
 type Props = WorkspaceProps & {
   inventory?: Inventory | null
-  initialRequests?: LicenseCommerceActionSummary[] | null
   status?: number
   send?: RequestSender
 }
 
-export default function AzureWorkspace({ userId, tabs, customerId, customers, access, roles, commerceMode, inventory, initialRequests, status, send = fetch }: Props) {
+export default function AzureWorkspace({ userId, tabs, customerId, customers, access, roles, commerceMode, inventory, status, send }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [name, setName] = useState("")
   const [note, setNote] = useState("")
@@ -102,8 +100,9 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
   const admin = Boolean(customers)
   const href = admin ? `${ADMIN_PREFIX}/azure?customerId=${encodeURIComponent(customerId)}` : "/azure"
   const disabled = access === "disabled" || (!admin && status === 403)
-  const [actions, setActions, loaded] = useRequestList(initialRequests, disabled || access === "unavailable" ? null :
-    `/api/v1/${admin ? "admin/" : ""}customers/${encodeURIComponent(customerId)}/azure/actions`)
+  const audience = admin ? "admin" : "customer"
+  const { server, view, setView } = useRequestList({ audience, customerId, azure: true, requestId, send,
+    enabled: !disabled && access !== "unavailable" })
   const canRequest = (commerceMode === "approval_required" || commerceMode === "self_service") &&
     (admin ? roles.includes("Partner.Admin") : roles.includes("Customer.Admin") || roles.includes("Customer.LicenseManager"))
 
@@ -120,7 +119,7 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
     setBusy(true)
     setError("")
     try {
-      const response = await send(`/api/v1/${admin ? "admin/" : ""}customers/${encodeURIComponent(customerId)}/azure/actions`, {
+      const response = await (send ?? fetch)(`/api/v1/${admin ? "admin/" : ""}customers/${encodeURIComponent(customerId)}/azure/actions`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ actionType: draft.type, targetAzureSubscriptionName: name.trim() || null,
           confirmationNote: note.trim() || null, partnerCenterSubscriptionId: draft.subscription?.id }),
@@ -131,7 +130,7 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
         return
       }
       if (!data?.id || data.customerId !== customerId || data.actionType !== draft.type) throw new Error()
-      setActions(current => [data, ...current])
+      await server.refresh()
       setNotice("Request submitted.")
       setDraft(null)
       window.dispatchEvent(new Event("requests-changed"))
@@ -153,10 +152,8 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
     {notice && <div className="notice-banner notice-banner-success" role="status">{notice} <a className="summary-link" href="#requests">View requests</a></div>}
     {disabled ? <Disabled roles={roles} /> : !inventory ? <LoadError href={href} status={status} />
       : <PlanInventory key={JSON.stringify([userId, customerId])} userId={userId} inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}
-    {!disabled && access !== "unavailable" && <>
-      {!loaded && <div className="notice-banner notice-banner-error" role="alert">Request history could not be loaded. <a className="summary-link" href={href}>Reload page</a></div>}
-      {(loaded || actions.length > 0) && <RequestsTable userId={userId} key={requestId} requestId={requestId} audience={admin ? "admin" : "customer"} azure actions={actions} updateRequests={update => { setNotice(""); setActions(update) }} send={send} />}
-    </>}
+    {!disabled && access !== "unavailable" && <RequestsTable userId={userId} key={requestId} requestId={requestId}
+      audience={audience} azure embedded server={server} view={view} onView={setView} onChange={() => setNotice("")} send={send} />}
     {draft && <RequestDialog title={labels[draft.type]} submit={commerceMode === "approval_required" ? "Submit for approval" : "Submit request"}
       busy={busy} disabled={draft.type === "azure_subscription_create" && !name.trim()} onClose={() => setDraft(null)} onSubmit={() => void submit()}>
       {draft.subscription && <p>{labels[draft.type]} for <strong>{draft.subscription.friendlyName}</strong>?

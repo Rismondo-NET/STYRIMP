@@ -744,12 +744,15 @@ dates include only visible requests.
 | Method | Route | Access and result |
 |---|---|---|
 | GET | `/api/v1/customers/{customerId}/{module}/actions` | Own customer, a role that opens Licenses. Array of request summaries, most recently updated first |
+| GET | `/api/v1/customers/{customerId}/{module}/actions/page` | Same access and summaries as the module’s actions list. No customer export |
 | POST | `/api/v1/customers/{customerId}/{module}/actions` | Customer.LicenseManager or Customer.Admin. Returns the new summary |
 | POST | `/api/v1/customers/{customerId}/{module}/actions/{actionId}/cancel` | Customer.Admin, or the creator while still Customer.LicenseManager, may withdraw a waiting request. No body required |
 | GET | `/api/v1/admin/requests` | Exact Partner.Admin. License and Azure requests across active customers |
 | GET | `/api/v1/admin/requests/page` | Exact Partner.Admin. Filtered page across active customers |
 | GET | `/api/v1/admin/requests/export` | Exact Partner.Admin. Audited CSV of all matching requests across active customers |
 | GET | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin. Same list |
+| GET | `/api/v1/admin/customers/{customerId}/{module}/actions/page` | Exact Partner.Admin. One active customer’s module actions |
+| GET | `/api/v1/admin/customers/{customerId}/{module}/actions/export` | Exact Partner.Admin. Audited CSV of matching actions for that customer |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}/decision` | Exact Partner.Admin. Returns the updated summary |
 | DELETE | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}` | Exact Partner.Admin. Returns `{ id }` |
@@ -776,6 +779,16 @@ summaries with `customerName`. The following optional parameters also apply to e
   request note or most recent decision note.
 - `sort` accepts `updated` (default), `created`, `request`, `customer`, `status`, `quantity` or
   `creator`. `direction` accepts `desc` (default) or `asc`. Ties always use ascending request ID.
+
+For one customer, `actions/page` adds `types` (distinct visible action types before
+filters) and `hasActions` (whether any matching row offers a decision, completion
+or withdrawal) to the same envelope. The filter parameters are the same. Each item and
+the linked request have exactly the fields and permissions of the corresponding `actions`
+response. The `customer` column is unavailable for search, sort and export. Search and
+sort use the visible requester label, including “Your partner”. The Azure route includes
+only Azure actions. The licenses route includes Azure actions only with Azure access.
+The same limits apply to counts, links and exports. Cursors also bind the customer,
+audience, route and current access to both modules. These responses use `Cache-Control: no-store`.
 
 Only the page endpoint accepts `requestId` and `cursor`. `requestId`, a UUID,
 looks up a separate `linked` summary for an active customer, even outside the filter.
