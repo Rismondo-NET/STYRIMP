@@ -75,6 +75,8 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 
 ## 5. Add the first customer
 
+Partner administrators can open **Customers** → **Partner Center customers** to see which tenants are already in STYRIMP. Open a row to copy the tenant ID or domain. A possible duplicate is a prompt to compare tenant IDs. This list changes nothing.
+
 Open **Customers** and choose **Add customer**. STYRIMP checks the tenant with Partner Center. Then choose which services the customer sees. Nothing changes at Microsoft.
 
 <picture>
