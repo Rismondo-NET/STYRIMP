@@ -251,6 +251,7 @@ lock_maintenance() {
     [ ! -e "$STYRIMP_PRIVATE/journal" ] || die "An update needs recovery first. See docs/INSTALL.md."
     [ ! -e "$STYRIMP_PRIVATE/settings-journal" ] || die "Recover general settings first. See docs/INSTALL.md."
     [ ! -e "$STYRIMP_PRIVATE/certificate-journal" ] || die "Recover the certificate change first. See docs/INSTALL.md."
+    [ "${restoring:-}" = 1 ] || [ ! -e "$STYRIMP_PRIVATE/restore-journal" ] || die "A restore was interrupted. Run restore.sh --recover first."
   fi
 }
 

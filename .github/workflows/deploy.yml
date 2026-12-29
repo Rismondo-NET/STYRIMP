@@ -23,6 +23,7 @@ jobs:
           python3 deploy/tests/client-secrets_test.py
           python3 deploy/tests/compose-environment_test.py
           python3 deploy/tests/updater_test.py
+          python3 deploy/tests/restore_test.py
           python3 deploy/tests/images_test.py
           python3 deploy/tests/certificate_test.py
           python3 deploy/tests/settings_test.py

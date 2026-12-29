@@ -490,6 +490,44 @@ sudo bash -c '. ./lib.sh; compose ps'
 sudo bash -c '. ./lib.sh; compose logs -f api'
 ```
 
+### Restore safely
+
+A restore replaces the current data for good. If you may need it again, run `backup.sh` first.
+
+`restore.sh` works on a second copy and replaces the current data last:
+
+| Step | STYRIMP is | If it fails |
+| --- | --- | --- |
+| Read every archive to the end, check the free disk space | running | Nothing was changed |
+| Restore the database, files and credentials next to the current ones and bring the copy to the installed version | running | The copy is removed |
+| Replace the current data and start STYRIMP with the restored data, not yet reachable | stopped | The previous data returns by itself |
+| STYRIMP answers | running again | The previous data has been removed |
+
+The second copy needs free disk space for the database and the uploaded files. After a power cut or
+a lost server connection, finish or undo the restore with one command. Other maintenance waits for it.
+
+```bash
+sudo "$ROOT/current/deploy/restore.sh" --recover
+```
+
+**Version 0.4.2 and earlier** delete the current database before they know that the backup is complete.
+A damaged backup then leaves STYRIMP without data. Update before you restore. If you cannot update,
+make a new backup of the current data and read the old one to the end first. Both commands must end
+without an error:
+
+```bash
+cd "$ROOT/current/deploy"
+sudo ./backup.sh
+sudo bash -c '. ./lib.sh; compose exec -T postgres pg_restore --file=/dev/null < "$1"' bash "$ROOT/backups/$prefix-db-$stamp.dump"
+```
+
+This check finds a cut-off file, but it does not prove that the restore will succeed. Keep the new
+backup until STYRIMP works with the restored data.
+
+If a restore with one of these versions already failed, do not start it again with the same file. Leave the
+backups in place and restore the newest set that passes the check. Uploaded files are replaced only after
+the database, so they are usually still complete.
+
 ### Backups
 
 **Daily backups start off**, including on existing installations. As
@@ -894,7 +932,8 @@ sudo "$ROOT/current/deploy/restore.sh" "$ROOT/backups/$prefix-db-$stamp.dump" \
   --client-secrets "$ROOT/backups/$prefix-client-secrets-$stamp.tar.gz"
 ```
 
-The script stops API/web, restores the selected archives, then starts the stack.
+The script checks and unpacks the selected archives first and replaces the current data last.
+See [Restore safely](#restore-safely).
 Pause administrative changes and do not run recovery commands during restoration.
 Credential archives exclude the lock file; extraction holds the lock and preserves
 its inode, so concurrent writers cannot acquire a different lock.

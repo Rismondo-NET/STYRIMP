@@ -260,7 +260,7 @@ def main():
         require(not args)
         with (root / ".updater/lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            require(not any((root / ".updater" / name).exists() for name in ("journal", "certificate-journal", "settings-journal")))
+            require(not any((root / ".updater" / name).exists() for name in ("journal", "certificate-journal", "settings-journal", "restore-journal")))
             Backups(root).run(lock.fileno())
 
 
