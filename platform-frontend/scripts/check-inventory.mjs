@@ -6,8 +6,8 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   const first = rows + "[0]"
   const count = n => wait(rows + ".length === " + n)
   const click = selector => evaluate(`document.querySelector('${selector}').click()`)
-  const button = async name => {
-    const target = `[...document.querySelectorAll("button")].find(b => b.innerText.startsWith("${name}"))`
+  const button = async (name, inside = "") => {
+    const target = `[...document.querySelectorAll("${inside}button")].find(b => b.innerText.startsWith("${name}"))`
     await wait(target)
     await evaluate(target + ".click()")
   }
@@ -90,6 +90,14 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait('location.search.includes("customerId=")')
   await count(50)
   assert.equal(await evaluate('document.querySelectorAll("tbody input:checked").length'), 0)
+  // Customers use the same table, without an export.
+  await visit("customer-licenses?tab=subscriptions&state=inventory")
+  await count(50)
+  assert.equal(await evaluate('document.querySelectorAll(".license-exports").length'), 0)
+  await evaluate(`${first}.cells[2].click()`)
+  await wait('document.querySelector("dialog[open] h2")?.innerText === "Business Premium 125"')
+  await button("Request change", "dialog[open] ")
+  await wait('!document.querySelector("dialog[open]") && document.querySelector("#request-cart").innerText.includes("Business Premium 125")')
 
   await resize(1280)
   await visit("admin-devices?state=inventory")
