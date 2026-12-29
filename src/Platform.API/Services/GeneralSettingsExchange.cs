@@ -33,7 +33,7 @@ internal sealed class GeneralSettingsExchange(string root)
         if (stream.Length > 4096) throw new InvalidDataException();
         var status = JsonSerializer.Deserialize<SettingsStatus>(stream, JsonSerializerOptions.Web);
         if (status?.ExternalHostname == null || status.Revision == Guid.Empty ||
-            status.LastResult is { State: not ("applied" or "restored" or "busy" or "changed" or "customerDns" or "externalDns" or "certificate") })
+            status.LastResult is { State: not ("applied" or "restored" or "busy" or "changed" or "customerDns" or "certificate") })
             throw new InvalidDataException();
         return status;
     }

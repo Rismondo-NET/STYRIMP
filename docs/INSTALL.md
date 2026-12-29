@@ -475,7 +475,7 @@ Internal users keep the console host name (for example `https://styrimp.corp.con
 
 1. In **Settings > General**, set **External host name** to the external DNS
    name without a protocol or path. Check certificate coverage before saving.
-   The page shows the application proxy URLs and redirect URIs. Use the internal
+   The page shows the external URL and redirect URIs. Use the internal
    console address while changing or removing an existing external name.
 
 2. Publish an application proxy app:
@@ -512,8 +512,8 @@ answers file. Existing environment files need no changes.
    Web redirect URIs shown for each name. Use `/api/auth/callback/azure-ad`
    on the existing sign-in app for guests and `/api/customer-auth/callback/customer`
    on the customer app if enabled. Keep the existing registrations.
-4. Save and apply the settings. The host checks DNS resolution and certificate
-   coverage before changing the environment. Confirm the customer login page
+4. Save and apply the settings. The host checks that the new name resolves and that
+   the certificate covers it and the console name before changing anything. Confirm the customer login page
    and guest sign-in from a customer device. DNS resolution alone cannot verify
    proxy routing. Clear the field and apply again to remove this address.
 

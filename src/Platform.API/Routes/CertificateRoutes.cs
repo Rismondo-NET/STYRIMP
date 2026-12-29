@@ -44,15 +44,24 @@ public static class CertificateRoutes
             var host = exchange.Host();
             var deployment = await operations.ReadAsync(null, token);
             var certificate = await exchange.ServedAsync(host, token);
+            var (customerCertificate, customerProblem) = await CustomerAsync(exchange, host, token);
             var row = CertificateAuthentication.Current(context);
             var actions = new List<string>();
             if (row.CanRead) actions.Add("platform-certificate:read");
             if (row.CanWrite) actions.Add("platform-certificate:write");
             return Results.Ok(new { host.InstanceId, platformVersion = exchange.Version, host.Hostname, host.ExternalHostname, host.CustomerHostname, host.Port,
-                customerCertificate = await exchange.CustomerCertificateAsync(host, token),
+                customerCertificate, customerCertificateCode = customerProblem?.Code,
                 certificate, deployment, credential = new { ExpiresAt = Expiry(row), actions } });
         }
         catch (CertificateRefusal e) { return e.Result(); }
+    }
+
+    // A problem on the customer address must not hide the console certificate, which is needed to replace both.
+    private static async Task<(ServedCertificate? Certificate, CertificateRefusal? Problem)> CustomerAsync(
+        CertificateExchange exchange, CertificateHost host, CancellationToken token)
+    {
+        try { return (await exchange.CustomerCertificateAsync(host, token), null); }
+        catch (CertificateRefusal e) { return (null, e); }
     }
 
     private static async Task<IResult> DeploymentAsync(string id, CertificateExchange exchange,
@@ -110,9 +119,10 @@ public static class CertificateRoutes
         try
         {
             var host = exchange.Host();
-            certificate = await exchange.ServedAsync(host, token);
-            customerCertificate = await exchange.CustomerCertificateAsync(host, token);
             automatic = host.SavedFingerprint is null; // Caddy issues and renews its internal certificate.
+            certificate = await exchange.ServedAsync(host, token);
+            (customerCertificate, var problem) = await CustomerAsync(exchange, host, token);
+            message = problem?.Message;
         }
         catch (CertificateRefusal e) { message = e.Message; }
         var rows = await db.CertificateCredentials.AsNoTracking().OrderByDescending(c => c.CreatedAt).ToListAsync(token);

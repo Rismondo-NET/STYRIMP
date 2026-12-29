@@ -152,6 +152,8 @@ class CertificateTests(unittest.TestCase):
         wildcard = material(self.root, names="DNS:*.example.test")
         self.assertIsNone(cert.missing_name(wildcard["chain"].encode(), host.names))
         self.assertEqual(cert.missing_name(wildcard["chain"].encode(), ["x.y.example.test"]), "x.y.example.test")
+        with patch.object(cert, "openssl", return_value=b"DNS:*.test"):
+            self.assertEqual(cert.missing_name(b"", ["foo.test"]), "foo.test")
 
     def test_tls_probe_connects_with_sni(self):
         chain = self.root / "leaf.pem"

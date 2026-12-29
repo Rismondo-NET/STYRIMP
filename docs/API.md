@@ -1261,9 +1261,10 @@ the listener, `automatic` for internal TLS, `revision`, `pending`, `recovering` 
 version, DNS list and last result can be null. A null revision means the host
 service is unavailable. During a restart, wait for `pending` to clear before
 relying on the new values. The last result contains `requestId` and `state`
-(`applied`, `restored`, `busy`, `changed`, `customerDns`, `externalDns` or `certificate`).
-The last three report failed name resolution or certificate coverage before
-the host changes any settings.
+(`applied`, `restored`, `busy`, `changed`, `customerDns` or `certificate`).
+The last two report that a new customer name does not resolve or that the
+certificate does not cover the console and customer names. The host then
+changes nothing.
 
 POST sends settings as JSON, with a 4 KiB limit. For example,
 
@@ -1650,6 +1651,8 @@ Status contains a stable installation UUID in `instanceId`, `platformVersion`,
 `hostname`, `externalHostname` and `customerHostname` (empty when not configured),
 numeric `port`, `customerCertificate` (the additional listener certificate or
 null, also available in the administrator certificate settings),
+`customerCertificateCode` (null, or why the customer listener could not be
+verified, for example `HOSTNAME_MISMATCH`. The console certificate is still returned),
 `certificate`, the latest `deployment` or null and `credential` with
 `expiresAt` (null when the credential does not expire) and an array of the granted `actions`. The UUID survives updates and
 restores on the same host. An installation rebuilt on a new host gets a new one. A fresh
