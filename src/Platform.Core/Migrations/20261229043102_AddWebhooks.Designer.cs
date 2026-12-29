@@ -12,7 +12,7 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261229042231_AddWebhooks")]
+    [Migration("20261229043102_AddWebhooks")]
     partial class AddWebhooks
     {
         /// <inheritdoc />
@@ -66,6 +66,10 @@ namespace Platform.Core.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CustomerId")
+                        .HasDatabaseName("ix_audit_events_suspensions")
+                        .HasFilter("action = 'customer.suspended'");
 
                     b.ToTable("audit_events");
                 });
@@ -1312,10 +1316,6 @@ namespace Platform.Core.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<DateTimeOffset>("ActiveSince")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("active_since");
-
                     b.PrimitiveCollection<string[]>("Areas")
                         .IsRequired()
                         .HasColumnType("text[]")
@@ -1348,6 +1348,10 @@ namespace Platform.Core.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("name");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
 
                     b.Property<string>("SecretEncrypted")
                         .IsRequired()
@@ -1407,6 +1411,14 @@ namespace Platform.Core.Migrations
                     b.Property<DateTimeOffset?>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_attempt_at");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<int>("Suspensions")
+                        .HasColumnType("integer")
+                        .HasColumnName("suspensions");
 
                     b.Property<Guid>("WebhookId")
                         .HasColumnType("uuid")

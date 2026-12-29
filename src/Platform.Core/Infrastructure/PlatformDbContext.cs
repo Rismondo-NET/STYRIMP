@@ -48,6 +48,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             entity.HasIndex(e => e.NextAttemptAt).HasFilter("next_attempt_at IS NOT NULL");
         });
 
+        modelBuilder.Entity<AuditEvent>().HasIndex(e => e.CustomerId).HasFilter("action = 'customer.suspended'")
+            .HasDatabaseName("ix_audit_events_suspensions");
+
         modelBuilder.Entity<FlytimpLink>(entity =>
         {
             entity.HasOne<Customer>().WithOne().HasForeignKey<FlytimpLink>(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);

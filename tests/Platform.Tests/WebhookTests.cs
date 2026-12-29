@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Routes;
 using Platform.API.Services.Notifications;
 using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using Platform.Core.Services;
 
 namespace Platform.Tests;
@@ -185,34 +186,106 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     [InlineData("failure", "{\"total\":3,\"outcome\":\"unconfirmed\"}", "unknown")]
     [InlineData("failure", "{\"results\":[{\"Status\":\"success\"},{\"Status\":\"unconfirmed\"}]}", "unknown")]
     [InlineData("failure", "{\"results\":[{\"Status\":\"failed\"}]}", "failure")]
+    [InlineData("failure", "{\"Row\":2,\"Step\":\"unconfirmed\",\"Restoring\":false}", "unknown")]
+    [InlineData("failure", "{\"Row\":3,\"Step\":\"skipped\",\"Restoring\":false}", "failure")]
+    [InlineData("failure", "{\"Succeeded\":1,\"Failed\":2,\"unknown\":1}", "unknown")]
+    [InlineData("failure", "{\"Succeeded\":1,\"Failed\":2,\"unknown\":0}", "failure")]
     [InlineData("unexpected", null, "unknown")]
     public void Unconfirmed_changes_are_reported_as_unknown(string recorded, string? detail, string sent) =>
         Assert.Equal(sent, WebhookSender.Result(new AuditEvent { Result = recorded, Detail = detail }));
 
-    [Fact]
-    public async Task An_event_recorded_next_to_a_suspension_is_not_sent_after_reactivation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_event_recorded_next_to_a_suspension_is_not_sent_after_reactivation(bool eventFirst)
     {
         var hook = await Add();
-        Task Status(string value, string action) => host.UseDatabaseAsync(async db =>
+        async Task Status(PlatformDbContext db, string value, string action)
         {
             await db.Customers.Where(c => c.Id == hook.CustomerId).ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, value), Token);
             await new AuditService(db).WriteAsync(hook.CustomerId, null, action, "customer", hook.CustomerId, "success", new { }, Token);
-            return true;
-        });
+        }
+        Task Suspend() => host.UseDatabaseAsync(async db => { await Status(db, "suspended", "customer.suspended"); return true; });
         await host.UseDatabaseAsync(async db =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(Token);
-            await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
-            await Status("suspended", "customer.suspended").WaitAsync(TimeSpan.FromSeconds(10), Token);
+            if (eventFirst)
+            {
+                await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
+                await Suspend().WaitAsync(TimeSpan.FromSeconds(10), Token);
+            }
+            else
+            {
+                // The later event still sees an active customer because the suspension is not committed.
+                await Status(db, "suspended", "customer.suspended");
+                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(10), Token);
+            }
             await tx.CommitAsync(Token);
             return true;
         });
-        await Status("active", "customer.reactivated");
+        Assert.True(await host.UseDatabaseAsync(db => db.WebhookDeliveries.AnyAsync(d => d.WebhookId == hook.Id, Token)));
+        await host.UseDatabaseAsync(async db => { await Status(db, "active", "customer.reactivated"); return true; });
         await Job.RunAsync(Token);
         Assert.DoesNotContain(receiver.Posts, p => p.Body.Contains("autopilot.batch.created"));
         await Emit(hook.CustomerId);
         await Job.RunAsync(Token);
         Assert.Single(receiver.Posts, p => p.Body.Contains("autopilot.batch.created"));
+    }
+
+    [Theory]
+    [InlineData("address")]
+    [InlineData("area")]
+    public async Task An_event_recorded_next_to_a_settings_change_keeps_the_old_revision(string change)
+    {
+        var hook = await Add();
+        await using var app = App();
+        using var api = await Admin(app);
+        var path = $"{Path}/{hook.Id}/update";
+        async Task Update(string[] areas, string? address = null) => (await api.PostAsJsonAsync(path,
+            new { name = "Desk", areas, hook.CustomerId, address, enabled = true }, Token)).EnsureSuccessStatusCode();
+        // Hold the edit at its audit record, after it cleared the waiting deliveries.
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION hold_edit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                    IF NEW.action = 'webhook.changed' THEN PERFORM pg_advisory_xact_lock(4711); END IF; RETURN NEW; END $$;
+                CREATE TRIGGER hold_edit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION hold_edit();
+                """, Token);
+            return true;
+        });
+        try
+        {
+            await host.UseDatabaseAsync(async db =>
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(Token);
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(4711)", Token);
+                var edit = change == "address" ? Update(hook.Areas, "https://other.example.test/new") : Update(["licenses"]);
+                var waiting = 0;
+                for (var i = 0; i < 200 && waiting == 0; i++)
+                {
+                    await Task.Delay(50, Token);
+                    waiting = await db.Database.SqlQuery<int>($"""
+                        SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = 4711
+                        """).SingleAsync(Token);
+                }
+                Assert.Equal(1, waiting);
+                await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(10), Token);
+                await tx.CommitAsync(Token);
+                await edit;
+                return true;
+            });
+        }
+        finally
+        {
+            await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
+                "DROP TRIGGER hold_edit ON audit_events; DROP FUNCTION hold_edit()", Token));
+        }
+        if (change == "area") await Update(hook.Areas);
+        await Job.RunAsync(Token);
+        Assert.Empty(receiver.Posts);
+        await Emit(hook.CustomerId);
+        await Job.RunAsync(Token);
+        Assert.Single(receiver.Posts);
     }
 
     [Fact]

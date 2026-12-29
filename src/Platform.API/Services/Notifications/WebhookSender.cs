@@ -34,7 +34,9 @@ internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore sto
     {
         if (string.IsNullOrEmpty(detail)) return false;
         using var json = JsonDocument.Parse(detail);
-        return Is(json.RootElement, "outcome") || Property(json.RootElement, "results") is { ValueKind: JsonValueKind.Array } rows &&
+        return Is(json.RootElement, "outcome") || Is(json.RootElement, "Step") ||
+            Property(json.RootElement, "unknown") is { ValueKind: JsonValueKind.Number } count && count.GetInt32() > 0 ||
+            Property(json.RootElement, "results") is { ValueKind: JsonValueKind.Array } rows &&
             rows.EnumerateArray().Any(row => Is(row, "Status"));
 
         static bool Is(JsonElement item, string name) =>

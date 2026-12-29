@@ -1631,7 +1631,8 @@ Only events recorded while enabled are queued. Each minute workers take up to
 turns the receiver off. Other failures retry after 1, 5, 15, 60 and 180 minutes,
 then every six hours until 24 hours after the event. A longer Retry-After delays
 the attempt up to six hours. Delivery stops while background jobs are off.
-Turning off, replacing the address or changing customer clears waiting events.
+Turning off, replacing the address, changing customer or removing an area clears
+all waiting events of the receiver.
 Workers recheck expiry, scope, areas and customer status before each attempt and drop
 what no longer matches. Suspending a customer drops all its earlier events for good. Completed and failed records expire
 after 30 days.

@@ -14,8 +14,8 @@ public sealed class Webhook
     [Column("customer_id")] public Guid? CustomerId { get; set; }
     [Column("areas")] public string[] Areas { get; set; } = [];
     [Column("enabled")] public bool Enabled { get; set; }
-    /// <summary>Older events are never sent. Set when the receiver is turned on or gets another address, customer or expiry.</summary>
-    [Column("active_since")] public DateTimeOffset ActiveSince { get; set; }
+    /// <summary>Counts changes that end the right to waiting events. A delivery of an earlier revision is never sent.</summary>
+    [Column("revision")] public int Revision { get; set; }
     [Column("expires_at")] public DateTimeOffset? ExpiresAt { get; set; }
     [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
     [Column("updated_at")] public DateTimeOffset UpdatedAt { get; set; }
@@ -27,6 +27,8 @@ public sealed class WebhookDelivery
     [Column("id")] public Guid Id { get; set; } = Guid.NewGuid();
     [Column("webhook_id")] public Guid WebhookId { get; set; }
     [Column("audit_event_id")] public Guid AuditEventId { get; set; }
+    [Column("revision")] public int Revision { get; set; }
+    [Column("suspensions")] public int Suspensions { get; set; }
     [Column("attempts")] public int Attempts { get; set; }
     [Column("next_attempt_at")] public DateTimeOffset? NextAttemptAt { get; set; }
     [Column("delivered_at")] public DateTimeOffset? DeliveredAt { get; set; }

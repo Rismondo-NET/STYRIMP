@@ -70,12 +70,10 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var action = await WebhookEvents.Describe(db, item, token);
         var deadline = item.CreatedAt.AddDays(1);
         row.NextAttemptAt = null;
-        if (!hook.Enabled || hook.ExpiresAt <= now || item.CreatedAt < hook.ActiveSince || action == null || !hook.Areas.Contains(action.Area) ||
+        if (!hook.Enabled || hook.ExpiresAt <= now || row.Revision != hook.Revision || action == null || !hook.Areas.Contains(action.Area) ||
             hook.CustomerId != null && hook.CustomerId != item.CustomerId ||
-            item.CustomerId != null && (!await db.Customers.AnyAsync(c => c.Id == item.CustomerId && c.Status == "active", token) ||
-                // A suspension ends the right to earlier events, even after the customer is active again.
-                await db.AuditEvents.AnyAsync(e => e.CustomerId == item.CustomerId && e.Action == "customer.suspended" &&
-                    e.CreatedAt >= item.CreatedAt, token)))
+            // A suspension ends the right to earlier events, even after the customer is active again.
+            item.CustomerId != null && await WebhookEvents.Suspensions(db, item.CustomerId.Value, token) != row.Suspensions)
         {
             db.Remove(row);
         }

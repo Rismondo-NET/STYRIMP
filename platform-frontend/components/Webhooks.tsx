@@ -134,7 +134,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
         {areas.map(area => <label key={area} className={styles.toggle}><input type="checkbox" name="area" value={area.toLowerCase()}
           defaultChecked={current?.areas.includes(area.toLowerCase())} />{area}</label>)}
       </div></fieldset>
-      {current && <p>Changing the address or customer clears waiting deliveries.</p>}
+      {current && <p>Changing the address or customer, or removing an area, clears waiting deliveries.</p>}
       <div className={styles.actions}>
         <Button disabled={busy}>Save receiver</Button>
         <Button type="button" disabled={busy} variant="ghost" onClick={() => { setEditing(null); setError("") }}>Cancel</Button>

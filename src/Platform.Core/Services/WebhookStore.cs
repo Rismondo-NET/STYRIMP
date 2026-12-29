@@ -56,6 +56,11 @@ public static class WebhookEvents
         return action with { Area = azure ? "azure" : "requests" };
     }
 
+    /// <summary>How often the customer was suspended so far, or null while it is not active. One statement, so both belong together.</summary>
+    public static Task<int?> Suspensions(PlatformDbContext db, Guid customerId, CancellationToken token) =>
+        db.Customers.Where(c => c.Id == customerId && c.Status == "active").Select(c =>
+            (int?)db.AuditEvents.Count(e => e.CustomerId == c.Id && e.Action == "customer.suspended")).SingleOrDefaultAsync(token);
+
     public static Task<int> Drop(IQueryable<WebhookDelivery> rows, CancellationToken token) =>
         rows.Where(x => x.NextAttemptAt != null).ExecuteDeleteAsync(token);
 }

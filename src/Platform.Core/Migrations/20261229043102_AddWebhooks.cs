@@ -23,7 +23,7 @@ namespace Platform.Core.Migrations
                     customer_id = table.Column<Guid>(type: "uuid", nullable: true),
                     areas = table.Column<string[]>(type: "text[]", nullable: false),
                     enabled = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
-                    active_since = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                    revision = table.Column<int>(type: "integer", nullable: false),
                     expires_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                     updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
@@ -47,6 +47,8 @@ namespace Platform.Core.Migrations
                     id = table.Column<Guid>(type: "uuid", nullable: false),
                     webhook_id = table.Column<Guid>(type: "uuid", nullable: false),
                     audit_event_id = table.Column<Guid>(type: "uuid", nullable: false),
+                    revision = table.Column<int>(type: "integer", nullable: false),
+                    suspensions = table.Column<int>(type: "integer", nullable: false),
                     attempts = table.Column<int>(type: "integer", nullable: false),
                     next_attempt_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     delivered_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -70,6 +72,12 @@ namespace Platform.Core.Migrations
                         principalColumn: "id",
                         onDelete: ReferentialAction.Cascade);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_audit_events_suspensions",
+                table: "audit_events",
+                column: "customer_id",
+                filter: "action = 'customer.suspended'");
 
             migrationBuilder.CreateIndex(
                 name: "IX_webhook_deliveries_audit_event_id",
@@ -102,6 +110,10 @@ namespace Platform.Core.Migrations
 
             migrationBuilder.DropTable(
                 name: "webhooks");
+
+            migrationBuilder.DropIndex(
+                name: "ix_audit_events_suspensions",
+                table: "audit_events");
         }
     }
 }

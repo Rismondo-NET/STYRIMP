@@ -93,9 +93,9 @@ internal static class WebhookRoutes
             }
             if (id == null) db.Add(hook);
             if (id == null || !change.Enabled || !hook.Enabled || hook.ExpiresAt <= now || change.ExpiresAt <= now ||
-                change.CustomerId != hook.CustomerId || change.Address != null)
+                change.CustomerId != hook.CustomerId || change.Address != null || hook.Areas.Except(change.Areas).Any())
             {
-                hook.ActiveSince = now;
+                hook.Revision++;
                 await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id), token);
             }
             hook.Name = change.Name.Trim();

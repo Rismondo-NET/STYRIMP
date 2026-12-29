@@ -41,12 +41,11 @@ public class AuditService(PlatformDbContext dbContext) : IAuditService
         await using var transaction = dbContext.Database.CurrentTransaction == null
             ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
         await dbContext.SaveChangesAsync(cancellationToken);
-        if ((customerId == null || await dbContext.Customers.AnyAsync(c =>
-                c.Id == customerId && c.Status == "active", cancellationToken)) &&
-            await WebhookEvents.Describe(dbContext, auditEvent, cancellationToken) is { } message)
+        var suspensions = customerId == null ? 0 : await WebhookEvents.Suspensions(dbContext, customerId.Value, cancellationToken);
+        if (suspensions != null && await WebhookEvents.Describe(dbContext, auditEvent, cancellationToken) is { } message)
         {
-            // KEY SHARE only waits while a receiver is being deleted. The worker checks every right again,
-            // so an event recorded next to a suspension or a settings change needs no wider lock.
+            // KEY SHARE only waits while a receiver is being deleted. An event recorded next to a suspension
+            // or a settings change keeps the counts it saw, so the worker recognises and drops it.
             var now = auditEvent.CreatedAt;
             var hooks = await dbContext.Webhooks.FromSql($"""
                 SELECT * FROM webhooks WHERE enabled AND (expires_at IS NULL OR expires_at > {now})
@@ -57,7 +56,8 @@ public class AuditService(PlatformDbContext dbContext) : IAuditService
                 foreach (var hook in hooks)
                     dbContext.WebhookDeliveries.Add(new WebhookDelivery
                     {
-                        WebhookId = hook.Id, AuditEventId = auditEvent.Id, CreatedAt = now, NextAttemptAt = now
+                        WebhookId = hook.Id, AuditEventId = auditEvent.Id, CreatedAt = now, NextAttemptAt = now,
+                        Revision = hook.Revision, Suspensions = suspensions.Value
                     });
                 await dbContext.SaveChangesAsync(cancellationToken);
             }
