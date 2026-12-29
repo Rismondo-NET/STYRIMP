@@ -62,6 +62,17 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
             && !shared.Contains(RoutePattern(endpoint), StringComparer.OrdinalIgnoreCase)).Select(Describe));
     }
 
+    [Fact]
+    public void Only_status_and_refresh_are_open_to_device_operators_for_flytimp()
+    {
+        const string customer = "/api/v1/admin/customers/{customerId:guid}/flytimp";
+        var routes = _endpoints.Where(endpoint => RoutePattern(endpoint).Contains("/flytimp", StringComparison.Ordinal)).ToList();
+        Assert.Contains(routes, endpoint => Describe(endpoint) == "GET /api/v1/admin/flytimp");
+        Assert.Contains(routes, endpoint => Describe(endpoint) == $"POST {customer}/test");
+        var open = routes.Where(endpoint => endpoint.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>() != null);
+        Assert.Equal([$"GET {customer}", $"POST {customer}/refresh"], open.Select(Describe).Order().ToArray());
+    }
+
     // These answer every customer role and limit their own content to the areas the role opens.
     private static readonly HashSet<string> RoutesForEveryRole = new(StringComparer.OrdinalIgnoreCase)
     {

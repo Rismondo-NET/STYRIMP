@@ -178,6 +178,8 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
             .ExecuteUpdateAsync(set => set.SetProperty(l => l.LastAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-16)), Token));
         fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        (await admin.GetAsync(ListPath, Token)).EnsureSuccessStatusCode();
+        Assert.False(fake.Started.Task.IsCompleted);
         var stale = await admin.GetFromJsonAsync<JsonElement>(path, Token);
         Assert.True(stale.GetProperty("refreshing").GetBoolean());
         Assert.Equal(fresh.GetProperty("summaryAt").GetString(), stale.GetProperty("summaryAt").GetString());
@@ -206,6 +208,9 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
             .ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, "suspended"), Token));
         Assert.Equal(HttpStatusCode.Conflict, (await reader.PostAsync(refresh, null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(path + "/test", input, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync(path, input, Token)).StatusCode);
+        (await admin.DeleteAsync(path, Token)).EnsureSuccessStatusCode();
         Assert.Equal(2, fake.ReportingCalls);
     }
 
@@ -216,13 +221,14 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var refresh = path + "/refresh";
         var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
         var summary = before.GetProperty("summary");
-        foreach (var error in new[] { "redirect", "malformed", "oversize", "401", "429" })
+        foreach (var error in new[] { "redirect", "malformed", "oversize", "timeout", "network", "503", "403", "401", "429" })
         {
             fake.Error = error;
             var result = await admin.PostAsync(refresh, null, Token);
             var body = await result.Content.ReadFromJsonAsync<JsonElement>(Token);
             Assert.Equal(before.GetProperty("summaryAt").GetString(), body.GetProperty("summaryAt").GetString());
             Assert.True(body.GetProperty("unavailable").GetBoolean(), error);
+            Assert.Equal(error is not ("401" or "403"), body.GetProperty("ready").GetBoolean());
             Assert.Equal(summary.GetRawText(), body.GetProperty("summary").GetRawText());
             if (error == "401") Assert.Contains("revoked", body.GetProperty("userErrorReason").GetString());
         }
@@ -231,9 +237,191 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         Assert.Equal(calls, fake.ReportingCalls);
     }
 
+    [Fact]
+    public void Expiry_is_inclusive_in_Vienna()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var today = Platform.Core.Modules.Customers.SubscriptionDates.LocalDate(now);
+        Assert.True(FlytimpHealth.Check(true, now, today, null).Ready);
+        Assert.False(FlytimpHealth.Check(true, now, today.AddDays(-1), null).Ready);
+    }
+
+    private const string ListPath = "/api/v1/admin/flytimp";
+    private Task<HttpResponseMessage> Show(bool show = true) =>
+        admin.PutAsJsonAsync(path + "/visibility", new { showToCustomer = show }, Token);
+
+    private async Task CheckState(string state, bool ready, bool shown)
+    {
+        var list = await admin.GetAsync(ListPath, Token);
+        Assert.True(list.Headers.CacheControl?.NoStore);
+        var body = await list.Content.ReadAsStringAsync(Token);
+        Assert.DoesNotContain(Credential, body);
+        Assert.DoesNotContain("credentialEncrypted", body);
+        var row = JsonDocument.Parse(body).RootElement.EnumerateArray().Single(r => r.GetProperty("customerId").GetGuid() == id);
+        var status = await reader.GetFromJsonAsync<JsonElement>(path, Token);
+        foreach (var value in new[] { row, status })
+        {
+            Assert.Equal(state, value.GetProperty("state").GetString());
+            Assert.Equal(ready, value.GetProperty("ready").GetBoolean());
+            Assert.Equal(ready, value.GetProperty("readyReason").GetString() == null);
+            Assert.Equal(shown, value.TryGetProperty("showToCustomer", out var flag) && flag.GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task Only_admins_can_list_test_and_manage_connections()
+    {
+        await Setup(false);
+        foreach (var client in new[] { reader, viewer })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(ListPath, Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path + "/test", input, Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(path, input, Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(path + "/visibility", new { showToCustomer = true }, Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(path, Token)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Unconfigured_visibility_and_missing_reports_are_refused()
+    {
+        await Setup(false);
+        Assert.Equal(HttpStatusCode.Conflict, (await Show()).StatusCode);
+        (await admin.PutAsJsonAsync(path, input, Token)).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.SummaryAt, (DateTimeOffset?)null)
+                .SetProperty(l => l.Summary, (string?)null), Token));
+        Assert.Equal(HttpStatusCode.Conflict, (await Show()).StatusCode);
+        await CheckState("unavailable", false, false);
+    }
+
+    [Fact]
+    public async Task Test_reads_without_saving_and_save_checks_the_mapping_again()
+    {
+        await Setup(false);
+        using (factory.Services.GetRequiredService<FlytimpRefresh>().Reserve(id))
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(path + "/test", input, Token)).StatusCode);
+        var test = await admin.PostAsJsonAsync(path + "/test", input, Token);
+        Assert.True(test.Headers.CacheControl?.NoStore);
+        var match = await test.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.DoesNotContain(Credential, match.GetRawText());
+        Assert.Equal("test", match.GetProperty("flytimpCustomerId").GetString());
+        Assert.Equal("Test", match.GetProperty("flytimpCustomerName").GetString());
+        Assert.Equal(fake.Directory, match.GetProperty("tenantId").GetString());
+        await CheckState("not_configured", false, false);
+        fake.CustomerId = "changed";
+        var result = await admin.PutAsJsonAsync(path, new { baseUrl = Address, credential = Credential, flytimpCustomerId = "test" }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, result.StatusCode);
+        Assert.Equal(2, fake.ReportingCalls);
+        await CheckState("not_configured", false, false);
+        Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.CustomerId == id && e.Action.StartsWith("flytimp."), Token)));
+        Assert.DoesNotContain(host.Logs, line => line.Contains(Credential));
+    }
+
+    [Fact]
+    public async Task Broad_credentials_work_only_for_existing_reads()
+    {
+        await Setup();
+        fake.Extra = true;
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(path + "/test", input, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path, input, Token)).StatusCode);
+        (await reader.PostAsync(path + "/refresh", null, Token)).EnsureSuccessStatusCode();
+        await CheckState("ready", true, false);
+        Assert.Equal(2, fake.ReportingCalls);
+    }
+
+    [Theory]
+    [InlineData("401")]
+    [InlineData("mapping")]
+    [InlineData("expired")]
+    [InlineData("encryption")]
+    public async Task Definite_failures_block_enabling_but_never_hide_a_visible_report(string failure)
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        if (failure == "401") fake.Error = failure;
+        if (failure == "mapping") fake.CustomerId = "changed";
+        if (failure == "expired") await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.CredentialExpiresAt, DateOnly.MinValue), Token));
+        if (failure == "encryption") await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.CredentialEncrypted, "broken"), Token));
+        (await reader.PostAsync(path + "/refresh", null, Token)).EnsureSuccessStatusCode();
+        await CheckState("needs_attention", false, true);
+        (await viewer.GetAsync(portal, Token)).EnsureSuccessStatusCode();
+        (await Show(false)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await Show()).StatusCode);
+        await CheckState("needs_attention", false, false);
+    }
+
+    [Fact]
+    public async Task Temporary_failure_preserves_access_and_defers_test_and_save()
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        fake.Error = "429";
+        (await reader.PostAsync(path + "/refresh", null, Token)).EnsureSuccessStatusCode();
+        await CheckState("unavailable", true, true);
+        (await Show(false)).EnsureSuccessStatusCode();
+        (await Show()).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(path + "/test", input, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path, input, Token)).StatusCode);
+        Assert.Equal(2, fake.ReportingCalls);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Only_rotation_keeps_visibility(bool origin, bool mapping)
+    {
+        await Setup();
+        (await Show()).EnsureSuccessStatusCode();
+        var baseUrl = origin ? "https://new.example.test" : Address + "/";
+        if (mapping) fake.CustomerId = "changed";
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path, new { baseUrl }, Token)).StatusCode);
+        fake.Error = "401";
+        var replacement = new { baseUrl, credential = Credential };
+        var before = await admin.GetStringAsync(path, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path, replacement, Token)).StatusCode);
+        Assert.Equal(before, await admin.GetStringAsync(path, Token));
+        fake.Error = null;
+        (await admin.PutAsJsonAsync(path, replacement, Token)).EnsureSuccessStatusCode();
+        await CheckState("ready", true, !origin && !mapping);
+        var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.CustomerId == id && e.Action == "flytimp.credential.replaced")
+            .Select(e => e.Detail).SingleAsync(Token));
+        Assert.DoesNotContain(Credential, detail!);
+        Assert.Equal(origin || mapping, detail!.Contains("visibilityTurnedOff", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Visibility_cannot_cross_a_concurrent_replacement_in_either_order()
+    {
+        await Setup();
+        fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.CustomerId = "changed";
+        var replacement = admin.PutAsJsonAsync(path, input, Token);
+        await fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        (await Show()).EnsureSuccessStatusCode();
+        fake.Pause.SetResult();
+        (await replacement).EnsureSuccessStatusCode();
+        await CheckState("ready", true, false);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var stale = await db.FlytimpLinks.SingleAsync(l => l.CustomerId == id, Token);
+            fake.CustomerId = "test";
+            (await admin.PutAsJsonAsync(path, input, Token)).EnsureSuccessStatusCode();
+            stale.ShowToCustomer = true;
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db.SaveChangesAsync(Token));
+            return true;
+        });
+        await CheckState("ready", true, false);
+    }
+
     private sealed class Reports : HttpMessageHandler
     {
         public string Directory = Guid.NewGuid().ToString();
+        public bool Extra;
+        public string CustomerId = "test";
         public string? Error;
         public (string Field, object? Value)? Change;
         private object? Value(string field, object? value) => Change?.Field == field ? Change.Value.Value : value;
@@ -247,14 +435,23 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
             const string root = "/api/automation/v1/customers";
             switch (request.RequestUri!.AbsolutePath)
             {
-                case root: return new() { Content = JsonContent.Create(new { items = new[] { new { id = "test", name = "Test", directoryId = Directory } } }) };
+                case root:
+                    var items = new[] { new { id = CustomerId, name = "Test", directoryId = Directory } }.ToList();
+                    if (Extra) items.Add(new { id = "other", name = "Other", directoryId = Guid.NewGuid().ToString() });
+                    return new() { Content = JsonContent.Create(new { items }) };
+                case root + "/changed/update-health":
                 case root + "/test/update-health":
                     return new() { Content = JsonContent.Create(new { issues = new[] { new { appId = "abc", status = "open", message = "private-user" } } }) };
+                case root + "/changed/reporting":
                 case root + "/test/reporting":
                     ReportingCalls++;
                     if (Pause != null) { Started.TrySetResult(); await Pause.Task.WaitAsync(token); }
                     return Error switch
                     {
+                        "timeout" => throw new TaskCanceledException(),
+                        "network" => throw new HttpRequestException(),
+                        "503" => new(HttpStatusCode.ServiceUnavailable),
+                        "403" => new(HttpStatusCode.Forbidden),
                         "401" => new(HttpStatusCode.Unauthorized),
                         "429" => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(1)) } },
                         "redirect" => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(Address) } },

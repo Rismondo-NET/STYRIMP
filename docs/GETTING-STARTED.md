@@ -91,6 +91,16 @@ Open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats,
 
 To let the customer's staff in, assign them a customer role in Entra. They sign in at the same address and see only their own tenant.
 
+### Optional software reporting
+
+In FLYTIMP, open **Automation > API access & reviews**. Create a credential for this customer
+only with **reporting:read** and **update-health:read**. In STYRIMP as a partner administrator,
+open **Settings > Integrations > FLYTIMP** and choose the customer. Enter the HTTPS address,
+credential and optional expiry date. Select **Test connection**, check the matched customer
+and tenant ID, then **Save connection**. Select **Open portal access** and turn on
+**Software deployment** to share the report. Changing the address or matched customer
+turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
+
 ## 6. Upload a price list
 
 Export the license price list from Partner Center and upload it under **Settings > Price lists**. It is used as soon as the upload has been read. Set your markup under **Settings > Markup and customers**. Without a markup, customers see "Price on request". [Price lists](PRICE-LISTS.md) explains the format.

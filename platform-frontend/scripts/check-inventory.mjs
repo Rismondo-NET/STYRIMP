@@ -1,3 +1,4 @@
+import { checkFlytimp } from "./check-flytimp.mjs"
 import assert from "node:assert/strict"
 
 export async function checkInventory({ visit, resize, evaluate, wait, send }) {
@@ -282,4 +283,5 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await resize(1280, 3000)
   await visit("activity")
   await wait(events + " === 28")
+  await checkFlytimp({ visit, resize, evaluate, wait })
 }
