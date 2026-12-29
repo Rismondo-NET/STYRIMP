@@ -13,7 +13,7 @@ ROOT=/opt/styrimp
 
 See [names in older installations](#names-in-older-installations) if you are not sure.
 
-Ask your MSP for an existing, dedicated Linux VM. Run every operation inside
+Use a dedicated Linux VM. Run every operation inside
 that guest. A system container with working local Docker also
 works. If Docker cannot run there, use a dedicated Linux VM.
 The following are supported installer targets and capacity recommendations.
@@ -22,16 +22,16 @@ Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, AlmaLinux 9 and Rocky Linux 9. 
 upgrade from 0.2.0 and the rollback were rehearsed on Ubuntu 24.04 and Rocky Linux 9.
 Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. Test your own Microsoft access after the installation.
 
-| Have this ready | What to check with the administrator |
+| Have this ready | What to check |
 | --- | --- |
 | Guest OS | RHEL, Rocky Linux or AlmaLinux 9, Debian 12 or 13, Ubuntu 22.04, 24.04 or 26.04, on x86-64 or ARM64 |
 | Capacity | At least 2 vCPUs and 4 GiB RAM. Start with 20 GiB disk or more. Leave at least 4 GiB free for Docker and its image store, including the containerd root if separate, and 1 GiB under the installation path. Allow extra for builds, two releases, uploads and backups. |
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
-| Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm intended reachability with your MSP before continuing. PostgreSQL, API and web remain internal. |
+| Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
 | Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both registrations below and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
 
 ### Names in older installations
 
@@ -55,18 +55,7 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Open [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
-directory. Under **App registrations**, select each app and copy **Directory
-(tenant) ID** and **Application (client) ID** from **Overview**. Under
-**Certificates & secrets > Client secrets**, copy each new **Value** once and
-record its expiry securely. The secret ID cannot authenticate the application.
-
-| Registration | Required access and setup |
-| --- | --- |
-| Sign-in and Graph | Under **Authentication > Web** register each exact redirect URI printed by setup. Under **Expose an API** configure `api://<clientId>/access_as_user`. Define app roles `Partner.Admin`, `Partner.DeviceOperator`, `Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` and `Customer.Admin`. See [role rights](API.md). |
-| Partner Center integration | Ask the CSP administrator for the separate app registered for app-only access in [Partner Center](https://partner.microsoft.com/dashboard). Use its own tenant ID, client ID and secret. Keep device changes off for the first walkthrough. |
-
-Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [Register the two apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Permissions by feature
 
@@ -74,8 +63,8 @@ Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md
 | --- | --- |
 | Browser sign-in and session renewal | The sign-in app requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
 | Sign-in and client secret validation | Neither requires a Microsoft Graph application permission. Validation requests a token without reading Graph data. The customer Graph importer remains paused. |
-| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key in section 2. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
-| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. These calls are inferred from the adapter. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication. Leave writes disabled until separately verified. |
+| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key as the Partner Center values in the installer. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
+| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication, which is not confirmed for these calls. Leave writes disabled until verified. |
 
 In **API permissions**, have an administrator review the requested scopes and
 grant admin consent for the approved access. A successful token request alone
