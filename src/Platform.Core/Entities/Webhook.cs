@@ -14,6 +14,8 @@ public sealed class Webhook
     [Column("customer_id")] public Guid? CustomerId { get; set; }
     [Column("areas")] public string[] Areas { get; set; } = [];
     [Column("enabled")] public bool Enabled { get; set; }
+    /// <summary>Older events are never sent. Set when the receiver is turned on or gets another address, customer or expiry.</summary>
+    [Column("active_since")] public DateTimeOffset ActiveSince { get; set; }
     [Column("expires_at")] public DateTimeOffset? ExpiresAt { get; set; }
     [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
     [Column("updated_at")] public DateTimeOffset UpdatedAt { get; set; }

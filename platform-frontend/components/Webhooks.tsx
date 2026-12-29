@@ -56,7 +56,11 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
     request().then(data => { if (active) setList(data) }).catch(() => {
       if (active) setError("Could not load webhooks. Reload the page to try again.")
     })
-    return () => { active = false }
+    // A receiver can turn off or start failing while the page is open.
+    const timer = setInterval(() => {
+      if (!document.hidden) request().then(data => { if (active) setList(data) }).catch(() => {})
+    }, 60000)
+    return () => { active = false; clearInterval(timer) }
   }, [preview])
 
   async function run(id: string, operation: string, body: object = {}) {

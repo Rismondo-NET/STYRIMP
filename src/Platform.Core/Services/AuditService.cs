@@ -41,24 +41,20 @@ public class AuditService(PlatformDbContext dbContext) : IAuditService
         await using var transaction = dbContext.Database.CurrentTransaction == null
             ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
         await dbContext.SaveChangesAsync(cancellationToken);
-        if (action == "customer.suspended")
+        if ((customerId == null || await dbContext.Customers.AnyAsync(c =>
+                c.Id == customerId && c.Status == "active", cancellationToken)) &&
+            await WebhookEvents.Describe(dbContext, auditEvent, cancellationToken) is { } message)
         {
-            await WebhookEvents.Drop(dbContext.WebhookDeliveries.Where(d =>
-                dbContext.AuditEvents.Any(e => e.Id == d.AuditEventId && e.CustomerId == customerId)), cancellationToken);
-        }
-        else if (customerId == null || await dbContext.Customers.AnyAsync(c =>
-            c.Id == customerId && c.Status == "active", cancellationToken))
-        {
-            // Configuration writes lock FOR UPDATE before cancelling pending work.
-            // KEY SHARE permits concurrent sends and prevents a late insert after cancellation.
+            // KEY SHARE only waits while a receiver is being deleted. The worker checks every right again,
+            // so an event recorded next to a suspension or a settings change needs no wider lock.
             var now = auditEvent.CreatedAt;
             var hooks = await dbContext.Webhooks.FromSql($"""
                 SELECT * FROM webhooks WHERE enabled AND (expires_at IS NULL OR expires_at > {now})
-                AND (customer_id IS NULL OR customer_id = {customerId}) ORDER BY id FOR KEY SHARE
+                AND (customer_id IS NULL OR customer_id = {customerId}) AND {message.Area} = ANY(areas) ORDER BY id FOR KEY SHARE
                 """).AsNoTracking().ToListAsync(cancellationToken);
-            if (hooks.Count > 0 && await WebhookEvents.Describe(dbContext, auditEvent, cancellationToken) is { } message)
+            if (hooks.Count > 0)
             {
-                foreach (var hook in hooks.Where(h => h.Areas.Contains(message.Area)))
+                foreach (var hook in hooks)
                     dbContext.WebhookDeliveries.Add(new WebhookDelivery
                     {
                         WebhookId = hook.Id, AuditEventId = auditEvent.Id, CreatedAt = now, NextAttemptAt = now

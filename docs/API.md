@@ -1618,8 +1618,9 @@ The body is UTF-8 JSON. For example,
 Only listed customer or partner Activity actions are eligible. Select `requests`
 (license requests), `azure` (Azure requests), `licenses` (other license activity),
 `devices` or `customers`. User and administrator events are excluded.
-The type is the action, the message is fixed, and the result is `success`, `unknown` or
-`failure` (including partial failures). `unknown` means STYRIMP could not confirm the outcome. The customer ID is null for unscoped
+The type is the action, the message is fixed, and the result is `success`, `requested`, `unknown` or
+`failure` (including partial failures). `requested` means the change was
+started and a later event carries its outcome. `unknown` means STYRIMP could not confirm the outcome. The customer ID is null for unscoped
 events. Tests use type and area `test`. Use the read-only integration API with
 its own credential for details. Names, actors, audit details and provider text
 are never sent.
@@ -1631,8 +1632,8 @@ turns the receiver off. Other failures retry after 1, 5, 15, 60 and 180 minutes,
 then every six hours until 24 hours after the event. A longer Retry-After delays
 the attempt up to six hours. Delivery stops while background jobs are off.
 Turning off, replacing the address or changing customer clears waiting events.
-Removing areas drops their pending events. Workers recheck expiry, scope and
-active customer status before sending. Completed and failed records expire
+Workers recheck expiry, scope, areas and customer status before each attempt and drop
+what no longer matches. Suspending a customer drops all its earlier events for good. Completed and failed records expire
 after 30 days.
 
 ### Verify before processing

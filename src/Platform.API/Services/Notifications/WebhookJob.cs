@@ -20,7 +20,10 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var cutoff = now.AddDays(-30);
         await using (var cleanup = await db.Database.BeginTransactionAsync(token))
         {
-            var removed = await db.WebhookDeliveries.Where(d => d.DeliveredAt < cutoff || d.FailedAt < cutoff).ExecuteDeleteAsync(token);
+            var removed = await db.Database.ExecuteSqlAsync($"""
+                DELETE FROM webhook_deliveries WHERE id IN (SELECT id FROM webhook_deliveries
+                WHERE delivered_at < {cutoff} OR failed_at < {cutoff} FOR UPDATE SKIP LOCKED)
+                """, token);
             if (removed > 0)
                 await scope.ServiceProvider.GetRequiredService<IAuditService>().WriteAsync(null, null, "webhook.cleanup",
                     "webhook", null, "success", new { removed }, token);
@@ -53,6 +56,7 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         await using var tx = await db.Database.BeginTransactionAsync(token);
         // Keep both claims until the outcome commits. A crash rolls back to the same event ID.
+        // Only the holder of the receiver changes its waiting deliveries, so they cannot deadlock.
         var hook = (await db.Webhooks.FromSql($"""
             SELECT * FROM webhooks WHERE id = {due.WebhookId} FOR NO KEY UPDATE SKIP LOCKED
             """).ToListAsync(token)).SingleOrDefault();
@@ -66,9 +70,12 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var action = await WebhookEvents.Describe(db, item, token);
         var deadline = item.CreatedAt.AddDays(1);
         row.NextAttemptAt = null;
-        if (!hook.Enabled || hook.ExpiresAt <= now || action == null || !hook.Areas.Contains(action.Area) ||
+        if (!hook.Enabled || hook.ExpiresAt <= now || item.CreatedAt < hook.ActiveSince || action == null || !hook.Areas.Contains(action.Area) ||
             hook.CustomerId != null && hook.CustomerId != item.CustomerId ||
-            item.CustomerId != null && !await db.Customers.AnyAsync(c => c.Id == item.CustomerId && c.Status == "active", token))
+            item.CustomerId != null && (!await db.Customers.AnyAsync(c => c.Id == item.CustomerId && c.Status == "active", token) ||
+                // A suspension ends the right to earlier events, even after the customer is active again.
+                await db.AuditEvents.AnyAsync(e => e.CustomerId == item.CustomerId && e.Action == "customer.suspended" &&
+                    e.CreatedAt >= item.CreatedAt, token)))
         {
             db.Remove(row);
         }
@@ -89,7 +96,6 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
                 row.FailedAt = now;
                 if (result.Gone)
                 {
-                    await db.Database.ExecuteSqlAsync($"SELECT id FROM webhooks WHERE id = {hook.Id} FOR UPDATE", token);
                     hook.Enabled = false;
                     hook.UpdatedAt = now;
                     await WebhookEvents.Drop(db.WebhookDeliveries.Where(x => x.WebhookId == hook.Id && x.Id != row.Id), token);

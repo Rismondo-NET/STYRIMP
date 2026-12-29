@@ -12,7 +12,7 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261229040909_AddWebhooks")]
+    [Migration("20261229042231_AddWebhooks")]
     partial class AddWebhooks
     {
         /// <inheritdoc />
@@ -1311,6 +1311,10 @@ namespace Platform.Core.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ActiveSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("active_since");
 
                     b.PrimitiveCollection<string[]>("Areas")
                         .IsRequired()

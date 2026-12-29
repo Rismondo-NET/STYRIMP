@@ -22,13 +22,26 @@ internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore sto
         return FlytimpClient.Address(end < 0 ? input : input[..end]) == null ? null : uri;
     }
 
-    // An unconfirmed change is neither a success nor a failure.
-    internal static string Result(string recorded) => recorded switch
+    // The provider may have accepted an unconfirmed change, although the audit records a failure.
+    internal static string Result(AuditEvent item) => item.Result switch
     {
-        "success" or "requested" => "success",
-        "failure" or "failed" or "partial" => "failure",
+        "success" or "requested" => item.Result,
+        "failure" or "failed" or "partial" => Unconfirmed(item.Detail) ? "unknown" : "failure",
         _ => "unknown"
     };
+
+    private static bool Unconfirmed(string? detail)
+    {
+        if (string.IsNullOrEmpty(detail)) return false;
+        using var json = JsonDocument.Parse(detail);
+        return Is(json.RootElement, "outcome") || Property(json.RootElement, "results") is { ValueKind: JsonValueKind.Array } rows &&
+            rows.EnumerateArray().Any(row => Is(row, "Status"));
+
+        static bool Is(JsonElement item, string name) =>
+            Property(item, name) is { ValueKind: JsonValueKind.String } value && value.GetString() == "unconfirmed";
+        static JsonElement? Property(JsonElement item, string name) =>
+            item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var value) ? value : null;
+    }
 
     internal async Task<WebhookResult> Send(Webhook hook, Guid id, AuditEvent? item, ActivityAction? action, CancellationToken token)
     {
@@ -42,7 +55,7 @@ internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore sto
             {
                 schemaVersion = 1, id, type = item?.Action ?? "test", occurredAt = item?.CreatedAt ?? now,
                 customerId = item?.CustomerId, area = action?.Area ?? "test",
-                result = Result(item?.Result ?? "success"),
+                result = item == null ? "success" : Result(item),
                 message = action?.Message ?? "This is a test from STYRIMP."
             });
             var mac = HMACSHA256.HashData(store.Secret(hook), Encoding.UTF8.GetBytes($"{id}.{timestamp}.{body}"));

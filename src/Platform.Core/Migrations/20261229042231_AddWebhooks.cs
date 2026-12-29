@@ -23,6 +23,7 @@ namespace Platform.Core.Migrations
                     customer_id = table.Column<Guid>(type: "uuid", nullable: true),
                     areas = table.Column<string[]>(type: "text[]", nullable: false),
                     enabled = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    active_since = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                     expires_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                     updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)

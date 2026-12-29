@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +29,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     {
         public ConcurrentQueue<Post> Posts { get; } = new();
         public HttpStatusCode Status = HttpStatusCode.Accepted;
+        public TimeSpan? RetryAfter;
+        public Task Answer = Task.Delay(20);
         public HttpClient CreateClient(string name) => new(this, false);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -35,12 +38,27 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             string Header(string key) => request.Headers.GetValues(key).Single();
             Posts.Enqueue(new(Header("webhook-id"), Header("webhook-timestamp"), Header("webhook-signature"),
                 await request.Content!.ReadAsStringAsync(token)));
-            await Task.Delay(20, token);
-            return new(Status) { Content = new StringContent("private-response") };
+            await Answer.WaitAsync(token);
+            var response = new HttpResponseMessage(Status) { Content = new StringContent("private-response") };
+            if (RetryAfter is { } delay) response.Headers.RetryAfter = new(delay);
+            return response;
         }
     }
 
     private WebhookJob Job => new(host.Factory.Services.GetRequiredService<IServiceScopeFactory>(), new(receiver, store));
+
+    private WebApplicationFactory<Program> App() => host.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+    {
+        s.AddSingleton(store);
+        s.AddHttpClient("Webhooks").ConfigurePrimaryHttpMessageHandler(() => receiver);
+    }));
+
+    private async Task<HttpClient> Admin(WebApplicationFactory<Program> app)
+    {
+        var api = app.CreateClient();
+        api.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
+        return api;
+    }
 
     private async Task<Webhook> Add()
     {
@@ -160,12 +178,101 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     }
 
     [Theory]
-    [InlineData("success", "success")]
-    [InlineData("partial", "failure")]
-    [InlineData("failed", "failure")]
-    [InlineData("unconfirmed", "unknown")]
-    public void Unconfirmed_changes_are_never_reported_as_success(string recorded, string sent) =>
-        Assert.Equal(sent, WebhookSender.Result(recorded));
+    [InlineData("success", "{}", "success")]
+    [InlineData("requested", "{\"total\":3}", "requested")]
+    [InlineData("partial", "{}", "failure")]
+    [InlineData("failure", "{\"outcome\":\"not_sent\"}", "failure")]
+    [InlineData("failure", "{\"total\":3,\"outcome\":\"unconfirmed\"}", "unknown")]
+    [InlineData("failure", "{\"results\":[{\"Status\":\"success\"},{\"Status\":\"unconfirmed\"}]}", "unknown")]
+    [InlineData("failure", "{\"results\":[{\"Status\":\"failed\"}]}", "failure")]
+    [InlineData("unexpected", null, "unknown")]
+    public void Unconfirmed_changes_are_reported_as_unknown(string recorded, string? detail, string sent) =>
+        Assert.Equal(sent, WebhookSender.Result(new AuditEvent { Result = recorded, Detail = detail }));
+
+    [Fact]
+    public async Task An_event_recorded_next_to_a_suspension_is_not_sent_after_reactivation()
+    {
+        var hook = await Add();
+        Task Status(string value, string action) => host.UseDatabaseAsync(async db =>
+        {
+            await db.Customers.Where(c => c.Id == hook.CustomerId).ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, value), Token);
+            await new AuditService(db).WriteAsync(hook.CustomerId, null, action, "customer", hook.CustomerId, "success", new { }, Token);
+            return true;
+        });
+        await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
+            await Status("suspended", "customer.suspended").WaitAsync(TimeSpan.FromSeconds(10), Token);
+            await tx.CommitAsync(Token);
+            return true;
+        });
+        await Status("active", "customer.reactivated");
+        await Job.RunAsync(Token);
+        Assert.DoesNotContain(receiver.Posts, p => p.Body.Contains("autopilot.batch.created"));
+        await Emit(hook.CustomerId);
+        await Job.RunAsync(Token);
+        Assert.Single(receiver.Posts, p => p.Body.Contains("autopilot.batch.created"));
+    }
+
+    [Fact]
+    public async Task Waiting_edits_and_slow_tests_never_block_normal_work()
+    {
+        var hook = await Add();
+        var release = new TaskCompletionSource();
+        receiver.Answer = release.Task;
+        await using var app = App();
+        using var api = await Admin(app);
+        var path = $"{Path}/{hook.Id}";
+        Task<HttpResponseMessage> edit = null!;
+        await host.UseDatabaseAsync(async db =>
+        {
+            db.Database.SetCommandTimeout(10);
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {hook.CustomerId} FOR UPDATE", Token);
+            // Moving the receiver away and back makes the second edit wait for the locked customer.
+            (await api.PostAsJsonAsync(path + "/update", new { name = "Desk", hook.Areas, enabled = true }, Token)).EnsureSuccessStatusCode();
+            edit = api.PostAsJsonAsync(path + "/update", new { name = "Desk", hook.Areas, hook.CustomerId, enabled = true }, Token);
+            await Task.Delay(500, Token);
+            Assert.False(edit.IsCompleted);
+            await new AuditService(db).WriteAsync(hook.CustomerId, null, "autopilot.batch.created", "batch", null, "success", new { }, Token);
+            await tx.CommitAsync(Token);
+            return true;
+        });
+        (await edit).EnsureSuccessStatusCode();
+        var test = api.PostAsJsonAsync(path + "/test", new { }, Token);
+        while (receiver.Posts.IsEmpty) await Task.Delay(10, Token);
+        await Emit(hook.CustomerId).WaitAsync(TimeSpan.FromSeconds(5), Token);
+        (await api.PostAsJsonAsync(path + "/update", new { name = "Renamed", hook.Areas, hook.CustomerId, enabled = true }, Token)).EnsureSuccessStatusCode();
+        Assert.False(test.IsCompleted);
+        receiver.Status = HttpStatusCode.Gone;
+        release.SetResult();
+        (await test).EnsureSuccessStatusCode();
+        // The answer belongs to older settings and must not turn off the newer ones.
+        Assert.True(await host.UseDatabaseAsync(db => db.Webhooks.AnyAsync(h => h.Id == hook.Id && h.Enabled, Token)));
+    }
+
+    [Fact]
+    public async Task Retry_after_is_used_old_records_go_and_stale_edits_are_refused()
+    {
+        var hook = await Add();
+        await Emit(hook.CustomerId);
+        receiver.Status = HttpStatusCode.ServiceUnavailable;
+        receiver.RetryAfter = TimeSpan.FromMinutes(30);
+        await Job.RunAsync(Token);
+        var row = await host.UseDatabaseAsync(db => db.WebhookDeliveries.SingleAsync(d => d.WebhookId == hook.Id, Token));
+        Assert.InRange(row.NextAttemptAt!.Value, DateTimeOffset.UtcNow.AddMinutes(29), DateTimeOffset.UtcNow.AddMinutes(31));
+        await host.UseDatabaseAsync(db => db.WebhookDeliveries.Where(d => d.Id == row.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(d => d.NextAttemptAt, (DateTimeOffset?)null).SetProperty(d => d.FailedAt, DateTimeOffset.UtcNow.AddDays(-31)), Token));
+        await Job.RunAsync(Token);
+        Assert.False(await host.UseDatabaseAsync(db => db.WebhookDeliveries.AnyAsync(d => d.Id == row.Id, Token)));
+        await using var app = App();
+        using var api = await Admin(app);
+        var stale = await api.PostAsJsonAsync($"{Path}/{hook.Id}/update",
+            new { name = "Desk", hook.Areas, hook.CustomerId, enabled = false, updatedAt = hook.UpdatedAt.AddMinutes(-1) }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.True(await host.UseDatabaseAsync(db => db.Webhooks.AnyAsync(h => h.Id == hook.Id && h.Enabled, Token)));
+    }
 
     [Fact]
     public async Task Retry_stops_at_event_deadline()
@@ -246,13 +353,8 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
             Assert.Equal(HttpStatusCode.Forbidden, (await denied.GetAsync(Path, Token)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await denied.PostAsJsonAsync(Path, new { }, Token)).StatusCode);
         }
-        await using var app = host.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
-        {
-            s.AddSingleton(store);
-            s.AddHttpClient("Webhooks").ConfigurePrimaryHttpMessageHandler(() => receiver);
-        }));
-        using var api = app.CreateClient();
-        api.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
+        await using var app = App();
+        using var api = await Admin(app);
         var response = await api.PostAsJsonAsync(Path, new { name = "Desk", address = Address, areas = new[] { "devices" }, enabled = true }, Token);
         response.EnsureSuccessStatusCode();
         Assert.True(response.Headers.CacheControl?.NoStore);

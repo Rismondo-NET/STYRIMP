@@ -31,7 +31,8 @@ internal static class WebhookRoutes
         routes.MapGet("", List);
         routes.MapGet("/{id:guid}/deliveries", Deliveries);
         routes.MapPost("", (HttpContext http, CancellationToken token) => Write(http, null, "create", token));
-        foreach (var operation in new[] { "update", "rotate", "test", "delete" })
+        routes.MapPost("/{id:guid}/test", Test);
+        foreach (var operation in new[] { "update", "rotate", "delete" })
             routes.MapPost("/{id:guid}/" + operation, (HttpContext http, Guid id, CancellationToken token) =>
                 Write(http, id, operation, token));
     }
@@ -68,12 +69,13 @@ internal static class WebhookRoutes
         var actor = http.GetRequiredResolvedRequestContext().UserId;
         var change = operation is "create" or "update" ? await http.Request.ReadFromJsonAsync<Change>(token) : null;
         await using var tx = await db.Database.BeginTransactionAsync(token);
-        var hook = id == null ? new Webhook { CreatedAt = DateTimeOffset.UtcNow } :
-            (await db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR UPDATE").ToListAsync(token)).SingleOrDefault();
+        // Only a deletion may block the audit writer. Other changes leave its KEY SHARE lock free.
+        var hook = id == null ? new Webhook { CreatedAt = DateTimeOffset.UtcNow } : (await (operation == "delete"
+            ? db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR UPDATE")
+            : db.Webhooks.FromSql($"SELECT * FROM webhooks WHERE id = {id} FOR NO KEY UPDATE")).ToListAsync(token)).SingleOrDefault();
         if (hook == null) return Error(404, "This receiver no longer exists. Reload the page.");
         var now = DateTimeOffset.UtcNow;
         string? secret = null;
-        WebhookResult? test = null;
         if (operation is "create" or "update")
         {
             if (string.IsNullOrWhiteSpace(change?.Name) || change.Name.Length > 100 || change.Name.Any(char.IsControl) ||
@@ -90,16 +92,11 @@ internal static class WebhookRoutes
                 store.SetAddress(hook, address);
             }
             if (id == null) db.Add(hook);
-            else if (!change.Enabled || hook.ExpiresAt <= now || change.ExpiresAt <= now ||
-                     change.CustomerId != hook.CustomerId || change.Address != null)
-                await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id), token);
-            else if (hook.Areas.Except(change.Areas).Any())
+            if (id == null || !change.Enabled || !hook.Enabled || hook.ExpiresAt <= now || change.ExpiresAt <= now ||
+                change.CustomerId != hook.CustomerId || change.Address != null)
             {
-                var waiting = await (from d in db.WebhookDeliveries join e in db.AuditEvents on d.AuditEventId equals e.Id
-                    where d.WebhookId == hook.Id && d.NextAttemptAt != null select new { d, e }).ToListAsync(token);
-                foreach (var pair in waiting)
-                    if (await WebhookEvents.Describe(db, pair.e, token) is not { } action || !change.Areas.Contains(action.Area))
-                        db.Remove(pair.d);
+                hook.ActiveSince = now;
+                await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id), token);
             }
             hook.Name = change.Name.Trim();
             hook.CustomerId = change.CustomerId;
@@ -109,22 +106,36 @@ internal static class WebhookRoutes
         }
         if (operation is "create" or "rotate") secret = store.Rotate(hook);
         if (operation == "delete") db.Remove(hook);
-        if (operation == "test")
-        {
-            if (hook.ExpiresAt <= now || hook.CustomerId != null &&
-                !await db.Customers.AnyAsync(c => c.Id == hook.CustomerId && c.Status == "active", token))
-                return Error(409, "Check the receiver expiry and customer status before testing.");
-            test = await services.GetRequiredService<WebhookSender>().Send(hook, Guid.NewGuid(), null, null, token);
-            if (test.Gone)
-            {
-                hook.Enabled = false;
-                await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == hook.Id), token);
-            }
-        }
-        if (test == null || test.Gone) hook.UpdatedAt = now;
-        await audit.WriteAsync(null, actor, test == null ? "webhook.changed" : "webhook.test", "webhook", hook.Id,
-            test?.Error == null ? "success" : "failure", new { operation, hook.Enabled, hook.CustomerId, hook.Areas, hook.ExpiresAt }, token);
+        hook.UpdatedAt = now;
+        await audit.WriteAsync(null, actor, "webhook.changed", "webhook", hook.Id, "success",
+            new { operation, hook.Enabled, hook.CustomerId, hook.Areas, hook.ExpiresAt }, token);
         await tx.CommitAsync(token);
-        return secret != null ? Results.Ok(new { hook.Id, secret }) : Results.Ok(new { hook.Id, error = test?.Error });
+        return secret != null ? Results.Ok(new { hook.Id, secret }) : Results.Ok(new { hook.Id, error = (string?)null });
+    }
+
+    // Holds no lock while the receiver answers.
+    private static async Task<IResult> Test(HttpContext http, Guid id, PlatformDbContext db, WebhookSender sender,
+        IAuditService audit, CancellationToken token)
+    {
+        var hook = await db.Webhooks.AsNoTracking().SingleOrDefaultAsync(h => h.Id == id, token);
+        if (hook == null) return Error(404, "This receiver no longer exists. Reload the page.");
+        if (hook.ExpiresAt <= DateTimeOffset.UtcNow || hook.CustomerId != null &&
+            !await db.Customers.AnyAsync(c => c.Id == hook.CustomerId && c.Status == "active", token))
+            return Error(409, "Check the receiver expiry and customer status before testing.");
+        var test = await sender.Send(hook, Guid.NewGuid(), null, null, token);
+        await using var tx = await db.Database.BeginTransactionAsync(token);
+        var off = false;
+        if (test.Gone)
+        {
+            // Settings saved during the test are newer than its answer.
+            var now = DateTimeOffset.UtcNow;
+            off = await db.Webhooks.Where(h => h.Id == id && h.Enabled && h.UpdatedAt == hook.UpdatedAt)
+                .ExecuteUpdateAsync(s => s.SetProperty(h => h.Enabled, false).SetProperty(h => h.UpdatedAt, now), token) != 0;
+            if (off) await WebhookEvents.Drop(db.WebhookDeliveries.Where(d => d.WebhookId == id), token);
+        }
+        await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "webhook.test", "webhook", id,
+            test.Error == null ? "success" : "failure", new { turnedOff = off }, token);
+        await tx.CommitAsync(token);
+        return Results.Ok(new { id, error = test.Error });
     }
 }

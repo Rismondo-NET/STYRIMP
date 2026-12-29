@@ -1309,6 +1309,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTimeOffset>("ActiveSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("active_since");
+
                     b.PrimitiveCollection<string[]>("Areas")
                         .IsRequired()
                         .HasColumnType("text[]")
