@@ -6,7 +6,7 @@ import { safeAuth } from "@/lib/auth"
 export const dynamic = "force-dynamic"
 
 export default async function CustomerAccess({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  if (!customerApp()) notFound()
+  if (!await customerApp()) notFound()
   const { error } = await searchParams
   if (error && error !== "check") {
     const state = error === "denied" ? "refused" : error === "mfa" || error === "consent" ? error : "failed"

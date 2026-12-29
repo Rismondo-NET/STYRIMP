@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Platform.API.Services;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -186,13 +188,20 @@ public sealed class CertificateRouteTests(DatabaseFactory factory) : IClassFixtu
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), [host.Hostname], "public", "Test issuer"));
     }
 
-    private HttpClient Machine(FakeExchange exchange)
+    private HttpClient Machine(FakeExchange exchange, bool configured = false)
     {
         _root.CreateSubdirectory("inbox");
         Save("maintenance.lock", "");
         Save("certificate-host.json", CertificateTests.Host);
-        return factory.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
-            s.AddSingleton<CertificateExchange>(exchange))).CreateClient();
+        return factory.Factory.WithWebHostBuilder(b =>
+        {
+            if (configured)
+            {
+                b.UseSetting("CustomerPortal:ClientId", Guid.NewGuid().ToString());
+                b.UseSetting("CustomerPortal:ClientSecret", "synthetic");
+            }
+            b.ConfigureTestServices(s => s.AddSingleton<CertificateExchange>(exchange));
+        }).CreateClient();
     }
 
     private static async Task<JsonElement> Issue(HttpClient admin, HttpClient machine, bool read = true, bool write = true, string[]? actions = null)
@@ -208,14 +217,16 @@ public sealed class CertificateRouteTests(DatabaseFactory factory) : IClassFixtu
         return data.GetProperty("credential");
     }
 
-    [Fact]
-    public async Task Only_certificate_and_integration_routes_accept_machine_credentials_without_session_fallback()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_certificate_and_integration_routes_accept_machine_credentials_without_session_fallback(bool configured)
     {
         using var admin = await factory.AddPartnerAsync();
-        using var client = Machine(new FakeExchange(_root.FullName));
+        using var client = Machine(new FakeExchange(_root.FullName), configured);
         const string api = "/api/v1/integration";
         const string customer = api + "/customers/{customerId:guid}/";
-        using var integration = factory.Factory.CreateClient();
+        using var integration = Machine(new FakeExchange(_root.FullName), configured);
         await Issue(admin, integration, false, false, ["platform:read"]);
         var metadata = factory.Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
         var paths = new List<string>();
@@ -274,7 +285,9 @@ public sealed class CertificateRouteTests(DatabaseFactory factory) : IClassFixtu
                 {
                     using var request = new HttpRequestMessage(new HttpMethod(method), url);
                     using var response = await bearer.SendAsync(request, Token);
-                    Assert.True(response.StatusCode == HttpStatusCode.Unauthorized, $"{method} {url} returned {response.StatusCode}");
+                    var expected = !configured && endpoint.Metadata.GetMetadata<CustomerAppRequired>() != null
+                        ? HttpStatusCode.NotFound : HttpStatusCode.Unauthorized;
+                    Assert.True(response.StatusCode == expected, $"{method} {url} returned {response.StatusCode}");
                 }
             }
         }

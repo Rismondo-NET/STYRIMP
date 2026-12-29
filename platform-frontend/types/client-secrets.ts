@@ -1,7 +1,10 @@
-export type ClientSecretKey = "AZURE_AD_CLIENT_SECRET" | "PARTNER_CENTER_CLIENT_SECRET"
+export type ClientSecretKey = "AZURE_AD_CLIENT_SECRET" | "PARTNER_CENTER_CLIENT_SECRET" | "CUSTOMER_PORTAL_CLIENT_SECRET"
 
 export type ClientSecretStatus = {
   key: ClientSecretKey
+  revision?: string
+  unreadable?: boolean
+  installationAvailable?: boolean
   tenantId: string | null
   clientId: string | null
   configured: boolean
@@ -20,5 +23,6 @@ export type ClientSecretsResponse = {
 
 export const CLIENT_SECRET_LABELS: Record<ClientSecretKey, string> = {
   AZURE_AD_CLIENT_SECRET: "Entra sign-in and Microsoft Graph",
+  CUSTOMER_PORTAL_CLIENT_SECRET: "Customer sign-in app",
   PARTNER_CENTER_CLIENT_SECRET: "Partner Center",
 }

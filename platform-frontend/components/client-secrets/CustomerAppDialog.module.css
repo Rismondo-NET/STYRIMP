@@ -1,0 +1,10 @@
+.dialog { overflow-wrap: anywhere; line-height: 1.5; }
+.dialog :global(.modal-footer) { flex-wrap: wrap; }
+.dialog :global(.modal-form) { grid-template-columns: minmax(0, 1fr); }
+.steps ol { margin: var(--space-3) 0 0; padding-inline-start: var(--space-5); }
+.steps li + li { margin-top: var(--space-3); }
+.steps strong { font-weight: var(--weight-semibold); }
+.steps code { font-size: var(--font-size-caption); }
+.address { display: flex; gap: var(--space-2); align-items: center; justify-content: space-between; padding-block: var(--space-2); border-bottom: 1px solid var(--border); }
+.address code { min-width: 0; }
+.address button { position: relative; flex: none; display: grid; place-items: center; min-width: 44px; min-height: 44px; background: transparent; color: var(--foreground); border: 0; cursor: pointer; }

@@ -17,6 +17,7 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
                 new
                 {
                     credential = operation.Key,
+                    clientId = operation.ClientId,
                     previousRevision = operation.PreviousRevision,
                     revision = operation.Revision,
                     source = operation.Source,

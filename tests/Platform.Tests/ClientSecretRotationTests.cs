@@ -8,6 +8,82 @@ namespace Platform.Tests;
 public sealed class ClientSecretRotationTests
 {
     [Fact]
+    public async Task Customer_store_reconciles_independently_and_preserves_released_staff_bytes()
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var installed = Guid.NewGuid();
+        var saved = Guid.NewGuid();
+        f.Configuration["CustomerPortal:ClientId"] = installed.ToString();
+        Assert.Null(f.Store.CustomerId());
+        f.Configuration["CustomerPortal:ClientSecret"] = "synthetic-installation";
+        Assert.Equal(installed, f.Store.CustomerId());
+        await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
+        var staff = Path.Combine(f.Root, EncryptedClientSecretStore.FileName);
+        var original = File.ReadAllBytes(staff);
+        var customer = Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile);
+        f.Audit.FailPhase = "success";
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ReplaceAsync(ClientSecretKeys.Customer,
+            "customer-override", DateTimeOffset.UtcNow.AddDays(10), Guid.Empty, null, "console", null, token, saved));
+        Assert.NotNull(f.Store.ReadPending(true));
+        Assert.Null(f.Store.ReadPending());
+        Assert.Equal(saved, f.Store.CustomerId());
+        Assert.Equal(original, File.ReadAllBytes(staff));
+        Assert.DoesNotContain("customer-override", File.ReadAllText(customer));
+        f.Audit.FailPhase = null;
+        var status = (await f.Service.GetMetadataAsync(token)).Credentials[2];
+        Assert.Null(f.Store.ReadPending(true));
+        Assert.True(status.ExpiresSoon && status.InstallationAvailable);
+        Assert.Equal(saved, status.ClientId);
+        Assert.Equal("success", f.Audit.Phases.Last());
+        var revision = status.Revision!.Value;
+        f.Validator.Reject = true;
+        await Assert.ThrowsAsync<ClientSecretException>(() =>
+            f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, revision, Guid.NewGuid(), null, token));
+        Assert.Equal(saved, f.Store.CustomerId());
+        f.Validator.Reject = false;
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, revision, Guid.NewGuid(), null, token);
+        Assert.Equal("synthetic-installation", f.Validator.LastValidated);
+        Assert.Equal(installed, f.Store.CustomerId());
+        Assert.Equal(original, File.ReadAllBytes(staff));
+    }
+
+    [Fact]
+    public async Task Swapped_or_damaged_files_disable_only_the_affected_app_and_clear_all_repairs_both()
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        f.Configuration["CustomerPortal:ClientId"] = Guid.NewGuid().ToString();
+        f.Configuration["CustomerPortal:ClientSecret"] = "synthetic-installation";
+        var id = Guid.NewGuid();
+        await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
+        await f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override", DateTimeOffset.UtcNow.AddDays(10),
+            Guid.Empty, null, "console", null, token, id);
+        var staff = Path.Combine(f.Root, EncryptedClientSecretStore.FileName);
+        var customer = Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile);
+        var original = File.ReadAllBytes(staff);
+        File.Copy(customer, staff, true);
+        Assert.Throws<ClientSecretException>(() => f.Store.Read());
+        Assert.Equal(id, f.Store.CustomerId());
+        Assert.True((await f.Service.GetMetadataAsync(token)).Credentials[0].Unreadable);
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, f.Store.Read(true).Revision,
+            Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(60), token);
+        File.WriteAllBytes(staff, original);
+        File.Copy(staff, customer, true);
+        Assert.Null(f.Store.CustomerId());
+        Assert.True((await f.Service.GetMetadataAsync(token)).Credentials[2].Unreadable);
+        Assert.Equal("staff-override", f.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+        await f.ReplaceAsync(ClientSecretKeys.PartnerCenter, "partner-override");
+        File.WriteAllText(staff, "damaged");
+        File.WriteAllText(Path.Combine(f.Root, "customer-app.pending.json"), "damaged");
+        await f.Service.ClearAsync("all", "Recovery", token);
+        Assert.Empty(f.Store.Read().Credentials);
+        Assert.Empty(f.Store.Read(true).Credentials);
+        Assert.Null(f.Store.ReadPending(true));
+        Assert.NotNull(f.Store.CustomerId());
+    }
+
+    [Fact]
     public async Task Encrypts_without_secret_fragments_and_survives_restart()
     {
         using var fixture = new RotationFixture();
@@ -275,6 +351,19 @@ public sealed class ClientSecretRotationTests
                 }
             }
         });
+        store.Publish(new ClientSecretPayload
+        {
+            Revision = Guid.NewGuid(), UpdatedAt = DateTimeOffset.UtcNow,
+            Credentials = new()
+            {
+                [ClientSecretKeys.Customer] = new()
+                {
+                    ClientId = Guid.Parse("00000000-0000-0000-0000-000000000005"),
+                    Value = "dotnet-customer", ExpiresAt = DateTimeOffset.UtcNow.AddDays(60),
+                    ChangedAt = DateTimeOffset.UtcNow
+                }
+            }
+        }, true);
         File.Copy(Path.Combine(target, EncryptedClientSecretStore.FileName), Path.Combine(target, "dotnet-envelope.json"), overwrite: true);
         File.WriteAllText(Path.Combine(target, "dotnet-key.txt"), key);
         Assert.Equal("dotnet-synthetic-secret", store.GetCurrent(ClientSecretKeys.AzureAd).Value);
@@ -327,7 +416,7 @@ internal sealed class FakeSecretValidator : IClientSecretValidator
     public string? LastValidated { get; private set; }
     public bool Reject { get; set; }
     public int Calls { get; private set; }
-    public Task ValidateAsync(string key, string value, CancellationToken cancellationToken)
+    public Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null)
     {
         LastValidated = value;
         Calls++;

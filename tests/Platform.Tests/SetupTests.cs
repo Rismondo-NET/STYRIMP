@@ -37,6 +37,7 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
         var fault = new Fault();
         using var app = host.Factory.WithWebHostBuilder(builder =>
         {
+            builder.UseSetting("CustomerPortal:ClientSecret", "synthetic");
             builder.UseSetting("CustomerPortal:ClientId", Guid.NewGuid().ToString());
             builder.ConfigureTestServices(s =>
             {

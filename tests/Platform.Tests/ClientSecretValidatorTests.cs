@@ -19,6 +19,7 @@ public sealed class ClientSecretValidatorTests
         foreach (var (key, tenant, client) in new[]
         {
             (ClientSecretKeys.AzureAd, AzureTenant, AzureClient),
+            (ClientSecretKeys.Customer, AzureTenant, "00000000-0000-0000-0000-000000000005"),
             (ClientSecretKeys.PartnerCenter, PartnerTenant, PartnerClient)
         })
         {
@@ -90,7 +91,43 @@ public sealed class ClientSecretValidatorTests
         using var handler = new RejectionHandler(body);
         var validator = new ClientSecretValidator(new FakeHttpClientFactory(handler), configuration);
         return await Assert.ThrowsAsync<ClientSecretException>(() =>
-            validator.ValidateAsync(key, "synthetic-submitted-secret", TestContext.Current.CancellationToken));
+            validator.ValidateAsync(key, "synthetic-submitted-secret", TestContext.Current.CancellationToken,
+                key == ClientSecretKeys.Customer ? Guid.Parse("00000000-0000-0000-0000-000000000005") : null));
+    }
+
+    [Fact]
+    public async Task Customer_app_uses_partner_home_tenant_and_graph_and_preserves_retry_after()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AzureAd:TenantId"] = AzureTenant, ["PartnerCenter:TenantId"] = PartnerTenant
+        }).Build();
+        var id = Guid.NewGuid();
+        using var handler = new ThrottledHandler();
+        var validator = new ClientSecretValidator(new FakeHttpClientFactory(handler), config);
+        var error = await Assert.ThrowsAsync<ClientSecretException>(() =>
+            validator.ValidateAsync(ClientSecretKeys.Customer, "synthetic-private", TestContext.Current.CancellationToken, id));
+        Assert.Equal($"https://login.microsoftonline.com/{AzureTenant}/oauth2/v2.0/token", handler.Url);
+        Assert.Contains("client_id=" + id, handler.Form);
+        Assert.Contains("scope=https://graph.microsoft.com/.default", handler.Form);
+        Assert.Contains("grant_type=client_credentials", handler.Form);
+        Assert.Equal(429, error.StatusCode);
+        Assert.Equal("42", error.RetryAfter);
+        Assert.DoesNotContain("synthetic-private", error.ToString());
+    }
+
+    private sealed class ThrottledHandler : HttpMessageHandler
+    {
+        public string? Url { get; private set; }
+        public string? Form { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Url = request.RequestUri?.ToString();
+            Form = Uri.UnescapeDataString(await request.Content!.ReadAsStringAsync(token));
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(42));
+            return response;
+        }
     }
 
     private sealed class FakeHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory

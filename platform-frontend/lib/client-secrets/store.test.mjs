@@ -4,7 +4,7 @@ import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { BOOTSTRAP_REVISION, readCurrentClientSecret } from "./store.mjs"
+import { BOOTSTRAP_REVISION, readCustomerApp, readCurrentClientSecret } from "./store.mjs"
 
 const NAME = "AZURE_AD_CLIENT_SECRET"
 const SYNTHETIC_SECRET = "synthetic-secret-for-tests"
@@ -101,4 +101,25 @@ test(".NET-generated AES-GCM envelope is compatible with the Node reader", async
   await writeFile(join(root, "client-secrets.json"), JSON.stringify(sealed))
   const current = await readCurrentClientSecret(NAME, { ...env, CLIENT_SECRETS_ENCRYPTION_KEY: "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=" }) // gitleaks:allow, invented value
   assert.deepEqual(current, { value: "dotnet-synthetic-secret", revision: "00000000-0000-0000-0000-000000000003" })
+})
+
+test("the .NET customer snapshot takes precedence as a pair and cannot be exchanged with the staff file", async t => {
+  const { root, env } = await fixture(t)
+  env.CLIENT_SECRETS_ENCRYPTION_KEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=" // gitleaks:allow, invented value
+  env.CUSTOMER_PORTAL_CLIENT_ID = randomUUID()
+  env.CUSTOMER_PORTAL_CLIENT_SECRET = "bootstrap"
+  assert.equal((await readCustomerApp(env)).clientId, env.CUSTOMER_PORTAL_CLIENT_ID)
+  const sealed = {"version":1,"nonce":"6d5Z7DuMlgAgSEsM","ciphertext":"SVFhSMgJl2HQ9kKr4quRw9XLQUUKQiVFyFLIaPflaMLE8Jjwhoa7U8cen1xrliuvsSjc5yB4eQlLRjAakCpxPzvagwKVBiF4\u002BuQECr/u4ukRdht3O13wQEKm5D1bgBo3xGcoZojJR\u002Bfce9xwB27fS1\u002BenBXzfq1uWcwK8R3Ud06nZVTSN1PTJqOZ3PlGCEWyfaD3O2e\u002B3Ncolso19FupoMOvkuSFJiZHITI4fE\u002BgUescDoSp26ntnlN5c0FRoAGCAjV5xtybY1WFRS7RyETBIumiPDDj8/aV4jRLZFmcgv9Q6UacSaZTJwdsH\u002BKxcKBNzCEgFZOq1jpeUMspm3tfMH0roLO6L5p5hyXrvhfRn8g\u002BSK/NejbG6JM9\u002BsirZ0xx6uQ6btRDkmlUhJPE5LQgPpG8g2SnN6bwHgG7kmqBYW5S","tag":"WNLGHxdeuHLYBnT1BHTUOw=="}
+  const path = join(root, "customer-app.json")
+  await writeFile(path, JSON.stringify(sealed))
+  assert.deepEqual(await readCustomerApp(env), { clientId: "00000000-0000-0000-0000-000000000005", clientSecret: "dotnet-customer" })
+  await assert.rejects(readCustomerApp({ ...env, CLIENT_SECRETS_ENCRYPTION_KEY: randomBytes(32).toString("base64") }))
+  await writeFile(join(root, "client-secrets.json"), JSON.stringify(sealed))
+  await assert.rejects(readCurrentClientSecret(NAME, env))
+  assert.equal((await readCustomerApp(env)).clientSecret, "dotnet-customer")
+  const key = Buffer.from(env.CLIENT_SECRETS_ENCRYPTION_KEY, "base64")
+  await writeFile(path, JSON.stringify(envelope(payload(), key)))
+  await assert.rejects(readCustomerApp(env))
+  await publish(root, payload(), key)
+  assert.equal((await readCurrentClientSecret(NAME, env)).value, SYNTHETIC_SECRET)
 })

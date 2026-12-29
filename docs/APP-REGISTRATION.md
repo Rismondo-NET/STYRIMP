@@ -201,15 +201,16 @@ You need a third registration in your partner directory with its own client ID. 
 
    `acct` and `amr` are required. When one is missing, nobody gets in. Do not add `idtyp`: STYRIMP then refuses every person. Source: [Optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims).
 
-5. **Add the redirect address.** Under **Authentication**, add a **Web** redirect URI for each name of the console:
+5. **Add the redirect address.** Under **Authentication**, add a **Web** redirect URI for the console and each configured external and customer host. Copy the exact addresses from **Settings > Customer sign-in > Set up customer app**:
 
    `https://<name>/api/customer-auth/callback/customer`
 
 6. **Add the permission.** Under **API permissions > My APIs**, choose this app and its delegated permission `access_as_user`, as in step 7 of part 1. Then grant consent for your own directory.
 
-7. **Create the secret** as in step 9 of part 1. Copy the **Value** and note the expiry date. STYRIMP does not warn before this secret expires.
+7. **Create the secret** as in step 9 of part 1. Copy the **Value** and note the expiry date. STYRIMP warns from 30 days before the expiry you save in Settings.
 
-8. **Enter both values on the server.** Set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` as described in [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in).
+8. **Save the app in STYRIMP.** As a partner administrator open **Settings > Customer sign-in > Set up customer app**. Enter the application (client) ID, the secret **Value** and its expiry date. The app ID must differ from the staff and Partner Center IDs. Choose **Check and save**. STYRIMP checks the pair in your partner tenant and uses it immediately.
+   Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` [on the server](INSTALL.md#optional-customer-organisation-sign-in). The saved app takes precedence.
 
    You should see **Sign in with your organisation** on the sign-in page. **Settings > Customer sign-in** no longer says that the app is missing.
 

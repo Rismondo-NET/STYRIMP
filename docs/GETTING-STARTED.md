@@ -65,7 +65,7 @@ Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with 
 
    It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
 4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
-5. Set a reminder for the expiry of both secrets. The installer does not ask for the dates. STYRIMP warns 30 days before expiry only for replacements you save with an expiry date under **Settings > Client secrets**.
+5. Set a reminder for each installation secret. The installer does not ask for dates. STYRIMP warns 30 days before expiry for secrets saved in **Settings > Client secrets**. For the optional customer app, open **Settings > Customer sign-in > Set up customer app**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
 

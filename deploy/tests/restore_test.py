@@ -37,7 +37,7 @@ case "$action $*" in
   "run "*" migrate --migrate --stage-restore") fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
-    ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" ;;
+    ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" ;;
   "run "*"--entrypoint sh web "*) shift 6; fail web; exec sh "$@" ;;
   "run "*"--entrypoint sh caddy "*) fail ready; grep -qx api "$T/running" ;;
   "stop "*) for s in "$@"; do sed -i "/^$s\$/d" "$T/running"; done ;;
@@ -110,6 +110,7 @@ class Site:
             (path / "same").write_text(name)
             (path / name).write_text(name)
             (path / "sub/.hidden").write_text(name)
+        (self.t / "secrets/customer-app.json").write_text(name)
         (self.t / "secrets/client-secrets.lock").touch()
         self.journal.unlink(missing_ok=True)
         shutil.rmtree(self.root / "backups", ignore_errors=True)
@@ -137,9 +138,12 @@ class Site:
         for folder in ("storage", "secrets"):
             path = self.t / folder
             files = {str(p.relative_to(path)): p.read_text() for p in path.rglob("*") if p.is_file() and p.name != "client-secrets.lock"}
-            if files != {"same": name, name: name, "sub/.hidden": name}:
+            expected = {"same": name, name: name, "sub/.hidden": name}
+            if folder == "secrets":
+                expected["customer-app.json"] = name
+            if files != expected:
                 return f"{folder} {files}, database {name}"
-            if len(list(path.iterdir())) != (4 if folder == "secrets" else 3):
+            if len(list(path.iterdir())) != (5 if folder == "secrets" else 3):
                 return f"{folder} has leftovers"
         return name
 
@@ -286,6 +290,30 @@ class RestoreTests(unittest.TestCase):
             subprocess.run(["tar", "-czf", site.secrets, "-C", folder, "."], check=True)
         site.note_checksums()
         self.assert_old(site.restore(), "cannot be read with the key in")
+
+    def test_older_archive_removes_customer_app_and_before_copy_preserves_it(self):
+        site = self.site
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "client-secrets.json").write_text("legacy")
+            subprocess.run(["tar", "-czf", site.secrets, "-C", folder, "."], check=True)
+        # Legacy sets without checksums cause restore.sh to take a fresh backup first.
+        site.checksums.unlink()
+        result = site.restore()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((site.t / "secrets/customer-app.json").exists())
+        archive, = site.copies()[0].glob("*-client-secrets-*.tar.gz")
+        self.assertEqual(subprocess.check_output(["tar", "-xOzf", archive, "./customer-app.json"]), b"old")
+
+    def test_unreadable_customer_app_is_refused_before_switch(self):
+        site = self.site
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "customer-app.json").write_text("unreadable")
+            subprocess.run(["tar", "-czf", site.secrets, "-C", folder, "."], check=True)
+        site.note_checksums()
+        self.assert_old(site.restore(), "cannot be read with the key in")
+        calls = (site.t / "calls").read_text()
+        self.assertIn("api --client-secrets check", calls)
+        self.assertNotIn(" stop ", calls)
 
     def test_unknown_data_under_the_reserved_names_is_never_touched(self):
         site = self.site

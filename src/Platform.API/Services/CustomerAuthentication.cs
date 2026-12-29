@@ -13,6 +13,7 @@ using Platform.Core.Services;
 namespace Platform.API.Services;
 
 internal sealed class OpenToCustomersMetadata;
+internal sealed class CustomerAppRequired;
 
 internal static class CustomerAuthentication
 {
@@ -20,11 +21,30 @@ internal static class CustomerAuthentication
     internal const string Selector = "SelectBearer";
     private const string Staff = JwtBearerDefaults.AuthenticationScheme;
 
-    internal static void AddCustomerAuthentication(this IServiceCollection services, string app, string staff, string tenant)
+    private sealed record CurrentApp(Guid? Id);
+
+    private static Guid? AppId(HttpContext http)
     {
-        if (!Guid.TryParse(app, out var portal) || portal == Guid.Empty || (!Guid.TryParse(staff, out var staffId) || portal == staffId) ||
-            !Guid.TryParse(tenant, out var partner) || partner == Guid.Empty)
-            throw new InvalidOperationException("Set a distinct customer app ID and a valid partner tenant ID.");
+        if (http.Features.Get<CurrentApp>() is not { } current)
+        {
+            current = new CurrentApp(http.RequestServices.GetRequiredService<EncryptedClientSecretStore>().CustomerId());
+            http.Features.Set(current);
+        }
+        return current.Id;
+    }
+
+    internal static bool CustomerConfigured(this HttpContext http) => AppId(http).HasValue;
+
+    internal static void AddCustomerAuthentication(this IServiceCollection services, string tenant)
+    {
+        Guid.TryParse(tenant, out var partner);
+        services.AddHttpContextAccessor();
+        services.AddOptions<JwtBearerOptions>(Scheme).Configure<IHttpContextAccessor>((options, accessor) =>
+        {
+            options.TokenValidationParameters.AudienceValidator = (audiences, _, _) =>
+                accessor.HttpContext is { } http && AppId(http) is Guid id &&
+                audiences.SequenceEqual([id.ToString()], StringComparer.Ordinal);
+        });
 
         services.AddAuthentication(Selector)
             .AddPolicyScheme(Selector, null, options => options.ForwardDefaultSelector = http =>
@@ -36,7 +56,7 @@ internal static class CustomerAuthentication
                 var handler = new JsonWebTokenHandler();
                 try
                 {
-                    if (handler.CanReadToken(token) && handler.ReadJsonWebToken(token).Audiences.Any(a => Guid.TryParse(a, out var id) && id == portal))
+                    if (AppId(http) is Guid portal && handler.CanReadToken(token) && handler.ReadJsonWebToken(token).Audiences.Any(a => Guid.TryParse(a, out var id) && id == portal))
                         return Scheme;
                 }
                 catch (Exception ex) when (ex is ArgumentException or SecurityTokenException or System.Text.Json.JsonException)
@@ -51,7 +71,6 @@ internal static class CustomerAuthentication
                 options.MapInboundClaims = false;
                 options.IncludeErrorDetails = false;
                 var validation = options.TokenValidationParameters;
-                validation.ValidAudience = portal.ToString();
                 validation.IgnoreTrailingSlashWhenValidatingAudience = false;
                 validation.ValidateIssuerSigningKey = true;
                 validation.EnableAadSigningKeyIssuerValidation();
@@ -68,6 +87,7 @@ internal static class CustomerAuthentication
                         ? issuer : throw new SecurityTokenInvalidIssuerException("The sign-in issuer is invalid.");
                 options.Events.OnTokenValidated = context =>
                 {
+                    var portal = AppId(context.HttpContext) ?? Guid.Empty;
                     var (person, refusal) = CustomerToken.Read(context.Principal!.Claims.ToArray(), portal, partner);
                     if (person == null)
                     {

@@ -79,7 +79,7 @@ export default function AccessRequests({ userId, customerId, unavailable, previe
     </header>
     {unavailable ? <p role="alert">This customer is unavailable. <a className="summary-link" href={links.accessRequests}>View all customers</a></p>
       : settings.error ? <ReadProblem error={settings.error} retry={settings.refetch} /> : !data ? <p role="status">Loading customer access…</p> : <>
-        {!data.configured && <MissingApp />}
+        {!data.configured && <MissingApp href={links.customerSignIn} />}
         <InventoryTable noun="access requests" label="Access requests" storageKey={`styrimp:inventory:access:${userId}`}
           selectable={false} total={totals[state]} rows={rows} columns={columns} defaults={defaults}
           detailRows={updated && !rows.some(p => p.id === updated.id) ? [...rows, updated] : rows}

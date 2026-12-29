@@ -357,7 +357,7 @@ if ! in_transaction; then
     exit 1'
   if [ -n "$credentials_archive" ]; then
     # shellcheck disable=SC2016
-    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; [ ! -e client-secrets.json ] || cat client-secrets.json > /dev/null'
+    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; for file in client-secrets.json customer-app.json; do [ ! -e "$file" ] || cat "$file" > /dev/null; done'
   fi
 fi
 

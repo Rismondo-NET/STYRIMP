@@ -1,14 +1,18 @@
 "use client"
 
 import { useState } from "react"
+import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
+import { customerRedirects } from "@/lib/general-settings"
 import { autopilotCustomers } from "./fixtures"
 import AccessRequests from "@/components/access/AccessRequests"
 import CustomerSignIn from "@/components/access/CustomerSignIn"
 import { signInPath, type Action, type Person, type State } from "@/lib/access-requests"
 
-function fixture(mode: string): typeof fetch {
+function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixture>): typeof fetch {
+  const credentials = createClientSecretsFixtureRequest(initial)
+  let configured = initial.credentials[2].configured
   const customers = autopilotCustomers.map((c, i) => ({
-    id: c.id, name: c.name, status: c.status, enabled: i === 0, paused: mode === "paused" || (i === 1 && mode !== "ready"),
+    id: c.id, name: c.name, status: c.status, enabled: configured && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready"),
   }))
   const states: State[] = ["Pending", "Pending", "Approved", "Suspended", "Rejected", "Revoked"]
   const people = Array.from({ length: mode === "empty" ? 0 : mode === "pages" ? 111 : states.length }, (_, i): Person => {
@@ -29,6 +33,15 @@ function fixture(mode: string): typeof fetch {
     if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
     if (mode === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
     const { pathname, searchParams: params } = new URL(String(input), "https://example.test")
+    if (pathname.startsWith("/api/v1/admin/client-secrets")) {
+      if (mode === "validation-error" && !stale) {
+        stale = true
+        return Response.json({ message: "Microsoft rejected the secret. Check its value and try again." }, { status: 400 })
+      }
+      const result = await credentials(input, init)
+      if (result.ok) configured = (await result.clone().json()).credentials[2].configured
+      return result
+    }
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body))
       const conflict = stale
@@ -52,7 +65,7 @@ function fixture(mode: string): typeof fetch {
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
-    if (pathname === signInPath) return Response.json({ configured: mode !== "missing", pending: people.filter(p => p.status === "Pending").length,
+    if (pathname === signInPath) return Response.json({ configured, pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
         approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
     if (pathname.endsWith("/guests")) return Response.json([{ id: "guest", displayName: "Example Guest", email: "person1@example.test", entraOid: "guest-001" }])
@@ -69,7 +82,13 @@ function fixture(mode: string): typeof fetch {
 }
 
 export default function AccessPreview({ settings, mode, customerId }: { settings: boolean; mode: string; customerId?: string }) {
-  const [request] = useState(() => fixture(mode))
-  return settings ? <CustomerSignIn request={request} preview /> :
+  const [initial] = useState(() => buildClientSecretsFixture(["missing", "validation-error", "unreadable"].includes(mode) ? mode : "configured"))
+  const [request] = useState(() => fixture(mode, initial))
+  const redirects = customerRedirects({
+    consoleAddress: "https://console.example.test", revision: "preview", version: null,
+    values: { externalHostname: "access.example.test", customerHostname: "customers.example.test", deviceChanges: false, backgroundJobs: true },
+    lastResult: null, pending: false, recovering: false, dnsNames: null,
+  })
+  return settings ? <CustomerSignIn initial={initial} redirects={redirects} request={request} preview /> :
     <AccessRequests userId="preview" customerId={customerId} request={request} preview />
 }

@@ -774,13 +774,15 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         self.assertEqual(self.env.read_bytes(), before)
 
     def test_external_customer_callback(self):
-        for key in ("CUSTOMER_PORTAL_CLIENT_ID", "CUSTOMER_PORTAL_CLIENT_SECRET"):
-            with self.env.open("a") as stream:
-                stream.write(f"{key}='customer-fixture'\n")
+        # A saved app is invisible to the host script, including with an empty environment pair.
+        for key in (None, "CUSTOMER_PORTAL_CLIENT_ID", "CUSTOMER_PORTAL_CLIENT_SECRET"):
+            if key:
+                with self.env.open("a") as stream:
+                    stream.write(f"{key}='customer-fixture'\n")
             result = subprocess.run(["bash", self.source / "deploy/external-host.sh", "new.example.test"],
                                     env=self.environment, check=True, capture_output=True, text=True)
-            self.assertEqual("https://new.example.test/api/customer-auth/callback/customer" in result.stdout,
-                             key.endswith("_SECRET"))
+            self.assertIn("https://new.example.test/api/customer-auth/callback/customer", result.stdout)
+            self.assertIn("If you use customer organisation sign-in", result.stdout)
             self.assertNotIn("customer-fixture", result.stdout)
 
     def test_external_host_and_restore_both_archive_names(self):

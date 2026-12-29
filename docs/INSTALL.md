@@ -59,13 +59,19 @@ Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven 
 
 ### Optional customer organisation sign-in
 
-Leave `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` empty to keep
-only staff and guest sign-in. Both values are required to enable the additional
-option. The installer stores them in the protected environment file. Only the web
-service receives the customer secret. The API receives the ID as
-`CustomerPortal__ClientId` when both values are present. The console cannot replace
-this secret.
+For customer organisation sign-in, follow [part 3 of the app registration guide](APP-REGISTRATION.md).
+Open **Settings > Customer sign-in > Set up customer app** as a partner administrator.
+Copy each Web redirect URI into Entra. Enter the client ID, secret value and expiry date,
+then choose **Check and save**. STYRIMP checks the pair with Microsoft
+and uses it immediately. Changing the ID ends sessions for the previous app.
 
+Use **Manage app** to replace the pair. For expiry changes and removal, use **Settings > Client secrets**.
+The saved pair takes precedence over both installation values. **Use installation values**
+checks those values before switching back. Without an installation pair, **Remove app**
+turns off customer organisation sign-in. Approvals, roles and guest sign-in stay in place.
+Leave the app unset in both places for staff and guest sign-in only.
+
+Alternatively, set both values on the server. The API and web service receive the pair.
 On an installed server, open the environment file with
 `sudoedit /opt/styrimp/styrimp.env` (or `/opt/skye/skye.env` on an upgraded
 installation). Add both lines, each value in single quotes:
@@ -82,8 +88,8 @@ cd /opt/styrimp/current/deploy   # /opt/skye/current/deploy on an upgraded insta
 sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
 ```
 
-The console is unavailable for a few seconds. To turn the option off again, empty both
-values and repeat the restart. People, roles and decisions stay stored.
+The console is unavailable for a few seconds. If there is no saved app, turn the option off by emptying both
+values and repeating the restart. People, roles and decisions stay stored.
 
 Use a separate web app for accounts in any organisational directory. [Part 3 of the app
 guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
@@ -981,7 +987,7 @@ Keep the matching `CLIENT_SECRETS_ENCRYPTION_KEY` with restricted backups.
 The database backup contains the encrypted SMTP password. If the key is missing
 or the password cannot be decrypted, delivery stops. Restore the original key
 or replace the password in Notifications once the key is configured. The SSH
-client secret recovery commands affect only the two application overrides.
+client secret recovery commands affect only the application overrides.
 
 ## Changes at Microsoft
 
@@ -1038,8 +1044,7 @@ The assigned user and group tag set in Intune can be lost.
 
 ## Admin client secret replacement
 
-Partner administrators use **Settings > Client secrets** to replace sign-in/Graph
-and Partner Center app secrets independently. Customer administrators and device
+Partner administrators use **Settings > Client secrets** to replace sign-in/Graph, Partner Center and customer sign-in app secrets independently. Customer administrators and device
 operators cannot access the page or API. Create the replacement in the matching
 Entra app registration, copy its value and actual expiry date, then save it in STYRIMP.
 The portal validates token acquisition before activation and audits replacements.
@@ -1101,7 +1106,17 @@ sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
 
 Check the bootstrap values in the environment file are valid before clearing overrides.
 Recovery records the break-glass source, reason and no signed-in user actor.
-The script never changes tenant/app IDs, encryption or session signing keys.
+For the customer app, supply the client ID when replacing the secret. Clearing it
+restores the installation pair or disables customer organisation sign-in if no pair exists.
+
+```bash
+sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
+  --client-id '<customer app ID>' --expires-at 2030-01-31T23:59:59Z --reason "Restore customer sign-in"
+sudo "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
+  --reason "Remove saved customer app"
+```
+
+The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.
 
 ### Back up and restore encrypted credentials
 
@@ -1126,6 +1141,10 @@ See [Restore safely](#restore-safely).
 Pause administrative changes and do not run recovery commands during restoration.
 Credential archives exclude the lock file; extraction holds the lock and preserves
 its inode, so concurrent writers cannot acquire a different lock.
+The archive includes the separate encrypted customer app file. Restoring an older
+credential archive without that file removes the saved app and restores the installation
+values, if present. An unreadable customer file disables customer organisation sign-in
+until repaired. Staff and Partner Center use their own file.
 Without `--client-secrets`, existing overrides remain. A wrong key or tampered
 archive fails closed; SSH recovery can clear overrides if needed.
 The encrypted archive is taken under the credential lock before the database dump,

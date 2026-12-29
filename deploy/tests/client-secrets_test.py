@@ -129,6 +129,17 @@ class ClientSecretRecoveryTests(unittest.TestCase):
         self.assertEqual(args[args.index("run"):], ["run", "--rm", "--no-deps", "-T", "api", "--client-secrets", "replace", KEY, "--expires-at", "2030-01-31T23:59:59Z", "--reason", "Restore sign-in"])
         self.assertEqual(args[args.index("--env-file") + 1], str(self.install / "styrimp.env"))
 
+    def test_customer_app_id_is_forwarded_and_secret_stays_on_stdin(self):
+        app = "10000000-0000-0000-0000-000000000001"
+        code, output, calls = self.run_script(
+            ["replace", "CUSTOMER_PORTAL_CLIENT_SECRET", "--client-id", app, "--expires-at", "2030-01-31T23:59:59Z", "--reason", "Recovery"],
+            [("New client secret: ", SYNTHETIC_SECRET), ("Repeat client secret: ", SYNTHETIC_SECRET)])
+        self.assertEqual(code, 0, output)
+        self.assert_secret_not_exposed(output, calls)
+        call, = self.container_calls(calls)
+        self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
+        self.assertEqual(call["args"][call["args"].index("--client-id") + 1], app)
+
     def test_clear_all_forwards_recovery_reason_without_prompting(self):
         code, output, calls = self.run_script(["clear", "all", "--reason", "Recover corrupted encrypted store"])
         self.assertEqual(code, 0, output)

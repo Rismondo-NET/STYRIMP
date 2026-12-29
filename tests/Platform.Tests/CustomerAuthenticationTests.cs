@@ -24,6 +24,7 @@ using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 using static System.Net.HttpStatusCode;
 
 namespace Platform.Tests;
@@ -174,6 +175,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
     private WebApplicationFactory<Program> Create(ApiFactory factory, string? connection = null,
         string? keyTenant = "{tenantid}", bool realHold = false) => factory.WithWebHostBuilder(builder =>
     {
+        builder.UseSetting("CustomerPortal:ClientSecret", "synthetic");
         builder.UseSetting("CustomerPortal:ClientId", portal);
         builder.UseSetting("PartnerCenter:TenantId", Partner);
         builder.ConfigureTestServices(services =>
@@ -237,15 +239,37 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
     }
 
     [Fact]
-    public async Task Without_configuration_only_the_existing_sign_in_is_registered()
+    public async Task Without_configuration_customer_routes_return_not_found()
     {
         using var factory = new ApiFactory();
-        var schemes = factory.Services.GetRequiredService<IAuthenticationSchemeProvider>();
-        Assert.Null(await schemes.GetSchemeAsync(CustomerAuthentication.Scheme));
-        Assert.Equal("Bearer", (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name);
-        var routes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>();
-        Assert.DoesNotContain(routes, endpoint => endpoint.RoutePattern.RawText?.StartsWith(SignIn, StringComparison.Ordinal) == true ||
-            endpoint.RoutePattern.RawText?.Contains("/identities", StringComparison.Ordinal) == true);
+        using var client = factory.CreateClient();
+        Assert.Equal(NotFound, (await client.GetAsync(SignIn, Token)).StatusCode);
+        Assert.Equal(NotFound, (await client.GetAsync($"/api/v1/admin/customers/{Guid.NewGuid()}/identities", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Saving_changing_and_removing_an_app_takes_effect_on_the_next_request()
+    {
+        using var storage = new RotationFixture();
+        using var factory = new ApiFactory();
+        using var configured = Create(factory);
+        using var app = configured.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton(storage.Store)));
+        var tenant = Guid.NewGuid().ToString();
+        using var client = Client(app, Jwt(tenant));
+        Assert.Equal(NotFound, (await client.GetAsync(SignIn, Token)).StatusCode);
+        async Task Save(Guid id) => await storage.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic",
+            DateTimeOffset.UtcNow.AddDays(10), storage.Store.Read(true).Revision, null, "console", null, Token, id);
+        await Save(Guid.Parse(portal));
+        Assert.Equal(Forbidden, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
+        var next = Guid.NewGuid();
+        await Save(next);
+        Assert.Equal(Unauthorized, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
+        using var current = Client(app, Jwt(tenant, c => c["azp"] = c["aud"] = next.ToString()));
+        Assert.Equal(Forbidden, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
+        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
+        Assert.Equal(NotFound, (await current.GetAsync(SignIn, Token)).StatusCode);
+        Assert.Equal(Unauthorized, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
     }
 
     [Fact]

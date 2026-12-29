@@ -12,6 +12,15 @@ export type GeneralStatus = {
   lastResult: { requestId: string; state: "applied" | "restored" | "busy" | "changed" | "customerDns" | "externalDns" | "certificate" } | null
 }
 
+export function customerRedirects(status: GeneralStatus | null) {
+  if (!status?.consoleAddress || !status.values) return []
+  const { externalHostname, customerHostname } = status.values
+  const addresses = [status.consoleAddress.replace(/\/$/, "")]
+  for (const host of [externalHostname, customerHostname])
+    if (host) addresses.push("https://" + host)
+  return addresses.map(origin => origin + "/api/customer-auth/callback/customer")
+}
+
 export function hostError(host: string, address: string | null) {
   if (!host) return ""
   if (host.length > 253 || !host.includes(".") || /^[0-9.]+$/.test(host)

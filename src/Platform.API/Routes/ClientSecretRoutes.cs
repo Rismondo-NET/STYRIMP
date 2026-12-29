@@ -44,7 +44,7 @@ public static class ClientSecretRoutes
             {
                 return Error(503, "CREDENTIAL_STORE_UNAVAILABLE", "Client secret settings are unavailable. Check the credential volume and database.");
             }
-        }).RequireAuthorization();
+        }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
 
         app.MapPut("/api/v1/admin/client-secrets/{key}", async (string key, HttpContext context,
             ClientSecretRotationService service, IConfiguration configuration, CancellationToken cancellationToken) =>
@@ -89,7 +89,7 @@ public static class ClientSecretRoutes
                 }
                 var actor = context.GetRequiredResolvedRequestContext();
                 var metadata = await service.ReplaceAsync(key, request.Value, request.ExpiresAt.Value,
-                    request.ExpectedRevision.Value, actor.UserId, "console", null, cancellationToken);
+                    request.ExpectedRevision.Value, actor.UserId, "console", null, cancellationToken, request.ClientId);
                 return Results.Ok(MetadataResponse(metadata, configuration));
             }
             catch (JsonException)
@@ -112,7 +112,7 @@ public static class ClientSecretRoutes
             {
                 return Error(503, "CREDENTIAL_ROTATION_UNAVAILABLE", "The replacement could not be confirmed. Reload the settings before trying again.");
             }
-        }).RequireAuthorization();
+        }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
         foreach (var action in new[] { "installation", "expiry" })
         {
             app.MapPost("/api/v1/admin/client-secrets/{key}/" + action, async (string key, HttpContext context,
@@ -150,7 +150,7 @@ public static class ClientSecretRoutes
                     return Error(e.StatusCode, e.Code, e.Message);
                 }
                 catch { return Error(503, "CREDENTIAL_ROTATION_UNAVAILABLE", "The change could not be confirmed. Reload the settings before trying again."); }
-            }).RequireAuthorization();
+            }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
         }
         return app;
     }
@@ -164,12 +164,15 @@ public static class ClientSecretRoutes
         metadata.RotationEnabled,
         Credentials = metadata.Credentials.Select(credential =>
         {
-            var section = credential.Key == ClientSecretKeys.AzureAd ? "AzureAd" : "PartnerCenter";
+            var section = credential.Key == ClientSecretKeys.PartnerCenter ? "PartnerCenter" : "AzureAd";
             return new
             {
                 credential.Key,
                 TenantId = configuration[$"{section}:TenantId"],
-                ClientId = configuration[$"{section}:ClientId"],
+                credential.Revision,
+                credential.InstallationAvailable,
+                credential.Unreadable,
+                ClientId = credential.Key == ClientSecretKeys.Customer ? credential.ClientId?.ToString() : configuration[$"{section}:ClientId"],
                 credential.Configured,
                 credential.Source,
                 credential.ExpiresAt,
@@ -185,6 +188,7 @@ public static class ClientSecretRoutes
 
     private sealed class ReplaceClientSecretRequest
     {
+        public Guid? ClientId { get; init; }
         public string? Value { get; init; }
         public DateTimeOffset? ExpiresAt { get; init; }
         public Guid? ExpectedRevision { get; init; }
