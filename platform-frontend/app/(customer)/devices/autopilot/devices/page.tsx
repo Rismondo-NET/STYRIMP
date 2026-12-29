@@ -6,6 +6,7 @@ import { loadMe } from "@/lib/internal-api"
 import { customerCanView, hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { redirect } from "next/navigation"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -26,7 +27,7 @@ export default async function CustomerAutopilotDevicesPage() {
 
   if (!me.customerId) {
     if (sessionRoles.some((role) => role.startsWith("Partner."))) {
-      redirect("/admin/devices/autopilot")
+      redirect(`${ADMIN_PREFIX}/devices/autopilot`)
     }
 
     redirect("/dashboard")

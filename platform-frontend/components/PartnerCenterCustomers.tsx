@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { formatDateTime } from "@/lib/datetime"
 import { buildLinks } from "@/lib/navigation"
 import { discoveryView, relationshipsOf, type DiscoveredCustomer } from "@/lib/partner-center-customers"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 type Snapshot = { readAt: string; items: DiscoveredCustomer[] }
 type Props = { userId: string; preview?: boolean; request?: typeof fetch }
@@ -54,7 +55,7 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
       <div><h1 className="page-heading">Partner Center customers</h1>
         {data && !isError && <p className="autopilot-stats">Read {formatDateTime(data.readAt)}. {guidance}</p>}
       </div>
-      <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? "/preview/customers" : "/admin/customers"}>Back to Customers</a>
+      <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? "/preview/customers" : `${ADMIN_PREFIX}/customers`}>Back to Customers</a>
     </header>
     {isError ? <div className="notice-banner notice-banner-error" role="alert">
       <p>{error.message}</p>

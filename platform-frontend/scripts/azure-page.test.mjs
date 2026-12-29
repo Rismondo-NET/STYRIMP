@@ -61,7 +61,7 @@ const inventory = { inventoryReadAt: "2026-12-01T10:32:00Z", inventoryStale: fal
 async function render(read, scope = { access: "enabled" }, requests = []) {
   const page = component("azure/AzureSubscriptionsPage", {
     "./AzureWorkspace": component("azure/AzureWorkspace", {
-      "@/components/ModuleAccessHint": accessHint,
+      "@/components/ModuleAccessHint": accessHint, "@/lib/navigation": navigation,
       "@/lib/roles": roles,
       "@/lib/use-request-list": { useRequestList: rows => [rows ?? [], () => {}, rows != null] },
       "./AzureControls": controls, "./Azure.module.css": { __esModule: true, default: {} },
@@ -234,7 +234,7 @@ test("a conflict refresh replaces only the changed customer's rows and retains i
 
 function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false, paths }) {
   const me = { roles: [role], customerId: admin ? undefined : "own" }
-  const route = component(`../app/${admin ? "(admin)/admin" : "(customer)"}/orders/page`, {
+  const route = component(`../app/${admin ? "(admin)/msp" : "(customer)"}/orders/page`, {
     "next/navigation": { redirect: path => { throw new Error("redirect " + path) } },
     "@/components/PortalShell": { default: "shell" },
     "@/components/CustomerUnavailable": { default: "unavailable" },
@@ -279,7 +279,7 @@ test("partner Orders refuses device operators and unavailable selections before 
   assert.equal(all.props.children.props.finishedLimit, 500)
   assert.deepEqual(paths.splice(0), ["/api/v1/admin/requests?requestId=r%262"])
   const one = await ordersRoute({ ...actor, shell: { customers, customerId: "c" } })
-  assert.equal(one.props.children.props.newOrderHref, "/admin/licenses?customerId=c")
+  assert.equal(one.props.children.props.newOrderHref, "/msp/licenses?customerId=c")
   assert.deepEqual(paths, ["/api/v1/admin/customers/c/licenses/actions", "/api/v1/admin/customers/c/licenses/subscriptions"])
 })
 

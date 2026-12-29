@@ -10,6 +10,7 @@ import type { Estimate } from "@/lib/billing"
 import { loadMe } from "@/lib/internal-api"
 import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
 import { hasOnlyKnownRoles } from "@/lib/roles"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -18,7 +19,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   if (!session) redirect("/login")
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
   const me = await loadMe()
-  if (!me.customerId) redirect(me.roles.some(role => role.startsWith("Partner.")) ? "/admin/billing" : "/dashboard")
+  if (!me.customerId) redirect(me.roles.some(role => role.startsWith("Partner.")) ? `${ADMIN_PREFIX}/billing` : "/dashboard")
   const [access, query] = await Promise.all([loadModuleAccess(), searchParams])
   const azure = access.azureBilling && (!access.licenseBilling || query.tab === "azure")
   const estimate = !azure && access.licenseBilling

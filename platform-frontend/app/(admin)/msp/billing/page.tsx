@@ -9,6 +9,7 @@ import { billing, type AdminLine, type Customer, type Estimate, type Lists } fro
 import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { loadPartnerScope } from "@/lib/partner-scope"
 import { loadOptionalJson } from "@/lib/overview-loader"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -19,7 +20,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const query = await searchParams
   // Links from before the move to Settings.
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
-  if (moved) redirect(`/admin/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
+  if (moved) redirect(`${ADMIN_PREFIX}/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
   if (query.tab === "azure") {
     const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
     return <PortalShell variant="admin" active="billing" me={me} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>

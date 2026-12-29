@@ -9,7 +9,7 @@ test("every setting is listed once and leads to its own page under Settings", ()
   for (const preview of [false, true]) {
     const links = items.map(item => settingLink(buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview }), item.key))
     assert.equal(new Set(links).size, items.length)
-    for (const link of links) assert.ok(link.startsWith(preview ? "/preview/" : "/admin/settings/"), link)
+    for (const link of links) assert.ok(link.startsWith(preview ? "/preview/" : "/msp/settings/"), link)
   }
 })
 

@@ -7,7 +7,7 @@ const release = { version: "1.2.3", releaseId: 31, notes: "Plain text" }
 
 test("only partner administrators have the platform updates command", () => {
   const commands = (variant, role) => buildCommands({ variant, roles: [role] }).filter(item => item.label === "Platform updates")
-  assert.equal(commands("admin", "Partner.Admin")[0].href, "/admin/settings/updates")
+  assert.equal(commands("admin", "Partner.Admin")[0].href, "/msp/settings/updates")
   for (const role of ["partner.admin", "Partner.DeviceOperator", "Customer.Viewer"]) assert.deepEqual(commands("admin", role), [])
   assert.deepEqual(commands("customer", "Partner.Admin"), [])
 })

@@ -159,7 +159,7 @@ public sealed class CustomerMailTests : IAsyncLifetime
             Assert.Contains("Decided at:", message.Body);
             var id = message.Subject.Contains("rejected") ? rejected : accepted;
             Assert.Contains($"https://outside.example.test/orders?requestId={id}", message.Body);
-            foreach (var field in new[] { "Private person", "user@example.test", partnerId.ToString(), "/admin/" })
+            foreach (var field in new[] { "Private person", "user@example.test", partnerId.ToString(), "/admin/", "/msp/" })
                 Assert.DoesNotContain(field, message.Body + message.Subject + message.Html);
         }
         foreach (var (_, message) in sender.Messages)

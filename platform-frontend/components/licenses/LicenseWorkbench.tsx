@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import { draftPriceKey, offerId, type LicenseCatalog } from "./catalog"
 import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, matchesSubscriptionStatus, exportPath, subscriptionChanges } from "./subscription-status"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 type CommerceMode = "view_only" | "approval_required" | "self_service"
 type NoticeTone = "success" | "info" | "error"
@@ -549,7 +550,7 @@ export default function LicenseWorkbench({
     if (!catalog.listMonth) return <div className="empty-panel" role="status">
       <p className="empty-panel-title">No price list available</p>
       <p className="empty-panel-copy">{audience === "admin"
-        ? <><a className="summary-link" href={catalogCustomerId ? `/admin/settings/price-lists?customerId=${encodeURIComponent(catalogCustomerId)}` : "/preview/price-lists"}>Upload the price list for {countryName(catalog.market)}</a> to fill the shop.</>
+        ? <><a className="summary-link" href={catalogCustomerId ? `${ADMIN_PREFIX}/settings/price-lists?customerId=${encodeURIComponent(catalogCustomerId)}` : "/preview/price-lists"}>Upload the price list for {countryName(catalog.market)}</a> to fill the shop.</>
         : <>Ask your partner to upload the price list for {countryName(catalog.market)}.</>}</p>
     </div>
     return <>{shopNotice}<LicenseShop catalog={catalog} subscriptions={subscriptions} priceCustomerId={priceCustomerId} previewPrices={previewPrices}

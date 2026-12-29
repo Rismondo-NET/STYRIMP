@@ -1,4 +1,5 @@
 import { escapeExportCsvCell } from "./csv-export.ts"
+import { ADMIN_PREFIX } from "./navigation.ts"
 
 export type Amount = { name: string; id?: string | null; total: number | null; cost?: number }
 export type Usage = {
@@ -16,7 +17,7 @@ export function azureBillingUrl(admin: boolean, query: CostQuery, preview = fals
   if (ids !== undefined) for (const id of Array.isArray(ids) ? ids : [ids]) params.append("customerId", id)
   if (query.month) params.set("month", query.month)
   if (query.subscriptionId) params.set("subscriptionId", query.subscriptionId)
-  const path = preview ? `/preview/${admin ? "admin" : "customer"}-billing` : admin ? "/admin/billing" : "/billing"
+  const path = preview ? `/preview/${admin ? "admin" : "customer"}-billing` : admin ? `${ADMIN_PREFIX}/billing` : "/billing"
   return path + "?" + params
 }
 

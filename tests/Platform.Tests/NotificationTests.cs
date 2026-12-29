@@ -322,7 +322,7 @@ public sealed class NotificationDatabaseTests(DatabaseFactory host) : IClassFixt
             Assert.Contains("For the lab", license.Body);
             Assert.Contains("Europe/Vienna", license.Body);
             Assert.DoesNotContain(customer.Customer.TenantId, license.Body);
-            Assert.Contains($"https://console.example.test:8443/admin/orders?customerId={customer.Customer.Id}&requestId={id}", license.Body);
+            Assert.Contains($"https://console.example.test:8443/msp/orders?customerId={customer.Customer.Id}&requestId={id}", license.Body);
             Assert.StartsWith("License request from Example", license.Subject);
             Assert.DoesNotContain("\r", license.Subject);
             Assert.DoesNotContain("\n", license.Subject);
@@ -366,7 +366,7 @@ public sealed class NotificationDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.Contains("Lab <West>", message.Subject);
         Assert.Contains("Azure subscription: Lab <West>", message.Body);
         Assert.DoesNotContain("Wrong", message.Body);
-        Assert.Contains($"https://outside.example.test/admin/orders?customerId={customer.Customer.Id}&requestId={id}", message.Body);
+        Assert.Contains($"https://outside.example.test/msp/orders?customerId={customer.Customer.Id}&requestId={id}", message.Body);
     }
 
     [Fact]

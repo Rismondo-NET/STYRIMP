@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { formatDate } from "@/lib/datetime"
 import { CLIENT_SECRET_LABELS, type ClientSecretsResponse } from "@/types/client-secrets"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export default function ClientSecretExpiryWarning({ initialStatus, preview = false }: { initialStatus?: ClientSecretsResponse; preview?: boolean }) {
   const [status, setStatus] = useState<ClientSecretsResponse | null>(initialStatus ?? null)
@@ -40,7 +41,7 @@ export default function ClientSecretExpiryWarning({ initialStatus, preview = fal
           {credential.expiresAt ? ` Expiry date ${formatDate(credential.expiresAt)}.` : ""}
         </p>
       ))}</div>
-      <a className="summary-link" href="/admin/settings/client-secrets">Review client secrets</a>
+      <a className="summary-link" href={`${ADMIN_PREFIX}/settings/client-secrets`}>Review client secrets</a>
     </div>
   )
 }

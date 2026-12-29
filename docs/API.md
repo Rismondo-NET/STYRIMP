@@ -842,9 +842,10 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 
 ## License frontend routes
 
-- Admin license console page: `/admin/licenses`
+- Partner console pages live under `/msp/…`. Old `/admin/…` page addresses answer GET and HEAD with a temporary redirect (307) to the same path under `/msp`, query kept; other methods are not forwarded. `/api/v1/admin/…` is unchanged.
+- Admin license console page: `/msp/licenses`
 - Customer license page: `/licenses`
-- Partner administrators can open `/admin/orders?customerId=all` or `/admin/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
+- Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
 - `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
 - `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
 - Admin customer proxies:
