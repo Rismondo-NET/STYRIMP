@@ -52,8 +52,13 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const selectedCustomer = selection.customer?.id ?? ""
   const [actions, setActions] = useState(() => {
     if (state === "empty") return []
-    if (isOrders && state === "inventory") return Array.from({ length: 1000 }, (_, index) => ({
+    if (isOrders && (state === "inventory" || state === "partial")) return Array.from({ length: 1000 }, (_, index) => ({
       ...previewActions[1], id: `order-${index}`, productTitle: `Subscription ${index + 1}${index % 4 ? "" : " for the regional customer support and engineering teams"}`,
+    }))
+    if (isOrders && state === "decisions") return ["approved", "rejected", "cancelled", "executed", "failed"].map((status, index) => ({
+      ...previewActions[0], id: `decision-${index}`, status, updatedAt: previewActions[0].decidedAt!,
+      decisionNote: status === "rejected" ? "The subscription already has enough seats." : null,
+      failureReason: status === "failed" ? "The requested offer is no longer available." : null,
     }))
     return previewActions
   })
@@ -66,7 +71,12 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const customer = switcherCustomers.find((item) => item.id === selectedCustomer) || switcherCustomers[0]
   const admin = audience === "admin"
   const viewer = me.roles.includes("Customer.Viewer")
-  const visibleRequests = actions.map(row => previewRights({ ...row, customerId: selectedCustomer }, admin, viewer))
+  const azureOnly = !admin && isOrders && searchParams.get("licenses") === "disabled"
+  const licensesOnly = !admin && isOrders && searchParams.get("azure") === "disabled"
+  const visibleRequests = actions.filter(row => {
+    const azure = row.actionType.startsWith("azure_") || row.azureSubscription
+    return azure ? !licensesOnly : !azureOnly
+  }).map(row => previewRights({ ...row, customerId: selectedCustomer }, admin, viewer))
   const sender = commercePreview(visibleRequests, selectedCustomer, admin, mode)
   const deviceCustomerId = selection.customer?.id ?? selectedCustomer
   async function submitPreviewBasket(drafts: LicenseBasketDraft[]) {
@@ -145,12 +155,12 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     }))).filter(row => state !== "calm" || row.status === "executed")
     const links = buildLinks({ variant: audience, roles: me.roles, customerId: selectedCustomer, preview: true })
     return <PortalShell preview attention={attention} variant={audience} active="orders" allCustomers={admin}
-      licensesEnabled azureEnabled me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
-      <PreviewOrders userId={me.userId} key={`${selectedCustomer}:${requestId}`} audience={audience} allCustomers={showAll} requestId={requestId}
+      licensesEnabled={!azureOnly} azureEnabled={!licensesOnly} me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
+      <PreviewOrders userId={me.userId} key={`${showAll}:${selectedCustomer}:${requestId}:${azureOnly}:${licensesOnly}`} audience={audience} allCustomers={showAll} requestId={requestId}
         initialActions={state === "error" || (!showAll && customer.status !== "active") ? null : rows}
-        finishedLimit={showAll && state === "partial" ? 500 : undefined}
+        azure={azureOnly}
         subscriptions={showAll ? undefined : previewSubscriptions}
-        newOrderHref={!showAll && canOrder ? links.licenses : undefined} send={commercePreview(rows, selectedCustomer, admin, mode)} />
+        newOrderHref={!showAll && !azureOnly && canOrder ? links.licenses : undefined} send={commercePreview(rows, selectedCustomer, admin, mode, state)} />
     </PortalShell>
   }
   const isLicenses = page.endsWith("licenses")

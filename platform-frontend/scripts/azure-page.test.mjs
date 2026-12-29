@@ -28,11 +28,11 @@ const accessHint = component("ModuleAccessHint", { "@/lib/roles": roles, "@/lib/
 const ui = { "@/lib/utils": { cn } }
 const requestDialog = { __esModule: true, default: () => null }
 // Draws every row with its columns, and the details of the opened row. The real table needs a browser, see check-inventory.mjs.
-const inventoryTable = ({ rows, columns, identity, actions, opened, details, category, empty, initialSort }) => createElement("div", null,
+const inventoryTable = ({ rows, detailRows, columns, identity, actions, opened, details, category, empty, initialSort }) => createElement("div", null,
   JSON.stringify(initialSort)?.replaceAll('"', ""),
   Object.keys(category.options).map(key => createElement("i", { key, "data-current": key === category.value }, `${category.options[key]} (${category.counts[key]})`)),
   rows.length ? rows.map(row => createElement("p", { key: row.id }, identity(row).secondary, identity(row).copy && createElement("button", null, "Copy " + identity(row).copy), columns.map(column => createElement("b", { key: column.key }, column.cell?.(row) ?? column.text(row))))) : empty,
-  rows.filter(row => row.id === opened).map(row => createElement("dialog", { key: row.id }, details(row), actions(row, () => {}))))
+  (detailRows ?? rows).filter(row => row.id === opened).map(row => createElement("dialog", { key: row.id }, columns[0].text(row), details(row), actions(row, () => {}))))
 const table = component("licenses/RequestsTable", {
   "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
   "@/components/ui/button": component("ui/button", ui),
@@ -221,15 +221,19 @@ test("unknown filters in the address fall back to the open requests", async () =
   }
 })
 
-test("a conflict refresh replaces only the changed customer's rows and retains its name", () => {
-  const row = { id: "a1", customerId: "a", customerName: "Alpine" }
-  const other = { id: "b1", customerId: "b", customerName: "Bluebird" }
-  const refreshed = table.replaceCustomerRequests([row, other], row, [{ id: "a2", customerId: "a" }])
-  assert.equal(refreshed.length, 2)
-  assert.equal(refreshed[0], other)
-  assert.equal(refreshed[1].id, "a2")
-  assert.equal(refreshed[1].customerName, "Alpine")
-  assert.equal(table.replaceCustomerRequests([row, other], row, []).length, 1)
+test("customer decisions distinguish approval from completion and show only recorded steps", async () => {
+  for (const [status, message] of [["approved", "waiting for your partner to order"], ["rejected", "Reason"],
+    ["cancelled", "Withdrawn"], ["failed", "Failure reason"], ["executed", "Completed"]]) {
+    const row = { id: "linked", status, customerName: "Hidden customer", actionType: "buy", createdAt: "2026-07-12T08:13:00Z",
+      decidedAt: "2026-12-19T08:13:00Z", decidedByDisplayName: "Your partner", decisionNote: "Note from partner", failureReason: "Check request" }
+    const html = await new Response(await renderToReadableStream(createElement(table.default, {
+      audience: "customer", requestId: row.id, actions: [row], view: { status: "all", search: "unrelated" },
+    }))).text()
+    assert.ok(html.includes(message))
+    assert.match(html, /12.07.2026, 10:13.*Your partner.*19.12.2026, 09:13.*Note from partner.*Next step/)
+    assert.doesNotMatch(html, /Hidden customer|Approved, to order|In progress/)
+    if (status === "approved") assert.doesNotMatch(html.split("<dialog>")[1], /Completed/)
+  }
 })
 
 function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false, paths }) {
@@ -253,7 +257,6 @@ function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false,
       loadOptionalJson: async path => {
         paths.push(path)
         if (path.endsWith("capabilities")) return { data: { canManageActions: true, commerceMode: "self_service" } }
-        if (path.startsWith("/api/v1/admin/requests")) return { data: { items: [], finishedLimit: 500, finishedTruncated: true } }
         return { data: [] }
       },
     },
@@ -276,8 +279,9 @@ test("partner Orders refuses device operators and unavailable selections before 
   assert.equal(all.props.active, "orders")
   assert.equal(all.props.allCustomers, true)
   assert.equal(all.props.children.props.newOrderHref, undefined)
-  assert.equal(all.props.children.props.finishedLimit, 500)
-  assert.deepEqual(paths.splice(0), ["/api/v1/admin/requests?requestId=r%262"])
+  assert.equal(all.props.children.props.requestId, "r&2")
+  assert.equal(all.props.children.props.allCustomers, true)
+  assert.deepEqual(paths, [])
   const one = await ordersRoute({ ...actor, shell: { customers, customerId: "c" } })
   assert.equal(one.props.children.props.newOrderHref, "/msp/licenses?customerId=c")
   assert.deepEqual(paths, ["/api/v1/admin/customers/c/licenses/actions", "/api/v1/admin/customers/c/licenses/subscriptions"])
@@ -306,6 +310,7 @@ test("customer mail links open finished Azure requests for Azure-only customers"
   const page = await ordersRoute(viewer)
   assert.deepEqual(paths, ["/api/v1/customers/own/azure/actions"])
   const props = page.props.children.props
+  assert.equal(page.props.active, "orders")
   assert.equal(props.azure, true)
   assert.equal(props.requestId, "r&2")
   const html = await new Response(await renderToReadableStream(createElement(table.default, {

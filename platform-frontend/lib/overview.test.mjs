@@ -241,9 +241,9 @@ test("Azure-only customers see their request count and a working Azure destinati
   const customer = { variant: "customer", customerId: "c1", roles: ["Customer.Admin"] }
   const page = build({ requests: loaded([request("id", { actionType: "azure_plan_create" })]), licensesEnabled: false, azureEnabled: true, links: buildLinks(customer) })
   assert.equal(cell(page, "Orders").headline, "1 open")
-  assert.equal(page.attention[0].href, "/azure#requests")
+  assert.equal(page.attention[0].href, "/orders")
   const stored = { ...data, customers: [{ ...storedRow, licenses: null, azureRequests: { waiting: 1 } }] }
-  assert.equal(storedAttention(stored, customer).items[0].href, "/azure#requests")
+  assert.equal(storedAttention(stored, customer).items[0].href, "/orders")
 })
 
 test("a customer role sees only its own areas, without a hint that something is turned off", () => {

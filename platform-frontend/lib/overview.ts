@@ -148,7 +148,7 @@ export function buildOverview(input: OverviewInput): Overview {
   const inactive = Boolean(input.customerStatus) && status(input.customerStatus) !== "active"
   const requestsEnabled = !inactive && (licensesEnabled || Boolean(azureEnabled))
   const partnerAdmin = partner && Boolean(input.partnerAdmin)
-  const orders = licensesEnabled || partnerAdmin ? links.orders : `${links.azure}#requests`
+  const orders = links.orders
   const open = (requestsEnabled ? requests ?? [] : []).filter(isOpenLicenseRequest)
   const waiting = open.filter(awaitsApproval).length
   const approved = partner ? open.filter(item => status(item.status) === "approved").length : 0

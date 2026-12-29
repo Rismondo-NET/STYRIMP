@@ -47,11 +47,7 @@ export function activityHref(input: NavigationInput, item: ActivityItem) {
   if (platform && (!admin || !input.roles.includes("Partner.Admin"))) return
   if (admin && !customerId && !platform && destination !== "billing") return
   if (!admin && destination === "devices" && !input.autopilotEnabled) return
-  if (destination === "orders" && azureOnly(input)) {
-    const query = item.requestId ? "?requestId=" + encodeURIComponent(item.requestId) : ""
-    return `${buildConsoleLinks(input).azure}${query}#requests`
-  }
-  if (!admin && (destination === "orders" || destination === "subscriptions") && !input.licensesEnabled) return
+  if (!admin && (destination === "orders" || destination === "subscriptions") && !input.licensesEnabled && !(destination === "orders" && azureOnly(input))) return
   const href = buildConsoleLinks({ ...input, customerId: customerId ?? input.customerId })[destination]
   return destination === "orders" && item.requestId ? href + (href.includes("?") ? "&" : "?") + "requestId=" + encodeURIComponent(item.requestId) : href
 }

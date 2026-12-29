@@ -1,5 +1,6 @@
 import { awaitsApproval } from "@/lib/dashboard-data"
-import type { RequestSender } from "@/components/licenses/RequestsTable"
+import { escapeExportCsvCell } from "@/lib/csv-export"
+import type { RequestSender, RequestItem } from "@/components/licenses/RequestsTable"
 import type { Inventory } from "@/components/azure/AzureWorkspace"
 import type { LicenseCommerceActionSummary as Row } from "@/types/customers"
 
@@ -28,9 +29,18 @@ export function previewRights(row: Row, admin: boolean, viewer: boolean) {
 }
 
 /** Synthetic data stays inside this preview, including new Azure rows. */
-export function commercePreview(rows: Row[], customerId: string, admin: boolean, mode: string): RequestSender {
+export function commercePreview(rows: RequestItem[], customerId: string, admin: boolean, mode: string, state?: string | null): RequestSender {
+  let failNext = state === "partial"
   const records = new Map(rows.map(row => [row.id, row]))
   return async (path, init) => {
+    if (path.startsWith("/api/v1/admin/requests/")) {
+      const query = new URLSearchParams(path.split("?")[1])
+      if (state === "error" || failNext && query.has("cursor")) {
+        failNext = false
+        return new Response(null, { status: 503 })
+      }
+      return previewPage(Array.from(records.values()), query)
+    }
     const data = init?.body ? JSON.parse(String(init.body)) : {}
     const now = new Date().toISOString()
     const user = admin ? "Robin Admin" : "Ava Richter"
@@ -55,4 +65,37 @@ export function commercePreview(rows: Row[], customerId: string, admin: boolean,
     records.set(updated.id, updated)
     return Response.json(updated)
   }
+}
+
+function previewPage(rows: RequestItem[], query: URLSearchParams) {
+  const search = query.get("search")?.trim().toLowerCase()
+  const category = query.get("status") ?? "open"
+  const sort = query.get("sort") ?? "updated"
+  const sign = query.get("direction") === "desc" ? -1 : 1
+  const cells = (row: RequestItem): Record<string, string | number> => ({
+    request: row.targetAzureSubscriptionName || row.productTitle || row.targetSkuId || "Subscription",
+    creator: row.createdByDisplayName || "Not recorded", customer: row.customerName ?? "",
+    quantity: row.requestedQuantity ?? row.requestedSeatDelta ?? 0, created: row.createdAt, updated: row.updatedAt,
+    status: awaitsApproval(row) ? "pending_approval" : row.status,
+    actions: row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
+  })
+  const filtered = rows.filter(row => (!query.get("type") || row.actionType === query.get("type")) &&
+    (!search || [...Object.values(cells(row)), row.confirmationNote, row.decisionNote].join(" ").toLowerCase().includes(search)))
+  const matches = (row: RequestItem, key: string) => key === "all" || (key === "open"
+    ? awaitsApproval(row) || row.status === "approved" : cells(row).status === key)
+  const counts = Object.fromEntries(["open", "all", "pending_approval", "approved", "executed", "rejected", "cancelled", "failed"]
+    .map(key => [key, filtered.filter(row => matches(row, key)).length]))
+  const ordered = filtered.filter(row => matches(row, category)).sort((a, b) => {
+    const left = cells(a)[sort], right = cells(b)[sort]
+    return left === right ? a.id.localeCompare(b.id) : (left < right ? -sign : sign)
+  })
+  if (query.has("columns")) {
+    const keys = query.get("columns")!.split(",")
+    const lines = ordered.map(row => keys.map(key => escapeExportCsvCell(String(cells(row)[key]))).join(","))
+    return new Response([keys.join(","), ...lines].join("\n"), { headers: { "Content-Type": "text/csv" } })
+  }
+  const start = ordered.findIndex(row => row.id === query.get("cursor")) + 1
+  const items = ordered.slice(start, start + 50)
+  return Response.json({ items, counts, total: ordered.length, linked: rows.find(row => row.id === query.get("requestId")) ?? null,
+    nextCursor: start + 50 < ordered.length ? items.at(-1)?.id : null })
 }

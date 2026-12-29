@@ -222,7 +222,8 @@ test("a month without the selected subscription explains itself and keeps the mo
 test("a customer with Azure but without Licenses finds its requests on Orders", async () => {
   state = { roles: ["Customer.Admin"], modules: ["azure"] }
   calls.length = 0
-  assert.equal((await get("/orders")).location, "/azure#requests")
+  assert.equal((await get("/orders")).status, 200)
+  assert.ok(calls.some(call => call.includes("/azure/actions")))
   assert.ok(!calls.some(call => call.includes("/licenses/actions")))
 })
 test("a billing reader that opens /activity reads that the role does not include it", async () => {
@@ -446,9 +447,7 @@ test("customer pages agree with the menu and search for every role and module co
         const menu = new RegExp(`href="${path}[?"]`).test(nav)
         assert.equal(commands.some(item => item.href === path), menu, context)
         if (key === "orders" && !opens("licenses") && opens("azure")) {
-          assert.equal(page.location, "/azure#requests", context)
-          assert.equal(menu, false, context)
-          return
+          assert.equal(menu, true, context)
         }
         assert.equal(page.status, 200, context)
         assert.ok(main, context)
