@@ -84,9 +84,18 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
     {
         var syncLookup = await BuildSyncLookupAsync(cancellationToken);
 
-        var customers = await dbContext.Customers
-            .AsNoTracking()
-            .OrderBy(customer => customer.Name)
+        var customers = await CustomerRows().ToListAsync(cancellationToken);
+        return customers.Select(customer => ApplySyncSummary(customer, syncLookup.GetValueOrDefault(customer.Id))).ToArray();
+    }
+
+    public async Task<CustomerListItem?> SelectedCustomerAsync(Guid? id, CancellationToken cancellationToken)
+    {
+        var row = await CustomerRows().FirstOrDefaultAsync(c => id == null || c.Id == id, cancellationToken);
+        return row == null ? null : ApplySyncSummary(row, await BuildSyncSummaryAsync(row.Id, cancellationToken));
+    }
+
+    private IQueryable<CustomerListItem> CustomerRows() =>
+        dbContext.Customers.AsNoTracking().OrderBy(customer => customer.Name).ThenBy(customer => customer.Id)
             .Select(customer => new CustomerListItem
             {
                 Id = customer.Id,
@@ -102,11 +111,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
                 LicensesLastSyncStatus = customer.LicensesLastSyncStatus,
                 LicensesLastSyncError = customer.LicensesLastSyncError,
                 LicensesCommerceMode = customer.LicensesCommerceMode
-            })
-            .ToListAsync(cancellationToken);
-
-        return customers.Select(customer => ApplySyncSummary(customer, syncLookup.GetValueOrDefault(customer.Id))).ToArray();
-    }
+            });
 
     public async Task<CustomerDetail?> GetCustomerAsync(Guid customerId, CancellationToken cancellationToken = default)
     {

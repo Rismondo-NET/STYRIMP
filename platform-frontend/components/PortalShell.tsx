@@ -34,6 +34,7 @@ type PortalShellProps = {
   /** Partner pages: the customer that is being worked on, and the ones to switch to. */
   customerId?: string | null
   unavailableId?: string
+  hasCustomers?: boolean
   customers?: readonly (SwitcherCustomer & { licensesCommerceMode?: string | null })[]
   /** The page can show every customer at once. */
   allCustomers?: boolean
@@ -58,7 +59,7 @@ const roleLabels: Record<string, string> = {
   "Customer.Viewer": "Viewer",
 }
 
-export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, autopilotEnabled, customerId, unavailableId, customers, allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
+export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, autopilotEnabled, customerId, unavailableId, customers, hasCustomers = Boolean(customers?.length), allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
   const isAdmin = variant === "admin"
   const canManageSecrets = isAdmin && hasPartnerAdminRole(me.roles)
   const commerceMode = (isAdmin ? customers?.find((customer) => customer.id === customerId) : me.customer)?.licensesCommerceMode
@@ -89,10 +90,10 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
     <AlertProvider software={software} key={me.userId} userId={me.userId} preview={preview}>
     <div className="portal-main">
       <header className="portal-topbar">
-        <CommandPalette commands={buildCommands(input, customers)} preview={preview} deviceCapabilitiesPath={deviceCapabilitiesPath({ variant, customerId: isAdmin ? customerId : me.customerId })} />
+        <CommandPalette commands={buildCommands(input, preview ? customers : [])} searchCustomers={isAdmin && !preview && hasCustomers} preview={preview} deviceCapabilitiesPath={deviceCapabilitiesPath({ variant, customerId: isAdmin ? customerId : me.customerId })} />
         <div className="portal-context">{!isAdmin ? me.customer?.name || "Customer portal"
           : active === "settings" ? "MSP settings · All customers"
-          : customers?.length || active === "billing" ? <ConsoleCustomerSwitcher billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
+          : hasCustomers || active === "billing" ? <ConsoleCustomerSwitcher hasCustomers={hasCustomers} preview={preview} billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
           : unavailableId ? "Customer unavailable" : "Partner console"}</div>
         <div className="topbar-actions">
           <AttentionPanel key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}

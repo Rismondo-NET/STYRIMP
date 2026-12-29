@@ -29,5 +29,16 @@ export async function checkCustomers({ visit, resize, evaluate, wait }) {
     assert.equal(requests[2].get("search"), "Company 12")
     assert.equal(requests[3].get("module"), "costs")
     assert.equal(requests[4].get("direction"), "desc")
+    await evaluate('document.querySelector(".customer-switcher-trigger").click()')
+    const options = 'document.querySelectorAll(".customer-switcher-option")'
+    await wait(options + ".length === 50")
+    await evaluate(options + "[49].scrollIntoView()")
+    await wait(options + ".length === 100")
+    await change(".customer-switcher-search input", "Company 124")
+    await wait(options + '.length === 1 && ' + options + '[0].innerText.includes("124")')
+    const picker = (await evaluate(calls)).filter(path => path.includes("/picker?"))
+    assert.equal(picker.length, 3)
+    assert.match(picker[1], /cursor=/)
+    assert.match(picker[2], /search=Company\+124/)
   }
 }

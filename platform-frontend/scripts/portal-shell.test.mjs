@@ -114,23 +114,34 @@ test("the session cookie carries just the validated ID through Settings and is r
     "next/navigation": { useSearchParams: () => null },
   }, { document, URL, location, setTimeout: run => run(), window: { history: { replaceState: (_, __, url) => { location.href = String(url) } } } }).default
   const me = { userId: "user-1" }
-  const customers = [{ id: "c1", name: "First" }, { id: "c2", name: "Second" }]
+  const customers = [{ id: "00000000-0000-0000-0000-000000000001", name: "First" }, { id: "00000000-0000-0000-0000-000000000002", name: "Second" }]
   remember({ ...me, customerId: customers[1].id })
-  assert.equal(document.cookie, selection.customerCookie(me.userId) + "=c2; Path=/msp; SameSite=Lax; Secure")
+  assert.equal(document.cookie, selection.customerCookie(me.userId) + "=00000000-0000-0000-0000-000000000002; Path=/msp; SameSite=Lax; Secure")
   // The address keeps this tab on its customer when another tab chooses a different one.
-  assert.equal(location.href, "https://console.example.test/msp/licenses?tab=shop&customerId=c2#cart")
-  remember({ ...me, customerId: "c1" })
-  assert.match(location.href, /customerId=c2/)
-  remember({ ...me, customerId: "c2" })
+  assert.equal(location.href, "https://console.example.test/msp/licenses?tab=shop&customerId=00000000-0000-0000-0000-000000000002#cart")
+  remember({ ...me, customerId: "00000000-0000-0000-0000-000000000001" })
+  assert.match(location.href, /customerId=00000000-0000-0000-0000-000000000002/)
+  remember({ ...me, customerId: "00000000-0000-0000-0000-000000000002" })
   const { loadPartnerShell, loadPartnerScope } = load("../lib/partner-scope.ts", {
     "next/headers": { headers: () => new Headers({ cookie: document.cookie.split(";")[0] }) },
     "@/lib/customer-selection": selection, "@/lib/internal-api": { loadMe: () => me },
-    "@/lib/overview-loader": { loadOptionalJson: () => ({ data: customers }) },
+    "@/lib/overview-loader": { loadOptionalJson: path => {
+      assert.match(path, /^\/api\/v1\/admin\/customers\/selection\?customerId=/)
+      const id = path.split("=")[1]
+      return { data: { customer: customers.find(c => c.id === id) ?? null, hasCustomers: customers.length > 0 } }
+    } },
   })
-  assert.equal((await loadPartnerShell({ searchParams: Promise.resolve({}) })).customerId, "c2")
-  assert.equal((await loadPartnerScope("c1")).customer.id, "c1")
+  assert.equal((await loadPartnerShell({ searchParams: Promise.resolve({}) })).customerId, "00000000-0000-0000-0000-000000000002")
+  assert.equal((await loadPartnerScope("00000000-0000-0000-0000-000000000001")).customer.id, "00000000-0000-0000-0000-000000000001")
   customers.pop()
   assert.equal((await loadPartnerScope()).problem, "unknown")
+  const all = await loadPartnerShell({ searchParams: Promise.resolve({ customerId: "all" }) }, { allCustomers: true })
+  assert.equal(all.hasCustomers, true)
+  assert.equal(all.customers.length, 0)
+  assert.equal(all.unavailableId, undefined)
+  assert.equal((await loadPartnerScope(["invalid"])).problem, "unknown")
+  customers.pop()
+  assert.equal((await loadPartnerScope()).problem, "empty")
 })
 
 test("customer access and verification proxies require the exact admin role and origin", async () => {
@@ -225,4 +236,15 @@ test("partner navigation follows the shared order and omits inaccessible groups"
   const groups = roles => navigation.buildNavigation({ variant: "admin", roles }).map(group => group.label ?? group.items[0].label)
   assert.deepEqual(groups(["Partner.Admin"]), order.map(label => label.replace("{section}", STYRIMP.section)))
   assert.deepEqual(groups(["Partner.DeviceOperator"]), ["Overview", "Services", "Operations"])
+})
+
+test("partner pages never request the full customer inventory or use global pricing for a single customer", () => {
+  const pages = new URL("../app/(admin)/msp/", import.meta.url)
+  for (const path of fs.readdirSync(pages, { recursive: true }).filter(path => path.endsWith("page.tsx"))) {
+    const source = fs.readFileSync(new URL(path, pages), "utf8")
+    assert.doesNotMatch(source, /["'`]\/api\/admin\/customers["'`]/, path)
+    if (path !== "settings/pricing/page.tsx") assert.doesNotMatch(source, /billing \+ "\/customers"/, path)
+  }
+  assert.doesNotMatch(fs.readFileSync(new URL("../lib/partner-scope.ts", import.meta.url), "utf8"), /"\/api\/admin\/customers"/)
+  assert.doesNotMatch(fs.readFileSync(new URL("../components/AdminLicensesPage.tsx", import.meta.url), "utf8"), /\("\/customers"\)/)
 })

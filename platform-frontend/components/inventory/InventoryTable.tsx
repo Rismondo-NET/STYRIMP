@@ -218,7 +218,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const [snapshot, setSnapshot] = useState<T>()
   const current = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
   const item = current ?? (props.retainDetail && active && snapshot?.id === active ? snapshot : undefined)
-  if (props.retainDetail && current && current.id !== snapshot?.id) setSnapshot(current)
+  if (props.retainDetail && current && current !== snapshot) setSnapshot(current)
   if (!active && snapshot) setSnapshot(undefined)
   if (query !== previous) {
     setPrevious(query)

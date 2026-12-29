@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Infrastructure;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.API.Routes;
 
@@ -11,7 +12,7 @@ public static class CustomerListRoutes
     private const int Size = 50;
     private sealed record Position(Guid Id, string? Key);
 
-    private static bool Valid(IQueryCollection query, params string[] keys) =>
+    internal static bool Valid(IQueryCollection query, params string[] keys) =>
         query.All(pair => keys.Contains(pair.Key) && pair.Value.Count == 1 && !pair.Value.ToString().Any(char.IsControl))
         && query["search"].ToString().Length <= 256;
 
@@ -19,6 +20,44 @@ public static class CustomerListRoutes
     {
         IResult Invalid() => jsonMessage(400, "Check the customer filters or reload the list and try again.");
         IResult Forbidden() => jsonMessage(403, "You do not have permission to view these customers.");
+
+        app.MapGet(Root + "/{customerId:guid}/pending-access", async Task<IResult> (Guid customerId, HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
+            if (http.Request.Query.Count != 0) return Invalid();
+            var row = await db.Customers.Where(c => c.Id == customerId).Select(c => new
+            {
+                c.Id, c.Name, oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                    .Min(i => (DateTimeOffset?)i.RequestedAt)
+            }).SingleOrDefaultAsync(token);
+            return row == null ? jsonMessage(404, "This customer is unavailable. Choose another customer.") : Results.Ok(row);
+        }).RequireAuthorization();
+
+        app.MapGet(Root + "/overview", async Task<IResult> (HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
+            if (http.Request.Query.Count != 0) return Invalid();
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            // The alert snapshot has names and order counts. Verify its exact membership and module scope using IDs only.
+            var groups = await db.Customers.GroupBy(c => new
+            {
+                c.Status, Devices = c.AllowedModules.Contains("autopilot"),
+                Licenses = c.AllowedModules.Contains("licenses") || c.AllowedModules.Contains("azure")
+            }).Select(g => new { g.Key.Status, g.Key.Devices, g.Key.Licenses, Ids = g.Select(c => c.Id).ToArray() }).ToListAsync(token);
+            var active = groups.Where(g => g.Status == "active").Sum(g => g.Ids.Length);
+            var single = active == 1 ? await db.Customers.Where(c => c.Status == "active")
+                .Select(c => new { c.Id, c.Name, c.Status }).SingleAsync(token) : null;
+            var devices = Inventory(db, "", "", "", "", "customer").Where(c => c.AllowedModules.Contains("autopilot"));
+            var totals = await devices.Where(c => c.Status == "active").GroupBy(c => 1)
+                .Select(g => new { Missing = g.Count(c => c.AutopilotPartnerCenterLastSyncedAt == null),
+                    Registered = g.Sum(c => c.AutopilotPartnerCenterDeviceCount) }).SingleOrDefaultAsync(token);
+            var failures = await devices.Where(c => c.DeviceFailed).OrderBy(c => c.Name).ThenBy(c => c.Id)
+                .Select(c => new { c.Id, c.Name, c.Status, c.AutopilotPartnerCenterLastFailedAt }).ToListAsync(token);
+            await tx.CommitAsync(token);
+            return Results.Ok(new { groups, active, single, failures, registered = totals?.Missing == 0 ? totals.Registered : (int?)null });
+        }).RequireAuthorization();
 
         app.MapGet(Root + "/page", async Task<IResult> (HttpContext http, PlatformDbContext db, CancellationToken token) =>
         {
@@ -73,7 +112,7 @@ public static class CustomerListRoutes
         DateTimeOffset? AutopilotPartnerCenterLastSyncedAt, DateTimeOffset? AutopilotPartnerCenterLastFailedAt,
         bool LicensesSyncEnabled, DateTimeOffset? LicensesLastSyncSuccessAt, string? LicensesLastSyncStatus,
         string LicensesCommerceMode, decimal? MarkupPercent, decimal? EffectiveMarkup, decimal? EffectiveAzureMarkup,
-        [property: JsonIgnore] string? SortKey);
+        [property: JsonIgnore] string? SortKey, [property: JsonIgnore] bool DeviceFailed);
 
     // Empty device inventories still have successful audits. Compare at the millisecond precision of Date.parse.
     // The cursor uses fixed-width UTC timestamps and shifted hundredths for signed numeric(6,2) markups.
@@ -97,8 +136,11 @@ public static class CustomerListRoutes
                 LEFT JOIN devices d ON d.customer_id = c.id LEFT JOIN attempts a ON a.customer_id = c.id
                 WHERE ({ordering} = '' OR c.licenses_commerce_mode = {ordering})
                     AND ({search} = '' OR strpos(lower(c.name), lower({search})) > 0 OR strpos(lower(c.tenant_id), lower({search})) > 0)
+            ), states AS (
+                SELECT *, (failed IS NOT NULL AND (synced IS NULL OR date_trunc('milliseconds', failed) > date_trunc('milliseconds', synced))) AS device_failed
+                FROM inventory
             )
-            SELECT id AS "Id", name AS "Name", tenant_id AS "TenantId", status AS "Status", allowed_modules AS "AllowedModules",
+            SELECT device_failed AS "DeviceFailed", id AS "Id", name AS "Name", tenant_id AS "TenantId", status AS "Status", allowed_modules AS "AllowedModules",
                 autopilot_partner_center_sync_enabled AS "AutopilotPartnerCenterSyncEnabled", devices AS "AutopilotPartnerCenterDeviceCount",
                 synced AS "AutopilotPartnerCenterLastSyncedAt", failed AS "AutopilotPartnerCenterLastFailedAt",
                 licenses_sync_enabled AS "LicensesSyncEnabled", licenses_last_sync_success_at AS "LicensesLastSyncSuccessAt",
@@ -122,11 +164,11 @@ public static class CustomerListRoutes
                     WHEN 'licenseSync' THEN to_char(licenses_last_sync_success_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
                     ELSE lower(name)
                 END AS "SortKey"
-            FROM inventory
+            FROM states
             WHERE ({module} = '' OR {module} = ANY(modules)) AND (
                 {sync} = '' OR ({sync} = 'off' AND (NOT autopilot_partner_center_sync_enabled OR NOT licenses_sync_enabled))
                 OR ({sync} = 'failed' AND (
-                    (failed IS NOT NULL AND (synced IS NULL OR date_trunc('milliseconds', failed) > date_trunc('milliseconds', synced)))
+                    device_failed
                     OR lower(btrim(licenses_last_sync_status, U&' \0009\000a\000b\000c\000d\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000\feff')) IN ('failed', 'error'))))
             """);
 }

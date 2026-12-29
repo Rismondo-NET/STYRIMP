@@ -53,6 +53,8 @@ function buildForwardHeaders(
 
 function buildResponseHeaders(response: Response) {
   const headers = new Headers()
+  if (response.headers.get("cache-control")?.split(",").some(value => value.trim().toLowerCase() === "no-store"))
+    headers.set("Cache-Control", "no-store")
 
   for (const name of ["content-type", "content-disposition", "retry-after"]) {
     const value = response.headers.get(name)

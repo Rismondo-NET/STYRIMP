@@ -16,16 +16,16 @@ export default async function CustomerAdminPage({ searchParams }: { searchParams
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
 
   const { customerId, added } = await searchParams
-  const { me, customers, customer: selected, requestedId, problem, unavailableId } = await loadPartnerScope(customerId)
+  const { me, customers, hasCustomers, customer: selected, requestedId, problem, unavailableId } = await loadPartnerScope(customerId, false)
   const customer = requestedId ? selected : null
   const [detail, settings, prices, schedule] = customer ? await Promise.all([
     loadOptionalJson<CustomerDetail>(`/api/admin/customers/${customer.id}`),
     loadOptionalJson<Settings>(billing + "/settings"),
-    loadOptionalJson<Customer[]>(billing + "/customers"),
+    loadOptionalJson<Customer>(billing + "/customers/" + customer.id),
     loadOptionalJson<SyncSchedule>("/api/v1/admin/licenses/sync/schedule"),
   ]) : []
-  const price = prices?.data?.find((item) => item.id === customer?.id)
-  return <PortalShell variant="admin" active="customers" me={me} customers={customers} customerId={customer?.id} unavailableId={unavailableId} title={detail?.data ? undefined : "Customer"}>
+  const price = prices?.data
+  return <PortalShell variant="admin" active="customers" me={me} hasCustomers={hasCustomers} customers={customers} customerId={customer?.id} unavailableId={unavailableId} title={detail?.data ? undefined : "Customer"}>
     {!customer ? problem === "failed" ? <CustomerUnavailable problem="failed" canAdd />
       : <div className="empty-panel" role="status">{requestedId ? "This customer is no longer available. Choose another customer." : "Choose a customer to see their settings."}{" "}
         <a className="summary-link" href={buildLinks({ variant: "admin", roles: [] }).customers}>Open Customers</a></div>

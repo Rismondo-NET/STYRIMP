@@ -8,7 +8,7 @@ import { everyCustomer } from "@/lib/customer-selection"
 import { switchedAddress, type SwitcherCustomer } from "@/lib/customer-switcher"
 
 /** The one place to change the customer. It stays on the page that is open. */
-export default function ConsoleCustomerSwitcher({ customers, customerId, allCustomers, unavailable, billing }: { billing?: boolean; customers: readonly SwitcherCustomer[]; customerId: string | null; allCustomers?: boolean; unavailable?: boolean }) {
+export default function ConsoleCustomerSwitcher({ customers, customerId, allCustomers, unavailable, billing, hasCustomers, preview }: { hasCustomers: boolean; preview: boolean; billing?: boolean; customers: readonly SwitcherCustomer[]; customerId: string | null; allCustomers?: boolean; unavailable?: boolean }) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -16,7 +16,7 @@ export default function ConsoleCustomerSwitcher({ customers, customerId, allCust
   const [pending, startTransition] = useTransition()
   const open = (id: string) => startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
   if (billing && params.get("tab") === "usage") return <>MSP settings · All customers</>
-  if (!customers.length) return <>{unavailable ? "Customer unavailable" : "Partner console"}</>
-  return <CustomerSwitcher customers={customers} customerId={customerId} unavailable={unavailable} disabled={busy || pending} onSelect={open}
+  if (!hasCustomers) return <>{unavailable ? "Customer unavailable" : "Partner console"}</>
+  return <CustomerSwitcher preview={preview} customers={customers} customerId={customerId} unavailable={unavailable} disabled={busy || pending} onSelect={open}
     onSelectAll={allCustomers ? () => open(everyCustomer) : undefined} />
 }

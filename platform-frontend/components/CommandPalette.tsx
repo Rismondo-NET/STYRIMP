@@ -6,10 +6,11 @@ import { Match } from "@/components/ui/search"
 import { Search, X } from "lucide-react"
 import { useAnyBusy } from "@/lib/busy"
 import { commandIcons } from "@/components/nav-icons"
-import { COMMAND_GROUPS, filterCommands, withoutDeviceChanges, type Command } from "@/lib/navigation"
+import { useCustomerPicker } from "./useCustomerPicker"
+import { buildLinks, COMMAND_GROUPS, filterCommands, withoutDeviceChanges, type Command } from "@/lib/navigation"
 import type { AutopilotCapabilitiesResponse } from "@/types/autopilot"
 
-export default function CommandPalette({ commands, deviceCapabilitiesPath, preview = false }: { commands: Command[]; deviceCapabilitiesPath?: string; preview?: boolean }) {
+export default function CommandPalette({ commands, deviceCapabilitiesPath, preview = false, searchCustomers }: { searchCustomers?: boolean; commands: Command[]; deviceCapabilitiesPath?: string; preview?: boolean }) {
   const router = useRouter()
   // A command can lead to another customer. That waits until the page has saved.
   const busy = useAnyBusy()
@@ -23,7 +24,12 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   // The path that allowed device changes, so an answer never counts for another customer.
   const [allowedPath, setAllowedPath] = useState<string>()
   const deviceChanges = preview || (deviceCapabilitiesPath !== undefined && allowedPath === deviceCapabilitiesPath)
-  const results = filterCommands(deviceChanges ? commands : withoutDeviceChanges(commands), query)
+  const [opened, setOpened] = useState(false)
+  const picker = useCustomerPicker(opened && !!searchCustomers, query, undefined, "commands")
+  const choices: Command[] = searchCustomers ? picker.items.map(item => ({
+    label: item.name, hint: "Customer", icon: "customer", href: buildLinks({ variant: "admin", roles: [], customerId: item.id }).overview,
+  })) : []
+  const results = filterCommands([...(deviceChanges ? commands : withoutDeviceChanges(commands)), ...choices], query)
 
   const updateQuery = useCallback((value: string) => {
     setQuery(value)
@@ -34,6 +40,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   const open = useCallback(() => {
     previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     updateQuery("")
+    setOpened(true)
     dialogRef.current?.showModal()
     input.current?.focus()
   }, [updateQuery])
@@ -86,7 +93,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
     <button type="button" className="command-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" disabled={busy} onClick={open}>
       <Search aria-hidden="true" /><span className="command-trigger-label">Search or run an action</span><kbd>Ctrl K</kbd>
     </button>
-    <dialog ref={dialogRef} onClose={() => previous.current?.focus({ preventScroll: true })} className="command-dialog" aria-label="Search or run an action" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+    <dialog ref={dialogRef} onClose={() => { setOpened(false); previous.current?.focus({ preventScroll: true }) }} className="command-dialog" aria-label="Search or run an action" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
       <div>
         <div className="command-search">
           <Search aria-hidden="true" />
@@ -96,7 +103,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
           {query ? <button className="command-clear" type="button" onClick={() => { updateQuery(""); input.current?.focus() }}>Clear</button> : null}
           <button type="button" className="command-dismiss" aria-label="Close search" onClick={() => dialogRef.current?.close()}><X aria-hidden="true" size={18} /></button>
         </div>
-        <ul ref={list} id={listId} className="command-results" role="listbox" aria-label="Results">
+        <ul onScroll={picker.scroll} ref={list} id={listId} className="command-results" role="listbox" aria-label="Results">
           {(query.trim() ? [{ hint: null, label: "Results" }] : COMMAND_GROUPS).map(({ hint, label }) => {
             const start = hint ? results.findIndex(command => command.hint === hint) : 0
             if (start < 0 || !results.length) return null
@@ -117,7 +124,9 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
           })}
         </ul>
         <span className="sr-only" role="status">{results.length ? `${results.length} results` : ""}</span>
-        {results.length ? null : <p className="command-empty" role="status">Nothing matches “{query}”. Try the name of a page or an action.</p>}
+        {searchCustomers && picker.failure ? <p role="alert">Could not load customers. <button onClick={picker.retry}>Retry loading</button></p>
+          : searchCustomers && picker.loading ? <p role="status">Loading customers...</p>
+          : results.length ? null : <p className="command-empty" role="status">Nothing matches “{query}”. Try the name of a page or an action.</p>}
         <p className="command-keys" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></p>
       </div>
     </dialog>

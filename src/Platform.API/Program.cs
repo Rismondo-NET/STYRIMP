@@ -859,6 +859,7 @@ app.MapCustomerIdentityRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapCustomerListRoutes(JsonMessage);
+app.MapCustomerPickerRoutes(JsonMessage);
 app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
