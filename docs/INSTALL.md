@@ -544,13 +544,14 @@ sudo ./backup.sh
 now=20260102-030000   # the time backup.sh printed
 sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$now" "$keep"
 sudo bash -c '. ./lib.sh; set -e
-  for time in "$2" "$3"; do ls "$1"/*-db-"$time".dump "$1"/*-storage-"$time".tar.gz "$1"/*-env-"$time".env; done
+  for time in "$2" "$3"; do ls "$1"/*-db-"$time".dump "$1"/*-storage-"$time".tar.gz "$1"/*-env-"$time".env "$1"/*-client-secrets-"$time".tar.gz; done
   for file in "$1"/*.dump; do compose exec -T postgres pg_restore --file=/dev/null < "$file"; done
   for file in "$1"/*.tar.gz; do tar -tzf "$file" > /dev/null; done
   echo "Every archive can be read."' bash "$keep" "$stamp" "$now"
 ```
 
-Continue only after **Every archive can be read.** and restore from the files in `$keep`. This finds a
+Continue only after **Every archive can be read.** and restore from the files in `$keep`.
+A set from before STYRIMP stored client secrets has no `client-secrets` archive. Leave that name out then. This finds a
 cut-off file, but it does not prove that the restore will succeed. Keep the folder until STYRIMP works
 with the restored data.
 

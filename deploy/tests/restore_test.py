@@ -29,6 +29,9 @@ case "$action $*" in
   "exec -T postgres df"*) echo "x 1 1 ${FREE:-99999999} 1% /" ;;
   "exec -T postgres pg_dump"*) fail copy; shift 2; exec "$@" ;;
   "exec -T postgres pg_restore -U"*) shift 2; fail restore; exec "$@" ;;
+  "exec -T postgres psql"*) shift 2
+    text=$(cat); case "$text" in *"count(*) FROM pg_database WHERE datname = "*) fail lookup ;; esac
+    printf '%s\n' "$text" | "$@" ;;
   "exec -T postgres"*) shift 2; exec "$@" ;;
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
   "run "*" migrate") fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed')" ;;
@@ -178,6 +181,8 @@ class RestoreTests(unittest.TestCase):
         site = self.site
         site.sql("postgres", "DROP DATABASE styrimp")
         # A failure never leaves the restored database next to the old files.
+        self.assertIn("Nothing was changed", site.restore(FAIL="lookup").stderr)
+        self.assertFalse(site.journal.exists())
         for part in ("storage", "ready"):
             result = site.restore(FAIL=part)
             self.assertNotEqual(result.returncode, 0)

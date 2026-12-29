@@ -243,7 +243,12 @@ compose exec -T postgres pg_restore --file=/dev/null < "$db_dump" > /dev/null 2>
   || die "Data of another restore is still present: the database $staged or $kept, or .restore- entries in a volume. Nothing was changed. See Restore safely in docs/INSTALL.md."
 
 copy=""
-if [ "$(sql <<< "SELECT count(*) FROM pg_database WHERE datname = :'db'")" = 0 ]; then before=missing; fi
+found="$(sql <<< "SELECT count(*) FROM pg_database WHERE datname = :'db'")" || found=""
+case "$found" in
+  0) before=missing ;;
+  1) before=database ;;
+  *) die "PostgreSQL did not answer. Nothing was changed. Try again." ;;
+esac
 if ! in_transaction; then
   mib() { echo $(($1 >> 20)); }
   live="$(sql <<< "SELECT coalesce((SELECT pg_database_size(datname) FROM pg_database WHERE datname = :'db'), 0)")"
