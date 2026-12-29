@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.2 · not released yet
+
+### Changed
+
+- In the partner console, Licenses > Subscriptions has a new table with counted categories, removable filters, and columns and row height that the browser remembers. Select a row to see its details and request a change.
+
 ## 0.4.1 · 29.12.2026
 
 ### New

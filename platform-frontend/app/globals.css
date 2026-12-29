@@ -1222,6 +1222,7 @@ button, input, select, textarea { font-family: inherit; }
   background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--console-shadow);
 }
 .license-exports a { display: flex; align-items: center; padding: 8px 12px; color: var(--foreground); text-decoration: none; }
+.license-exports small { padding: 8px 12px; color: var(--muted-foreground); font-size: var(--font-size-label); }
 .license-exports a:hover { background: var(--muted-surface); }
 .license-requests-stack .license-console-toolbar-compact { flex-basis: 224px; }
 @media (max-width: 900px) {

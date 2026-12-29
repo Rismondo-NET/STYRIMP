@@ -1,0 +1,80 @@
+import assert from "node:assert/strict"
+
+export async function checkInventory({ visit, resize, evaluate, wait, send }) {
+  const page = "admin-licenses?tab=subscriptions&state=inventory"
+  const rows = 'document.querySelectorAll("tbody tr")'
+  const first = rows + "[0]"
+  const count = n => wait(rows + ".length === " + n)
+  const click = selector => evaluate(`document.querySelector('${selector}').click()`)
+  const button = async name => {
+    const target = `[...document.querySelectorAll("button")].find(b => b.innerText.startsWith("${name}"))`
+    await wait(target)
+    await evaluate(target + ".click()")
+  }
+  const change = (selector, value) => evaluate(`(() => {
+    const field = document.querySelector('${selector}')
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, "${value}")
+    field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
+  })()`)
+  await resize(1280)
+  await visit(page)
+  await count(50)
+  await button("Seats / units")
+  await wait(`${first}.querySelector("small").textContent === "BUSINESS_1"`)
+  for (const n of [100, 125]) {
+    await evaluate(`${rows}[${n === 100 ? 49 : 99}].scrollIntoView()`)
+    await count(n)
+    assert.equal(await evaluate(`new Set(Array.from(${rows}, r => r.querySelector("small").textContent)).size`), n)
+  }
+  await evaluate(`${rows}[90].scrollIntoView({block:"center"})`)
+  const scroll = await evaluate("scrollY")
+  await evaluate(`${rows}[90].cells[2].click()`)
+  await wait('document.querySelector("dialog[open] h2")?.innerText === "Business Premium 91"')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await wait(`document.activeElement === ${rows}[90].querySelector("[aria-haspopup=dialog]")`)
+  assert.equal(await evaluate("scrollY"), scroll)
+  assert.equal(await evaluate('document.querySelector("thead th").getBoundingClientRect().top'), 0)
+  await button("Seats / units")
+  await count(50)
+  await wait(`${first}.querySelector("small").textContent === "BUSINESS_125"`)
+  await evaluate(`${rows}[49].scrollIntoView()`)
+  await count(100)
+  await evaluate("scrollTo(0,0)")
+  await change('input[aria-label="Search subscriptions"]', "Business")
+  await count(50)
+  await click("details:has(select) summary")
+  await change("details select", "30")
+  await wait('document.querySelector(".license-exports a").href.includes("renewal=30")')
+  // The fictional CSV carries the production export path in its fragment.
+  const path = await evaluate('document.querySelector(".license-exports a").hash.slice(1)')
+  const { pathname, searchParams: query } = new URL(path, "http://localhost")
+  assert.equal(pathname, "/api/v1/admin/licenses/export")
+  assert.ok(query.get("customerId"))
+  assert.equal(query.get("status"), "active")
+  assert.equal(query.get("search"), "Business")
+  assert.equal(query.get("renewal"), "30")
+
+  for (const width of [1280, 360, 690]) {
+    await resize(width)
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px inventory overflow")
+  }
+  await button("Columns")
+  await change('select[aria-label="Add column"]', "billing")
+  await click('[aria-label="Move up Billing"]')
+  await button("Apply")
+  await wait(`${first}.innerText.includes("monthly")`)
+  await visit(page)
+  await count(50)
+  await wait(`${first}.innerText.includes("monthly")`)
+  assert.ok(await evaluate(`${first}.innerText.indexOf("monthly") < ${first}.innerText.indexOf("Request change")`))
+  await click("tbody input")
+  await button("Show selected")
+  await count(1)
+  await wait('document.querySelector(".license-exports").textContent.includes("Selection does not change")')
+  await click(".customer-switcher-trigger")
+  await click('.customer-switcher-option[aria-selected="false"]')
+  await wait('location.search.includes("customerId=")')
+  await count(50)
+  assert.equal(await evaluate('document.querySelectorAll("tbody input:checked").length'), 0)
+}

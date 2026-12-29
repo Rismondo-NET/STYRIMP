@@ -180,6 +180,15 @@ export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
   },
 ]
 
+export const inventorySubscriptions = Array.from({ length: 125 }, (_, index) => ({
+  ...previewSubscriptions[0],
+  id: `inventory-${index}`,
+  partnerCenterSubscriptionId: `subscription-${index}`,
+  friendlyName: `Business Premium ${index + 1}`,
+  skuPartNumber: `BUSINESS_${index + 1}`,
+  quantity: index + 1,
+}))
+
 export const previewActions: LicenseCommerceActionSummary[] = [
   {
     id: "action-1",
