@@ -173,3 +173,11 @@ for (const dark of [false, true]) {
     meets("brand-graphite", "brand-white", dark, 4.5)
   })
 }
+
+test("shared console spacing, typography and shape map to local tokens", () => {
+  const reference = JSON.parse(fs.readFileSync(new URL("../../tools/console-reference.json", import.meta.url)))
+  for (const px of reference.spacingPx) assert.equal(token("space-" + px / 4), px + "px")
+  assert.equal(token("radius"), reference.controlRadiusPx + "px")
+  assert.equal(token("line-height-body"), String(reference.type.bodyLineHeight))
+  assert.deepEqual(["regular", "medium", "semibold"].map(name => Number(token("weight-" + name))), reference.type.weights)
+})

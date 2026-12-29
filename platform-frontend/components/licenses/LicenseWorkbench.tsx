@@ -656,7 +656,8 @@ export default function LicenseWorkbench({
           {customerExport && <details className="license-exports"
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
             onKeyDown={event => {
-              if (event.key !== "Escape") return
+              if (event.key !== "Escape" || !event.currentTarget.open) return
+              event.stopPropagation()
               event.currentTarget.open = false
               event.currentTarget.querySelector("summary")?.focus()
             }}>
