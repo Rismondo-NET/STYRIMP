@@ -9,6 +9,7 @@ import { encode } from "next-auth/jwt"
 import { visibleAreas } from "../lib/activity.ts"
 import { buildCommands, buildLinks, buildNavigation } from "../lib/navigation.ts"
 import { buildAttention } from "../lib/overview-attention.ts"
+import { partnerCenterPageOpen } from "../lib/partner-center-page.ts"
 import { sourceLink } from "../lib/source.ts"
 
 let webPort, apiPort, web
@@ -286,6 +287,8 @@ test("no route parameter can change the path that reaches the API", async () => 
   }
 })
 
+test("the Partner Center customers page stays closed until its design is approved", () => assert.equal(partnerCenterPageOpen, false))
+
 test("only partner administrators see discovery and its list is never cached", async () => {
   const path = "/api/v1/admin/customers/partner-center"
   state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
@@ -295,7 +298,7 @@ test("only partner administrators see discovery and its list is never cached", a
   state.roles = ["Partner.Admin"]
   const reply = await get(path)
   assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
-  assert.match((await get("/admin/customers")).body, /Partner Center customers/)
+  assert.doesNotMatch((await get("/admin/customers")).body, /Partner Center customers/)
   calls.length = 0
   assert.ok((await get(path, { method: "POST", headers: { origin: web, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}" })).status >= 400)
   assert.deepEqual(calls, [])
@@ -392,7 +395,9 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
     const url = "/admin/" + path
     const reply = await get(url)
     const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
-    assert.equal(reply.status, allowed ? 200 : 307, url)
+    const closed = path === "customers/partner-center" && !partnerCenterPageOpen
+    assert.equal(reply.status, allowed && !closed ? 200 : 307, url)
+    if (allowed && closed) assert.equal(reply.location, "/admin/customers")
   }
 })
 
