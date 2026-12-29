@@ -9,7 +9,22 @@ export function createCustomerFixtureRequest(
 ): typeof fetch {
   const customers = structuredClone(initialCustomers)
   for (const customer of customers) Object.assign(customer, { disabledModules: ["licenses"] })
-  const software = new Map(customers.map((item, index) => [item.id, { ...softwareFixture(), linked: index === 0 }]))
+  function connection(item: CustomerListItem, state: string) {
+    const linked = state !== "not_configured"
+    const problem = state === "needs_attention" ? "The FLYTIMP credential has expired or was revoked. Replace it." : null
+    const fixture = softwareFixture()
+    return {
+      ...fixture, customerId: item.id, name: item.name, tenantId: item.tenantId, status: item.status,
+      linked, state, ready: linked && !problem, showToCustomer: !!problem,
+      baseUrl: linked ? fixture.baseUrl : null, flytimpCustomerName: linked ? item.name : null,
+      summaryAt: linked ? fixture.summaryAt : null, lastAttemptAt: linked ? fixture.summaryAt : null,
+      credentialExpiresAt: linked ? fixture.credentialExpiresAt : null,
+      readyReason: linked ? problem : "Set up FLYTIMP for this customer first.",
+      userErrorReason: state === "unavailable" ? "Could not read the FLYTIMP report. Try again later." : problem,
+    }
+  }
+  const states = ["ready", "ready", "not_configured", "needs_attention", "unavailable"]
+  const software = new Map(customers.map((item, index) => [item.id, connection(item, states[index] ?? "not_configured")]))
   const users = structuredClone(initialUsers)
   const error = (message: string, status = 400) => Response.json({ message }, { status })
 
@@ -17,6 +32,7 @@ export function createCustomerFixtureRequest(
     const path = new URL(String(input), "http://preview.invalid").pathname
     const method = init?.method || "GET"
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {}
+    if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()])
     if (path === "/api/v1/admin/customers/verify" && method === "POST") {
       const name = body.tenantId?.endsWith("000005") ? "Cedar Logistics" : body.tenantId?.endsWith("000004") ? "Fabrikam Services" : "Preview customer"
       return /^[\da-f-]{36}$/i.test(body.tenantId) ? Response.json({ name }) : error("Enter a valid Microsoft Entra tenant ID.")
@@ -43,12 +59,16 @@ export function createCustomerFixtureRequest(
     if (!customer || !match) return error("No customer is available for this preview action.", 404)
     const suffix = match[2]
     if (suffix.startsWith("/flytimp")) {
-      const link = software.get(customer.id) ?? softwareFixture()
-      if (method === "DELETE") link.linked = false
-      if (suffix === "/flytimp/visibility") link.showToCustomer = body.showToCustomer
-      else if (method === "PUT") Object.assign(link, { linked: true, credentialExpiresAt: body.credentialExpiresAt })
+      const link = software.get(customer.id) ?? connection(customer, "not_configured")
+      if (suffix === "/flytimp/test") return Response.json({ flytimpCustomerId: customer.id, flytimpCustomerName: customer.name, tenantId: customer.tenantId })
+      if (method === "DELETE") Object.assign(link, connection(customer, "not_configured"))
+      else if (suffix === "/flytimp/visibility") link.showToCustomer = body.showToCustomer
+      else if (method === "PUT") Object.assign(link, connection(customer, "ready"), {
+        showToCustomer: link.baseUrl === body.baseUrl && link.showToCustomer, baseUrl: body.baseUrl, credentialExpiresAt: body.credentialExpiresAt,
+      })
+      else if (method === "POST") Object.assign(link, { ready: true, state: "ready", readyReason: null, userErrorReason: null })
       software.set(customer.id, link)
-      return Response.json(link)
+      return method === "DELETE" ? Response.json({ message: "Revoke the credential in FLYTIMP too." }) : Response.json(link)
     }
     if (!suffix && method === "GET") return Response.json({ customer, users: users[customer.id] || [] })
     if (!suffix && method === "PATCH" && typeof body.enabled === "boolean") {

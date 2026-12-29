@@ -11,7 +11,7 @@ namespace Platform.API.Routes;
 public static class FlytimpRoutes
 {
     internal sealed class NoStore;
-    private sealed record LinkInput(string? BaseUrl, string? Credential, DateOnly? CredentialExpiresAt);
+    private sealed record LinkInput(string? BaseUrl, string? Credential, DateOnly? CredentialExpiresAt, string? FlytimpCustomerId);
     private sealed record Visibility(bool? ShowToCustomer);
 
     public static void MapFlytimpRoutes(this IEndpointRouteBuilder app, Func<IEnumerable<string>, bool> hasPartnerRole,
@@ -22,12 +22,36 @@ public static class FlytimpRoutes
         {
             var http = context.HttpContext;
             var roles = http.GetRequiredResolvedRequestContext().Roles;
-            var read = http.Request.Method is "GET" or "POST";
+            var read = http.GetEndpoint()?.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>() != null;
             if (!hasPartnerRole(roles) || !read && !roles.Contains("Partner.Admin", StringComparer.Ordinal))
                 return jsonMessage(403, "You do not have permission to manage this connection.");
             try { return await next(context); }
             catch (DbUpdateConcurrencyException) { return jsonMessage(409, "The connection changed. Reload the page."); }
         });
+
+        app.MapGet("/api/v1/admin/flytimp", async (HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        {
+            if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return jsonMessage(403, "You do not have permission to manage this connection.");
+            var rows = await (from customer in db.Customers
+                              join link in db.FlytimpLinks on customer.Id equals link.CustomerId into links
+                              from link in links.DefaultIfEmpty()
+                              orderby customer.Name, customer.Id
+                              select new
+                              {
+                                  customerId = customer.Id, customer.Name, customer.TenantId, customer.Status,
+                                  linked = link != null, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
+                                  showToCustomer = link != null && link.ShowToCustomer,
+                                  link.SummaryAt, link.LastAttemptAt, link.UserErrorReason
+                              }).ToListAsync(token);
+            return Results.Ok(rows.Select(row =>
+            {
+                var health = FlytimpHealth.Check(row.linked, row.SummaryAt, row.CredentialExpiresAt, row.UserErrorReason);
+                return new { row.customerId, row.Name, row.TenantId, row.Status, row.linked, row.BaseUrl,
+                    row.FlytimpCustomerName, row.CredentialExpiresAt, row.showToCustomer, row.SummaryAt,
+                    row.LastAttemptAt, row.UserErrorReason, health.State, health.Ready, health.ReadyReason };
+            }));
+        }).RequireAuthorization().WithMetadata(new NoStore());
 
         admin.MapGet("/flytimp", (Guid customerId, PlatformDbContext db, FlytimpRefresh refresh, CancellationToken token) =>
             Status(customerId, db, refresh, false, false, token)).OpenToDeviceOperators();
@@ -53,22 +77,26 @@ public static class FlytimpRoutes
             var link = await db.FlytimpLinks.AsNoTracking().SingleOrDefaultAsync(l => l.CustomerId == id, token);
             if (portal && (link?.ShowToCustomer != true || status != "active") || manual && link == null)
                 return jsonMessage(404, "Software reporting is unavailable.");
+            var health = FlytimpHealth.Check(link != null, link?.SummaryAt, link?.CredentialExpiresAt, link?.UserErrorReason);
             if (link == null)
             {
                 var baseUrl = await db.FlytimpLinks.OrderByDescending(l => l.CreatedAt).Select(l => l.BaseUrl).FirstOrDefaultAsync(token);
-                return Results.Ok(new { linked = false, baseUrl });
+                return Results.Ok(new { linked = false, baseUrl, health.State, health.Ready, health.ReadyReason });
             }
             var refreshing = !manual && status == "active" && refresh.Due(link);
             if (refreshing) _ = refresh.Run(id, false);
             var summary = link.Summary == null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(link.Summary);
             if (portal) return Results.Ok(new { summary, link.SummaryAt, refreshing, unavailable = link.UserErrorReason != null });
-            return Results.Ok(new { linked = true, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
+            return Results.Ok(new { linked = true, health.State, health.Ready, health.ReadyReason, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
                 link.ShowToCustomer, summary, link.SummaryAt, link.LastAttemptAt, link.UserErrorReason, refreshing,
                 unavailable = link.UserErrorReason != null });
         }
 
-        admin.MapPut("/flytimp", async (Guid customerId, LinkInput input, HttpContext http, PlatformDbContext db,
-            FlytimpRefresh refresh, IAuditService audit, CancellationToken token) =>
+        admin.MapPost("/flytimp/test", Verify);
+        admin.MapPut("/flytimp", Verify);
+
+        async Task<IResult> Verify(Guid customerId, LinkInput input, HttpContext http, PlatformDbContext db,
+            FlytimpRefresh refresh, IAuditService audit, CancellationToken token)
         {
             var address = FlytimpClient.Address(input.BaseUrl);
             if (address == null) return jsonMessage(400, "Enter an HTTPS host and optional port without a path.");
@@ -83,25 +111,46 @@ public static class FlytimpRoutes
             var link = await db.FlytimpLinks.FindAsync([customerId], token);
             var adding = link == null;
             link ??= new FlytimpLink { CustomerId = customerId, CreatedAt = DateTimeOffset.UtcNow };
+            var previousAddress = link.BaseUrl;
+            var previousId = link.FlytimpCustomerId;
             link.BaseUrl = address;
             link.CredentialExpiresAt = input.CredentialExpiresAt;
             if (await refresh.Read(link, customer.TenantId, input.Credential, token) is { } error)
                 return jsonMessage(400, error);
+            if (HttpMethods.IsPost(http.Request.Method))
+                return Results.Ok(new { link.FlytimpCustomerId, link.FlytimpCustomerName, customer.TenantId });
+            if (input.FlytimpCustomerId != null && input.FlytimpCustomerId != link.FlytimpCustomerId)
+                return jsonMessage(409, "The FLYTIMP customer changed. Test the connection again.");
+            var changed = !adding && (previousAddress != address || previousId != link.FlytimpCustomerId);
+            var hidden = changed && link.ShowToCustomer;
+            if (changed)
+            {
+                link.ShowToCustomer = false;
+                // Also hide if visibility was enabled during verification.
+                db.Entry(link).Property(l => l.ShowToCustomer).IsModified = true;
+            }
             link.UserErrorReason = null;
             link.LastAttemptAt = DateTimeOffset.UtcNow;
             if (adding) db.FlytimpLinks.Add(link);
             link.UpdatedAt = DateTimeOffset.UtcNow;
             await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
-                adding ? "flytimp.linked" : "flytimp.credential.replaced", "customer", customerId, "success", Detail(link), token);
-            return Results.Ok(new { message = "Connection saved." });
-        });
+                adding ? "flytimp.linked" : "flytimp.credential.replaced", "customer", customerId, "success", Detail(link, hidden), token);
+            return Results.Ok(new { message = hidden
+                ? "Connection saved. Portal visibility was turned off. Turn it on again in Portal access."
+                : "Connection saved." });
+        }
 
         admin.MapPut("/flytimp/visibility", async (Guid customerId, Visibility input, HttpContext http,
-            PlatformDbContext db, IAuditService audit, CancellationToken token) =>
+            PlatformDbContext db, FlytimpRefresh refresh, IAuditService audit, CancellationToken token) =>
         {
             if (input.ShowToCustomer is not bool show) return jsonMessage(400, "Choose whether to show software reporting.");
+            // Showing waits for a running read or replacement, so its result is part of the check. Hiding never waits.
+            using var reservation = show ? refresh.Reserve(customerId) : null;
+            if (show && reservation == null) return jsonMessage(409, "A FLYTIMP read is in progress. Try again shortly.");
             var link = await db.FlytimpLinks.FindAsync([customerId], token);
-            if (link == null) return jsonMessage(404, "Link FLYTIMP first.");
+            var health = FlytimpHealth.Check(link != null, link?.SummaryAt, link?.CredentialExpiresAt, link?.UserErrorReason);
+            if (show && !health.Ready) return jsonMessage(409, health.ReadyReason!);
+            if (link == null) return jsonMessage(404, health.ReadyReason!);
             link.ShowToCustomer = show;
             link.UpdatedAt = DateTimeOffset.UtcNow;
             await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
@@ -120,5 +169,7 @@ public static class FlytimpRoutes
         });
     }
 
-    private static object Detail(FlytimpLink link) => new { link.BaseUrl, link.FlytimpCustomerName };
+    private static object Detail(FlytimpLink link, bool hidden = false) => hidden
+        ? new { link.BaseUrl, link.FlytimpCustomerName, visibilityTurnedOff = true }
+        : new { link.BaseUrl, link.FlytimpCustomerName };
 }

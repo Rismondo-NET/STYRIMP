@@ -72,7 +72,7 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         {
             using var response = await client.GetAsync(path, token);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new FlytimpFailure("The FLYTIMP credential has expired or was revoked. Replace it.");
+                throw new FlytimpFailure(FlytimpHealth.Rejected);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 var retry = response.Headers.RetryAfter;
@@ -88,10 +88,12 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         var directory = await Get<DirectoryList>("customers");
         if (!Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty || directory.Items == null)
             throw new JsonException();
+        if (expectedId == null && directory.Items.Length != 1)
+            throw new FlytimpFailure("Create a FLYTIMP credential for this customer only.");
         var matches = directory.Items.Where(c => Guid.TryParse(c.DirectoryId, out var id) && tenant == id).ToArray();
         if (matches.Length != 1 || string.IsNullOrWhiteSpace(matches[0].Id) ||
             expectedId != null && matches[0].Id != expectedId)
-            throw new FlytimpFailure("FLYTIMP must have exactly one matching customer. Check the directory and credential scope.");
+            throw new FlytimpFailure(FlytimpHealth.Mismatch);
         var customer = matches[0];
         var id = customer.Id!;
         if (!Regex.IsMatch(id, @"^[a-zA-Z0-9_-]{1,128}\z") || id.Contains(credential, StringComparison.Ordinal))

@@ -954,6 +954,7 @@ button, input, select, textarea { font-family: inherit; }
 :where(.customer-back) > svg { width: 16px; height: 16px; margin-left: -4px; }
 .customer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; }
 .customer-column { display: grid; gap: 20px; min-width: 0; }
+.flytimp-connection { overflow-wrap: anywhere; }
 #software { overflow-wrap: anywhere; }
 #software .overview-row { flex-wrap: wrap; }
 .customer-panel-wide { grid-column: 1 / -1; }

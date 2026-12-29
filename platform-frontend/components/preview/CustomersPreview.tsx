@@ -10,17 +10,17 @@ import { buildLinks } from "@/lib/navigation"
 import type { Customer, Settings } from "@/lib/billing"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
 import { createCustomerFixtureRequest } from "./customer-request"
-import { autopilotCustomers, customerUsers, previewScope } from "./fixtures"
+import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
 
 const settings: Settings = { market: "AT", currency: "EUR", markupPercent: 12.5, azureMarkupPercent: 10, month: "2026-12-01", countries: { AT: "Austria", DE: "Germany", FR: "France" } }
-const pricing: Customer[] = autopilotCustomers.map(({ id, name }, index) => {
+const pricing: Customer[] = softwareCustomers.map(({ id, name }, index) => {
   const own = index ? { market: "DE", markupPercent: 0 } : { market: null, markupPercent: null }
   return { id, name, enabled: !index, azureEnabled: !index, effectiveAzureMarkup: index ? 0 : 10, azureMarkupPercent: index ? 0 : null, showPrices: !index, ...own, effectiveCurrency: "EUR", effectiveMarket: own.market ?? settings.market, effectiveMarkup: own.markupPercent ?? settings.markupPercent }
 })
 
 export default function CustomersPreview({ customerId, state, single, discovery }: { discovery?: boolean; customerId?: string; state?: string; single?: boolean }) {
   const [created, setCreated] = useState<CustomerListItem>()
-  const [request] = useState(() => createCustomerFixtureRequest(state === "empty" ? [] : autopilotCustomers, customerUsers))
+  const [request] = useState(() => createCustomerFixtureRequest(state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers, customerUsers))
   const send: typeof fetch = async (input, init) => {
     if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
     if (input === "/api/v1/admin/customers/partner-center") {
@@ -40,8 +40,9 @@ export default function CustomersPreview({ customerId, state, single, discovery 
     return request(input, init)
   }
   const me = buildPreviewMe("admin", "approval_required")
-  const scope = created ? { customers: [...autopilotCustomers, created], customerId: created.id } : previewScope(customerId)
-  const customer = created ?? autopilotCustomers.find(item => item.id === scope.customerId)
+  const scope = created ? { customers: [...autopilotCustomers, created], customerId: created.id }
+    : single ? { customers: softwareCustomers, customerId } : previewScope(customerId)
+  const customer = created ?? scope.customers.find(item => item.id === scope.customerId)
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
   return <PortalShell preview variant="admin" active="customers" me={me} {...scope}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />

@@ -21,7 +21,7 @@ const pageDescriptions: Record<NavKey, string> = {
   activity: "Who changed what, and when",
   customers: "Access, modules and users",
   billing: "Estimated charges and renewals",
-  settings: "Pricing, access, notifications and platform",
+  settings: "Pricing, access, integrations, operations and platform",
 }
 
 export type NavigationInput = {
@@ -70,6 +70,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     customer: withQuery(paths.customer, customer),
     settings: admin ? paths.settings : preview ? "/preview/customer-modules" : "/settings/modules",
     clientSecrets: preview ? "/preview/client-secrets" : "/admin/settings/client-secrets",
+    flytimp: preview ? "/preview/flytimp" : "/admin/settings/flytimp",
     general: preview ? "/preview/general" : "/admin/settings/general",
     region: preview ? "/preview/region" : "/admin/settings/region",
     notifications: preview ? "/preview/notifications" : "/admin/settings/notifications",
@@ -85,7 +86,7 @@ export function buildConsoleLinks(input: NavigationInput) {
   const links = buildLinks(input)
   const customerId = input.customerId ?? input.unavailableId
   if (input.variant === "admin" && customerId) {
-    for (const key of ["customers", "settings", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
+    for (const key of ["customers", "settings", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
       links[key] = withQuery(links[key], { customerId })
   }
   return links
