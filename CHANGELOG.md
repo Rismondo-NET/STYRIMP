@@ -2,6 +2,27 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.3 · 29.12.2026
+
+> [!WARNING]
+> **Update before you restore a backup.** `restore.sh` in version 0.4.2 and earlier deletes the current database before it knows that the backup is complete, so a damaged backup can cost all data. If you cannot update, follow [Restore with 0.4.2 and earlier](docs/INSTALL.md#restore-with-042-and-earlier) first.
+
+### Fixed
+
+- A restore checks the whole backup and loads it into a separate copy. The current data stays until the restored version has started. A restore that was interrupted, for example by a power cut, can be continued or undone.
+- The restored version is first tested without background jobs or device changes.
+
+### New
+
+- Backups include checksums, so a restore finds changed files. Older backups have none. Before restoring one, STYRIMP saves a copy of the current data.
+- Setup checks both app registrations with Microsoft, the DNS name and the ports before it changes the server. It names a wrong tenant, app or secret and the next step.
+- New guides lead through [both app registrations](docs/APP-REGISTRATION.md) and to the [first customer](docs/GETTING-STARTED.md).
+
+### Changed
+
+- Sign-in and Partner Center problems say more clearly what is wrong and what to do.
+- `update.sh` refuses a version older than the installed one.
+
 ## 0.4.2 · 29.12.2026
 
 ### New
