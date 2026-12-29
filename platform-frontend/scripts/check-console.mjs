@@ -252,7 +252,7 @@ await withPreview(async newTab => {
     assert.ok(await other.evaluate('!document.body.innerText.includes("Nothing needs your attention")'))
   }
   await other.visit("admin-billing?tab=usage&customerId=cust-1")
-  assert.equal(await other.evaluate('document.querySelector(".portal-context").innerText'), "MSP settings")
+  assert.equal(await other.evaluate('document.querySelector(".portal-context").innerText'), "MSP settings · All customers")
   await other.visit("client-secrets?state=expired")
   assert.ok(await other.evaluate('!document.body.innerText.includes("Review client secrets")'))
   await other.visit("dashboard?state=error")

@@ -15,7 +15,7 @@ export default function ConsoleCustomerSwitcher({ customers, customerId, allCust
   const busy = useAnyBusy()
   const [pending, startTransition] = useTransition()
   const open = (id: string) => startTransition(() => router.push(switchedAddress(pathname, params, id), { scroll: false }))
-  if (billing && params.get("tab") === "usage") return <>MSP settings</>
+  if (billing && params.get("tab") === "usage") return <>MSP settings · All customers</>
   if (!customers.length) return <>{unavailable ? "Customer unavailable" : "Partner console"}</>
   return <CustomerSwitcher customers={customers} customerId={customerId} unavailable={unavailable} disabled={busy || pending} onSelect={open}
     onSelectAll={allCustomers ? () => open(everyCustomer) : undefined} />

@@ -91,7 +91,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
       <header className="portal-topbar">
         <CommandPalette commands={buildCommands(input, customers)} preview={preview} deviceCapabilitiesPath={deviceCapabilitiesPath({ variant, customerId: isAdmin ? customerId : me.customerId })} />
         <div className="portal-context">{!isAdmin ? me.customer?.name || "Customer portal"
-          : active === "settings" ? "MSP settings"
+          : active === "settings" ? "MSP settings · All customers"
           : customers?.length || active === "billing" ? <ConsoleCustomerSwitcher billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
           : unavailableId ? "Customer unavailable" : "Partner console"}</div>
         <div className="topbar-actions">
@@ -102,7 +102,6 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
       </header>
       <main id="portal-content" className="portal-content" tabIndex={-1}>
         {canManageSecrets ? <ClientSecretExpiryWarning preview={preview} initialStatus={preview ? previewClientSecrets : undefined} /> : null}
-        {isAdmin && active === "settings" && <p className="overview-note">These settings apply to all customers.</p>}
         {title ? <div className="portal-page-title"><div><h1>{title}</h1>{subtitle ? <p>{subtitle}</p> : null}</div></div> : null}
         {children}
       </main>

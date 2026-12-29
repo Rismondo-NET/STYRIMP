@@ -89,7 +89,7 @@ test("customer scope stays in the partner shell on global pages and only validat
     const selected = shell(me.roles, { ...options, customerId: "c2" })
     if (active === "settings") {
       assert.match(selected, /portal-context">MSP settings/)
-      assert.match(selected, /These settings apply to all customers/)
+      assert.match(selected, /MSP settings · All customers/)
       assert.doesNotMatch(selected, /data-switcher/)
     } else assert.match(selected, /portal-context"><button data-switcher="Example tenant"/)
     assert.match(selected, /data-remember-customer/)

@@ -165,7 +165,7 @@ says which entry is active.
   only pages it can open. Modules that are not built yet stay visible with “Soon” and have no link.
 - **Top bar, left:** “Search or run an action” (Ctrl K) lists pages, actions the role may run and, for partners,
   customers. Beside it, show the selected customer in the portal and the customer switcher on scoped partner pages.
-  Settings and Billing’s Azure sync show “MSP settings”. Keep the chosen customer in navigation links.
+  Settings and Billing’s Azure sync show “MSP settings · All customers”. Keep the chosen customer in navigation links.
 - **Top bar, right:** the bell opens a right-hand panel with the same attention rules as Overview. It counts
   current issues and groups them by urgency. Show the scope, read time, recovery links and any unavailable data.
   Partner admins reach Settings under Administration. The account menu holds the name, role, Microsoft Entra,
