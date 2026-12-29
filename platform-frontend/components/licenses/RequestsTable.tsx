@@ -1,11 +1,10 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { useId, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Match, SearchField } from "@/components/ui/search"
-import { useTableSort } from "@/components/ui/table-sort"
+import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
+import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
 import { awaitsApproval } from "@/lib/dashboard-data"
 import { formatDateTime } from "@/lib/datetime"
@@ -18,7 +17,9 @@ import styles from "./Requests.module.css"
 export type RequestSender = (path: string, init?: RequestInit) => Promise<Response>
 export type RequestItem = LicenseCommerceActionSummary & { customerName?: string }
 type UpdateRequests = (update: (rows: RequestItem[]) => RequestItem[]) => void
+type View = { status: string; search: string; type: string }
 type Props = {
+  userId: string
   audience: "admin" | "customer"
   actions: RequestItem[]
   requestId?: string | null
@@ -27,14 +28,17 @@ type Props = {
   allCustomers?: boolean
   azure?: boolean
   /** The filter from the address, and where a change is kept, so it stays when the customer changes. */
-  view?: { status?: string | null; search?: string | null; keep: (view: { status: string; search: string }) => void }
+  view?: { [key in keyof View]?: string | null } & { keep: (view: View) => void }
   send?: RequestSender
 }
 const labels: Record<string, string> = {
   pending_approval: "Waiting for approval", approved: "Approved, to order", executed: "Completed",
   rejected: "Rejected", cancelled: "Withdrawn", failed: "Failed", executing: "In progress",
 }
-const filters = ["pending_approval", "approved", "executed", "rejected", "cancelled"]
+const statuses = {
+  open: "Open", pending_approval: "To approve", approved: "To order", executed: "Completed",
+  rejected: "Rejected", cancelled: "Withdrawn", all: "All",
+}
 const types: Record<string, string> = {
   buy: "New licenses", change_quantity: "Change seat count", suspend: "Suspend subscription",
   reactivate: "Reactivate subscription", cancel: "Cancel subscription",
@@ -54,10 +58,14 @@ const isOpen = (row: RequestItem) => awaitsApproval(row) || row.status === "appr
 const creator = (row: RequestItem) => row.createdByDisplayName || row.createdByEmail || "Not recorded"
 const terms: Record<string, string> = { P1M: "1 month", P1Y: "1 year", P3Y: "3 years" }
 
-function Details({ row, admin, onDelete }: { row: RequestItem; admin: boolean; onDelete?: () => void }) {
-  const facts = [
+const amount = (row: RequestItem) => row.requestedQuantity != null ? String(row.requestedQuantity)
+  : row.requestedSeatDelta ? `${row.requestedSeatDelta > 0 ? "+" : ""}${row.requestedSeatDelta}` : ""
+
+function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
+  const facts: [label: string, value: ReactNode, copy?: boolean][] = [
+    ["Customer", row.customerName], ["Status", labels[status(row)] || "Unknown"], ["Quantity", amount(row)],
     ["Requested by", creator(row)], ["Requested", date(row.createdAt)], ["Updated", date(row.updatedAt)],
-    ["Subscription ID", row.partnerCenterSubscriptionId], ["Offer ID", row.targetOfferId], ["SKU", row.targetSkuId],
+    ["Subscription ID", row.partnerCenterSubscriptionId, true], ["Offer ID", row.targetOfferId, true], ["SKU", row.targetSkuId, true],
     ["Term", row.termDuration && terms[row.termDuration]], ["Billing plan", row.billingPlan],
     ["Offer check", admin && row.offerChecked === false && "The catalogue was unavailable. Check the offer before ordering."],
     ["Request note", row.confirmationNote], ["Decision", row.decidedAt && labels[row.status]],
@@ -65,10 +73,9 @@ function Details({ row, admin, onDelete }: { row: RequestItem; admin: boolean; o
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
   ]
-  return <div className={styles.details}>
-    <dl>{facts.map(([label, value]) => value ? <div key={String(label)}><dt>{label}</dt><dd>{value}</dd></div> : null)}</dl>
-    {onDelete && <Button type="button" size="sm" variant="outline" onClick={onDelete}>Delete request...</Button>}
-  </div>
+  return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>
+    {copy && <CopyValue label={label} value={String(value)} />}
+  </div> : null)
 }
 
 /** A conflict replaces the rows of one customer. The others keep what is on screen. */
@@ -79,29 +86,29 @@ export function replaceCustomerRequests(current: RequestItem[], row: RequestItem
   ]
 }
 
-export default function RequestsTable({ audience, requestId, actions, subscriptions = [], allCustomers, updateRequests, azure, view, send = fetch }: Props) {
+/** Whether the request is still the one the person decided on, and the decision is still allowed. */
+export function stillOpen(actions: RequestItem[], read: RequestItem, decision: Decision) {
+  const row = actions.find(item => item.id === read.id && item.customerId === read.customerId)
+  if (!row || row.status !== read.status || row.updatedAt !== read.updatedAt) return false
+  return Boolean({ approve: row.canDecide, reject: row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
+}
+
+export default function RequestsTable({ userId, audience, requestId, actions, subscriptions = [], allCustomers, updateRequests, azure, view, send = fetch }: Props) {
   const id = useId()
-  const sort = useTableSort({ column: "updated", descending: true })
-  const defaultFilter = azure ? "all" : "open"
-  const [filter, setFilterState] = useState(view?.status && ["open", "all", ...filters].includes(view.status) ? view.status : defaultFilter)
-  const [search, setSearchState] = useState(view?.search ?? "")
+  const initial = { status: azure ? "all" : "open", search: "", type: "" }
+  const [chosen, setChosen] = useState<View>({
+    status: view?.status && Object.hasOwn(statuses, view.status) ? view.status : initial.status,
+    search: view?.search ?? "", type: view?.type && Object.hasOwn(types, view.type) ? view.type : "",
+  })
   // A linked request shows whatever the filter is, until somebody filters.
-  const [filtered, setFiltered] = useState(false)
-  function show(status: string, text: string) {
-    setFilterState(status)
-    setSearchState(text)
+  const [filtered, setFiltered] = useState(chosen.status !== initial.status || Boolean(chosen.search || chosen.type))
+  function show(change: Partial<View>) {
+    const next = { ...chosen, ...change }
+    setChosen(next)
     setFiltered(true)
-    view?.keep({ status: status === defaultFilter ? "" : status, search: text })
+    view?.keep({ ...next, status: next.status === initial.status ? "" : next.status })
   }
   const linked = actions.find(row => row.id === requestId)
-  const [expanded, setExpanded] = useState<string | null>(linked?.id ?? null)
-  const target = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (requestId) {
-      target.current?.focus({ preventScroll: true })
-      target.current?.scrollIntoView({ block: "center" })
-    }
-  }, [requestId])
   const [busy, setBusy] = useState<string[]>([])
   useBusy(busy.length > 0)
   const [dialog, setDialog] = useState<{ row: RequestItem; decision: Decision } | null>(null)
@@ -117,19 +124,14 @@ export default function RequestsTable({ audience, requestId, actions, subscripti
       row.targetSkuId || row.targetOfferId || row.partnerCenterSubscriptionId || "Subscription"
   }
   const actionText = (row: RequestItem) => types[row.actionType] || "Subscription request"
-  const needle = search.trim().toLowerCase()
-  const counts: Record<string, number> = { open: 0, all: actions.length }
-  for (const row of actions) {
-    const key = status(row)
-    counts[key] = (counts[key] ?? 0) + 1
-    if (isOpen(row)) counts.open++
-  }
-  const rows = sort.order(actions.filter(row => {
-    if (row === linked && !filtered) return true
-    if (filter === "open" ? !isOpen(row) : filter !== "all" && status(row) !== filter) return false
-    return !needle || [row.customerName, title(row), actionText(row), creator(row), row.partnerCenterSubscriptionId,
-      row.targetOfferId, row.targetSkuId, row.confirmationNote, row.decisionNote].join(" ").toLowerCase().includes(needle)
-  }), { customer: row => row.customerName, quantity: row => row.requestedQuantity ?? row.requestedSeatDelta, updated: row => Date.parse(row.updatedAt) })
+  const needle = chosen.search.trim().toLowerCase()
+  const matching = actions.filter(row => (!chosen.type || row.actionType === chosen.type) &&
+    (!needle || [row.customerName, title(row), actionText(row), creator(row), row.partnerCenterSubscriptionId,
+      row.targetOfferId, row.targetSkuId, row.confirmationNote, row.decisionNote].join(" ").toLowerCase().includes(needle)))
+  const inStatus = (row: RequestItem, key: string) => key === "all" || (key === "open" ? isOpen(row) : status(row) === key)
+  const counts = Object.fromEntries(Object.keys(statuses).map(key => [key, matching.filter(row => inStatus(row, key)).length]))
+  const rows = matching.filter(row => inStatus(row, chosen.status))
+  if (linked && !filtered && !rows.includes(linked)) rows.push(linked)
   const showActions = rows.some(row => row.canCancel || row.canDecide || row.canComplete)
 
   // One change per customer at a time, so a slow answer never puts an older list over a newer decision.
@@ -138,6 +140,14 @@ export default function RequestsTable({ audience, requestId, actions, subscripti
   function ask(row: RequestItem, decision: Decision) {
     setNote("")
     setDialog({ row, decision })
+  }
+
+  // The list refreshes behind an open dialog. A decision counts only for the request the person read.
+  if (dialog && !busy.includes(dialog.row.id)) {
+    if (!stillOpen(actions, dialog.row, dialog.decision)) {
+      setDialog(null)
+      setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })
+    }
   }
 
   async function change(row: RequestItem, decision: Decision) {
@@ -176,65 +186,65 @@ export default function RequestsTable({ audience, requestId, actions, subscripti
     }
   }
 
+  // The row offers the next step only. The details offer all of them.
+  function buttons(row: RequestItem, close?: () => void) {
+    if (busy.includes(row.id)) return <span role="status">Saving request...</span>
+    const disabled = held.has(row.customerId)
+    const open = (decision: Decision) => { close?.(); ask(row, decision) }
+    return <>
+      {row.canCancel && (close || !(row.canDecide || row.canComplete)) && <Button size="sm" variant="outline" disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
+      {row.canDecide && <><Button size="sm" variant="outline" disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
+        <Button size="sm" disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button></>}
+      {row.canComplete && <Button size="sm" disabled={disabled} onClick={() => open("complete")}>Mark completed...</Button>}
+    </>
+  }
+
+  const columns: Column<RequestItem>[] = [
+    { key: "request", label: "Request", width: 230, min: 170, max: 600, text: title },
+    ...(allCustomers ? [{ key: "customer", label: "Customer", width: 150, min: 110, max: 420, text: (row: RequestItem) => row.customerName ?? "Unknown customer",
+      cell: (row: RequestItem) => <Match text={row.customerName ?? "Unknown customer"} query={chosen.search} /> }] : []),
+    { key: "status", label: "Status", width: 160, min: 120, max: 300, text: row => labels[status(row)] || "Unknown",
+      cell: row => {
+        const key = status(row)
+        return <Badge variant="outline" className={key === "pending_approval" ? "license-pill warning" : key === "executed" ? "license-pill success"
+          : key === "rejected" || key === "failed" ? "license-pill danger" : key === "approved" ? "license-pill info" : "license-pill neutral"}>{labels[key] || "Unknown"}</Badge>
+      } },
+    { key: "quantity", label: "Quantity", width: 90, min: 80, max: 200, text: amount, sort: row => row.requestedQuantity ?? row.requestedSeatDelta },
+    { key: "creator", label: "Requested by", width: 160, min: 110, max: 420, text: creator, cell: row => <Match text={creator(row)} query={chosen.search} /> },
+    { key: "updated", label: "Updated", width: 140, min: 110, max: 300, text: row => date(row.updatedAt), sort: row => Date.parse(row.updatedAt) },
+    { key: "created", label: "Requested", width: 140, min: 110, max: 300, text: row => date(row.createdAt), sort: row => Date.parse(row.createdAt) },
+    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
+      cell: row => row.canCancel || row.canDecide || row.canComplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
+  ]
+  const present = new Set(actions.map(row => row.actionType))
+  const kept = ["request", ...(allCustomers ? ["customer"] : []), "status", ...(azure || allCustomers ? [] : ["quantity"]),
+    ...(showActions ? ["actions"] : ["creator"]), "updated"]
+
   return <div className="license-requests-stack license-console-page" id="requests">
     <section aria-labelledby={id}>
       {azure ? <div className="license-requests-heading"><h2 id={id}>Requests</h2></div> : <h2 className="sr-only" id={id}>Submitted requests</h2>}
       {requestId && !linked && <p role="status">This request is no longer available. Check the list below.</p>}
       {notice && <div role={notice.error ? "alert" : "status"} className={notice.error ? "notice-banner notice-banner-error" : "notice-banner notice-banner-success"}>{notice.message}</div>}
-      <div className="license-console-toolbar-strip">
-        <SearchField className="license-console-toolbar-search" label="Search requests" placeholder={allCustomers ? "Search by customer or item" : "Search requests"} value={search} onChange={text => show(filter, text)} />
-        <label className="license-console-toolbar-compact"><span className="sr-only">Request status</span>
-          <select className="ui-input" value={filter} onChange={event => show(event.target.value, search)}>
-            <option value="open">Open ({counts.open})</option>
-            <option value="all">All statuses ({counts.all})</option>
-            {filters.map(key => <option key={key} value={key}>{key === "approved" ? "To order" : labels[key]} ({counts[key] ?? 0})</option>)}
-          </select>
-        </label>
-        {search || filter !== defaultFilter ? <Button variant="ghost" onClick={() => show(defaultFilter, "")}>Clear filters</Button> : null}
-      </div>
-      {!rows.length ? <div className="empty-panel" role="status">{!actions.length
-        ? (azure ? "No Azure requests yet. Submitted requests will appear here." : "No requests yet. License and Azure requests will appear here.")
-        : !needle && filter === "open" ? <>No open requests. <Button variant="outline" onClick={() => show("all", search)}>Show all requests</Button></>
-        : "No requests match. Try another status or clear the search."}</div>
-        : <div className="table-wrap autopilot-table-wrap">
-          <table className={`ui-table ${styles.table}`} aria-labelledby={id}>
-            <thead><tr><th scope="col">Request</th>{allCustomers && sort.header("customer", "Customer")}<th scope="col">Status</th>
-              {!azure && sort.header("quantity", "Quantity")}<th scope="col">Requested by</th>{sort.header("updated", "Updated")}
-              {showActions && <th scope="col">Actions</th>}</tr></thead>
-            {rows.map(row => {
-              const open = expanded === row.id
-              const saving = busy.includes(row.id)
-              const key = status(row)
-              const Icon = open ? ChevronDown : ChevronRight
-              const name = title(row)
-              return <tbody key={row.id} aria-busy={saving}>
-                <tr>
-                  <td><button type="button" ref={row === linked ? target : undefined} className={styles.expand} aria-expanded={open} onClick={() => setExpanded(open ? null : row.id)}>
-                    <Icon size={16} aria-hidden="true" /><ProductMark title={row.actionType.startsWith("azure_") || row.azureSubscription ? "Azure" : name} /><span><strong><Match text={name} query={search} /></strong>
-                      <span className="table-secondary-text">{actionText(row)}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</span></span>
-                  </button></td>
-                  {allCustomers && <td data-label="Customer"><Match text={row.customerName ?? "Unknown customer"} query={search} /></td>}
-                  <td data-label="Status"><Badge variant="outline" className={key === "pending_approval" ? "license-pill warning" : key === "executed" ? "license-pill success"
-                    : key === "rejected" || key === "failed" ? "license-pill danger" : key === "approved" ? "license-pill info" : "license-pill neutral"}>{labels[key] || "Unknown"}</Badge></td>
-                  {!azure && <td data-label="Quantity">{row.requestedQuantity ?? (row.requestedSeatDelta ? `${row.requestedSeatDelta > 0 ? "+" : ""}${row.requestedSeatDelta}` : "—")}</td>}
-                  <td data-label="Requested by"><Match text={creator(row)} query={search} /></td>
-                  <td data-label="Updated"><time dateTime={row.updatedAt}>{date(row.updatedAt)}</time></td>
-                  {showActions && <td><div className={styles.actions}>
-                    {saving ? <span role="status">Saving request...</span> : <>
-                      {row.canDecide && <><Button size="sm" disabled={held.has(row.customerId)} onClick={() => void change(row, "approve")}>Approve</Button>
-                        <Button size="sm" variant="outline" disabled={held.has(row.customerId)} onClick={() => ask(row, "reject")}>Reject...</Button></>}
-                      {row.canComplete && <Button size="sm" disabled={held.has(row.customerId)} onClick={() => ask(row, "complete")}>Mark completed...</Button>}
-                      {row.canCancel && <Button size="sm" variant="ghost" disabled={held.has(row.customerId)} onClick={() => ask(row, "cancel")}>Withdraw</Button>}
-                    </>}
-                  </div></td>}
-                </tr>
-                {open && <tr><td colSpan={(azure ? 4 : 5) + Number(Boolean(allCustomers)) + Number(showActions)}>
-                  <Details row={row} admin={admin} onDelete={row.canDelete && !held.has(row.customerId) ? () => ask(row, "delete") : undefined} />
-                </td></tr>}
-              </tbody>
-            })}
-          </table>
-        </div>}
+      <InventoryTable noun="requests" label={azure ? "Azure requests" : "Submitted requests"}
+        storageKey={`styrimp:inventory:requests${allCustomers ? "-all" : azure ? "-azure" : ""}:${userId}`}
+        rows={rows} columns={columns} defaults={{ keys: kept, widths: {}, height: 56 }}
+        initialSort={{ key: "updated", descending: true }} opened={filtered ? undefined : linked?.id}
+        search={chosen.search} onSearch={search => show({ search })} placeholder={allCustomers ? "Customer, item or person" : "Item, person or note"}
+        category={{ label: "Request status", options: statuses, counts, value: chosen.status, initial: initial.status, change: status => show({ status }) }}
+        filters={[{ label: "Request type", value: chosen.type, change: type => show({ type }),
+          options: { "": "All request types", ...Object.fromEntries(Object.entries(types).filter(([key]) => present.has(key) || key === chosen.type)) } }]}
+        clear={() => show(initial)}
+        empty={<div className="empty-panel" role="status">{!actions.length
+          ? (azure ? "No Azure requests yet. Submitted requests will appear here." : "No requests yet. License and Azure requests will appear here.")
+          : !needle && !chosen.type && chosen.status === "open" ? <>No open requests. <Button variant="outline" onClick={() => show({ status: "all" })}>Show all requests</Button></>
+          : "No requests match. Try another status or clear the filters."}</div>}
+        identity={row => ({
+          icon: <ProductMark title={row.actionType.startsWith("azure_") || row.azureSubscription ? "Azure" : title(row)} />,
+          secondary: <>{actionText(row)}{amount(row) && ` · ${amount(row)}`}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</>,
+        })}
+        details={row => <><div><span>Type</span>{actionText(row)}</div><Details row={row} admin={admin} />
+          {row.canDelete && <Button size="sm" variant="outline" className={styles.remove} disabled={held.has(row.customerId)} onClick={() => ask(row, "delete")}>Delete request...</Button>}</>}
+        actions={buttons} />
       {dialog && <RequestDialog title={decisions[dialog.decision].label} submit={decisions[dialog.decision].label}
         onClose={() => setDialog(null)} onSubmit={() => void change(dialog.row, dialog.decision)} busy={busy.includes(dialog.row.id)}
         disabled={held.has(dialog.row.customerId) || (dialog.decision === "reject" && !note.trim())} destructive={dialog.decision === "delete" || dialog.decision === "reject"}>

@@ -6,7 +6,7 @@ export type SwitcherCustomer = {
 }
 
 // What still makes sense for another customer. A request or a product of the first one does not.
-const keptParams = ["tab", "area", "result", "status", "actor", "search", "from", "to", "variant", "customers", "state"]
+const keptParams = ["tab", "area", "result", "status", "type", "actor", "search", "from", "to", "variant", "customers", "state"]
 
 /** The same page for another customer. The customer list leads to the page of the chosen one. */
 export function switchedAddress(pathname: string, params: Pick<URLSearchParams, "get">, customerId: string) {

@@ -26,11 +26,17 @@ function component(path, modules) {
 const accessHint = component("ModuleAccessHint", { "@/lib/roles": roles, "@/lib/navigation": navigation })
 const ui = { "@/lib/utils": { cn } }
 const requestDialog = { __esModule: true, default: () => null }
+// Draws every row with its columns, and the details of the opened row. The real table needs a browser, see check-inventory.mjs.
+const inventoryTable = ({ rows, columns, identity, actions, opened, details, category, empty, initialSort }) => createElement("div", null,
+  JSON.stringify(initialSort).replaceAll('"', ""),
+  Object.keys(category.options).map(key => createElement("i", { key, "data-current": key === category.value }, `${category.options[key]} (${category.counts[key]})`)),
+  rows.length ? rows.map(row => createElement("p", { key: row.id }, identity(row).secondary, columns.map(column => createElement("b", { key: column.key }, column.cell?.(row) ?? column.text(row))))) : empty,
+  rows.filter(row => row.id === opened).map(row => createElement("dialog", { key: row.id }, details(row), actions(row, () => {}))))
 const table = component("licenses/RequestsTable", {
+  "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
   "@/components/ui/button": component("ui/button", ui),
   "@/components/ui/badge": component("ui/badge", ui),
   "@/components/ui/search": component("ui/search", ui),
-  "@/components/ui/table-sort": component("ui/table-sort", ui),
   "@/lib/dashboard-data": { awaitsApproval },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
@@ -87,8 +93,8 @@ test("the requests table sorts by last change and retains permitted decisions in
   const approved = { id: "a", actionType: "azure_subscription_create", targetAzureSubscriptionName: "R&D",
     status: "approved", updatedAt: "2026-12-20T08:13:00Z", canComplete: true, canCancel: true }
   const html = await render(() => inventory, { customers: [], roles: ["Partner.Admin"], commerceMode: "view_only" }, [pending, approved])
-  assert.match(html, /aria-sort="descending"/)
-  assert.match(html, /R&amp;D.*Approved, to order.*Mark completed.*Withdraw.*New Azure plan.*Waiting for approval.*Approve.*Reject/)
+  assert.match(html, /key:updated,descending:true/)
+  assert.match(html, /New Azure plan.*Waiting for approval.*Reject.*Approve.*R&amp;D.*Approved, to order.*Mark completed/)
   assert.doesNotMatch(html, /Request subscription|blocked_provider_writes_disabled/)
   const viewer = await render(() => inventory, undefined, [{ ...pending, canDecide: false, canCancel: false }])
   assert.doesNotMatch(viewer, />Approve<|>Withdraw<|>Reject\.\.\.<|>Mark completed/)
@@ -162,7 +168,7 @@ test("a request link expands only the named row from the scoped list", async () 
     ],
   }))
   const html = await new Response(stream).text()
-  assert.match(html, /aria-expanded="true".*Selected note/)
+  assert.match(html, /<dialog>.*Selected note/)
   assert.doesNotMatch(html, /Other note/)
 })
 
@@ -177,11 +183,33 @@ test("Orders defaults to open work, shows customer names and keeps finished dire
     audience: "admin", actions: rows, allCustomers: true, requestId,
   }))).text()
   const html = await renderOrders(actions)
-  assert.match(html.replaceAll("<!-- -->", ""), /value="open" selected="">Open \(2\)/)
-  assert.match(html, /Customer.*Training.*Alpine.*Accounts/)
+  assert.match(html.replaceAll("<!-- -->", ""), /data-current="true">Open \(2\)/)
+  assert.match(html, /Training.*Alpine.*Accounts/)
   assert.doesNotMatch(html, /Office|Delivered/)
   assert.match(await renderOrders(actions, "done"), /Office.*Delivered/)
   assert.match(await renderOrders([actions[2]]), /Show all requests/)
+})
+
+test("a decision counts only while the request is unchanged and the right remains", () => {
+  const row = { id: "a1", customerId: "a", status: "pending_approval", updatedAt: "2026-12-19T08:13:00Z", canDelete: true, canDecide: true }
+  assert.equal(table.stillOpen([row], row, "delete"), true)
+  assert.equal(table.stillOpen([{ ...row }], row, "reject"), true)
+  for (const now of [{ ...row, status: "rejected" }, { ...row, updatedAt: "2026-12-19T08:14:00Z" }, { ...row, canDelete: false },
+    { ...row, customerId: "b" }]) assert.equal(table.stillOpen([now], row, "delete"), false)
+  assert.equal(table.stillOpen([], row, "delete"), false)
+  assert.equal(table.stillOpen([row], row, "complete"), false)
+})
+
+test("unknown filters in the address fall back to the open requests", async () => {
+  for (const value of ["__proto__", "constructor", "nothing"]) {
+    const done = { id: "done", customerId: "a", actionType: "buy", status: "executed", confirmationNote: "Delivered", updatedAt: "2026-12-19T08:13:00Z" }
+    const linked = await renderToReadableStream(createElement(table.default, {
+      audience: "admin", actions: [done], requestId: "done", view: { status: value, type: value, keep() {} },
+    }))
+    assert.match(await new Response(linked).text(), /Delivered/)
+    const stream = await renderToReadableStream(createElement(table.default, { audience: "admin", actions: [], view: { status: value, type: value, keep() {} } }))
+    assert.match((await new Response(stream).text()).replaceAll("<!-- -->", ""), /data-current="true">Open \(0\)/)
+  }
 })
 
 test("a conflict refresh replaces only the changed customer's rows and retains its name", () => {
@@ -275,5 +303,5 @@ test("customer mail links open finished Azure requests for Azure-only customers"
     ...props, actions: [{ customerId: "own", id: props.requestId, actionType: "azure_plan_create", status: "executed",
       updatedAt: "2026-12-19T08:13:00Z", decisionNote: "Finished the request" }],
   }))).text()
-  assert.match(html, /aria-expanded="true".*Finished the request/)
+  assert.match(html, /<dialog>.*Finished the request/)
 })
