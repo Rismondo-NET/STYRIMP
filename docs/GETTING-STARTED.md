@@ -32,7 +32,7 @@ Have these values ready before you start the installer. Part 2 shows where each 
 | Sign-in secret | Sign-in app, **Certificates & secrets** | Sign-in secret |
 | Partner client ID | Partner Center **App management** | Partner client ID |
 | Partner secret | Partner Center **App management** | Partner secret |
-| Partner tenant ID | The tenant ID of your partner directory, normally the same as the sign-in tenant ID. Press Enter to keep the proposed value | Partner tenant ID |
+| Partner tenant ID | The tenant ID of your partner directory, which must be the same as the sign-in tenant ID. Press Enter to keep the proposed value | Partner tenant ID |
 
 Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
 
@@ -64,7 +64,7 @@ Follow [Register the two apps](APP-REGISTRATION.md). It goes screen by screen, w
    ```
 
    It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
-4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now. It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
+4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 5. Set a reminder for the expiry of both secrets. The installer does not ask for the dates. STYRIMP warns 30 days before expiry only for replacements you save with an expiry date under **Settings > Client secrets**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
@@ -100,8 +100,7 @@ Do this before the first real customer uses the system. Under **Settings > Backu
 Only root can read the backups. This packs all of them together with `styrimp.env` into one file that only you can read:
 
 ```bash
-umask 077
-sudo tar -C /opt/styrimp -czf - styrimp.env backups > ~/styrimp-copy.tgz
+(umask 077; sudo tar -C /opt/styrimp -czf - styrimp.env backups > ~/styrimp-copy.tgz)
 ```
 
 Copy the file to a protected place, for example with `scp`, and then delete it on the VM. It holds secrets in clear text and the key for all stored secrets.
@@ -118,7 +117,7 @@ sudo /opt/styrimp/current/deploy/restore.sh "/opt/styrimp/backups/styrimp-db-$st
   --client-secrets "/opt/styrimp/backups/styrimp-client-secrets-$stamp.tar.gz"
 ```
 
-Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goes back to the current data. [Restore safely](INSTALL.md#restore-safely) explains every step.
+Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goes back to the current data. If only the very last step fails, the restored data stays and the script asks you to run `sudo /opt/styrimp/current/deploy/restore.sh --recover`. [Restore safely](INSTALL.md#restore-safely) explains every step.
 
 ## 6. Add the first customer
 

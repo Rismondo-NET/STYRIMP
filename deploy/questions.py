@@ -42,7 +42,7 @@ FIELDS = {
     TENANT: ("Sign-in tenant ID", "Overview > Directory (tenant) ID identifies the sign-in directory."),
     CLIENT: ("Sign-in client ID", "Overview > Application (client) ID identifies the web app."),
     "AZURE_AD_CLIENT_SECRET": ("Sign-in secret", "Certificates & secrets > Client secrets. Copy Value, never Secret ID."),
-    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Your partner directory, normally the same as the sign-in tenant. Check the default.", None),
+    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Your partner directory, the same as the sign-in tenant. Keep the default.", None),
     PARTNER: ("Partner client ID", "The App ID shown in App management."),
     "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "The Key from App management. Partner Center shows it once."),
     "DEVICES_PROVIDER_WRITES_ENABLED": ("Device changes", "true permits real registrations, removals and moves. Leave false.", "false"),
