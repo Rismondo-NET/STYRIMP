@@ -22,8 +22,9 @@ public static class IdentityStates
         (IdentityState.Suspended, IdentityChange.Reactivate) => IdentityState.Approved,
         (IdentityState.Approved or IdentityState.Suspended, IdentityChange.Revoke) => IdentityState.Revoked,
         (IdentityState.Revoked or IdentityState.Rejected, IdentityChange.AllowRequest) => IdentityState.Pending,
-        // The earlier guest sign-in is used again, so this way in stays closed until a new request.
-        (IdentityState.Approved or IdentityState.Suspended or IdentityState.Revoked, IdentityChange.ReturnToGuest) => IdentityState.Revoked,
+        // The earlier guest sign-in is used again, so this way in stays closed until a new request. Possible from every
+        // state, so nobody is stranded, but only for a linked guest. Whoever saves the change checks the link.
+        (_, IdentityChange.ReturnToGuest) => IdentityState.Revoked,
         _ => null
     };
 

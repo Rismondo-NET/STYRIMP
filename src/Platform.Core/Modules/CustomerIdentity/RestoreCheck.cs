@@ -21,7 +21,7 @@ public static class RestoreCheck
     public static RestoreResult Evaluate(RestoreFacts facts)
     {
         if (facts.HoldSet) return RestoreResult.Hold;
-        if (facts is { DatabaseInstallation: { } database, DatabaseCounter: >= 0 and var counted,
+        if (facts is { RecordExists: true, DatabaseInstallation: { } database, DatabaseCounter: >= 0 and var counted,
                 RecordInstallation: { } record, RecordCounter: >= 0 and var recorded } && database != Guid.Empty && database == record)
             return (counted - recorded) switch
             {
@@ -33,7 +33,8 @@ public static class RestoreCheck
             };
         // Nothing was counted yet. A failed setup or update leaves an unused record behind.
         var unused = facts is { DatabaseInstallation: null, DatabaseCounter: null }
-            && (!facts.RecordExists || facts is { RecordInstallation: not null, RecordCounter: 0 });
+            && (facts.RecordExists ? facts.RecordInstallation is { } id && id != Guid.Empty && facts.RecordCounter == 0
+                : facts is { RecordInstallation: null, RecordCounter: null });
         return unused && (!facts.HasData || facts.UpdateInPlace) ? RestoreResult.Initialize : RestoreResult.Hold;
     }
 }

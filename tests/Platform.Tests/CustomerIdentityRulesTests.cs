@@ -126,7 +126,8 @@ public sealed class CustomerIdentityRulesTests
             [(Pending, Approve)] = Approved, [(Pending, Reject)] = Rejected, [(Approved, ChangeRole)] = Approved,
             [(Approved, Suspend)] = Suspended, [(Suspended, Reactivate)] = Approved, [(Approved, Revoke)] = Revoked,
             [(Suspended, Revoke)] = Revoked, [(Revoked, AllowRequest)] = Pending, [(Rejected, AllowRequest)] = Pending,
-            [(Approved, ReturnToGuest)] = Revoked, [(Suspended, ReturnToGuest)] = Revoked, [(Revoked, ReturnToGuest)] = Revoked
+            [(Approved, ReturnToGuest)] = Revoked, [(Suspended, ReturnToGuest)] = Revoked, [(Revoked, ReturnToGuest)] = Revoked,
+            [(Pending, ReturnToGuest)] = Revoked, [(Rejected, ReturnToGuest)] = Revoked
         };
         foreach (var state in Enum.GetValues<IdentityState>())
             foreach (var change in Enum.GetValues<IdentityChange>())
@@ -181,6 +182,8 @@ public sealed class CustomerIdentityRulesTests
             Running with { RecordExists = false, RecordInstallation = null, RecordCounter = null },
             Running with { RecordExists = false, RecordInstallation = null, RecordCounter = null, UpdateInPlace = true },
             Running with { RecordInstallation = null, RecordCounter = null }, Running with { DatabaseCounter = 9 },
+            Running with { RecordExists = false }, Unused with { RecordInstallation = Id(7), RecordCounter = 0 },
+            Unused with { RecordExists = true, RecordInstallation = Guid.Empty, RecordCounter = 0 },
             Running with { RecordInstallation = Id(8) }, Unused with { RecordExists = true }, Unused with { RecordExists = true, HasData = true, UpdateInPlace = true },
             // Values that cannot be right.
             Running with { DatabaseCounter = -1, RecordCounter = -1 }, Running with { DatabaseCounter = null }, Running with { DatabaseInstallation = null },
