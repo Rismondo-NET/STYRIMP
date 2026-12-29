@@ -35,6 +35,7 @@ type Props<T> = {
   empty: ReactNode
   detailRows?: T[]
   details: (row: T) => ReactNode
+  selectable?: boolean
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
   actions?: (row: T, close: () => void) => ReactNode
@@ -252,7 +253,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     return () => observer.disconnect()
   }, [limit, results.length, query, space])
 
-  const available = space - 82
+  const selectable = props.selectable !== false
+  const reserved = selectable ? 82 : 38
+  const available = space - reserved
   const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, available)
   // A column may grow only as far as the others keep their place in the table.
   const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
@@ -268,15 +271,15 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     </div>}
     {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} data-height={layout.height}>
       <thead><tr>
-        <th><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
+        {selectable && <th data-selection><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
           ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
-          onChange={() => select(shown, !all)} /></label></th>
+          onChange={() => select(shown, !all)} /></label></th>}
         {visible.map(({ column, width }) => {
           const { key, label, min } = column
           const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
-          return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - 82px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+          return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
             {column.sortable === false ? label : <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
@@ -311,11 +314,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
         const name = columns[0].text(row) || "—"
         const identity = props.identity(row)
         return <tr key={row.id} data-selected={selected.has(row.id)} onClick={event => {
-          if ((event.target as Element).closest("a,button,input,label,select,textarea,td:first-child") || window.getSelection()?.toString()) return
+          if ((event.target as Element).closest("a,button,input,label,select,textarea,td[data-selection]") || window.getSelection()?.toString()) return
           event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
           setActive(row.id)
         }}>
-          <td><label><input type="checkbox" aria-label={`Select ${identity.copy === "" ? row.id : name}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
+          {selectable && <td data-selection><label><input type="checkbox" aria-label={`Select ${identity.copy === "" ? row.id : name}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>}
           <td>
             <div className={styles.identity}>
               {identity.icon}

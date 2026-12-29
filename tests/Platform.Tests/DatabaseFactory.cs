@@ -208,6 +208,7 @@ public sealed class HeaderAuthentication(IOptionsMonitor<AuthenticationSchemeOpt
 /// <summary>Answers tenant lookups and records every other call, so a test can show that nothing was written.</summary>
 public class FakePartnerCenter : DispatchProxy
 {
+    public Func<Task<IReadOnlyCollection<PartnerCenterCustomer>>>? Customers { get; set; }
     public Dictionary<string, PartnerCenterCustomerResult> Tenants { get; } = [];
     /// <summary>By Partner Center customer ID. A customer without an entry gets a provider failure.</summary>
     public Dictionary<string, IReadOnlyCollection<PartnerCenterSubscriptionResult>> Subscriptions { get; } = [];
@@ -223,6 +224,7 @@ public class FakePartnerCenter : DispatchProxy
         lock (Calls) Calls.Add((targetMethod!.Name, args?[0] as string));
         return targetMethod.Name switch
         {
+            nameof(IPartnerCenterAdapter.GetCustomersAsync) => Customers!(),
             nameof(IPartnerCenterAdapter.GetCustomerByTenantAsync) => Task.FromResult(Tenants.GetValueOrDefault((string)args![0]!) ?? new PartnerCenterCustomerResult()),
             nameof(IPartnerCenterAdapter.GetRefundableQuantityAsync) => Task.FromResult(SeatReports[((string)args![0]!, (Guid)args[1]!)]()),
             nameof(IPartnerCenterAdapter.GetAzureEntitlementsAsync) => Task.FromResult(AzureEntitlements[((string)args![0]!, (Guid)args[1]!)]()),

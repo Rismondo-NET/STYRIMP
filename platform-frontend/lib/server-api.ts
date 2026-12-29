@@ -75,6 +75,7 @@ export async function proxyToPlatformApi(
   const session = await safeAuth()
   const bearerToken = (session as any)?.accessToken as string | undefined
   const url = `${getPlatformApiUrl()}${options?.path ?? path}`
+  const discovery = /^\/api\/v1\/admin\/customers\/partner-center\/?$/i.test(new URL(url).pathname)
   const notifications = notificationLimit(url)
   const silenced = isSilencedPath(url)
   const modules = isCustomerModulesPath(options?.path ?? path)
@@ -89,6 +90,9 @@ export async function proxyToPlatformApi(
       { status: 403, headers: { "Cache-Control": "no-store" } })
   if (modules && (!canManagePortalModules(session?.user?.roles) || !["GET", "PUT"].includes(method)))
     return NextResponse.json({ message: "Sign in as a customer administrator to manage portal modules." },
+      { status: 403, headers: { "Cache-Control": "no-store" } })
+  if (discovery && (method !== "GET" || !session?.user?.roles?.includes("Partner.Admin")))
+    return NextResponse.json({ message: "Only partner administrators can list Partner Center customers." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
   if (notifications && !canProxyNotifications(request, method, session?.user?.roles))
     return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
@@ -127,7 +131,7 @@ export async function proxyToPlatformApi(
     })
 
     const headers = buildResponseHeaders(response)
-    if (bodyLimit || /\/(reducible-seats|refresh|devices\/overview|azure\/costs)$/.test(path.split("?", 1)[0])) headers.set("Cache-Control", "no-store")
+    if (discovery || bodyLimit || /\/(reducible-seats|refresh|devices\/overview|azure\/costs)$/.test(path.split("?", 1)[0])) headers.set("Cache-Control", "no-store")
     return new NextResponse(await response.arrayBuffer(), {
       status: response.status,
       headers,

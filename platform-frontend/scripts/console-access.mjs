@@ -127,7 +127,7 @@ for (const path of pages) test(`a suspended customer that opens ${path} reads wh
   assert.match(`${page.status} ${page.location}`, /^307 \/signed-in/, `${path}: HTTP ${page.status}`)
 })
 
-const adminPages = ["overview", "orders", "licenses", "activity", "customers", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
+const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
 for (const path of adminPages) test(`a partner whose role was removed opens /admin/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
   const page = await get(`/admin/${path}`)
@@ -286,6 +286,18 @@ test("no route parameter can change the path that reaches the API", async () => 
   }
 })
 
+test("only partner administrators see discovery and its list is never cached", async () => {
+  const path = "/api/v1/admin/customers/partner-center"
+  state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
+  calls.length = 0
+  assert.equal((await get(path)).status, 403)
+  assert.deepEqual(calls, [])
+  state.roles = ["Partner.Admin"]
+  const reply = await get(path)
+  assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
+  assert.match((await get("/admin/customers")).body, /Partner Center customers/)
+})
+
 test("only partner administrators reach estimate prices, which are never cached", async () => {
   const path = `/api/v1/admin/billing/customers/${customer}/estimate-options?quantity=1`
   state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
@@ -376,7 +388,7 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
   for (const path of adminPages) {
     const url = "/admin/" + path
     const reply = await get(url)
-    const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path.startsWith("settings/")))
+    const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
     assert.equal(reply.status, allowed ? 200 : 307, url)
   }
 })

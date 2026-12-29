@@ -128,6 +128,7 @@ if (hangfireServerEnabled)
 }
 
 builder.Services.AddSingleton<PartnerCenterTokenCache>();
+builder.Services.AddSingleton<CustomerDiscoveryCache>();
 builder.Services.AddScoped<IPartnerCenterAdapter, PartnerCenterAdapter>();
 builder.Services.AddScoped<IPartnerCenterDeviceDiscoveryService, PartnerCenterDeviceDiscoveryService>();
 builder.Services.AddScoped<IAutopilotPartnerCenterSyncService, AutopilotPartnerCenterSyncService>();
@@ -806,6 +807,7 @@ app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapAzureCostRoutes();
+app.MapCustomerDiscoveryRoutes(JsonMessage);
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
 app.MapWebhookRoutes();
