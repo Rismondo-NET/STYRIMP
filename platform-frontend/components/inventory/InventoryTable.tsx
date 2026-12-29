@@ -339,7 +339,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
               }} />}
           </th>
         })}
-        <th aria-label="Details" />
+        <th><span className="sr-only">Details</span></th>
       </tr></thead>
       <InventoryBody bounded={results.length > 3 * pageSize} rows={shown} height={layout.height} span={visible.length + (selectable ? 2 : 1)}>{(row, index) => {
         const name = columns[0].text(row) || "—"

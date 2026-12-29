@@ -5,6 +5,7 @@ import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Partner Center customers" }
 
 export default async function PartnerCenterCustomersPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

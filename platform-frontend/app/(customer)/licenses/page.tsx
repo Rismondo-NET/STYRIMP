@@ -13,6 +13,7 @@ import { notFound, redirect } from "next/navigation"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Licenses" }
 
 type PageProps = {
   searchParams?: Promise<{

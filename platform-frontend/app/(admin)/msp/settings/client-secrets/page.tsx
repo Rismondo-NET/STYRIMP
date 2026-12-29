@@ -9,6 +9,7 @@ import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 import type { ClientSecretsResponse } from "@/types/client-secrets"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Client secrets" }
 
 export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

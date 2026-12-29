@@ -22,17 +22,21 @@
 }
 .toolbar, .controls, .categories, .bar, .drawer footer { flex-wrap: wrap; }
 .toolbar, .bar { margin-bottom: 12px; }
-.categories { gap: 2px; padding: 3px; background: color-mix(in srgb, var(--foreground) 7%, transparent); border-radius: var(--corner); }
+.categories {
+  /* Muted text needs more contrast on the tinted bar. */
+  --category-color: color-mix(in srgb, var(--muted-foreground) 80%, var(--foreground));
+  gap: 2px; padding: 3px; background: color-mix(in srgb, var(--foreground) 7%, transparent); border-radius: var(--corner); }
 .categories button, .root th button, .identity button, button.copy {
   border: 0; background: none; color: inherit; font: inherit; padding: 0; text-align: left;
 }
-.categories button { padding: 4px 9px; min-height: 30px; border-radius: var(--corner); color: var(--muted-foreground); }
+.categories button { padding: 4px 9px; min-height: 30px; border-radius: var(--corner); color: var(--category-color); }
 .categories button[aria-pressed=true] {
   background: var(--card); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 3px var(--console-shadow-color);
 }
 .categories span, .root small, .root > [role=status], .folded > span:first-child {
   font-size: var(--secondary-text); font-weight: 400; color: var(--muted-foreground);
 }
+.categories span { color: var(--category-color); }
 .controls { margin-left: auto; flex: 1 1 460px; justify-content: flex-end; position: relative; }
 .search { flex: 1 1 185px; max-width: 350px; min-width: 0; }
 .controls summary, .controls > button { padding: 5px 10px; min-height: 36px; border-color: var(--border); gap: 6px; list-style: none; }

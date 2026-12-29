@@ -10,6 +10,7 @@ import type { CustomerDetail } from "@/types/customers"
 import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Customer" }
 
 export default async function CustomerAdminPage({ searchParams }: { searchParams: Promise<{ customerId?: string | string[]; added?: string }> }) {
   const session = await requirePageSession("admin")

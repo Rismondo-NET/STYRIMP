@@ -9,6 +9,7 @@ import { completionAddress, returnAddress, staffLogin } from "@/lib/sign-in-retu
 import { hasOnlyKnownRoles } from "@/lib/roles"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Sign-in result" }
 
 /** Every sign-in ends here: the user record must exist before any other page can load. */
 export default async function SignedInPage({ searchParams }: { searchParams: Promise<{ staff?: string; returnTo?: string }> }) {

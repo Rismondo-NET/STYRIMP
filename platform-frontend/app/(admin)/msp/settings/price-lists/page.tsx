@@ -8,6 +8,7 @@ import { loadOptionalJson } from "@/lib/overview-loader"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Price lists" }
 
 export default async function PriceListsPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

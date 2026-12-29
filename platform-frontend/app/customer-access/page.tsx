@@ -4,6 +4,7 @@ import { customerApp, customerStatus } from "@/lib/customer-auth"
 import { safeAuth } from "@/lib/auth"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Customer access" }
 
 // Read the optional display reason from the same response, without changing sign-in decisions.
 async function blockedStatus(accessToken: string) {
