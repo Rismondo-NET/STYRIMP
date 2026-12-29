@@ -428,6 +428,19 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
     }
 
     [Fact]
+    public async Task Outdated_events_do_not_hold_back_a_fresh_one()
+    {
+        var hook = await Add();
+        for (var i = 0; i < 3; i++) await Emit(hook.CustomerId);
+        await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.CustomerId == hook.CustomerId)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-3)), Token));
+        await Emit(hook.CustomerId);
+        await Job.RunAsync(Token);
+        Assert.Single(receiver.Posts);
+        Assert.Equal(3, await host.UseDatabaseAsync(db => db.WebhookDeliveries.CountAsync(d => d.WebhookId == hook.Id && d.FailedAt != null && d.Attempts == 0, Token)));
+    }
+
+    [Fact]
     public async Task Another_encryption_key_sends_nothing_and_says_how_to_recover()
     {
         var hook = await Add();

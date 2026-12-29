@@ -73,6 +73,8 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
         var action = await WebhookEvents.Describe(db, item, token);
         var deadline = item.CreatedAt.AddDays(1);
         row.NextAttemptAt = null;
+        // Dropped and outdated events say nothing about the receiver.
+        var answered = true;
         if (!hook.Enabled || hook.ExpiresAt <= now || row.Revision != hook.Revision || action == null || !hook.Areas.Contains(action.Area) ||
             hook.CustomerId != null && hook.CustomerId != item.CustomerId ||
             // A suspension ends the right to earlier events, even after the customer is active again.
@@ -91,6 +93,7 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
             row.Attempts++;
             now = DateTimeOffset.UtcNow;
             row.LastError = result.Error;
+            answered = result.Error == null;
             if (result.Error == null) row.DeliveredAt = now;
             else if (result.Gone || now >= deadline)
             {
@@ -114,7 +117,7 @@ internal sealed class WebhookJob(IServiceScopeFactory scopes, WebhookSender send
                 "webhook", hook.Id, "failure", new { row.Id, row.Attempts, row.FailedAt, hook.Enabled }, token);
         else await db.SaveChangesAsync(token);
         await tx.CommitAsync(token);
-        return row.LastError == null;
+        return answered;
     }
 
     internal static TimeSpan Delay(int attempts, TimeSpan? retry)

@@ -46,7 +46,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
   } : null)
   const [editing, setEditing] = useState<Receiver | "new" | null>(null)
   const [secret, setSecret] = useState<{ id: string; secret: string; updatedAt: string } | null>(null)
-  const [history, setHistory] = useState<{ id: string; rows: Delivery[] } | null>(null)
+  const [history, setHistory] = useState<{ id: string; rows: Delivery[] | null } | null>(null)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000)
@@ -57,6 +57,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
   const [error, setError] = useState("")
   const reads = useRef(0)
   const openHistory = useRef<string | null>(null)
+  const shownSecret = useRef<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
   /** Reads the list and the open history together. Only the newest read may change the page. */
@@ -66,7 +67,12 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
     const [data, rows] = await Promise.all([request(), id ? request("/" + id + "/deliveries").catch(() => null) : null])
     if (read !== reads.current) return
     setList(data)
-    if (id && id === openHistory.current && rows) setHistory({ id, rows })
+    if (id && id === openHistory.current) setHistory({ id, rows })
+    if (shownSecret.current && !(data as List).receivers.some(h => h.id === shownSecret.current)) {
+      shownSecret.current = null
+      setSecret(null)
+      setError("This receiver was deleted. Its signing secret no longer works.")
+    }
   }, [])
   const showHistory = (id: string | null) => {
     openHistory.current = id
@@ -105,7 +111,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
       const result = await request(id ? "/" + id + "/" + operation : "", body)
       setEditing(null)
       if (operation === "delete" && openHistory.current === id) showHistory(null)
-      if (result.secret) setSecret(result)
+      if (result.secret) { shownSecret.current = result.id; setSecret(result) }
       if (result.error) setError(result.error)
       else setNotice(operation === "test" ? "The receiver accepted the test." : operation === "delete" ? "Receiver deleted." : "Receiver saved.")
       await refresh().catch(() => setError("The list could not be refreshed. Reload the page to see the current state."))
@@ -114,11 +120,13 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
       if (operation === "deliveries") { setError("Could not load the deliveries. Try again."); return }
       // The change may be saved. Close the form so that it is not sent a second time.
       setEditing(null)
-      setError(!id ? "STYRIMP did not confirm the new receiver. If it is in the list, rotate its secret to get a valid one. Otherwise add it again."
+      const advice = !id ? "STYRIMP did not confirm the new receiver. If it is in the list, rotate its secret to get a valid one. Otherwise add it again."
         : operation === "rotate" ? "STYRIMP did not confirm the new secret. Rotate it again to get a valid one."
         : operation === "test" ? "STYRIMP did not get a result for the test. Check the receiver, then send it again."
-        : "STYRIMP did not confirm the change. Check the list before you try again.")
-      await refresh().catch(() => {})
+        : "STYRIMP did not confirm the change. Check the list before you try again."
+      setError(advice)
+      // An old list would hide a saved change, so nothing can be added or changed until it is read again.
+      await refresh().catch(() => { setList(null); setError(advice + " The list could not be loaded. Reload the page first.") })
     } finally { setBusy(false) }
   }
 
@@ -192,7 +200,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
         <Button variant="outline" onClick={() => void copy(secret.secret)}>
           <Copy size={16} aria-hidden />Copy</Button>
         <Button disabled={busy} onClick={() => void run(secret.id, "test")}>Send test</Button>
-        <Button variant="ghost" disabled={busy} onClick={() => setSecret(null)}>Done</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => { shownSecret.current = null; setSecret(null) }}>Done</Button>
       </div>
     </div>}
     {notice && <p role="status">{notice}</p>}
@@ -221,7 +229,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
             aria-expanded={history?.id === h.id} aria-controls={"deliveries-" + h.id} disabled={locked} onClick={() => void run(h.id, "deliveries")}>{history?.id === h.id ? "Hide deliveries" : "Deliveries"}</Button>
           <Button variant="ghost" aria-label={"Delete " + h.name} disabled={locked} onClick={() => void run(h.id, "delete", { updatedAt: h.updatedAt })}>Delete</Button>
         </div>
-        <div id={"deliveries-" + h.id} className={styles.panelList}>{history?.id === h.id && (history.rows.length ? history.rows.map(d => <div key={d.id}>
+        <div id={"deliveries-" + h.id} className={styles.panelList}>{history?.id === h.id && (!history.rows ? <p role="status">Could not load the deliveries. STYRIMP tries again every minute.</p> : history.rows.length ? history.rows.map(d => <div key={d.id}>
           <p>{d.type} · {time(d.createdAt)} · Attempts {d.attempts}</p>
           <p>{d.deliveredAt ? "Delivered " + time(d.deliveredAt) : d.nextAttemptAt ? "Next attempt " + time(d.nextAttemptAt) : "Failed"} {d.lastError}</p>
         </div>) : <p>No deliveries yet.</p>)}</div>
