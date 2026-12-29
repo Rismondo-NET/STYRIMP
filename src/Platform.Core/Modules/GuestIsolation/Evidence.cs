@@ -11,6 +11,8 @@ public abstract record Read<T>(DateTimeOffset At)
 public enum Baseline { Unknown, EnableEnforcement, Disable, Customize }
 public sealed record Confirmation(Baseline Setting, string By, DateTimeOffset At);
 
+// PortalAppId and Application.AppId are application (client) IDs, not service principal object IDs.
+// Applications must hold every service principal of the directory, not a lookup of STYRIMP alone.
 public sealed record Evidence(
     Guid GuestId, Guid BlockGroupId, Guid PortalAppId,
     Read<Guest>? Account, Read<Guid[]>? TransitiveGroups,
@@ -18,7 +20,11 @@ public sealed record Evidence(
     Read<bool>? RestrictedVisibility, Read<Application[]>? Applications,
     Read<Policy[]>? Policies, Confirmation? Baseline);
 
-public enum GuestType { Unknown, B2BCollaborationGuest, B2BDirectConnectUser, InternalGuest, OtherExternalUser }
+public enum GuestType
+{
+    Unknown, B2BCollaborationGuest, B2BCollaborationMember, B2BDirectConnectUser, InternalGuest, ServiceProvider,
+    OtherExternalUser
+}
 public sealed record Guest(bool IsGuest, bool Enabled, bool Accepted, bool EntraIssuer, GuestType Type);
 // Template IDs identify roles in policy selectors. A custom role may lack one.
 public sealed record DirectoryRole(Guid Principal, Guid? TemplateId);
@@ -37,6 +43,9 @@ public enum Condition { Unknown, Unrestricted, Narrowed, AppFilter }
 
 // Supply the complete normalized policy. Map unrecognized fields, values and
 // unsupported selectors (including tenant filters) to Unknown, never omit them.
+// Strength is null only without an authentication strength. A strength that could not be read is Failed.
+// Unsupported covers terms of use, custom factors, user actions, authentication contexts and workload identities.
+// Session controls do not replace a grant control and need no entry.
 public sealed record Policy(PolicyState State, Targets Include, Targets Exclude,
     string[] Resources, string[] Exceptions, string[] Clients, Condition Condition,
-    Operator Operator, string[] Grants, bool HasStrength = false, Read<Combination[]>? Strength = null);
+    Operator Operator, string[] Grants, Read<Combination[]>? Strength, bool Unsupported);

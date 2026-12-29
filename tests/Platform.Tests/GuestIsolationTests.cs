@@ -13,7 +13,7 @@ public sealed class GuestIsolationTests
     private static Read<T> Good<T>(T value) => new Read<T>.Success(Now, value);
     private static readonly Targets None = new(false, [], [], [], []);
     private static readonly Policy Block = new(PolicyState.On, None with { Groups = [Group] }, None,
-        ["All"], [App.ToString()], ["all"], Condition.Unrestricted, Operator.Or, ["block"]);
+        ["All"], [App.ToString()], ["all"], Condition.Unrestricted, Operator.Or, ["block"], null, false);
     private static readonly Policy Mfa = Block with { Resources = [App.ToString()], Exceptions = [], Grants = ["mfa"] };
     private static readonly Policy Legacy = Block with { Exceptions = [], Clients = ["exchangeActiveSync", "other"] };
     private static readonly Assignment Customer = new(User, "Customer.Viewer");
@@ -71,8 +71,9 @@ public sealed class GuestIsolationTests
         Exercise<Assignment[]>([], r => Valid with
             { Applications = Good<Application[]>([Portal, Second with { Assignments = r }]) }, Control.OtherApps);
         Exercise<Policy[]>([Block, Mfa, Legacy], r => Valid with { Policies = r }, Control.Block);
+        // A null strength means that the policy has none.
         Exercise<Combination[]>([Combination.MultiFactor], r => Valid with
-            { Policies = Good<Policy[]>([Block, Mfa with { Grants = [], HasStrength = true, Strength = r }, Legacy]) }, Control.Mfa);
+            { Policies = Good<Policy[]>([Block, Mfa with { Grants = [], Strength = r ?? new Read<Combination[]>.Incomplete(Now) }, Legacy]) }, Control.Mfa);
     }
 
     [Fact]
@@ -128,8 +129,8 @@ public sealed class GuestIsolationTests
             (Control.Block, Block with { State = (PolicyState)99 }, NotVerifiable),
             (Control.Mfa, Mfa with { Grants = ["mfa", "compliantDevice"] }, NotEnforced),
             (Control.Mfa, Mfa with { Grants = [] }, NotEnforced),
-            (Control.Mfa, Mfa with { Grants = [], HasStrength = true, Strength = Good<Combination[]>([]) }, NotVerifiable),
-            (Control.Mfa, Mfa with { Grants = [], HasStrength = true,
+            (Control.Mfa, Mfa with { Grants = [], Strength = Good<Combination[]>([]) }, NotVerifiable),
+            (Control.Mfa, Mfa with { Grants = [], 
                 Strength = Good<Combination[]>([Combination.MultiFactor, Combination.SingleFactor]) }, NotEnforced),
             (Control.Legacy, Block, NotEnforced),
             (Control.Legacy, Legacy with { Clients = ["other"] }, NotVerifiable)
@@ -157,18 +158,76 @@ public sealed class GuestIsolationTests
             Assert.False(Run(Valid with { Active = roles }).ActivationAllowed);
             Assert.False(Run(Valid with { Eligible = roles }).ActivationAllowed);
             var grants = Good<Assignment[]>([Customer, new(principal, "Partner.Admin")]);
-            Assert.False(Run(Valid with { Applications = Good<Application[]>([Portal with { Assignments = grants }]) }).ActivationAllowed);
+            Assert.False(Run(Valid with { Applications = Good<Application[]>([Portal with { Assignments = grants }, Second]) }).ActivationAllowed);
             Assert.False(Run(Valid with { Applications = Good<Application[]>([Portal,
                 Second with { Assignments = Good<Assignment[]>([new(principal, null)]) }]) }).ActivationAllowed);
         }
         foreach (var app in new[] { Portal with { Enabled = false }, Portal with { AssignmentRequired = false },
             Portal with { Assignments = Good<Assignment[]>([]) } })
-            Assert.False(Run(Valid with { Applications = Good<Application[]>([app]) }).ActivationAllowed);
+            Assert.False(Run(Valid with { Applications = Good<Application[]>([app, Second]) }).ActivationAllowed);
         var groupOnly = Portal with { Assignments = Good<Assignment[]>([Customer with { Principal = Nested }]) };
-        Assert.Equal(NotVerifiable, Run(Valid with { Applications = Good<Application[]>([groupOnly]) }).Controls[Control.Portal].Status);
+        Assert.Equal(NotVerifiable, Run(Valid with { Applications = Good<Application[]>([groupOnly, Second]) }).Controls[Control.Portal].Status);
         Assert.False(Run(Valid with { RestrictedVisibility = Good(false) }).ActivationAllowed);
         Assert.False(Run(Valid with { Applications = Good<Application[]>([]) }).ActivationAllowed);
         Assert.False(Run(Valid with { Policies = Good<Policy[]>([]) }).ActivationAllowed);
         Assert.False(Run(Valid with { TransitiveGroups = Good<Guid[]>([]) }).ActivationAllowed);
+    }
+
+    [Fact]
+    public void The_full_policy_set_names_the_real_gap()
+    {
+        Result Of(Control control, params Policy[] policies) => Run(Valid with { Policies = Good(policies) }).Controls[control];
+        var strength = Mfa with { Grants = [], Strength = Good<Combination[]>([Combination.MultiFactor]) };
+        var wide = Block with { Exceptions = [App.ToString(), Other.ToString()] };
+        foreach (var mfa in new[] { Mfa, strength, strength with { Exclude = None with { Unknown = true } } })
+        {
+            Assert.Equal("resources.scope", Of(Control.Block, wide, mfa, Legacy).Reason);
+            Assert.Equal("resources.scope", Of(Control.Block, mfa, Legacy, wide).Reason);
+            Assert.Equal("policy.absent", Of(Control.Block, mfa, Legacy).Reason);
+        }
+        var device = Block with { Grants = ["compliantDevice"] };
+        Assert.Equal("resources.scope", Of(Control.Block, device, wide).Reason);
+        Assert.Equal(Enforced, Of(Control.Mfa, Block, strength, Legacy).Status);
+        Assert.Contains("Hidden", Of(Control.Block, Block).Message);
+    }
+
+    [Fact]
+    public void Attached_strength_and_unsupported_settings_never_pass_silently()
+    {
+        var weak = Mfa with { Operator = Operator.And, Strength = Good<Combination[]>([Combination.SingleFactor]) };
+        foreach (var mfa in new[] { weak, weak with { Operator = Operator.Or }, Mfa with { Unsupported = true } })
+            Assert.False(Run(Valid with { Policies = Good<Policy[]>([Block, mfa, Legacy]) }).ActivationAllowed);
+        Assert.False(Run(Valid with { Policies = Good<Policy[]>([Block with { Unsupported = true }, Mfa, Legacy]) }).ActivationAllowed);
+    }
+
+    [Fact]
+    public void Broken_evidence_is_closed_and_does_not_crash()
+    {
+        Evidence[] broken = [
+            Valid with { Active = Good<DirectoryRole[]>([null!]) },
+            Valid with { Eligible = Good<DirectoryRole[]>([null!]) },
+            Valid with { Active = Good<DirectoryRole[]>([new(Guid.Empty, Other)]) },
+            Valid with { Eligible = Good<DirectoryRole[]>([new(Guid.Empty, Other)]) },
+            Valid with { Applications = Good<Application[]>([null!]) },
+            Valid with { Applications = Good<Application[]>([Portal]) },
+            Valid with { Applications = Good<Application[]>([Portal with { Assignments = Good<Assignment[]>([null!]) }, Second]) },
+            Valid with { Policies = Good<Policy[]>([null!]) },
+            Valid with { TransitiveGroups = Good<Guid[]>(null!) },
+            Valid with { Account = Good(Account with { Type = GuestType.Unknown }) },
+            Valid with { Account = Good(Account with { Type = (GuestType)99 }) },
+            Valid with { Account = Good(Account with { Type = GuestType.B2BDirectConnectUser }) },
+            Valid with { PortalAppId = Group },
+            .. new[] { Block with { Include = null! }, Block with { Exclude = None with { Users = null! } }, Block with { Resources = null! },
+                Block with { Exceptions = [null!] }, Block with { Clients = null! }, Block with { Grants = null! } }
+                .Select(policy => Valid with { Policies = Good<Policy[]>([policy, Mfa, Legacy]) })];
+        foreach (var evidence in broken) Assert.False(Run(evidence).ActivationAllowed);
+        Assert.True(Run(Valid with { Policies = Good<Policy[]>([Block with { Grants = null! }, Block, Mfa, Legacy]) }).ActivationAllowed);
+
+        var hiddenRole = Valid with { Active = Good<DirectoryRole[]>([new(Guid.Empty, Other)]),
+            Policies = Good<Policy[]>([Block with { Exclude = None with { Roles = [Other] } }, Mfa, Legacy]) };
+        Assert.Equal(NotVerifiable, Run(hiddenRole).Controls[Control.Block].Status);
+        Assert.Empty(Run(Valid with { TransitiveGroups = Good<Guid[]>([Guid.Empty, Group]) }).OtherGroups);
+        var open = new Application(App, false, false, Good<Assignment[]>([Customer with { Principal = Nested }]));
+        Assert.Equal("portal.assignment", Run(Valid with { Applications = Good<Application[]>([open, Second]) }).Controls[Control.Portal].Reason);
     }
 }
