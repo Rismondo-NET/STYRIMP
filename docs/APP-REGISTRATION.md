@@ -1,6 +1,6 @@
 # Register the two apps
 
-STYRIMP needs two app registrations in your partner directory: a sign-in app that people use and carries the roles, and a Partner Center app that STYRIMP uses to read customers, subscriptions and devices. Do both before you install. The two must have different client IDs. Normally both live in one directory, so both tenant IDs are the same.
+STYRIMP needs two app registrations in your partner directory: a sign-in app that people use and carries the roles, and a Partner Center app that STYRIMP uses to read customers, subscriptions and devices. Do both before you install. The two must have different client IDs. Create both in the same partner directory, so both tenant IDs are the same. STYRIMP compares them to recognize your staff.
 
 Each step says what you should see. **Microsoft documents** marks what Microsoft's pages state. **The code implies** marks what STYRIMP's source shows but Microsoft does not say for this case. Nothing here was tried against a live tenant. See [What only a live tenant can confirm](#what-only-a-live-tenant-can-confirm).
 
@@ -103,7 +103,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and select
 | --- | --- | --- |
 | Microsoft shows `AADSTS50011`, a reply address mismatch | The redirect address differs from the one the console uses | Copy the address the installer prints. Check the port, `https` and that nothing follows `azure-ad` |
 | Microsoft asks for admin approval, or shows `AADSTS65001` | Step 7 or 8 is missing | Add the `access_as_user` permission and grant consent |
-| Microsoft shows `AADSTS7000215`, a wrong secret | You copied the Secret ID, or the secret is wrong | Create a new secret and copy the **Value** |
+| Microsoft shows `AADSTS7000215`, a wrong secret | You copied the Secret ID, or the secret is wrong | Create a new secret and copy the **Value**. If STYRIMP is already installed, [replace it on the server](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) |
 | Microsoft shows `AADSTS7000222`, an expired secret | The secret ran out | Create a new one. [Replace it on the server](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) |
 | Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and you have no assignment | Do step 11. [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
 | "Your account signed in but has no STYRIMP role" | The token has no role, or a role STYRIMP does not know | Do step 11, then sign out and in. Check every role assigned to the account: the value must match step 5, including capitalization, and a role from an older setup also counts |

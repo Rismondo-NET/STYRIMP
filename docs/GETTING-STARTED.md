@@ -86,7 +86,7 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 
 ## 5. Turn on backups
 
-Do this before the first real customer uses the system. Under **Settings > Backups**, choose **Back up now** and turn on **Daily backup**. Copy the files to another computer, together with your copy of `styrimp.env`. They contain secrets, so protect them. Then [test a restore](INSTALL.md#backups).
+Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Copy the files to another computer, together with your copy of `styrimp.env`. They contain secrets, so protect them. Then [test a restore](INSTALL.md#backups).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
@@ -117,7 +117,7 @@ Open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats,
 
 ## 7. Set prices and open the store
 
-A new customer has **Devices** only. The store shows prices after all of these:
+A new customer starts with **Devices** and the billing reports you chose. The store shows prices after all of these:
 
 1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
 2. Export the license price list from Partner Center and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
