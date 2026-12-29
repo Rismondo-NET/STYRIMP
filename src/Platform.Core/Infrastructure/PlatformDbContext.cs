@@ -21,6 +21,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
     public DbSet<NotificationDelivery> NotificationOutbox => Set<NotificationDelivery>();
 
+    public DbSet<AzureCostSnapshot> AzureCostSnapshots => Set<AzureCostSnapshot>();
+    public DbSet<AzureCost> AzureCosts => Set<AzureCost>();
     public DbSet<BillingSettings> BillingSettings => Set<BillingSettings>();
     public DbSet<PriceListUpload> PriceListUploads => Set<PriceListUpload>();
     public DbSet<PriceListItem> PriceListItems => Set<PriceListItem>();
@@ -120,6 +122,12 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
                 tb.HasCheckConstraint("ck_notification_status", "status IN ('waiting', 'sending', 'sent', 'failed')");
             });
         });
+
+        modelBuilder.Entity<AzureCostSync>().HasData(new AzureCostSync());
+        modelBuilder.Entity<AzureCostOperation>().HasData(new AzureCostOperation { Period = "current" }, new AzureCostOperation { Period = "last" });
+        modelBuilder.Entity<AzureCostSnapshot>().HasIndex(x => x.Month).IsUnique();
+        modelBuilder.Entity<AzureCost>().HasOne<AzureCostSnapshot>().WithMany().HasForeignKey(x => x.SnapshotId);
+        modelBuilder.Entity<AzureCost>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Cascade);
 
         modelBuilder.Entity<BillingSettings>(entity =>
         {

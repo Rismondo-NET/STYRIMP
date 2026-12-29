@@ -1,0 +1,602 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Platform.API.Services.Billing;
+using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+
+namespace Platform.Tests;
+
+public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private const string Sync = "/api/v1/admin/billing/azure-costs/sync";
+    private const string Root = "https://graph.microsoft.com/v1.0/reports/partners/billing/";
+    private readonly Guid partner = Guid.NewGuid();
+
+    private static string Row(string tenant, int month, string amount, int day = 1) => JsonSerializer.Serialize(new
+    {
+        CustomerId = tenant, EntitlementId = $"00000000-0000-0000-0000-{day:D12}",
+        ChargeStartDate = $"{month}/1/2026T00:00:00.000Z", UsageDate = $"2026-{month:D2}-{day:D2}",
+        BillingCurrency = "EUR", BillingPreTaxTotal = amount, SkuName = $"Service {day}", MeterCategory = (string?)null
+    }) + "\n";
+
+    private static byte[] Zip(string rows)
+    {
+        using var stream = new MemoryStream();
+        using (var gzip = new GZipStream(stream, CompressionMode.Compress)) gzip.Write(Encoding.UTF8.GetBytes(rows));
+        return stream.ToArray();
+    }
+
+    private sealed class Fake(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler, IRuntimeClientSecrets
+    {
+        public CurrentClientSecret GetCurrent(string key) => new("secret-marker", Guid.Empty);
+        internal Action? SignedIn { get; init; }
+        internal Func<Task<HttpResponseMessage>>? SignIn { get; init; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.Host != "login.microsoftonline.com") return send(request);
+            SignedIn?.Invoke();
+            if (SignIn != null) return SignIn();
+            return Task.FromResult(Json(new { access_token = "token-marker", expires_in = 3600 }));
+        }
+    }
+
+    private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
+    private static HttpResponseMessage Accepted(string id) => new(HttpStatusCode.Accepted)
+        { Headers = { Location = new Uri(Root + "operations/" + id) } };
+    private JsonElement Manifest(string host = "store.blob.core.windows.net", string name = "a.gz", Guid? tenant = null) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            dataFormat = "compressedJSON", partnerTenantId = tenant ?? partner, rootDirectory = $"https://{host}/usage",
+            sasToken = "?sig=sas-marker", blobCount = 2, blobs = new[] { new { name }, new { name = "b.gz" } }
+        });
+
+    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null) =>
+        new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache) { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1) };
+
+    private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
+    {
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db)) { MinimumDelay = pause }.RunAsync(Token);
+        return true;
+    });
+
+    private async Task<HttpClient> Start()
+    {
+        var admin = await host.AddPartnerAsync();
+        foreach (var enabled in new[] { false, true })
+            (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Due();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureCount, 0).SetProperty(x => x.Problem, (string?)null));
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureCount, 0)
+                .SetProperty(x => x.LastAttemptAt, (DateTimeOffset?)null)
+                .SetProperty(x => x.Problem, (string?)null).SetProperty(x => x.UserErrorReason, (string?)null));
+        });
+        return admin;
+    }
+
+    private Task Due() => host.UseDatabaseAsync(async db =>
+    {
+        await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, (DateTimeOffset?)null)
+            .SetProperty(x => x.RetryAt, (DateTimeOffset?)null));
+        return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+    });
+
+    [Fact]
+    public async Task Two_parts_resume_after_restart_without_double_counting_or_cross_customer_prices()
+    {
+        var admin = await Start();
+        var own = await host.AddCustomerAsync(configure: c => { c.AllowedModules = ["azure", "costs"]; c.BillingMarkupPercent = 10; });
+        var other = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["azure", "costs"]);
+        var tenant = own.Customer.TenantId;
+        var unknown = Guid.NewGuid().ToString();
+        var started = 0;
+        var current = false;
+        var leaked = false;
+        using var fake = new Fake(async request =>
+        {
+            var uri = request.RequestUri!;
+            if (request.Method == HttpMethod.Post)
+            {
+                started++;
+                var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString();
+                var result = Accepted(period!);
+                if (started == 1) result.Headers.RetryAfter = new(TimeSpan.FromMinutes(8));
+                return result;
+            }
+            if (uri.Host == "graph.microsoft.com")
+            {
+                if (uri.AbsolutePath.Contains("/manifests/")) return Json(Manifest(name: uri.Segments.Last() + ".gz"));
+                return Json(new Dictionary<string, string> { ["status"] = "succeeded",
+                    ["resourceLocation" + AzureBillingClient.NavigationLink] = Root + "manifests/" + uri.Segments.Last() });
+            }
+            leaked |= request.Headers.Authorization != null;
+            var rows = uri.Segments.Last() switch
+            {
+                "current.gz" => Row(tenant, 2, "1.00500000000000000001") + Row(tenant, 2, "-1") +
+                    Row(other.Customer.TenantId, 2, "500") + Row(unknown, 2, "300") + Row(unknown, 2, "200"),
+                "last.gz" => Row(tenant, 1, "10") + Row(tenant, 1, "0E-20") + Row(tenant, 1, "100", 3) + Row(tenant, 1, "50", 31),
+                _ => ""
+            };
+            if (uri.Segments.Last() == "current.gz") current = true;
+            if (uri.Segments.Last() == "last.gz") current = false;
+            if (rows == "") rows = current ? Row(tenant, 2, ".005", 2) : Row(tenant, 1, "0");
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip(rows)) };
+        });
+        await Run(fake);
+        Assert.Equal("running", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        await Due();
+        await Run(fake);
+        Assert.Equal(2, started);
+        await Due();
+        await Run(fake);
+        Assert.False(leaked);
+        Assert.Equal(4, started);
+        var snapshot = await host.UseDatabaseAsync(db => db.AzureCostSnapshots.SingleAsync(x => x.Month == new DateOnly(2026, 2, 1)));
+        Assert.Equal(1, snapshot.UnmatchedCustomers);
+        Assert.Equal(3, await host.UseDatabaseAsync(db => db.AzureCosts.CountAsync(x => x.SnapshotId == snapshot.Id)));
+        var path = $"/customers/{own.Customer.Id}/azure/costs";
+        using var response = await own.Client.GetAsync("/api/v1" + path, Token);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var body = await response.Content.ReadAsStringAsync(Token);
+        Assert.DoesNotMatch("(?i)cost|markup|margin|fileName|private.csv", body);
+        var data = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(11, data.GetProperty("previousTotal").GetDecimal());
+        Assert.Equal(.01m, data.GetProperty("total").GetDecimal());
+        foreach (var key in new[] { "days", "subscriptions", "services" })
+            Assert.Equal(.01m, data.GetProperty(key).EnumerateArray().Sum(x => x.GetProperty("total").GetDecimal()));
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.Client.GetAsync("/api/v1" + path, Token)).StatusCode);
+        var partner = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin" + path, Token);
+        Assert.Equal(.01m, partner.GetProperty("cost").GetDecimal());
+        Assert.Equal(10, partner.GetProperty("markupPercent").GetDecimal());
+        var unpriced = await other.Client.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{other.Customer.Id}/azure/costs", Token);
+        Assert.Equal(JsonValueKind.Null, unpriced.GetProperty("total").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("Customer.Viewer", "azure,costs")]
+    [InlineData("Customer.BillingReader", "azure,costs")]
+    [InlineData("Customer.Admin", "azure")]
+    [InlineData("Customer.Admin", "costs")]
+    public async Task Both_modules_and_rights_are_required(string role, string modules)
+    {
+        var own = await host.AddCustomerAsync(role, c => c.AllowedModules = modules.Split(','));
+        Assert.Equal(HttpStatusCode.Forbidden, (await own.Client.GetAsync($"/api/v1/customers/{own.Customer.Id}/azure/costs", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await own.Client.GetAsync(Sync, Token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(401, "permission")]
+    [InlineData(403, "permission")]
+    [InlineData(400, "rejected")]
+    [InlineData(410, "expired")]
+    [InlineData(429, "temporary")]
+    [InlineData(503, "temporary")]
+    public async Task Failures_are_sanitized_and_preserve_retry_after(int status, string code)
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+            { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) }, Content = new StringContent("provider-marker") }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache).Step("current", "EUR", null, Token));
+        Assert.Equal(code, error.Code);
+        Assert.Equal(TimeSpan.FromHours(5), error.Retry);
+        Assert.DoesNotContain("marker", error.ToString());
+    }
+
+    private sealed class Stalled : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.Delay(Timeout.Infinite);
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token) => Task.Delay(Timeout.Infinite, token);
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+
+    [Fact]
+    public async Task Stalled_body_ends()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new Stalled() }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache, TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            client.Step("current", "EUR", "test", Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [Fact]
+    public async Task Waiting_time_holds_back_only_its_period_and_survives_the_switch()
+    {
+        var admin = await Start();
+        var exports = 0;
+        using var fake = new Fake(async request =>
+        {
+            exports++;
+            var last = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString() == "last";
+            var response = last ? Accepted("test") : new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(last ? TimeSpan.FromMinutes(3) : TimeSpan.FromHours(8));
+            return response;
+        });
+        await Run(fake);
+        var next = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().Select(x => x.NextAttemptAt).SingleAsync());
+        Assert.True(next < DateTimeOffset.UtcNow.AddMinutes(4));
+        foreach (var enabled in new[] { false, true })
+            (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Run(fake);
+        Assert.Equal(2, exports);
+    }
+
+    [Fact]
+    public async Task Refused_period_waits_for_the_day_while_an_outage_retries_soon()
+    {
+        var admin = await Start();
+        var requests = new List<string>();
+        using var fake = new Fake(async request =>
+        {
+            var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+            requests.Add(period);
+            return new(period == "current" ? HttpStatusCode.Forbidden : HttpStatusCode.ServiceUnavailable);
+        });
+        Task<int> Set(DateTimeOffset? last) => host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().Where(x => x.Period == "last")
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RetryAt, last)));
+        await Run(fake);
+        var next = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().Select(x => x.NextAttemptAt).SingleAsync());
+        Assert.True(next < DateTimeOffset.UtcNow.AddMinutes(6));
+        await Set(null);
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        await Run(fake);
+        Assert.Equal(["current", "last", "last"], requests);
+        Assert.Equal("permission", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("problem").GetString());
+    }
+
+    [Fact]
+    public async Task Zero_waiting_time_does_not_poll_in_a_loop()
+    {
+        await Start();
+        var polls = 0;
+        using var fake = new Fake(request =>
+        {
+            if (request.Method == HttpMethod.Get) polls++;
+            var response = request.Method == HttpMethod.Get ? Json(new { status = "running" }) : Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.Zero);
+            return Task.FromResult(response);
+        });
+        await Run(fake, TimeSpan.FromMinutes(3));
+        Assert.Equal(0, polls);
+        Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddMinutes(2))));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Throttled_sign_in_holds_back_both_periods(bool switched)
+    {
+        var admin = await Start();
+        var tokens = 0;
+        using var fake = new Fake(_ => throw new InvalidOperationException())
+        {
+            SignedIn = () => tokens++,
+            SignIn = async () =>
+            {
+                if (switched)
+                {
+                    foreach (var enabled in new[] { false, true })
+                        (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+                }
+                return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) } };
+            }
+        };
+        await Run(fake);
+        await Run(fake);
+        Assert.Equal(1, tokens);
+        Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddHours(4))));
+    }
+
+    [Fact]
+    public void Run_across_the_daily_start_does_not_skip_it()
+    {
+        var day = new DateTimeOffset(2026, 3, 5, 3, 0, 0, TimeSpan.Zero);
+        AzureCostOperation[] waiting = [new() { Period = "current", PollAt = day.AddHours(2) }];
+        Assert.Equal(day, AzureCostJob.NextAttempt(waiting, day.AddMinutes(-1), day.AddMinutes(1)));
+        Assert.Equal(day.AddHours(2), AzureCostJob.NextAttempt(waiting, day, day.AddMinutes(1)));
+        Assert.Equal(day.AddDays(1), AzureCostJob.NextAttempt([], day, day.AddMinutes(1)));
+    }
+
+    [Fact]
+    public async Task Accepted_export_from_before_a_switch_waits_and_is_shown_as_queued()
+    {
+        var admin = await Start();
+        using var fake = new Fake(async _ =>
+        {
+            foreach (var enabled in new[] { false, true })
+                (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+            var response = Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.FromHours(2));
+            return response;
+        });
+        await Run(fake);
+        var op = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().SingleAsync(x => x.Period == "current"));
+        Assert.Null(op.OperationId);
+        Assert.True(op.PollAt > DateTimeOffset.UtcNow.AddHours(1));
+        Assert.Equal("waiting", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task Answer_from_before_a_switch_leaves_only_the_waiting_time(int hours)
+    {
+        var admin = await Start();
+        using var fake = new Fake(async _ =>
+        {
+            foreach (var enabled in new[] { false, true })
+                (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (hours > 0) response.Headers.RetryAfter = new(TimeSpan.FromHours(hours));
+            return response;
+        });
+        await Run(fake);
+        var op = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().SingleAsync(x => x.Period == "current"));
+        Assert.Null(op.RetryAt);
+        Assert.Null(op.Problem);
+        Assert.Equal(hours > 0, op.PollAt > DateTimeOffset.UtcNow.AddHours(4));
+    }
+
+    [Fact]
+    public async Task Recovered_period_is_no_longer_shown_as_failed()
+    {
+        var admin = await Start();
+        var broken = true;
+        using var fake = new Fake(async request =>
+        {
+            var last = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString() == "last";
+            if (!last) return new(broken ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.NotFound);
+            var response = Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.FromMinutes(10));
+            return response;
+        });
+        await Run(fake);
+        Assert.Equal("failed", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        broken = false;
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.RetryAt, (DateTimeOffset?)null));
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        });
+        await Run(fake);
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("running", status.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("problem").ValueKind);
+    }
+
+    [Fact]
+    public async Task Stalled_error_body_keeps_the_waiting_time()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) }, Content = new Stalled() }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache, TimeSpan.FromMilliseconds(50))
+            .Step("current", "EUR", null, Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+        Assert.Equal(TimeSpan.FromHours(5), error.Retry);
+    }
+
+    [Fact]
+    public async Task Lost_operation_restarts_and_refused_token_is_replaced()
+    {
+        var status = HttpStatusCode.NotFound;
+        var tokens = 0;
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(status))) { SignedIn = () => tokens++ };
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache);
+        Assert.Equal("expired", (await Assert.ThrowsAsync<SyncProblem>(() => client.Step("current", "EUR", "lost", Token))).Code);
+        Assert.Null((await client.Step("current", "EUR", null, Token)).Id);
+        Assert.Equal(1, tokens);
+        status = HttpStatusCode.Forbidden;
+        await Assert.ThrowsAsync<SyncProblem>(() => client.Step("current", "EUR", null, Token));
+        await Assert.ThrowsAsync<SyncProblem>(() => client.Step("current", "EUR", null, Token));
+        Assert.Equal(2, tokens);
+    }
+
+    [Fact]
+    public async Task Failing_period_does_not_block_the_other_or_a_manual_sync_and_keeps_the_waiting_time()
+    {
+        var admin = await Start();
+        var requests = new List<string>();
+        var throttled = false;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return new(HttpStatusCode.ServiceUnavailable);
+            var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+            requests.Add(period);
+            if (period == "current") return new(HttpStatusCode.NotFound);
+            return throttled ? new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) } } : Accepted("test");
+        });
+        Task Attempted(TimeSpan ago) => host.UseDatabaseAsync(db => db.Set<AzureCostSync>()
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastAttemptAt, DateTimeOffset.UtcNow - ago)));
+        // Background jobs are off in this host. Reaching that check means that the sync state allows a request.
+        async Task Request()
+        {
+            using var response = await admin.PostAsync(Sync + "/run", null, Token);
+            Assert.Contains("Enable background jobs", await response.Content.ReadAsStringAsync(Token));
+            await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.RequestedAt, DateTimeOffset.UtcNow).SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
+        }
+        await Run(fake);
+        Assert.Equal("failed", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        Assert.Equal(["current", "last"], requests);
+        await Attempted(TimeSpan.FromDays(1));
+        await Due();
+        await Run(fake);
+        Assert.Equal(["current", "last", "current"], requests);
+        throttled = true;
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.OperationId, (string?)null)));
+        await Attempted(TimeSpan.FromMinutes(2));
+        await Request();
+        await Run(fake);
+        Assert.Equal(["current", "last", "current", "current", "last"], requests);
+        await Attempted(TimeSpan.FromMinutes(2));
+        await Request();
+        await Run(fake);
+        Assert.Equal(["current", "last", "current", "current", "last", "current"], requests);
+    }
+
+    [Fact]
+    public async Task Rejects_foreign_locations_manifests_and_paths_before_download()
+    {
+        var calls = 0;
+        using var fake = new Fake(_ =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+                { Headers = { Location = new Uri("https://example.org/operations/test") } });
+        });
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache);
+        await Assert.ThrowsAsync<SyncProblem>(() => client.Step("current", "EUR", null, Token));
+        foreach (var manifest in new[] { Manifest("abc.blob.core.windows.net.example.org"), Manifest(name: "../a.gz"),
+            Manifest(tenant: Guid.NewGuid()), Manifest(name: "b.gz") })
+            await Assert.ThrowsAsync<SyncProblem>(() => client.Download(manifest, [], Token));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Switch_off_prevents_publication_and_concurrent_workers_cannot_start_an_export()
+    {
+        var admin = await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var requests = 0;
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post) { requests++; return Accepted("test"); }
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "completed", resourceLocation = Manifest() });
+            if (request.RequestUri.AbsolutePath.EndsWith("b.gz"))
+            {
+                reached.TrySetResult();
+                await resume.Task.WaitAsync(Token);
+            }
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip(Row(tenant, 4, "1"))) };
+        });
+        var first = Run(fake);
+        try
+        {
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(15), Token);
+            await Due();
+            await Run(fake);
+            Assert.Equal(1, requests);
+            Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsync(Sync + "/run", null, Token)).StatusCode);
+            (await admin.PutAsJsonAsync(Sync, new { enabled = false }, Token)).EnsureSuccessStatusCode();
+        }
+        finally { resume.TrySetResult(); }
+        await first;
+        Assert.False(await host.UseDatabaseAsync(db => db.AzureCostSnapshots.AnyAsync(x => x.Month.Month == 4)));
+    }
+
+    [Fact]
+    public async Task Bad_part_keeps_snapshot_and_other_period_can_succeed_without_exposing_provider_details()
+    {
+        var admin = await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var period = "";
+        var corrupt = false;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                return Accepted(period);
+            }
+            if (request.RequestUri!.Host == "graph.microsoft.com")
+                return Json(new { status = "succeeded", resourceLocation = Manifest() });
+            var bytes = Zip(Row(tenant, period == "current" ? 9 : 8, corrupt ? "6" : "4"));
+            if (corrupt && period == "current" && request.RequestUri.AbsolutePath.EndsWith("b.gz")) bytes = bytes[..^2];
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        });
+        await Run(fake);
+        corrupt = true;
+        await Due();
+        await Run(fake);
+        var state = await admin.GetStringAsync(Sync, Token);
+        Assert.Contains("failed", state);
+        Assert.DoesNotContain("marker", state);
+        Assert.DoesNotContain(host.Logs, x => x.Contains("marker"));
+        Assert.DoesNotContain(await host.UseDatabaseAsync(db => db.AuditEvents.Select(x => x.Detail).ToListAsync()), x => x?.Contains("marker") == true);
+        var stored = await host.UseDatabaseAsync(db => (from c in db.AzureCosts join s in db.AzureCostSnapshots on c.SnapshotId equals s.Id
+            where s.Month.Month == 9 || s.Month.Month == 8 orderby s.Month select c.Cost).ToArrayAsync());
+        Assert.Equal(new decimal[] { 12, 8 }, stored);
+    }
+
+    [Fact]
+    public async Task Empty_shrinking_and_late_results_follow_the_data_month()
+    {
+        await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var month = Regions.Month.AddMonths(-1);
+        string Data(int day) => Row(tenant, month.Month, "1", day).Replace("2026", month.Year.ToString());
+        await host.UseDatabaseAsync(async db =>
+        {
+            var generation = await db.Set<AzureCostSync>().Select(x => x.Generation).SingleAsync();
+            async Task Publish(string period, string rows)
+            {
+                using var part = new MemoryStream(Zip(rows));
+                await new AzureCostImport(db).Publish(rows == "" ? [] : [part], period, "EUR", generation, Token);
+                db.ChangeTracker.Clear();
+            }
+            Task<AzureCostSnapshot> Get() => db.AzureCostSnapshots.SingleAsync(x => x.Month == month);
+            await Publish("current", Data(1) + Data(2));
+            var original = (await Get()).Id;
+            await Publish("last", Data(2));
+            Assert.True((await Get()).KeptEarlierData);
+            await Publish("last", "");
+            await Publish("current", Data(1));
+            Assert.Equal(original, (await Get()).Id);
+            await Publish("current", Data(2));
+            Assert.Equal(1, (await Get()).RowCount);
+            Assert.False((await Get()).KeptEarlierData);
+            foreach (var invalid in new[] { Data(2).Replace("EUR", "USD"), Data(1) + Row(tenant, 5, "1") + Row(tenant, 6, "1"),
+                Data(2).Replace("{", "{\"UsageDate\":null,"), Data(1) + "broken" })
+            {
+                await Assert.ThrowsAnyAsync<Exception>(() => Publish("current", invalid));
+                db.ChangeTracker.Clear();
+                Assert.Equal(1, (await Get()).RowCount);
+            }
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task Missing_data_is_success_and_expired_links_restart()
+    {
+        var admin = await Start();
+        int calls = 0;
+        using var fake = new Fake(request =>
+        {
+            calls++;
+            return Task.FromResult(calls switch
+            {
+                1 => Accepted("expired"),
+                2 => new HttpResponseMessage(HttpStatusCode.Gone),
+                3 => new HttpResponseMessage(HttpStatusCode.NotFound),
+                _ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = new { code = 5000, message = "provider-marker" } }) }
+            });
+        });
+        await Run(fake);
+        Assert.Contains("expired", await admin.GetStringAsync(Sync, Token));
+        await Due();
+        await Run(fake);
+        Assert.Equal("ok", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        Assert.Equal(4, calls);
+    }
+}
