@@ -126,12 +126,21 @@ public sealed class CustomerIdentityRulesTests
             [(Pending, Approve)] = Approved, [(Pending, Reject)] = Rejected, [(Approved, ChangeRole)] = Approved,
             [(Approved, Suspend)] = Suspended, [(Suspended, Reactivate)] = Approved, [(Approved, Revoke)] = Revoked,
             [(Suspended, Revoke)] = Revoked, [(Revoked, AllowRequest)] = Pending, [(Rejected, AllowRequest)] = Pending,
-            [(Approved, ReturnToGuest)] = Revoked, [(Suspended, ReturnToGuest)] = Revoked, [(Revoked, ReturnToGuest)] = Revoked,
-            [(Pending, ReturnToGuest)] = Revoked, [(Rejected, ReturnToGuest)] = Revoked
+            [(Approved, ReturnToGuest)] = Revoked
         };
         foreach (var state in Enum.GetValues<IdentityState>())
             foreach (var change in Enum.GetValues<IdentityChange>())
                 Assert.Equal(allowed.TryGetValue((state, change), out var next) ? next : null, IdentityStates.After(state, change));
+    }
+
+    [Fact]
+    public void Turning_sign_in_off_returns_nobody_and_blocked_people_need_an_approval_first()
+    {
+        var off = new AccessFacts(Approved, CustomerRoles.Viewer, true, true, true, false, false);
+        Assert.Null(IdentityStates.RoleOf(off));
+        foreach (var state in new[] { Pending, Suspended, Revoked, Rejected }) Assert.Null(IdentityStates.After(state, ReturnToGuest));
+        // The way back for a revoked person: ask again, approval, then the return.
+        Assert.Equal(Revoked, IdentityStates.After(IdentityStates.After(IdentityStates.After(Revoked, AllowRequest)!.Value, Approve)!.Value, ReturnToGuest));
     }
 
     [Fact]
