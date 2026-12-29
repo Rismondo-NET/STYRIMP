@@ -148,7 +148,8 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   }
   await visit("customer-devices?state=inventory")
   await count(50)
-  assert.ok(await evaluate(`getComputedStyle(${first}.querySelector("[aria-haspopup=dialog]")).fontFamily === getComputedStyle(document.body).fontFamily`), "device names use the page font")
+  // Device names use the page font. The styles can arrive after the rows.
+  await wait(`getComputedStyle(${first}.querySelector("[aria-haspopup=dialog]")).fontFamily === getComputedStyle(document.body).fontFamily`)
   await evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").focus()')
   await click("tbody button[aria-haspopup=dialog]")
   await wait('document.querySelector("dialog[open] h2")?.innerText === "DEMO-120"')
