@@ -97,7 +97,7 @@ Export the license price list from Partner Center and upload it under **Settings
 
 For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Review provisional estimates under **Billing > Azure**. Filter by subscription before downloading the CSV.
 
-Under **Customers > Portal access**, grant **License billing** and **Azure billing** separately. Azure billing starts off for existing customers. Billing readers and customer administrators can see the permitted reports. To price Azure usage separately, enter an Azure markup on the customer page or in **Settings > Markup and customers**. Without either Azure rate, the license rate applies. Enter 0 for no markup.
+In **Customers**, select a row to open its details. Use the switches to grant **License billing** and **Azure billing** separately. Azure billing starts off for existing customers. Billing readers and customer administrators can see the permitted reports. To price Azure usage separately, enter an Azure markup on the customer page or in **Settings > Markup and customers**. Without either Azure rate, the license rate applies. Enter 0 for no markup.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">

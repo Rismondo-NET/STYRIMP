@@ -213,7 +213,7 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     { key: "creator", label: "Requested by", width: 160, min: 110, max: 420, text: creator, cell: row => <Match text={creator(row)} query={chosen.search} /> },
     { key: "updated", label: "Updated", width: 140, min: 110, max: 300, text: row => date(row.updatedAt), sort: row => Date.parse(row.updatedAt) },
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, text: row => date(row.createdAt), sort: row => Date.parse(row.createdAt) },
-    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
+    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
       cell: row => row.canCancel || row.canDecide || row.canComplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
   ]
   const present = new Set(actions.map(row => row.actionType))

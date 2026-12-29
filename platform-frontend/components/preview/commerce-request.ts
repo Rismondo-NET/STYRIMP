@@ -11,6 +11,9 @@ export const azureInventory: Inventory = {
       { id: "00000000-0000-4000-8000-000000000002", friendlyName: "Production", status: "active" },
       { id: "00000000-0000-4000-8000-000000000003", friendlyName: "Training lab", status: "suspended" },
     ],
+  }, {
+    id: "00000000-0000-4000-8000-000000000004", friendlyName: "Research", status: "active", readAt: "2026-04-20T16:10:00Z",
+    subscriptions: [{ id: "00000000-0000-4000-8000-000000000005", friendlyName: "Sandbox", status: "active" }],
   }],
 }
 
@@ -37,7 +40,7 @@ export function commercePreview(rows: Row[], customerId: string, admin: boolean,
       return Response.json({ id })
     }
     const row = records.get(id)
-    const target = azureInventory.plans?.[0].subscriptions.find(item => item.id === data.partnerCenterSubscriptionId)
+    const target = azureInventory.plans?.flatMap(plan => plan.subscriptions).find(item => item.id === data.partnerCenterSubscriptionId)
     const states: Record<string, string> = { approve: "approved", reject: "rejected", cancel: "cancelled", complete: "executed" }
     const approved = mode === "self_service"
     const updated = previewRights(row ? {

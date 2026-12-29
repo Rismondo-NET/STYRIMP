@@ -17,12 +17,15 @@ const pricing: Customer[] = autopilotCustomers.map(({ id, name }, index) => {
 
 export default function CustomersPreview({ customerId, state, single }: { customerId?: string; state?: string; single?: boolean }) {
   const [request] = useState(() => createCustomerFixtureRequest(autopilotCustomers, customerUsers))
+  const send: typeof fetch = (input, init) => state === "unconfirmed" && init?.method === "PATCH"
+    ? Promise.resolve(Response.json({}, { status: 503 })) : request(input, init)
+  const me = buildPreviewMe("admin", "approval_required")
   const scope = previewScope(customerId ?? (single ? autopilotCustomers[0].id : undefined))
   const customer = autopilotCustomers.find((item) => item.id === scope.customerId)
-  return <PortalShell preview variant="admin" active="customers" me={buildPreviewMe("admin", "approval_required")} {...scope}>
+  return <PortalShell preview variant="admin" active="customers" me={me} {...scope}>
     {single && customer ? <CustomerPage key={customer.id} preview request={request} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: customerUsers[customer.id] ?? [] }}
       pricing={state === "no-prices" ? null : { settings, customer: pricing.find((item) => item.id === customer.id)! }}
       schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
-      : <AdminCustomersPage preview request={request} customers={state === "empty" || state === "error" ? [] : autopilotCustomers} customersUnavailable={state === "error"} pricing={pricing} />}
+      : <AdminCustomersPage userId={me.userId} customerId={scope.customerId} preview request={send} customers={state === "empty" || state === "error" ? [] : autopilotCustomers} customersUnavailable={state === "error"} pricing={pricing} />}
   </PortalShell>
 }

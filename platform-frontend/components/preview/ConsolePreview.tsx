@@ -115,13 +115,20 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   if (page === "client-secrets") return <PortalShell customers={switcherCustomers} {...scope} preview attention={attention} previewClientSecrets={clientSecrets} variant="admin" active="settings" title="Client secrets" subtitle="Partner admins can replace client secrets. Every change is audited." me={me}>
     <ClientSecretsPage preview initialStatus={clientSecrets} request={clientSecretsRequest} />
   </PortalShell>
-  if (page.endsWith("-azure")) return <PortalShell preview attention={attention} variant={audience} active="azure"
-    licensesEnabled azureEnabled billingEnabled={!viewer} me={me} customerId={selectedCustomer} customers={switcherCustomers}>
-    <AzureWorkspace userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
-      customers={admin ? switcherCustomers : undefined} send={sender}
-      initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
-      inventory={state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] } : azureInventory} />
-  </PortalShell>
+  if (page.endsWith("-azure")) {
+    const plans = azureInventory.plans ?? []
+    const inventory = state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] }
+      : state === "inventory" ? { ...azureInventory, plans: plans.map((plan, index) => index === 0 ? plan : {
+        ...plan, subscriptions: plan.subscriptions.map(subscription => ({ ...subscription, id: plans[0].subscriptions[0].id })),
+      }) } : azureInventory
+    return <PortalShell preview attention={attention} variant={audience} active="azure"
+      licensesEnabled azureEnabled billingEnabled={!viewer} me={me} customerId={selectedCustomer} customers={switcherCustomers}>
+      <AzureWorkspace userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
+        customers={admin ? switcherCustomers : undefined} send={sender}
+        initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
+        inventory={inventory} />
+    </PortalShell>
+  }
   const canOrder = customer.status === "active" && canOrderLicenses({ roles: me.roles, licensesEnabled: true, commerceMode: mode })
   if (isOrders) {
     const requestId = searchParams.get("requestId") ?? undefined

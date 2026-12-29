@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { fitColumns, moveColumn, pageSize, parseLayout, sortRows } from "./inventory-table.ts"
+import { fitColumns, moveColumn, pageSize, parseLayout, sortRows, statusCategories } from "./inventory-table.ts"
 
 const columns = ["name", "status", "id"].map((key, i) => ({ key, width: 300 - i * 100, min: 80, max: 400 }))
 const defaults = { keys: ["name", "status"], widths: {}, height: 56 }
@@ -39,4 +39,16 @@ test("sorts the entire result stably before paging, with missing values last in 
   const values = [null, "a10", "", "a2", "A2", undefined]
   assert.deepEqual(sortRows(values, v => v, false), ["a2", "A2", "a10", null, "", undefined])
   assert.deepEqual(sortRows(values, v => v, true), ["a10", "a2", "A2", null, "", undefined])
+})
+
+test("status counts follow other filters, preserve order and drop absent categories", () => {
+  const all = ["Active", "Suspended", "Pending", "Active"]
+  const matching = all.slice(1)
+  const result = statusCategories(all, matching, row => row, "Pending")
+  assert.deepEqual(result.rows, ["Pending"])
+  assert.deepEqual(result.counts, { "": 3, Active: 1, Suspended: 1, Pending: 1 })
+  const changed = statusCategories(all, ["Active"], row => row, "Suspended")
+  assert.deepEqual(changed.rows, [])
+  assert.equal(changed.counts.Suspended, 0)
+  assert.deepEqual(statusCategories(matching, matching, row => row, "Deleted").rows, matching)
 })
