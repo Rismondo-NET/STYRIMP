@@ -790,6 +790,7 @@ app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
+app.MapAzureCostRoutes();
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
 app.MapWebhookRoutes();

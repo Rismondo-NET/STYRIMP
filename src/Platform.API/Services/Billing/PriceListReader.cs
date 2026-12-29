@@ -159,7 +159,7 @@ internal static class PriceListReader
         catch (InvalidDataException) { throw new BillingError($"The file is damaged or exceeds a size limit near row {row}. Export it again."); }
     }
 
-    private static ZipArchive OpenArchive(Stream file)
+    internal static ZipArchive OpenArchive(Stream file)
     {
         // Bound central-directory work before ZipArchive allocates an object for every entry.
         if (file.Length < 22) throw new InvalidDataException();
@@ -189,7 +189,7 @@ internal static class PriceListReader
 
     // Also enforce actual bytes and record size. An attacker can lie in the ZIP directory,
     // or supply millions of delimiters without ever exceeding a field limit.
-    private sealed class CsvStream(Stream inner, long expected) : Stream
+    internal sealed class CsvStream(Stream inner, long expected) : Stream
     {
         private long bytes;
         private int record;

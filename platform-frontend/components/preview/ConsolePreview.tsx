@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import AzureCosts, { AzureTabs } from "@/components/azure/AzureCosts"
+import { usageDemo } from "./azure-costs"
 import AzureWorkspace from "@/components/azure/AzureWorkspace"
 import { azureInventory, commercePreview, previewRights } from "./commerce-request"
 import PortalShell from "@/components/PortalShell"
@@ -110,10 +112,11 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   </PortalShell>
   if (page.endsWith("-azure")) return <PortalShell preview attention={attention} variant={audience} active="azure"
     licensesEnabled azureEnabled me={me} customerId={selectedCustomer} customers={switcherCustomers}>
-    <AzureWorkspace key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
+    {!viewer && searchParams.get("tab") === "costs" ? <AzureCosts admin={admin} preview data={usageDemo(searchParams.get("month"), admin, state === "empty")} /> :
+    <AzureWorkspace tabs={!viewer && <AzureTabs costs={false} />} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
       customers={admin ? switcherCustomers : undefined} send={sender}
       initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
-      inventory={state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] } : azureInventory} />
+      inventory={state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] } : azureInventory} />}
   </PortalShell>
   const canOrder = customer.status === "active" && canOrderLicenses({ roles: me.roles, licensesEnabled: true, commerceMode: mode })
   if (isOrders) {

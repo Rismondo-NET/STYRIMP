@@ -95,6 +95,8 @@ To let the customer's staff in, assign them a customer role in Entra. They sign 
 
 Export the license price list from Partner Center and upload it under **Settings > Price lists**. It is used as soon as the upload has been read. Set your markup under **Settings > Markup and customers**. Without a markup, customers see "Price on request". [Price lists](PRICE-LISTS.md) explains the format.
 
+For Azure estimates, upload the monthly daily rated usage export under **Billing > Azure usage**. Open **Azure > Costs** to review a customer’s usage. See [Azure usage](PRICE-LISTS.md#azure-usage) for file limits and replacement rules.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">

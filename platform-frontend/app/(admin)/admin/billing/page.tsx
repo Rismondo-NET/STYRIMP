@@ -1,3 +1,4 @@
+import AzureUsage, { type UsageFile } from "@/components/billing/AzureUsage"
 import { redirect } from "next/navigation"
 import PortalShell from "@/components/PortalShell"
 import AdminBilling from "@/components/billing/AdminBilling"
@@ -17,6 +18,12 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   // Links from before the move to Settings.
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
   if (moved) redirect(`/admin/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
+  if (query.tab === "usage") {
+    const [scope, files] = await Promise.all([loadPartnerScope(query.customerId), loadOptionalJson<UsageFile[]>(billing + "/azure-costs/uploads")])
+    return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
+      <AzureUsage initial={files.data} />
+    </PortalShell>
+  }
   const [{ me, customers: all, customer: selected, unavailableId }, customers, lists] = await Promise.all([
     loadPartnerScope(query.customerId),
     loadOptionalJson<Customer[]>(billing + "/customers"),

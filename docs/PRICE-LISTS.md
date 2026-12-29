@@ -148,3 +148,21 @@ exposure, revoke the account's sign-in sessions and the app's delegated grant
 in Entra, check application and sign-in activity, and secure backups. Existing
 access tokens may remain usable until expiry. The proposed API-only encrypted
 entry uses AES-256-GCM in the runtime store. Protect both the volume and key.
+
+## Azure usage
+
+Azure usage uses its own export. In Partner Center billing, download the **daily rated usage**
+file for one month. Choose either billed or open usage in the partner billing currency.
+In **Billing → Azure usage**, upload the CSV or its single-file ZIP (up to 96 MB).
+The latest valid upload takes effect immediately. Check the unknown customer count.
+Only tenants already in the console at import time contribute to the reports. After adding
+a customer, delete the upload and upload the file again.
+
+Choose **Activate previous** to switch back. Deleting an active file restores the previous
+version when available. With no previous version, deleting it removes that month's report.
+
+Select a customer and open **Azure → Costs** to compare Microsoft cost and customer price,
+review the daily amounts and export the breakdowns. An open month compares the same days
+of the previous month. The estimates exclude tax, reservations and savings plans.
+Set a default or customer markup to show selling prices. Customers need access to both Azure
+and Billing and see only their own prices. They can open the same tab and download their data.

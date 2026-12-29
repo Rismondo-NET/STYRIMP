@@ -1245,6 +1245,56 @@ Errors include 400 invalid selection or JSON, 401 signed out, 403 role or origin
 415 wrong media type, 429 check delayed until `retryAt`, and 503 unavailable
 updater, audit or database. No raw provider or host error is exposed.
 
+## Azure usage estimates
+
+The reports use uploaded Partner Center daily rated usage. No Microsoft service is contacted.
+All responses use `Cache-Control: no-store`. The console checks same-origin mutations.
+The five partner operations require the exact `Partner.Admin` role.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/v1/admin/billing/azure-costs/uploads` | Newest months first, active version first. Each entry has `id`, `month`, `billed`, `currency`, `dataThrough`, `fileName`, `uploadedAt`, `uploadedBy` (display name or null), `rowCount`, `unmatchedCustomers` (distinct count) and `active` |
+| POST | `/api/v1/admin/billing/azure-costs/uploads` | Raw CSV or ZIP with percent-encoded `X-File-Name`. Returns 200 with `{ id }` after activation |
+| POST | `/api/v1/admin/billing/azure-costs/uploads/{id}/activate` | Swap the previous and active versions. Returns `{ id }` |
+| DELETE | `/api/v1/admin/billing/azure-costs/uploads/{id}` | Delete this version and its aggregates. Deleting the active version restores its predecessor when present. Returns `{ id }` |
+| GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
+| GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer. Requires both Azure and Costs modules and both viewing rights (customer admin, or billing reader with viewer or license manager) |
+
+Use a comma-separated UTF-8 CSV, up to 96 MB and 750,000 data records. A ZIP must contain
+one unencrypted CSV in its root, at most 256 MB expanded and a 250:1 compression ratio.
+Each row must contain a customer tenant GUID (`CustomerId`), Azure subscription GUID
+(`EntitlementId`), `UsageDate`, `ChargeStartDate`, `BillingCurrency`, signed decimal
+`BillingPreTaxTotal` (exponents such as `0E-20` are accepted) and `MeterCategory` or `SkuName`. Dates accept ISO or month/day/year,
+including UTC timestamps. The charge start determines the single billing month. All rows
+must match the partner currency and have either all or no invoice numbers (`InvoiceNumber`
+is optional). The latest usage date determines `dataThrough`. Negative corrections count.
+Only matched customers' totals by subscription, day and service are stored. Subscription
+names use `EntitlementDescription` when available and otherwise fall back to the known
+name or subscription ID. No original file, resource identifiers or tags are retained.
+
+Publication replaces the active version atomically and keeps only that version as the
+new predecessor. Changes and rejected imports appear in partner Activity. A duplicate
+of either retained file or a change of currency within a month returns 409. Delete the retained
+upload to read the same file again, for example after adding a customer. Invalid
+data returns 400 with a row hint, oversized uploads 413 and missing versions 404.
+
+Both reports accept optional `?month=yyyy-MM`, defaulting to the latest month with usage
+for this customer. They return `month`, `months` (descending), `currency`, `billed`,
+`dataThrough` (ISO date), `total`, `previousTotal`, `days`, `subscriptions` and `services`.
+Breakdowns contain `name` (ISO date for days), `id` (subscription GUID or null) and `total`.
+Only partner reports add `cost` to each item and `cost`, `markupPercent` and `previousCost`
+to the report. With no usage the arrays are empty and the shared scalar fields null.
+A missing selected month returns 404. Previous totals are null without the immediately
+preceding month in the same currency. An open month compares the same number of days
+of the preceding month. A billed month compares the whole previous month.
+
+Amounts are estimates before tax, never invoices. Reservations and savings plans are excluded.
+Costs are summed before storage at 12 decimal places. Selling price uses the current customer
+markup or the partner default, including for the comparison. With neither, prices are null.
+Display amounts round to cents with midpoint ties away from zero. Each breakdown line is
+the difference between consecutive rounded cumulative amounts in display order. This assigns
+fractional cents once and makes each breakdown sum to its displayed total.
+
 ## Billing estimates
 
 All routes require authentication. All partner

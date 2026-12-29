@@ -7,10 +7,12 @@ type Context = { params: Promise<{ action: string[] }> }
 
 async function proxy(request: NextRequest, context: Context) {
   const action = (await context.params).action.join("/")
-  if (!/^(lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
+  if (!/^(azure-costs\/uploads(?:\/[a-f0-9-]+(?:\/activate)?)?|lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
     return new NextResponse(null, { status: 404 })
   const path = `/api/v1/admin/billing/${action}${request.nextUrl.search}`
-  const options = action.endsWith("/estimate-options")
+  if (request.method === "DELETE" && !/^azure-costs\/uploads\/[a-f0-9-]+$/.test(action))
+    return new NextResponse(null, { status: 405 })
+  const options = action.endsWith("/estimate-options") || action.startsWith("azure-costs/")
   if (request.method === "GET" && !options) return proxyToPlatformApi(request, path)
   const session = await safeAuth()
   if (!hasPartnerAdminRole(session?.user?.roles))
@@ -22,7 +24,7 @@ async function proxy(request: NextRequest, context: Context) {
   }
   if (!isSameOriginMutation(request))
     return NextResponse.json({ message: "Only a signed-in partner administrator can change billing." }, { status: 403 })
-  const upload = action === "uploads"
+  const upload = action === "uploads" || action === "azure-costs/uploads"
   const pdf = action.endsWith("/estimate-pdf")
   if (Number(request.headers.get("content-length")) > (upload ? 96 * 1024 * 1024 : pdf ? 128 * 1024 : 8192))
     return NextResponse.json({ message: "This file or request exceeds the size limit." }, { status: 413 })
@@ -30,9 +32,10 @@ async function proxy(request: NextRequest, context: Context) {
     body: request.body,
     requestHeaders: upload ? { "X-File-Name": request.headers.get("X-File-Name") ?? "" } : {},
   })
-  if (pdf) response.headers.set("Cache-Control", "no-store")
+  if (pdf || action.startsWith("azure-costs/")) response.headers.set("Cache-Control", "no-store")
   return response
 }
 
 export const GET = proxy
 export const POST = proxy
+export const DELETE = proxy

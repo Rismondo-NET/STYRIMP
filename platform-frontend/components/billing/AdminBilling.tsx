@@ -1,3 +1,4 @@
+import { BillingTabs } from "./AzureUsage"
 import { buildConsoleLinks } from "@/lib/navigation"
 import { missingLists, month, percent, type AdminLine, type Customer, type Estimate, type Lists } from "@/lib/billing"
 import EstimateView from "./EstimateView"
@@ -16,6 +17,7 @@ export default function AdminBilling({ customers, lists, customer, unavailableId
     <div className="billing-heading"><h1 className="page-heading">Billing</h1>
       {customer && <CreateEstimate key={customer.id} customer={customer} preview={preview} />}
     </div>
+    <BillingTabs />
     {missing && <div className="notice-banner notice-banner-warning">
       <span>The {month(lists.month)} price list is missing for {missing}. Prices are on request until it is uploaded.</span>
       <a className="summary-link" href={links.priceLists}>Upload price list</a>
