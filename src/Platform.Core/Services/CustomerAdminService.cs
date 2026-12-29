@@ -9,11 +9,12 @@ namespace Platform.Core.Services;
 // Changes are left pending here: IAuditService.WriteAsync saves them together with their audit event.
 public class CustomerAdminService(PlatformDbContext dbContext, IAuditService auditService, IPartnerCenterAdapter partnerCenterAdapter) : ICustomerAdminService
 {
-    private static readonly string[] AllowedModuleKeys = ["autopilot", "licenses", "azure", "costs", "prices"];
+    private static readonly string[] AllowedModuleKeys = ["autopilot", "licenses", "azure", "costs", "azure-costs", "prices"];
     public static string[] PermittedModules(Customer customer) =>
         AllowedModuleKeys.Intersect(customer.AllowedModules, StringComparer.OrdinalIgnoreCase).ToArray();
 
-    public async Task<CustomerListItem> CreateCustomerAsync(string name, string tenantId, string? emailDomain, AuthenticatedUserContext actor, CancellationToken cancellationToken = default)
+    public async Task<CustomerListItem> CreateCustomerAsync(string name, string tenantId, string? emailDomain, AuthenticatedUserContext actor, CancellationToken cancellationToken = default,
+        bool licenseBilling = false, bool azureBilling = false)
     {
         var normalizedName = name.Trim();
         var normalizedTenantId = CustomerVerification.NormalizeTenantId(tenantId);
@@ -45,6 +46,8 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             UpdatedAt = now
         };
 
+        if (licenseBilling) customer.AllowedModules = [.. customer.AllowedModules, "costs"];
+        if (azureBilling) customer.AllowedModules = [.. customer.AllowedModules, "azure-costs"];
         dbContext.Customers.Add(customer);
         await auditService.WriteAsync(
             customer.Id,
@@ -53,7 +56,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             "customer",
             customer.Id,
             "success",
-            new { customer.Name, customer.TenantId },
+            new { customer.Name, customer.TenantId, customer.AllowedModules },
             cancellationToken);
 
         return new CustomerListItem
@@ -210,7 +213,8 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
         return ApplySyncSummary(BuildCustomerSummary(customer), syncSummary);
     }
 
-    public async Task<CustomerSummary?> UpdateAllowedModulesAsync(Guid customerId, IReadOnlyCollection<string> allowedModules, AuthenticatedUserContext actor, CancellationToken cancellationToken = default)
+    public async Task<CustomerSummary?> UpdateAllowedModulesAsync(Guid customerId, IReadOnlyCollection<string> allowedModules,
+        AuthenticatedUserContext actor, CancellationToken cancellationToken = default, string[]? originalAllowedModules = null)
     {
         // Waits for a change by the customer, so the answer shows the choice that is stored.
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
@@ -223,6 +227,10 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             return null;
         }
         await dbContext.Entry(customer).ReloadAsync(cancellationToken);
+
+        // A stale customer list must not restore a billing permission another administrator withdrew.
+        if (originalAllowedModules != null && !customer.AllowedModules.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(originalAllowedModules))
+            throw new DbUpdateConcurrencyException();
 
         var normalized = allowedModules
             .Where(module => !string.IsNullOrWhiteSpace(module))

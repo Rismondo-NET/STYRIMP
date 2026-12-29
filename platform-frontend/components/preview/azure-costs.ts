@@ -18,24 +18,28 @@ export function syncDemo(state?: string): SyncStatus {
   }
 }
 
-export function usageDemo(selected: string | null, admin: boolean, empty: boolean, stale: boolean): Usage {
+export function usageDemo(selectedMonth: string | null, admin: boolean, empty: boolean, stale: boolean, subscriptionId?: string, markupPercent = 10): Usage {
   const months = ["2026-12", "2026-11"]
-  const past = selected === months[1]
+  const past = selectedMonth === months[1]
   const month = months[Number(past)]
   const amounts = (previous: boolean) => Array.from({ length: previous ? 30 : 22 }, (_, i) =>
     (previous ? 30 : 42) + (i * 14 % 20) + (i % 7 >= 5 ? -22 : 0))
-  const values = amounts(past)
+  const subscriptions = ["Contoso Production", "Contoso Development"].map((name, i) => ({
+    name, id: "00000000-0000-0000-0000-00000000000" + (i + 1),
+  }))
+  const selected = subscriptions.findIndex(item => item.id === subscriptionId)
+  const split = (value: number, index: number) => index < 0 ? value : index ? 8 : value - 8
+  const values = amounts(past).map(value => split(value, selected))
   const sum = (items: number[]) => items.reduce((a, b) => a + b, 0)
-  const amount = (cost: number) => ({ total: Math.round(cost * 112.5) / 100, ...(admin ? { cost } : {}) })
+  const amount = (cost: number) => ({ total: Math.round(cost * (100 + markupPercent)) / 100, ...(admin ? { cost } : {}) })
   const total = sum(values)
-  const previous = sum(amounts(true).slice(0, 22))
+  const previous = sum(amounts(true).slice(0, 22).map(value => split(value, selected)))
   return { month: empty ? null : month, months, stale, lastSyncedAt: snapshots[Number(past)].syncedAt, dataThrough: snapshots[Number(past)].dataThrough, currency: "EUR",
-    ...amount(total), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent: 12.5 } : {}),
+    ...amount(total), previousTotal: past ? null : amount(previous).total, ...(admin ? { markupPercent } : {}),
     days: values.map((value, i) => ({ name: month + "-" + String(i + 1).padStart(2, "0"), ...amount(value) })),
-    subscriptions: ["Contoso Production", "Contoso Development"].map((name, i) => ({
-      name, id: "00000000-0000-0000-0000-00000000000" + (i + 1), ...amount(i ? 240 : total - 240),
-    })),
+    subscriptionId: subscriptions[selected]?.id,
+    subscriptions: subscriptions.map((item, index) => ({ ...item, ...amount(sum(amounts(past).map(value => split(value, index)))) })),
     services: ["Virtual Machines", "Storage", "Azure SQL Database", "Bandwidth"].map((name, i) =>
-      ({ name, ...amount([total - 440, 216, 152, 72][i]) })),
+      ({ name, ...amount([total - 144, 72, 48, 24][i]) })),
   }
 }

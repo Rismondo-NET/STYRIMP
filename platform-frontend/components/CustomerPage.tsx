@@ -31,7 +31,8 @@ const moduleDetails: Record<ModuleKey, string> = {
   autopilot: "View and register Autopilot devices.",
   licenses: "View licenses and send requests.",
   azure: "View Azure plans and subscriptions.",
-  costs: "View price estimates and renewal dates.",
+  costs: "View license estimates and renewal dates.",
+  "azure-costs": "View Azure usage estimates by subscription and service.",
   prices: "See selling prices in the license store.",
 }
 
@@ -122,7 +123,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const reload = async () => setDetail(await send<CustomerDetail>(base, "GET"))
 
   function setModule(key: ModuleKey, on: boolean) {
-    void change(`${base}/modules`, "PATCH", { allowedModules: moduleKeys.filter((entry) => entry === key ? on : modules.includes(entry)) },
+    void change(`${base}/modules`, "PATCH", { originalAllowedModules: customer.allowedModules, allowedModules: moduleKeys.filter((entry) => entry === key ? on : modules.includes(entry)) },
       `${moduleLabels[key]} ${on ? "is now permitted for" : "is now hidden from"} this customer.`)
   }
 
@@ -161,7 +162,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
 
     <div className="customer-grid">
       <div className="customer-column">
-        <Panel title="Portal access" note="Modules permitted by the partner">
+        <Panel id="portal-access" title="Portal access" note="Modules permitted by the partner">
           <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
             checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}</div>
         </Panel>
@@ -177,14 +178,15 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             {mode ? <span className="field-helper-text">{mode.detail}</span> : null}
           </label>
           {pricing ? <>
-            <CustomerPriceForm key={`${pricing.customer.market}:${pricing.customer.markupPercent}`} settings={pricing.settings} customer={pricing.customer} busy={busy}
+            <CustomerPriceForm key={`${pricing.customer.market}:${pricing.customer.markupPercent}:${pricing.customer.azureMarkupPercent}`} settings={pricing.settings} customer={pricing.customer} busy={busy}
               save={(values, submit) => void run("save", async () => {
                 if (!preview) await submit()
                 const { settings } = pricing
-                setPricing({ settings, customer: { ...pricing.customer, ...values, effectiveMarket: values.market ?? settings.market, effectiveMarkup: values.markupPercent ?? settings.markupPercent } })
+                setPricing({ settings, customer: { ...pricing.customer, ...values, effectiveMarket: values.market ?? settings.market, effectiveMarkup: values.markupPercent ?? settings.markupPercent,
+                  effectiveAzureMarkup: values.azureMarkupPercent ?? settings.azureMarkupPercent ?? values.markupPercent ?? settings.markupPercent } })
                 return "Prices saved."
               })} />
-            <p className="table-secondary-text">In effect: {pricing.settings.countries[pricing.customer.effectiveMarket] ?? pricing.customer.effectiveMarket}, {pricing.customer.effectiveCurrency}, markup {percent(pricing.customer.effectiveMarkup)}.
+            <p className="table-secondary-text">In effect: {pricing.settings.countries[pricing.customer.effectiveMarket] ?? pricing.customer.effectiveMarket}, {pricing.customer.effectiveCurrency}, license markup {percent(pricing.customer.effectiveMarkup)}, Azure markup {percent(pricing.customer.effectiveAzureMarkup ?? null)}.
               {" "}<a className="summary-link" href={links.markup}>Compare all customers</a></p>
           </> : <p role="alert">Prices could not be loaded. Reload the page to try again.</p>}
         </Panel>

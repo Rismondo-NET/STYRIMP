@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { azureBillingUrl, type CostQuery } from "@/lib/azure-costs"
 import AzurePage from "@/components/azure/AzurePage"
 import PortalShell from "@/components/PortalShell"
 import { safeAuth } from "@/lib/auth"
@@ -8,7 +9,7 @@ import { hasOnlyKnownRoles } from "@/lib/roles"
 
 export const dynamic = "force-dynamic"
 
-export default async function CustomerAzureRoute({ searchParams }: { searchParams: Promise<{ tab?: string; month?: string }> }) {
+export default async function CustomerAzureRoute({ searchParams }: { searchParams: Promise<CostQuery> }) {
   const session = await safeAuth()
   if (!session) redirect("/login")
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
@@ -17,9 +18,10 @@ export default async function CustomerAzureRoute({ searchParams }: { searchParam
   if (!me.customerId) redirect(me.roles.some((role) => role.startsWith("Partner.")) ? "/admin/azure" : "/role-required")
 
   const query = await searchParams
+  if (query.tab === "costs") redirect(azureBillingUrl(false, query))
   const access = await loadModuleAccess()
   return <PortalShell variant="customer" active="azure" me={me} licensesEnabled={access.licensesEnabled}
     autopilotEnabled={access.autopilotEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled}>
-    <AzurePage tab={query.tab} month={query.month} billingEnabled={access.billingEnabled} customerId={me.customerId} roles={me.roles} commerceMode={me.customer?.licensesCommerceMode} access={access.moduleError ? "unavailable" : access.azureEnabled ? "enabled" : "disabled"} />
+    <AzurePage azureBilling={access.azureBilling} customerId={me.customerId} roles={me.roles} commerceMode={me.customer?.licensesCommerceMode} access={access.moduleError ? "unavailable" : access.azureEnabled ? "enabled" : "disabled"} />
   </PortalShell>
 }

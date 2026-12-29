@@ -2,21 +2,10 @@
 
 import { useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { dailyBars, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
+import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { date, money, month, percent } from "@/lib/billing"
+import { BillingTabs } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
-
-export function AzureTabs({ costs }: { costs: boolean }) {
-  const query = new URLSearchParams(useSearchParams().toString())
-  query.delete("month")
-  query.delete("requestId")
-  query.delete("tab")
-  const base = query.size ? "?" + query + "&" : "?"
-  return <nav className="autopilot-workspace-tabs link-tabs" aria-label="Azure">
-    <a href={base + "tab=subscriptions"} aria-current={!costs ? "page" : undefined}>Subscriptions</a>
-    <a href={base + "tab=costs"} aria-current={costs ? "page" : undefined}>Costs</a>
-  </nav>
-}
 
 function download(data: Usage, admin: boolean) {
   const link = document.createElement("a")
@@ -51,13 +40,23 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
         url.searchParams.set("month", event.target.value)
         window.location.assign(url)
       }}>{data.months.map(m => <option key={m} value={m}>{month(m)}</option>)}</select></label>
+      <label>Subscription <select className="ui-input" value={data.subscriptionId ?? ""} onChange={event => {
+        const url = new URL(window.location.href)
+        url.searchParams.set("month", data.month!)
+        if (event.target.value) url.searchParams.set("subscriptionId", event.target.value)
+        else url.searchParams.delete("subscriptionId")
+        window.location.assign(url)
+      }}>
+        <option value="">All subscriptions</option>
+        {data.subscriptions.map(item => <option key={item.id} value={item.id!}>{item.name}</option>)}
+      </select></label>
       <span>Provisional · Data through {date(data.dataThrough)} · Updated {date(data.lastSyncedAt)}</span>
       <Button variant="outline" onClick={() => download(data, admin)}>Download CSV</Button>
     </div>
     {data.stale && <p className="notice-banner notice-banner-warning" role="status">These estimates may be out of date. The last successful snapshot is shown.</p>}
     <div className={styles.summary}>
       <div><span>{admin ? "Customer price" : "Estimated total"}</span><strong>{price(data.total)}</strong></div>
-      {admin && <><div>Microsoft cost<strong>{price(data.cost)}</strong></div><div>Markup<strong>{percent(data.markupPercent ?? null)}</strong></div></>}
+      {admin && <><div>Microsoft cost<strong>{price(data.cost)}</strong></div><div>Azure markup<strong>{percent(data.markupPercent ?? null)}</strong></div></>}
       {previous != null && <div>Previous month · same days{useCost && " · Microsoft cost"}<strong>{price(previous)}</strong></div>}
     </div>
     <p className="table-secondary-text">Estimate before tax, not an invoice. Excludes reservations and savings plans.</p>
@@ -74,19 +73,26 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
       <div className={styles.axis}>{data.days.map((d, i) => <span key={d.name}>{i % Math.ceil(bars.length / 8) === 0 ? d.name.slice(-2) : ""}</span>)}</div>
       <details><summary>Daily amounts</summary>{table("Date", data.days, true)}</details>
     </section>}
-    <section><h2>Subscriptions</h2>{table("Subscription", data.subscriptions)}</section>
+    <section><h2>Subscriptions</h2>{table("Subscription", reportSubscriptions(data))}</section>
     <section><h2>Services</h2>{table("Service", data.services)}</section>
   </>
 }
 
-export default function AzureCosts({ data, admin, preview }: { data: Usage | null; admin: boolean; preview?: boolean }) {
+export default function AzureCosts({ data, admin, preview, both, customerId }: {
+  data: Usage | null; admin: boolean; preview?: boolean; both?: boolean; customerId?: string
+}) {
   const params = useSearchParams()
   return <div className={`portal-page-stack ${styles.page}`}>
-    <h1 className="page-heading">Azure</h1>
-    <AzureTabs costs />
-    {!data ? <p role="alert">Could not load Azure usage. <a className="summary-link" href={"?" + new URLSearchParams([...params].filter(([key]) => key !== "month"))}>Try the latest month</a></p>
+    <h1 className="page-heading">Billing</h1>
+    {(admin || both) && <BillingTabs admin={admin} tab="azure" />}
+    {admin && customerId && <p className="autopilot-stats">
+      <span>{data?.portalVisible == null ? "Portal access unavailable" : data.portalVisible
+        ? "Azure billing is visible to this customer." : "Azure billing is hidden from this customer."}</span>
+      <a className="summary-link" href={`${preview ? "/preview" : "/admin"}/customer?customerId=${encodeURIComponent(customerId)}#portal-access`}>Manage portal access</a>
+    </p>}
+    {!data ? <p role="alert">Could not load Azure usage. <a className="summary-link" href={"?" + new URLSearchParams([...params].filter(([key]) => key !== "month" && key !== "subscriptionId"))}>Show all subscriptions for the latest month</a></p>
       : !data.month ? <div className="empty-panel">No Azure usage yet. {admin
-        ? <a className="summary-link" href={preview ? "/preview/admin-billing?tab=usage" : "/admin/billing?tab=usage"}>Check Azure costs sync in Billing</a>
+        ? <a className="summary-link" href={"?tab=usage" + (customerId ? "&customerId=" + encodeURIComponent(customerId) : "")}>Check Azure sync</a>
         : "Costs will appear after the next update."}</div>
       : <Report data={data} admin={admin} />}
   </div>

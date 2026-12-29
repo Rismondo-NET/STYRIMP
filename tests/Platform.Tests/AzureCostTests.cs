@@ -96,8 +96,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     public async Task Two_parts_resume_after_restart_without_double_counting_or_cross_customer_prices()
     {
         var admin = await Start();
-        var own = await host.AddCustomerAsync(configure: c => { c.AllowedModules = ["azure", "costs"]; c.BillingMarkupPercent = 10; });
-        var other = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["azure", "costs"]);
+        var own = await host.AddCustomerAsync("Customer.BillingReader", c => { c.AllowedModules = ["azure-costs"]; c.BillingMarkupPercent = 10; });
+        var other = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["azure-costs"]);
         var tenant = own.Customer.TenantId;
         var unknown = Guid.NewGuid().ToString();
         var started = 0;
@@ -159,16 +159,37 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         var partner = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin" + path, Token);
         Assert.Equal(.01m, partner.GetProperty("cost").GetDecimal());
         Assert.Equal(10, partner.GetProperty("markupPercent").GetDecimal());
+        const string filter = "?subscriptionId=00000000-0000-0000-0000-000000000002";
+        var filtered = await own.Client.GetFromJsonAsync<JsonElement>("/api/v1" + path + filter, Token);
+        Assert.Equal(0m, filtered.GetProperty("previousTotal").GetDecimal());
+        Assert.Equal(2, filtered.GetProperty("subscriptions").GetArrayLength());
+        foreach (var key in new[] { "days", "services", "subscriptions" })
+        {
+            var line = Assert.Single(filtered.GetProperty(key).EnumerateArray(), x => key != "subscriptions" ||
+                x.GetProperty("id").GetGuid() == filtered.GetProperty("subscriptionId").GetGuid());
+            Assert.Equal(.01m, line.GetProperty("total").GetDecimal());
+        }
+        var scoped = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin" + path + filter, Token);
+        Assert.Equal(.01m, scoped.GetProperty("cost").GetDecimal());
+        Assert.Single(scoped.GetProperty("days").EnumerateArray());
+        var otherPath = $"/customers/{other.Customer.Id}/azure/costs";
+        foreach (var (client, prefix) in new[] { (other.Client, "/api/v1"), (admin, "/api/v1/admin") })
+        {
+            var foreign = await client.GetAsync(prefix + otherPath + filter, Token);
+            var missing = await client.GetAsync(prefix + otherPath + "?subscriptionId=" + Guid.NewGuid(), Token);
+            Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+            Assert.Equal(await missing.Content.ReadAsStringAsync(Token), await foreign.Content.ReadAsStringAsync(Token));
+        }
         var unpriced = await other.Client.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{other.Customer.Id}/azure/costs", Token);
         Assert.Equal(JsonValueKind.Null, unpriced.GetProperty("total").ValueKind);
     }
 
     [Theory]
-    [InlineData("Customer.Viewer", "azure,costs")]
+    [InlineData("Customer.Viewer", "azure-costs")]
     [InlineData("Customer.BillingReader", "azure,costs")]
     [InlineData("Customer.Admin", "azure")]
     [InlineData("Customer.Admin", "costs")]
-    public async Task Both_modules_and_rights_are_required(string role, string modules)
+    public async Task Azure_billing_requires_its_own_switch_and_billing_right(string role, string modules)
     {
         var own = await host.AddCustomerAsync(role, c => c.AllowedModules = modules.Split(','));
         Assert.Equal(HttpStatusCode.Forbidden, (await own.Client.GetAsync($"/api/v1/customers/{own.Customer.Id}/azure/costs", Token)).StatusCode);

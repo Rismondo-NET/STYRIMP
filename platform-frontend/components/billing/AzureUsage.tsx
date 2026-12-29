@@ -14,12 +14,13 @@ export type SyncStatus = {
   months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
 }
 
-export function BillingTabs({ usage = false }: { usage?: boolean }) {
+export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "licenses" | "azure" | "usage"; admin?: boolean }) {
   const id = useSearchParams().get("customerId")
   const base = id ? `?customerId=${encodeURIComponent(id)}&` : "?"
   return <nav className="autopilot-workspace-tabs link-tabs" aria-label="Billing">
-    <a href={base + "tab=estimates"} aria-current={usage ? undefined : "page"}>Estimates</a>
-    <a href={base + "tab=usage"} aria-current={usage ? "page" : undefined}>Azure costs sync</a>
+    <a href={base + "tab=licenses"} aria-current={tab === "licenses" ? "page" : undefined}>Licenses</a>
+    <a href={base + "tab=azure"} aria-current={tab === "azure" ? "page" : undefined}>Azure</a>
+    {admin && <a href={base + "tab=usage"} aria-current={tab === "usage" ? "page" : undefined}>Azure sync</a>}
   </nav>
 }
 
@@ -66,7 +67,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
   }
   return <section className={`portal-page-stack ${styles.page}`}>
     <h1 className="page-heading">Billing</h1>
-    <BillingTabs usage />
+    <BillingTabs tab="usage" />
     {!status ? <p role="alert">Sync status is unavailable. Reload the page to try again.</p> : <>
       <div className={styles.row}>
         <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}

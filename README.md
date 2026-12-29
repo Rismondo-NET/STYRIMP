@@ -19,7 +19,7 @@ All pictures show fictional data.
 | Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message |
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
-| Billing | Upload Microsoft price lists, set a markup and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
+| Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
 | Administration | Roles from Entra ID, notifications, certificate, backups, updates, API access and an activity log |
 
 **STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.

@@ -81,19 +81,12 @@ public static class AzureCostRoutes
             http.RequestServices.GetRequiredService<IBackgroundJobClient>().Enqueue<AzureCostJob>(job => job.RunAsync(CancellationToken.None));
             return Results.Accepted();
         });
-        admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, PlatformDbContext db, CancellationToken token) =>
-            AzureCostReport.ReadAsync(db, customerId, month, true, token));
-        app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, PlatformDbContext db, CancellationToken token) =>
-            AzureCostReport.ReadAsync(db, customerId, month, false, token))
-            .RequireAuthorization().RequireCustomerScope().RequireModule("azure").RequireModule("costs")
-            .AddEndpointFilter(async (context, next) =>
-            {
-                var user = context.HttpContext.GetRequiredResolvedRequestContext();
-                // Middleware enforces the last module. This report also requires Azure access.
-                if (!user.CanOpen("azure") || !(user.IsPartnerUser || CustomerRoles.CanReadBilling(user.Roles)))
-                    return Results.Json(new { message = "You need access to Azure and Billing." }, statusCode: 403);
-                return await BillingRoutes.HandleAsync(context, next);
-            });
+        admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, true, token));
+        app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, false, token))
+            .RequireAuthorization().RequireCustomerScope().RequireModule("azure-costs")
+            .AddEndpointFilter(BillingRoutes.HandleAsync);
     }
 
     private sealed record Switch(bool? Enabled);

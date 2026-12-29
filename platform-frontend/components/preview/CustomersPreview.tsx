@@ -9,10 +9,10 @@ import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
 import { createCustomerFixtureRequest } from "./customer-request"
 import { autopilotCustomers, customerUsers, previewScope } from "./fixtures"
 
-const settings: Settings = { market: "AT", currency: "EUR", markupPercent: 12.5, month: "2026-12-01", countries: { AT: "Austria", DE: "Germany", FR: "France" } }
+const settings: Settings = { market: "AT", currency: "EUR", markupPercent: 12.5, azureMarkupPercent: 10, month: "2026-12-01", countries: { AT: "Austria", DE: "Germany", FR: "France" } }
 const pricing: Customer[] = autopilotCustomers.map(({ id, name }, index) => {
   const own = index ? { market: "DE", markupPercent: 0 } : { market: null, markupPercent: null }
-  return { id, name, enabled: !index, showPrices: !index, ...own, effectiveCurrency: "EUR", effectiveMarket: own.market ?? settings.market, effectiveMarkup: own.markupPercent ?? settings.markupPercent }
+  return { id, name, enabled: !index, azureEnabled: !index, effectiveAzureMarkup: index ? 0 : 10, azureMarkupPercent: index ? 0 : null, showPrices: !index, ...own, effectiveCurrency: "EUR", effectiveMarket: own.market ?? settings.market, effectiveMarkup: own.markupPercent ?? settings.markupPercent }
 })
 
 export default function CustomersPreview({ customerId, state, single }: { customerId?: string; state?: string; single?: boolean }) {

@@ -10,7 +10,8 @@ internal static class AzureCostReport
     private sealed record Line(string Name, Guid? Id, decimal? Total);
     private sealed record PartnerLine(string Name, Guid? Id, decimal? Total, decimal Cost);
     private sealed record CustomerReport(string? Month, string[] Months, string? Currency, DateOnly? DataThrough, bool? Billed, DateTimeOffset? LastSyncedAt, bool Stale,
-        decimal? Total, decimal? PreviousTotal, Line[] Days, Line[] Subscriptions, Line[] Services);
+        decimal? Total, decimal? PreviousTotal, Line[] Days, Line[] Subscriptions, Line[] Services,
+        Guid? SubscriptionId = null, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? PortalVisible = null);
     private sealed record Part(string Name, Guid? Id, decimal Amount);
 
     // Allocate fractional cents by rounding the running sum in stable display order.
@@ -29,25 +30,37 @@ internal static class AzureCostReport
         }).ToArray();
     }
 
-    internal static async Task<IResult> ReadAsync(PlatformDbContext db, Guid customerId, string? month, bool partner, CancellationToken token)
+    internal static async Task<IResult> ReadAsync(PlatformDbContext db, Guid customerId, string? month, string? subscriptionId, bool partner, CancellationToken token)
     {
         if (month != null && !DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out _)) throw new BillingError("Choose a month in yyyy-MM format.");
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-        var customer = await db.Customers.Where(x => x.Id == customerId).Select(x => new { x.Status, x.BillingMarkupPercent })
+        var customer = await db.Customers.AsNoTracking().Where(x => x.Id == customerId)
             .SingleOrDefaultAsync(token) ?? throw new BillingError("Customer not found. Choose another customer.", 404);
         if (customer.Status != "active") throw new BillingError("Azure costs are unavailable for this customer.", 403);
-        var markup = customer.BillingMarkupPercent ?? await db.BillingSettings.Select(x => x.MarkupPercent).SingleAsync(token);
+        var portalVisible = partner ? customer.AllowedModules.Contains("azure-costs", StringComparer.OrdinalIgnoreCase)
+            && !customer.DisabledModules.Contains("azure-costs", StringComparer.OrdinalIgnoreCase) : (bool?)null;
+        var markup = Pricing.AzureMarkup(customer, await db.BillingSettings.AsNoTracking().SingleAsync(token));
         var factor = markup == null ? (decimal?)null : 1 + markup / 100;
         var own = db.AzureCosts.AsNoTracking().Where(x => x.CustomerId == customerId);
         var snapshots = await db.AzureCostSnapshots.AsNoTracking().Where(x => own.Any(c => c.SnapshotId == x.Id))
             .OrderByDescending(x => x.Month).ToListAsync(token);
         var months = snapshots.Select(x => x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToArray();
         month ??= months.FirstOrDefault();
-        if (month == null) return Results.Ok(new CustomerReport(null, [], null, null, null, null, true, null, null, [], [], []));
+        static BillingError MissingSubscription() => new("Subscription not found for this month. Choose another subscription.", 404);
+        if (month == null && subscriptionId != null) throw MissingSubscription();
+        if (month == null) return Results.Ok(new CustomerReport(null, [], null, null, null, null, true, null, null, [], [], [], PortalVisible: portalVisible));
         var index = Array.IndexOf(months, month);
         if (index < 0) throw new BillingError("No usage for this month. Choose another month.", 404);
         var snapshot = snapshots[index];
+        Guid? selectedId = null;
+        var selected = own;
+        if (subscriptionId != null)
+        {
+            if (!Guid.TryParse(subscriptionId, out var id)) throw MissingSubscription();
+            selectedId = id;
+            selected = own.Where(x => x.AzureSubscriptionId == id);
+        }
         var success = await db.Set<Platform.Core.Entities.AzureCostSync>().Select(x => x.LastSuccessAt).SingleAsync(token);
         var stale = snapshot.KeptEarlierData || success == null || success < DateTimeOffset.UtcNow.AddHours(-48);
         var previous = snapshots.ElementAtOrDefault(index + 1);
@@ -56,13 +69,14 @@ internal static class AzureCostReport
         {
             // Usage can be reported a few days before or after its billing month.
             var through = previous.Month.AddDays(snapshot.DataThrough.DayNumber - snapshot.Month.DayNumber);
-            previousCost = await own.Where(x => x.SnapshotId == previous.Id && (snapshot.Billed || x.UsageDate <= through))
+            previousCost = await selected.Where(x => x.SnapshotId == previous.Id && (snapshot.Billed || x.UsageDate <= through))
                 .SumAsync(x => x.Cost, token);
         }
-        var rows = own.Where(x => x.SnapshotId == snapshot.Id);
+        var rows = selected.Where(x => x.SnapshotId == snapshot.Id);
         var days = await rows.GroupBy(x => x.UsageDate).OrderBy(g => g.Key)
             .Select(g => new { Day = g.Key, Amount = g.Sum(x => x.Cost) }).ToListAsync(token);
-        var subscriptions = await rows.GroupBy(x => x.AzureSubscriptionId).OrderBy(g => g.Key)
+        if (days.Count == 0 && subscriptionId != null) throw MissingSubscription();
+        var subscriptions = await own.Where(x => x.SnapshotId == snapshot.Id).GroupBy(x => x.AzureSubscriptionId).OrderBy(g => g.Key)
             .Select(g => new { Id = g.Key, Name = g.Max(x => x.SubscriptionName), Amount = g.Sum(x => x.Cost) }).ToListAsync(token);
         // Basic exports omit display names. Reuse only this customer's own earlier usage.
         var unnamed = subscriptions.Where(x => string.IsNullOrEmpty(x.Name)).Select(x => x.Id).ToArray();
@@ -83,15 +97,19 @@ internal static class AzureCostReport
         var daily = Lines(days.Select(x => new Part(x.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), null, x.Amount)), factor);
         var subs = Lines(subscriptions.Select(x => new Part(
             string.IsNullOrEmpty(x.Name) ? names.GetValueOrDefault(x.Id) ?? x.Id.ToString() : x.Name, x.Id, x.Amount)), factor);
+        // The selector retains every option. A filtered breakdown has just one independently rounded line.
+        if (selectedId != null)
+            subs = subs.Select(s => s.Id == selectedId
+                ? s with { Cost = Pricing.RoundPrice(sum), Total = Price(sum) } : s).ToArray();
         var byService = Lines(services, factor);
         if (partner) return Results.Ok(new
         {
-            month, months, snapshot.Currency, snapshot.DataThrough, snapshot.Billed, lastSyncedAt = snapshot.SyncedAt, stale, total = Price(sum), previousTotal = Price(previousCost),
+            month, months, subscriptionId = selectedId, portalVisible, snapshot.Currency, snapshot.DataThrough, snapshot.Billed, lastSyncedAt = snapshot.SyncedAt, stale, total = Price(sum), previousTotal = Price(previousCost),
             days = daily, subscriptions = subs, services = byService, cost = Pricing.RoundPrice(sum), markupPercent = markup,
             previousCost = previousCost.HasValue ? Pricing.RoundPrice(previousCost.Value) : (decimal?)null
         });
         static Line[] Public(PartnerLine[] parts) => parts.Select(x => new Line(x.Name, x.Id, x.Total)).ToArray();
         return Results.Ok(new CustomerReport(month, months, snapshot.Currency, snapshot.DataThrough, snapshot.Billed, snapshot.SyncedAt, stale,
-            Price(sum), Price(previousCost), Public(daily), Public(subs), Public(byService)));
+            Price(sum), Price(previousCost), Public(daily), Public(subs), Public(byService), selectedId));
     }
 }

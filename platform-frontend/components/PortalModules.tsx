@@ -12,7 +12,8 @@ const descriptions: Record<ModuleKey, string> = {
   autopilot: "Autopilot devices, Device Groups and registration tools.",
   licenses: "The catalogue, subscriptions and license orders.",
   azure: "Azure plans, subscriptions and the Azure request form.",
-  costs: "Billing estimates and renewal dates.",
+  costs: "License estimates and renewal dates.",
+  "azure-costs": "Azure usage estimates by subscription and service.",
   prices: "Prices in the license catalogue.",
 }
 
@@ -50,7 +51,7 @@ export default function PortalModules({ me, initial, preview = false }: {
   }
 
   return <PortalShell variant="customer" active="settings" me={me} preview={preview}
-    licensesEnabled={enabled("licenses")} azureEnabled={enabled("azure")} billingEnabled={enabled("costs")} autopilotEnabled={enabled("autopilot")}
+    licensesEnabled={enabled("licenses")} azureEnabled={enabled("azure")} billingEnabled={enabled("costs") || enabled("azure-costs")} autopilotEnabled={enabled("autopilot")}
     title="Portal modules" subtitle="Turning off a module hides it from everyone in your organisation, including you. Your partner’s services continue unchanged. People still receive decision emails for requests they submitted.">
     {!initial ? <p role="alert" className="notice-banner notice-banner-error">Portal modules could not be loaded. Reload the page to try again.</p>
       : !saved.length ? <div className="empty-panel">Your partner has not enabled any modules. Contact your partner to request access.</div>

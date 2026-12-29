@@ -16,6 +16,8 @@ import type { CustomerListItem } from "@/types/customers"
 type CreateFormState = {
   name: string
   tenantId: string
+  licenseBilling?: boolean
+  azureBilling?: boolean
 }
 
 type Props = {
@@ -34,6 +36,9 @@ async function readJson<T>(response: Response): Promise<T | null> {
 /** Every customer at a glance. Everything about one of them is on its own page. */
 export default function AdminCustomersPage({ customers, pricing, customersUnavailable, request = fetch, preview }: Props) {
   const router = useRouter()
+  const [access, setAccess] = useState<Record<string, string[]>>({})
+  const [changing, setChanging] = useState(false)
+  const [problem, setProblem] = useState("")
   const [verified, setVerified] = useState(false)
   const [search, setSearch] = useState("")
   const sort = useTableSort()
@@ -97,10 +102,26 @@ export default function AdminCustomersPage({ customers, pricing, customersUnavai
     window.location.assign(address(customer.id))
   }
 
+  async function toggleBilling(customer: CustomerListItem, key: "costs" | "azure-costs", on: boolean) {
+    setChanging(true)
+    setProblem("")
+    const originalAllowedModules = access[customer.id] ?? customer.allowedModules
+    const allowedModules = originalAllowedModules.filter(item => item.toLowerCase() !== key)
+    if (on) allowedModules.push(key)
+    const result = await sendRequest(`/api/admin/customers/${customer.id}/modules`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowedModules, originalAllowedModules }),
+    })
+    const saved = await readJson<CustomerListItem>(result)
+    if (result.ok && saved?.allowedModules) setAccess({ ...access, [customer.id]: saved.allowedModules })
+    else setProblem(`Could not confirm portal access for ${customer.name}. Reload the page before trying again.`)
+    setChanging(false)
+  }
+
   const query = search.trim().toLowerCase()
   const time = (value?: string) => value ? Date.parse(value) : null
   const matching = sort.order(customers.filter(item => [item.name, item.tenantId].some(value => value?.toLowerCase().includes(query))), {
     customer: item => item.name,
+    azureMarkup: item => markup(item.id)?.effectiveAzureMarkup ?? null,
     markup: item => markup(item.id)?.effectiveMarkup ?? null,
     devices: item => item.autopilotPartnerCenterDeviceCount,
     deviceSync: item => time(item.autopilotPartnerCenterLastSyncedAt),
@@ -128,14 +149,16 @@ export default function AdminCustomersPage({ customers, pricing, customersUnavai
       <SearchField label="Search customers" placeholder="Search name or tenant ID" value={search} onChange={setSearch} />
       <span role="status">{query ? `${matching.length} of ${customers.length} customers` : ""}</span>
     </div> : null}
+    {problem && <p className="notice-banner notice-banner-error" role="alert">{problem}</p>}
     {matching.length ? <div className="table-wrap customers-table-wrap">
       <table className="ui-table customers-table" aria-label="Customers">
         <thead><tr>{sort.header("customer", "Customer")}<th scope="col">Status</th><th scope="col">Portal access</th><th scope="col">Ordering</th>
-          {sort.header("markup", "Markup")}{sort.header("devices", "Devices")}{sort.header("deviceSync", "Device sync")}{sort.header("licenseSync", "License sync")}</tr></thead>
+          {sort.header("markup", "License markup")}{sort.header("azureMarkup", "Azure markup")}{sort.header("devices", "Devices")}{sort.header("deviceSync", "Device sync")}{sort.header("licenseSync", "License sync")}</tr></thead>
         <tbody>
           {matching.map((customer) => {
             const price = markup(customer.id)
-            const modules = visibleModules(customer.allowedModules)
+            const modules = visibleModules(access[customer.id] ?? customer.allowedModules)
+            const other = modules.filter(key => key !== "costs" && key !== "azure-costs")
             return <tr key={customer.id}>
               <td><a className="customers-name" href={address(customer.id)}>
                 <span className="autopilot-context-avatar" aria-hidden="true"><Building2 /></span>
@@ -143,9 +166,17 @@ export default function AdminCustomersPage({ customers, pricing, customersUnavai
                   <span className="autopilot-context-caption detail-mono"><Match text={customer.tenantId} query={search} /></span></span>
               </a></td>
               <td data-label="Status"><Badge variant={customerCondition(customer.status)}>{customer.status}</Badge></td>
-              <td data-label="Portal access">{modules.length ? modules.map((key) => moduleLabels[key]).join(", ") : "None"}</td>
+              <td data-label="Portal access">
+                {other.map(key => moduleLabels[key]).join(", ")}
+                {(["costs", "azure-costs"] as const).map(key => <label className="billing-access" key={key}>
+                  <input type="checkbox" className="customers-switch" role="switch" aria-label={`${moduleLabels[key]} for ${customer.name}`}
+                    disabled={changing || !!problem} checked={modules.includes(key)} onChange={event => void toggleBilling(customer, key, event.target.checked)} />
+                  {moduleLabels[key]}
+                </label>)}
+              </td>
               <td data-label="Ordering">{orderModes[customer.licensesCommerceMode]?.label ?? "Unknown"}</td>
-              <td data-label="Markup">{pricing ? percent(price?.effectiveMarkup ?? null) : "Unavailable"}{price && price.markupPercent === null && price.effectiveMarkup !== null ? <span className="table-secondary-text">Default</span> : null}</td>
+              <td data-label="License markup">{pricing ? percent(price?.effectiveMarkup ?? null) : "Unavailable"}{price && price.markupPercent === null && price.effectiveMarkup !== null ? <span className="table-secondary-text">Default</span> : null}</td>
+              <td data-label="Azure markup">{pricing ? percent(price?.effectiveAzureMarkup ?? null) : "Unavailable"}</td>
               <td data-label="Devices">{customer.autopilotPartnerCenterDeviceCount}</td>
               <td data-label="Device sync">{synced(customer.autopilotPartnerCenterLastSyncedAt, customer.autopilotPartnerCenterSyncEnabled, deviceSyncFailed(customer))}</td>
               <td data-label="License sync">{synced(customer.licensesLastSyncSuccessAt, customer.licensesSyncEnabled, licenseSyncFailed(customer))}</td>
@@ -178,6 +209,11 @@ export default function AdminCustomersPage({ customers, pricing, customersUnavai
           {verified && <div><label className="field-label" htmlFor="customer-name">Customer name</label><input id="customer-name" className="ui-input" required value={form.name}
             onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Customer name" aria-describedby="customer-name-helper" />
             <p id="customer-name-helper" className="field-helper-text">You can edit this name. A later sign-in check replaces it if Partner Center returns a name.</p></div>}
+          {verified && (["licenseBilling", "azureBilling"] as const).map(key => <label key={key} className="customers-toggle-row">
+            {moduleLabels[key === "licenseBilling" ? "costs" : "azure-costs"]}
+            <input className="customers-switch" type="checkbox" role="switch" checked={!!form[key]}
+              onChange={event => setForm({ ...form, [key]: event.target.checked })} />
+          </label>)}
           {createError ? <p className="field-error-text" role="alert">{createError}</p> : null}
         </fieldset>
         <div className="modal-footer"><Button type="button" variant="outline" disabled={isSaving} onClick={() => setIsCreateOpen(false)}>Cancel</Button>

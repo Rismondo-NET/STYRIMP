@@ -215,16 +215,16 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
     [InlineData("Customer.Viewer", false, false, "autopilot,licenses,azure,prices")]
     [InlineData("Customer.DeviceOperator", true, false, "autopilot")]
     [InlineData("Customer.LicenseManager", false, true, "licenses,azure,prices")]
-    [InlineData("Customer.BillingReader", false, false, "costs")]
-    [InlineData("Customer.Admin", true, true, "autopilot,licenses,azure,costs,prices")]
-    [InlineData("Customer.LicenseManager+Customer.BillingReader", false, true, "licenses,azure,costs,prices")]
+    [InlineData("Customer.BillingReader", false, false, "costs,azure-costs")]
+    [InlineData("Customer.Admin", true, true, "autopilot,licenses,azure,costs,azure-costs,prices")]
+    [InlineData("Customer.LicenseManager+Customer.BillingReader", false, true, "licenses,azure,costs,azure-costs,prices")]
     [InlineData("Customer.DeviceOperator+Customer.LicenseManager", true, true, "autopilot,licenses,azure,prices")]
     [InlineData("Customer.Unknown", false, false, "")]
     public async Task Each_customer_role_opens_only_its_own_areas(string role, bool devices, bool licenses, string areas)
     {
         var customer = await host.AddCustomerAsync(role, c =>
         {
-            c.AllowedModules = ["autopilot", "licenses", "azure", "costs", "prices"];
+            c.AllowedModules = ["autopilot", "licenses", "azure", "costs", "azure-costs", "prices"];
             c.LicensesCommerceMode = "approval_required";
             c.LicensesSyncEnabled = true;
             c.LicensesLastSyncAttemptAt = DateTimeOffset.UtcNow;
@@ -245,7 +245,7 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
         foreach (var (path, module) in new[]
         {
             ("/devices/autopilot/capabilities", "autopilot"), ("/licenses/subscriptions", "licenses"), ("/licenses/actions", "licenses"),
-            ("/licenses/catalog", "licenses"), ("/azure/actions", "azure"), ("/billing/prices?product=FICT:1", "prices"), ("/billing/estimate", "costs"),
+            ("/licenses/catalog", "licenses"), ("/azure/actions", "azure"), ("/billing/prices?product=FICT:1", "prices"), ("/billing/estimate", "costs"), ("/azure/costs", "azure-costs"),
         })
         {
             var response = await customer.Client.GetAsync(root + path, Token);
@@ -347,6 +347,39 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
     }
 
     [Fact]
+    public async Task Azure_markup_inherits_only_when_cleared_and_old_clients_preserve_it()
+    {
+        var admin = await host.AddPartnerAsync();
+        var customer = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["azure", "costs"]);
+        var id = customer.Customer.Id;
+        var path = "/customers/" + id;
+        var report = $"/api/v1/customers/{id}/azure/costs";
+        async Task<decimal?> Effective() => (await Get(admin, Admin + "/customers")).EnumerateArray()
+            .Single(c => c.GetProperty("id").GetGuid() == id).GetProperty("effectiveAzureMarkup").Deserialize<decimal?>();
+        Assert.Equal(HttpStatusCode.Forbidden, (await customer.Client.GetAsync(report, Token)).StatusCode);
+        Assert.False((await Get(admin, $"/api/v1/admin/customers/{id}/azure/costs")).GetProperty("portalVisible").GetBoolean());
+        await Post(admin, "/markup", new { markupPercent = 10, azureMarkupPercent = 25.75m });
+        await Post(admin, "/markup", new { markupPercent = 12 });
+        await Post(admin, path, new { markupPercent = 15, market = "AT", azureEnabled = true, enabled = false });
+        Assert.Equal(25.75m, await Effective());
+        Assert.Equal(HttpStatusCode.OK, (await customer.Client.GetAsync(report, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await customer.Client.GetAsync(Own(customer) + "/estimate", Token)).StatusCode);
+        await Post(admin, path, new { markupPercent = 15, market = "AT", azureMarkupPercent = 0 });
+        await Post(admin, path, new { markupPercent = 18, market = "AT" });
+        Assert.Equal(0m, await Effective());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(Admin + path,
+            new { markupPercent = 1, market = "AT", azureMarkupPercent = 1.001m }, Token)).StatusCode);
+        await Post(admin, path, new { markupPercent = 18, market = "AT", azureMarkupPercent = (decimal?)null });
+        Assert.Equal(25.75m, await Effective());
+        await Post(admin, "/markup", new { markupPercent = 12, azureMarkupPercent = (decimal?)null });
+        Assert.Equal(18m, await Effective());
+        await Post(admin, path, new { markupPercent = (decimal?)null, market = "AT" });
+        Assert.Equal(12m, await Effective());
+        await Post(admin, "/markup", new { markupPercent = (decimal?)null });
+        Assert.Null(await Effective());
+    }
+
+    [Fact]
     public async Task Store_prices_have_their_own_switch()
     {
         var admin = await host.AddPartnerAsync();
@@ -430,6 +463,9 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
         Assert.Null(await Unit(a));
         await Post(admin, "/markup", new { markupPercent = 20m });
         Assert.Equal(12.01m, await Unit(a));
+        await Post(admin, "/markup", new { markupPercent = 20m, azureMarkupPercent = 65m });
+        Assert.Equal(12.01m, await Unit(a));
+        await Post(admin, "/markup", new { markupPercent = 20m, azureMarkupPercent = (decimal?)null });
         Assert.Null(await Unit(b));
         foreach (var client in new[] { a.Client, admin })
         {

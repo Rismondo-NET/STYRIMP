@@ -47,6 +47,9 @@ internal sealed record AdminEstimate(DateTimeOffset AsOf, DateOnly? ListMonth, A
 
 internal static class Pricing
 {
+    internal static decimal? AzureMarkup(Customer customer, BillingSettings settings) =>
+        customer.AzureMarkupPercent ?? settings.AzureMarkupPercent ?? customer.BillingMarkupPercent ?? settings.MarkupPercent;
+
     internal static string Sku(string value) => value.All(char.IsAsciiDigit) && value.Length != 0
         ? value.TrimStart('0').PadLeft(1, '0') : value.ToUpperInvariant();
     internal static string Plan(string plan) => plan.Trim().ToUpperInvariant() switch

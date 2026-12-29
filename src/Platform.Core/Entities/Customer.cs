@@ -55,6 +55,9 @@ public class Customer
     [System.Text.Json.Serialization.JsonIgnore, Column("billing_markup_percent"), Microsoft.EntityFrameworkCore.Precision(6, 2)]
     public decimal? BillingMarkupPercent { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore, Column("azure_markup_percent"), Microsoft.EntityFrameworkCore.Precision(6, 2)]
+    public decimal? AzureMarkupPercent { get; set; }
+
     [Column("gdap_expiry")]
     public DateTimeOffset? GdapExpiry { get; set; }
 

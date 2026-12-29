@@ -5,7 +5,8 @@ export const moduleLabels = {
   autopilot: "Devices",
   licenses: "Licenses",
   azure: "Azure",
-  costs: "Billing",
+  costs: "License billing",
+  "azure-costs": "Azure billing",
   prices: "Store prices",
 }
 export type ModuleKey = keyof typeof moduleLabels

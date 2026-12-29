@@ -50,7 +50,8 @@ async function loadDevices(base: string, customerId: string): Promise<Result<Ove
 export async function loadModuleAccess() {
   const { data, error } = await loadOptionalJson<ModuleManifestItem[]>("/api/v1/modules")
   const enabled = (key: string) => data?.some((item) => item.key === key && item.enabled)
-  return { licensesEnabled: enabled("licenses") ?? false, azureEnabled: enabled("azure") === true, billingEnabled: enabled("costs") === true, pricesEnabled: enabled("prices") === true, autopilotEnabled: data ? Boolean(enabled("autopilot")) : undefined, moduleError: error }
+  return { licensesEnabled: enabled("licenses") ?? false, azureEnabled: enabled("azure") === true, billingEnabled: !!(enabled("costs") || enabled("azure-costs")),
+    licenseBilling: !!enabled("costs"), azureBilling: !!enabled("azure-costs"), pricesEnabled: enabled("prices") === true, autopilotEnabled: data ? Boolean(enabled("autopilot")) : undefined, moduleError: error }
 }
 
 type OverviewScope = { audience: "customer" | "partner"; customerId: string; licensesEnabled: boolean; azureEnabled?: boolean; autopilotEnabled?: boolean; viewLicenses?: boolean }

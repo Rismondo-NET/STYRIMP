@@ -368,8 +368,10 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
         var response = await admin.PostAsJsonAsync(verify, new { tenantId = tenant }, Token);
         Assert.Equal("Suggested name", Assert.Single((await response.Content.ReadFromJsonAsync<JsonElement>(Token)).EnumerateObject()).Value.GetString());
         Assert.False(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == tenant, Token)));
-        var created = await admin.PostAsJsonAsync("/api/admin/customers", new { tenantId = tenant, name = "Edited name" }, Token);
-        Assert.Equal("Edited name", (await created.Content.ReadFromJsonAsync<CustomerListItem>(Token))!.Name);
+        var created = await admin.PostAsJsonAsync("/api/admin/customers", new { tenantId = tenant, name = "Edited name", azureBilling = true }, Token);
+        var item = await created.Content.ReadFromJsonAsync<CustomerListItem>(Token);
+        Assert.Equal("Edited name", item!.Name);
+        Assert.Equal(["autopilot", "azure-costs"], item.AllowedModules);
     }
 
     [Fact]

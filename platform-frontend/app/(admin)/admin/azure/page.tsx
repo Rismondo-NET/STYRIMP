@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation"
+import { azureBillingUrl, type CostQuery } from "@/lib/azure-costs"
 import AzurePage from "@/components/azure/AzurePage"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import PortalShell from "@/components/PortalShell"
@@ -7,7 +8,7 @@ import { loadPartnerScope } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
 
-type PageProps = { searchParams: Promise<{ customerId?: string | string[]; tab?: string; month?: string }> }
+type PageProps = { searchParams: Promise<CostQuery> }
 
 export default async function AdminAzureRoute({ searchParams }: PageProps) {
   const session = await safeAuth()
@@ -16,10 +17,11 @@ export default async function AdminAzureRoute({ searchParams }: PageProps) {
   if (!roles.includes("Partner.Admin")) redirect("/dashboard")
 
   const query = await searchParams
+  if (query.tab === "costs") redirect(azureBillingUrl(true, query))
   const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
   return <PortalShell variant="admin" active="azure" me={me} customerId={customer?.id} customers={customers} unavailableId={unavailableId}
     title={customer ? undefined : "Azure subscriptions"}>
-    {customer ? <AzurePage tab={query.tab} month={query.month} customerId={customer.id} customers={customers} roles={roles} commerceMode={customer.licensesCommerceMode} />
+    {customer ? <AzurePage customerId={customer.id} customers={customers} roles={roles} commerceMode={customer.licensesCommerceMode} />
       : <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />}
   </PortalShell>
 }
