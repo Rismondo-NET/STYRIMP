@@ -2,6 +2,19 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.4 · 29.12.2026
+
+Coming from 0.4.2 or earlier? First read "Before you update" [in the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.4/CHANGELOG.md#043--29122026).
+
+### Fixed
+
+- Azure subscriptions and other items billed by use no longer offer a seat change, and the API refuses one. Licenses, reservations and savings plans keep it. Nothing was ever sent to Microsoft.
+
+### Changed
+
+- [Getting started](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.4/docs/GETTING-STARTED.md) shows how to copy the backups to another computer, how to test a restore, how to bring the certificate to the server and where the switches of a customer are.
+- Setup says where to find each Partner Center value.
+
 ## 0.4.3 · 29.12.2026
 
 ### Before you update
