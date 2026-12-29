@@ -5,13 +5,18 @@ using Platform.Core.Services;
 
 namespace Platform.Core.Modules.CustomerIdentity;
 
-public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store) : ICustomerAccessHold
+public enum RecoveryRefusal { Changed, NotPaused, RecordNotApplied, Unmatched, WriteFailed }
+
+public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordStore store) : ICustomerAccessHold
 {
     /// <summary>Why the last command was refused, in words for the administrator on the server.</summary>
     public string? Problem { get; private set; }
 
-    private bool Refuse(string problem)
+    public RecoveryRefusal Refusal { get; private set; }
+
+    private bool Refuse(string problem, RecoveryRefusal refusal = RecoveryRefusal.Changed)
     {
+        Refusal = refusal;
         Problem = problem;
         return false;
     }
@@ -89,8 +94,11 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
     }
 
     public async Task<bool> RunAsync(string action, Guid? tenant = null, Stream? copy = null,
-        TextWriter? output = null, CancellationToken token = default)
+        TextWriter? output = null, CancellationToken token = default,
+        Guid? actor = null, RecoveryConfirmation? confirmation = null)
     {
+        Refusal = RecoveryRefusal.Changed;
+        Problem = null;
         var supplied = copy == null ? null : AccessRecordStore.Decode(copy);
         if (action == "use-record" && supplied == null) return Refuse("This file is not a complete access record. Choose another copy.");
         await using var tx = await db.Database.BeginTransactionAsync(token);
@@ -100,6 +108,14 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
         var file = store.Read();
         var state = await db.AccessStates.AsNoTracking().SingleOrDefaultAsync(token);
         var result = await Evaluate(db, file, state, update, token);
+        if (actor != null)
+        {
+            var current = await Review(state, file, result, token);
+            if (action == "open" && current.State == "none")
+                return Refuse("No customer is paused.", RecoveryRefusal.NotPaused);
+            if (confirmation == null || !current.Matches(confirmation, action == "open", tenant))
+                return Refuse("Access changed during review. Check the current list again.");
+        }
         if (state == null)
         {
             // Only a backup from before counting began can be unbound. A counted installation
@@ -117,6 +133,7 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
         {
             var staged = action == "stage";
             var opening = action == "open";
+            Guid? openedCustomer = null;
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
                 result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
@@ -152,9 +169,9 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 {
                     foreach (var source in new[] { file.Record, supplied })
                     {
-                        if (source == null || source.Installation != state.Installation) continue;
+                        if (source == null) continue;
                         // An empty server's first record cannot account for people in an older backup.
-                        if (source.Customers.Length == 0 && await db.Customers.AnyAsync(token)) continue;
+                        if (!CanApply(source, state.Installation, source.Customers.Length == 0 && await db.Customers.AnyAsync(token))) continue;
                         applied = true;
                         await Reconcile.Apply(db, state, source, token);
                         state.RecordApplied = true;
@@ -176,11 +193,13 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                         ? "The database has no customers and no access record was applied, so a suspended customer could come back. Add your customers in the console, suspend those who must stay out, then open each one with open --customer <tenant-id>."
                         : state.RecordApplied
                         ? "Some entries need your own decision. Check them, then open each customer with open --customer <tenant-id>."
-                        : "No access record was applied. Add one with use-record <file>, or check and open each customer with open --customer <tenant-id>.");
+                        : "No access record was applied. Add one with use-record <file>, or check and open each customer with open --customer <tenant-id>.",
+                        state.RecordApplied ? RecoveryRefusal.Unmatched : RecoveryRefusal.RecordNotApplied);
                 if (tenant != null)
                 {
                     customers = customers.Where(c => Guid.TryParse(c.TenantId, out var id) && id == tenant).ToList();
                     if (customers.Count != 1) return Refuse("No paused customer has this tenant ID.");
+                    openedCustomer = customers[0].Id;
                     state.Unmatched = await db.Customers.AnyAsync(c => c.AccessHold && c.Id != customers[0].Id, token)
                         ? state.Unmatched.Where(x => !x.StartsWith($"{tenant:D} ", StringComparison.Ordinal)).ToArray() : [];
                 }
@@ -198,14 +217,16 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 state.PendingWrite = true;
                 state.Written = file.Record?.Counter ?? 0;
             }
-            if (db.ChangeTracker.HasChanges() || supplied != null || applied)
+            if (db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
             {
                 var audit = new AuditService(db);
                 var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, unmatched = state.Unmatched.Length };
                 if (opening)
-                    await audit.WriteAsync(null, null, "access.opened", "access", state.Installation, "success", detail, token);
+                    await audit.WriteAsync(openedCustomer, actor, "access.opened", "access", state.Installation, "success", detail, token);
+                else if (actor != null && action == "check" && !pause)
+                    await audit.WriteAsync(null, actor, "access.checked", "access", state.Installation, "success", detail, token);
                 else
-                    await audit.WriteAsync(null, null, state.HeldAt != null ? "access.paused" : "access.initialized",
+                    await audit.WriteAsync(null, actor, state.HeldAt != null ? "access.paused" : "access.initialized",
                         "access", state.Installation, "success", detail, token);
             }
             var snapshot = bootstrap ? supplied : publish ? await AccessRecord.Capture(db, state, token) : null;
@@ -217,7 +238,9 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 await tx.CommitAsync(token);
                 if (snapshot == null) return true;
                 if (!store.Write(snapshot))
-                    return Refuse("The change is saved, but the access record could not be written. Free disk space. Customers stay out until STYRIMP can write it.");
+                {
+                    return Refuse("The change is saved, but the access record could not be written. Free disk space. Customers stay out until STYRIMP can write it.", RecoveryRefusal.WriteFailed);
+                }
                 await db.Database.ExecuteSqlRawAsync("UPDATE access_state SET pending_write = false", CancellationToken.None);
                 return true;
             }
