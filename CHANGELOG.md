@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- Partner administrators can send signed activity events to webhook receivers from Settings > Notifications.
 - Partner administrators can link FLYTIMP to see software deployment status on Overview and choose whether customers see it too.
 - The sign-in page has new artwork that keeps its details visible across screen sizes.
 - Overview, Licenses and billing estimates check for fresh inventory when opened or brought back into view. A completed license request also prompts a read of the customer's subscriptions.

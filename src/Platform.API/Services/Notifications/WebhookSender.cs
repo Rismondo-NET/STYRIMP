@@ -1,0 +1,66 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Platform.API.Routes;
+using Platform.Core.Entities;
+using Platform.Core.Services;
+
+namespace Platform.API.Services.Notifications;
+
+internal sealed record WebhookResult(string? Error, bool Gone = false, TimeSpan? RetryAfter = null);
+
+internal sealed class WebhookSender(IHttpClientFactory factory, WebhookStore store)
+{
+    internal static Uri? Address(string? input)
+    {
+        if (input is not { Length: > 0 and <= 2048 } || input.Any(char.IsControl) ||
+            input.Contains('#') || input.Contains('\\') || !input.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            !Uri.TryCreate(input, UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0) return null;
+        var end = input.IndexOfAny(['/', '?'], 8);
+        return FlytimpClient.Address(end < 0 ? input : input[..end]) == null ? null : uri;
+    }
+
+    // An unconfirmed change is neither a success nor a failure.
+    internal static string Result(string recorded) => recorded switch
+    {
+        "success" or "requested" => "success",
+        "failure" or "failed" or "partial" => "failure",
+        _ => "unknown"
+    };
+
+    internal async Task<WebhookResult> Send(Webhook hook, Guid id, AuditEvent? item, ActivityAction? action, CancellationToken token)
+    {
+        try
+        {
+            var url = Address(store.Address(hook));
+            if (url == null || url.IdnHost != hook.Host) return new("Replace the receiver address.");
+            var now = DateTimeOffset.UtcNow;
+            var timestamp = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            var body = JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1, id, type = item?.Action ?? "test", occurredAt = item?.CreatedAt ?? now,
+                customerId = item?.CustomerId, area = action?.Area ?? "test",
+                result = Result(item?.Result ?? "success"),
+                message = action?.Message ?? "This is a test from STYRIMP."
+            });
+            var mac = HMACSHA256.HashData(store.Secret(hook), Encoding.UTF8.GetBytes($"{id}.{timestamp}.{body}"));
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("webhook-id", id.ToString());
+            request.Headers.Add("webhook-timestamp", timestamp);
+            request.Headers.Add("webhook-signature", "v1," + Convert.ToBase64String(mac));
+            using var client = factory.CreateClient("Webhooks");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.IsSuccessStatusCode) return new(null);
+            var retry = response.Headers.RetryAfter;
+            return new($"The receiver returned HTTP {(int)response.StatusCode}. Check its settings.",
+                response.StatusCode == HttpStatusCode.Gone, retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch { return new("Delivery could not be confirmed. Check the address and signing secret."); }
+    }
+}

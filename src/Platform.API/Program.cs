@@ -140,6 +140,11 @@ builder.Services.AddSingleton(new NotificationMail(new SmtpPasswordStore(builder
     Environment.GetEnvironmentVariable("STYRIMP_PUBLIC_URL"), hangfireServerEnabled));
 builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddScoped<NotificationJob>();
+builder.Services.AddSingleton(new WebhookStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
+builder.Services.AddHttpClient("Webhooks", client => client.Timeout = TimeSpan.FromSeconds(10))
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(FlytimpClient.Handler);
+builder.Services.AddSingleton<WebhookSender>();
+builder.Services.AddScoped<WebhookJob>();
 builder.Services.AddSingleton<LicenseCatalog>();
 builder.Services.AddScoped<PriceListImport>();
 builder.Services.AddScoped<EstimateService>();
@@ -197,6 +202,7 @@ if (hangfireServerEnabled)
 {
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+    recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
         job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<SyncScheduledAutopilotPartnerCenterDevicesJob>(
@@ -786,6 +792,7 @@ app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
+app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();

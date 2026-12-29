@@ -1583,3 +1583,78 @@ A failed deployment, missing installation or open update issue needs attention. 
 a fresh, complete report with confirmed installations, no outstanding outcomes and no stale,
 undated or unidentified device results. Names that contain a directory or app ID become `Unknown`.
 Apps removed from Intune are left out once FLYTIMP confirms the removal.
+
+## Webhooks
+
+In **Settings > Notifications**, a partner administrator can register an HTTPS
+receiver. All routes below require the exact `Partner.Admin` role and return
+`Cache-Control: no-store`. Use same-origin JSON POSTs for changes, including
+an empty object where there are no fields. The base is `/api/v1/admin/webhooks`.
+
+| Method and suffix | Behaviour |
+| --- | --- |
+| GET base | Returns `jobsEnabled`, `customers` (ID and name) and `receivers` with ID, name, host, customerId, areas, enabled, expiresAt, updatedAt, lastDelivery (last acceptance) and failingSince (first unresolved event time). |
+| POST base | Create with `name` (1–100 characters), `address`, `customerId` (null for all), nonempty `areas`, optional UTC `expiresAt`. Always starts off. Returns `id` and the one-time `secret`. |
+| POST /{id}/update | Replace settings including `enabled`. Omit or send null for `address` to keep it. Send the listed `updatedAt` to reject stale edits with 409. |
+| POST /{id}/rotate | Immediately replace the signing key and return `id` and `secret` once. |
+| POST /{id}/test | Send a signed `test` immediately, even when off or jobs are stopped. No customer data, no retries. An expired receiver or suspended customer prevents the test. Returns `id` and `error` (null on success). |
+| POST /{id}/delete | Remove the receiver and its history. |
+| GET /{id}/deliveries | Newest 20 events with id, type, createdAt, attempts, nextAttemptAt, deliveredAt, failedAt and a safe lastError. |
+
+Addresses may contain a path and query, up to 2,048 characters in total.
+Credentials in the authority, fragments, redirects, proxies, loopback, link-local
+and unspecified addresses are disallowed. Private network receivers are supported.
+Only the host is displayed. The full address and signing key are encrypted separately
+with the installation encryption key. Keep the signing key safe. Rotate it if lost.
+
+### Event body and delivery
+
+The body is UTF-8 JSON. For example,
+
+```json
+{"schemaVersion":1,"id":"0111463d-1844-4137-9b53-e8bd9577d98f","type":"autopilot.batch.created","occurredAt":"2026-12-29T08:30:00+00:00","customerId":"72a8fd18-334d-4ed1-95f2-d473a1196d04","area":"devices","result":"success","message":"Created a device upload."}
+```
+
+Only listed customer or partner Activity actions are eligible. Select `requests`
+(license requests), `azure` (Azure requests), `licenses` (other license activity),
+`devices` or `customers`. User and administrator events are excluded.
+The type is the action, the message is fixed, and the result is `success`, `unknown` or
+`failure` (including partial failures). `unknown` means STYRIMP could not confirm the outcome. The customer ID is null for unscoped
+events. Tests use type and area `test`. Use the read-only integration API with
+its own credential for details. Names, actors, audit details and provider text
+are never sent.
+
+Delivery is at least once with no ordering guarantee. Deduplicate by event ID.
+Only events recorded while enabled are queued. Each minute workers take up to
+100 events, with a ten-second timeout per attempt. Any 2xx succeeds. HTTP 410
+turns the receiver off. Other failures retry after 1, 5, 15, 60 and 180 minutes,
+then every six hours until 24 hours after the event. A longer Retry-After delays
+the attempt up to six hours. Delivery stops while background jobs are off.
+Turning off, replacing the address or changing customer clears waiting events.
+Removing areas drops their pending events. Workers recheck expiry, scope and
+active customer status before sending. Completed and failed records expire
+after 30 days.
+
+### Verify before processing
+
+STYRIMP sends `webhook-id`, `webhook-timestamp` (Unix seconds) and
+`webhook-signature` (`v1,` followed by standard base64). Decode the 32 random
+key bytes after `whsec_`. Sign the ID, a dot, timestamp, a dot and the exact
+request body with HMAC-SHA256. This Python example takes case-insensitive
+HTTP headers and the original bytes. Reject errors and false results.
+
+```python
+import base64, hashlib, hmac, json, time
+
+def verify(headers, body, secret):
+    event_id = headers["webhook-id"]
+    stamp = headers["webhook-timestamp"]
+    if not secret.startswith("whsec_") or abs(time.time() - int(stamp)) > 300:
+        return False
+    key = base64.b64decode(secret[6:], validate=True)
+    signed = (event_id + "." + stamp + ".").encode("ascii") + body
+    digest = hmac.new(key, signed, hashlib.sha256).digest()
+    expected = "v1," + base64.b64encode(digest).decode("ascii")
+    return (len(key) == 32 and hmac.compare_digest(expected, headers["webhook-signature"])
+            and json.loads(body)["id"] == event_id)
+```
