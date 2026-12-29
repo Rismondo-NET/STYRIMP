@@ -47,14 +47,25 @@ first_output=1
 private_step() {
   local -a codes=(0 0)
   local details="$STYRIMP_PRIVATE/restore-private.log"
-  "$@" 2>&1 | /usr/bin/python3 -I -B -c '
-import sys
+  # Keep reading if the log cannot be written. The log must never decide whether a step succeeds.
+  "$@" 2>&1 | {
+    written=0
+    /usr/bin/python3 -I -B -c '
+import signal, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
 sys.path.insert(0, sys.argv[1])
-import installer
-installer.restore_output(sys.argv[2] == "1")
-' "$SCRIPT_DIR" "$first_output" || codes=("${PIPESTATUS[@]}")
+try:
+    import installer
+    installer.restore_output(sys.argv[2] == "1")
+except Exception as error:
+    sys.exit(f"Private log: {type(error).__name__}")
+' "$SCRIPT_DIR" "$first_output" || written=1
+    cat > /dev/null
+    exit "$written"
+  } || codes=("${PIPESTATUS[@]}")
   if [ "${codes[1]}" -ne 0 ]; then
-    warn "Could not write private output to $details. Check disk space and permissions."
+    warn "Could not keep the private output in $details. The restore continues without it."
   else
     first_output=0
     if [ "${codes[0]}" -ne 0 ]; then

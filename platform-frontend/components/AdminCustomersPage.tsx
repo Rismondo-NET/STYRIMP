@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AddCustomer } from "./PartnerCenterCustomers"
 import CustomerInventory from "./CustomerInventory"
@@ -34,14 +34,13 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
   const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
   const params = useSearchParams()
   const [isCreateOpen, setIsCreateOpen] = useState(params.get("add") === "1")
-  function closeCreate() {
-    setIsCreateOpen(false)
-    if (params.get("add") === "1") {
-      const url = new URL(window.location.href)
-      url.searchParams.delete("add")
-      window.history.replaceState(null, "", url)
-    }
-  }
+  // Going back later must not open the dialog again.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has("add")) return
+    url.searchParams.delete("add")
+    window.history.replaceState(null, "", url)
+  }, [])
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
 
   async function sendRequest(input: string, init?: RequestInit) {
@@ -86,6 +85,6 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
       pricing={pricing} access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
       : customersUnavailable ? null : <div className="empty-panel" role="status">No customers yet. Add a customer tenant to manage portal access, prices and devices.</div>}
 
-    {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={closeCreate} onAdded={onAdded} />}
+    {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={() => setIsCreateOpen(false)} onAdded={onAdded} />}
   </div>
 }

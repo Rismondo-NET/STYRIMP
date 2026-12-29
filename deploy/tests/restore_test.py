@@ -7,8 +7,10 @@ import os
 import pathlib
 import shutil
 import shlex
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 DEPLOY = pathlib.Path(__file__).resolve().parent.parent
@@ -34,7 +36,7 @@ case "$action $*" in
     printf '%s\n' "$text" | "$@" ;;
   "exec -T postgres"*) shift 2; exec "$@" ;;
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
-  "run "*" migrate --migrate --stage-restore") echo "migration details $TEST_SECRET"; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
+  "run "*" migrate --migrate --stage-restore") echo "migration details $TEST_SECRET"; [ -z "${DELAY:-}" ] || { /usr/bin/sleep "$DELAY"; echo "late details"; }; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
     ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" ;;
@@ -188,6 +190,48 @@ class RestoreTests(unittest.TestCase):
                 self.assertEqual(str(log) in result.stderr, bool(part))
                 self.assertEqual("migration details" in result.stderr, bool(part))
                 self.assertNotIn("details", result.stdout)
+
+    def test_the_private_log_never_decides_the_result(self):
+        settings = self.site.root / "styrimp.env"
+        settings.write_text(settings.read_text() + "POSTGRES_DB='styrimp' \nnot a setting\n")
+        log = self.site.journal.parent / "restore-private.log"
+        for blocked in (False, True):
+            if blocked:
+                (log.parent / (log.name + ".new")).mkdir()
+            for part in ("", "migrate"):
+                with self.subTest(blocked=blocked, part=part):
+                    log.unlink(missing_ok=True)
+                    result = self.site.restore(FAIL=part, DELAY="1", TEST_SECRET="x")
+                    self.assertEqual(result.returncode, int(bool(part)), result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual("Could not keep the private output" in result.stderr, blocked)
+                    self.assertEqual(log.exists() and "late details" in log.read_text(), not blocked)
+
+    def test_an_interruption_during_a_private_step_keeps_the_previous_data(self):
+        site = self.site
+        for number in (signal.SIGINT, signal.SIGHUP):
+            with self.subTest(number=number):
+                site.reset()
+                process = subprocess.Popen(["bash", site.root / "current/deploy/restore.sh", site.dump, site.storage, "--client-secrets", site.secrets, "--yes"],
+                                           env=dict(site.environment, DELAY="5", TEST_SECRET="x"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                for line in process.stdout:
+                    if "Bringing the copy" in line: break
+                time.sleep(1)
+                os.killpg(process.pid, number)
+                _, error = process.communicate(timeout=60)
+                self.assertNotEqual(process.returncode, 0, error)
+                self.assertNotIn("Traceback", error)
+                self.assertEqual(site.state(), "old", error)
+
+    def test_encoded_secrets_and_endless_lines_stay_out_of_the_private_log(self):
+        settings = self.site.root / "styrimp.env"
+        settings.write_text(settings.read_text() + "AZURE_AD_CLIENT_SECRET='S3cr+t/Value=='\n")
+        lines = ["S3cr+t/Value==", "S3cr%2Bt%2FValue%3D%3D", "S3cr%2Bt/Value%3D%3D", "S3cr\\u002Bt/Value==", "a" * 200_000 + "S3cr+t/Value==", "last"]
+        script = "import sys; sys.path.insert(0, sys.argv[1]); import installer; installer.restore_output(True)"
+        subprocess.run(["/usr/bin/python3", "-I", "-B", "-c", script, self.site.root / "current/deploy"], env=self.site.environment,
+                       input="\n".join(lines), text=True, check=True)
+        log = (self.site.journal.parent / "restore-private.log").read_text()
+        self.assertEqual(log.splitlines()[1:], ["[redacted]"] * 4 + ["[line too long]", "last"])
 
     def test_only_the_named_parts_are_replaced(self):
         site = self.site

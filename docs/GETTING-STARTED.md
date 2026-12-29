@@ -18,7 +18,7 @@ flowchart LR
 | --- | --- |
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
 | Guest tools | systemd, OpenSSL 3, Python 3.9+ with Europe/Vienna time zone data, Bash and standard Linux tools |
-| Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. See [network requirements](INSTALL.md#start-here) |
+| Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. While it runs, STYRIMP needs login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com, and GitHub for updates. See [network requirements](INSTALL.md#start-here) |
 | A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: the sign-in app needs the redirect address built from it |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
@@ -115,7 +115,7 @@ Copy the file to a protected place, for example with `scp`, and then delete it o
 
 Test on the original server before adding real customers. STYRIMP is unavailable for a few minutes. Run `backup.sh` first to keep a copy of the current data. Restoring replaces it with the selected backup. File names use UTC, one or two hours behind Vienna time. Match the stamp under **Settings > Backups**.
 
-**Customers stay paused after a restore.** Sign in as a partner administrator, open **Settings > Customer sign-in > Access recovery**, review each customer and choose **Lift pause**. Suspensions and revocations made after the backup stay in place. STYRIMP keeps the stricter restrictions from the backup and the access record. For another server, follow [Restore safely](INSTALL.md#restore-safely) first.
+**Customers stay paused after a restore.** Sign in as a partner administrator, open **Settings > Customer sign-in > Access recovery**, review each customer and choose **Lift pause**. Suspensions and revocations made after the backup stay in place if the access record contains them. STYRIMP keeps the stricter restrictions from the backup and the access record. For another server, follow [Restore safely](INSTALL.md#restore-safely) first.
 
 ```bash
 sudo /opt/styrimp/current/deploy/backup.sh
