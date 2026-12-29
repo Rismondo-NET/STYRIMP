@@ -1,15 +1,15 @@
 # Getting started
 
-This guide takes you from an empty virtual machine to the first customer. Allow about an hour, most of it for the app registrations in Microsoft Entra ID. [Installation and operation](INSTALL.md) has every option and the recovery steps.
+This guide takes you from an empty virtual machine to the first customer. Allow two to three hours the first time, most of it for the app registrations in Microsoft Entra ID and Partner Center. [Installation and operation](INSTALL.md) has every option and the recovery steps.
 
 All pictures show fictional data. To click through the pages first, start the [demo](../README.md#try-it-without-a-tenant).
 
 ```mermaid
 flowchart LR
-  A[Prepare<br>VM, DNS name, certificate] --> B[Register<br>two apps in Entra ID]
+  A[Prepare<br>VM, DNS name, certificate] --> B[Register<br>two apps]
   B --> C[Install<br>check, then guided setup]
   C --> D[Sign in<br>as Partner.Admin]
-  D --> E[First use<br>customer, price list, backup]
+  D --> E[First use<br>backup, customer, prices, staff]
 ```
 
 ## 1. Prepare
@@ -17,18 +17,26 @@ flowchart LR
 | You need | Details |
 | --- | --- |
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
-| A DNS name | For example `console.example.org`, pointing to the VM |
+| A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: the sign-in app needs the redirect address built from it |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own |
-| A Microsoft partner tenant | With an administrator who can register apps and grant consent |
+| A Microsoft partner tenant | With administrators who can register apps and grant consent |
+| A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
+
+Have these values ready before you start the installer. Part 2 shows where each one comes from. Write down the expiry date of both secrets.
+
+| Value | Source | Installer question |
+| --- | --- | --- |
+| DNS name and HTTPS port | Your DNS administrator | Console DNS name, HTTPS port |
+| Certificate chain and key, or PFX and password | Your certificate authority | Certificate mode and files |
+| Sign-in tenant ID and client ID | Sign-in app, **Overview** | Sign-in tenant ID, Sign-in client ID |
+| Sign-in secret | Sign-in app, **Certificates & secrets** | Sign-in secret |
+| Partner client ID | Partner Center **App management** | Partner client ID |
+| Partner secret | Partner Center **App management** | Partner secret |
+| Partner tenant ID | Partner Center app, **Overview** | Partner tenant ID |
 
 ## 2. Register two apps
 
-Do this in the [Microsoft Entra admin center](https://entra.microsoft.com/) of the partner tenant. Write down the tenant ID, client ID and secret of each app. The [install guide](INSTALL.md#two-separate-app-registrations) lists every field.
-
-| App | What it is for |
-| --- | --- |
-| Sign-in | People sign in with it. It carries the roles, such as `Partner.Admin` and `Customer.Viewer` |
-| Partner Center | STYRIMP reads customers, subscriptions and devices with it |
+Follow [Register the two apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`.
 
 ## 3. Install
 
@@ -53,8 +61,9 @@ Do this in the [Microsoft Entra admin center](https://entra.microsoft.com/) of t
    sudo ./deploy/install.sh
    ```
 
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. Copy the **redirect URI** it prints into the sign-in app under **Authentication > Web**.
-4. In Entra under **Enterprise applications**, open the sign-in app and assign **Partner.Admin** to yourself.
+   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
+4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now. It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
+5. Set a reminder for the expiry of both secrets. The installer does not ask for the dates. STYRIMP warns 30 days before expiry only for replacements you save with an expiry date under **Settings > Client secrets**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
 
@@ -69,15 +78,30 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 
 | You see | Do this |
 | --- | --- |
-| A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer |
+| A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
+| Microsoft asks for admin approval or shows a consent message | Grant admin consent in the sign-in app ([step 8](APP-REGISTRATION.md#part-1-sign-in-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
+| "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the two apps](APP-REGISTRATION.md#errors-in-part-1) |
 
-## 5. Add the first customer
+## 5. Turn on backups
 
-Partner administrators can open **Customers** → **Partner Center customers** to see which tenants are already in STYRIMP. Open a row to copy the tenant ID or domain. A possible duplicate is a prompt to compare tenant IDs. This list changes nothing.
+Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Copy the files to another computer, together with your copy of `styrimp.env`. They contain secrets, so protect them. Then [test a restore](INSTALL.md#backups).
 
-Open **Customers** and choose **Add customer**. STYRIMP checks the tenant with Partner Center. Then choose which services the customer sees. Nothing changes at Microsoft.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
+  <img alt="Backups page with the daily schedule and the list of backups" src="images/backups-light.png">
+</picture>
+
+## 6. Add the first customer
+
+Open **Customers** and choose **Add customer**. Enter the customer's tenant ID and choose **Verify tenant**. STYRIMP checks it with Partner Center. Check the customer name, switch on any billing reports you want and choose **Create customer**. Nothing changes at Microsoft. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
+
+### Find a customer's tenant ID
+
+Open **Customers > Partner Center customers**. The list shows which tenants are already in STYRIMP. Open a row to copy the tenant ID. For a possible duplicate, compare the tenant IDs. The list changes nothing.
+
+Without it, in [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customers-dark.png">
@@ -91,37 +115,48 @@ Open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats,
   <img alt="Subscriptions with renewal date and cancellation deadline" src="images/subscriptions-light.png">
 </picture>
 
-To let the customer's staff in, assign them a customer role in Entra. They sign in at the same address and see only their own tenant.
+## 7. Set prices and open the store
 
-## 6. Upload a price list
+A new customer starts with **Devices** and the billing reports you chose. The store shows prices after all of these:
 
-Export the license price list from Partner Center and upload it under **Settings > Price lists**. It is used as soon as the upload has been read. Set your markup under **Settings > Markup and customers**. Without a markup, customers see "Price on request". [Price lists](PRICE-LISTS.md) explains the format.
-
-For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Review provisional estimates under **Billing > Azure**. Filter by subscription before downloading the CSV.
-
-In **Customers**, select a row to open its details. Use the switches to grant **License billing** and **Azure billing** separately. Azure billing starts off for existing customers. Billing readers and customer administrators can see the permitted reports. To price Azure usage separately, enter an Azure markup on the customer page or in **Settings > Markup and customers**. Without either Azure rate, the license rate applies. Enter 0 for no markup.
+1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
+2. Export the license price list from Partner Center and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
+3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup.
+4. In **Customers**, select the customer's row. Under **Portal access** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">
 </picture>
 
-## 7. Handle a request
+For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal access**. Without an Azure markup, the license markup applies.
+
+## 8. Let customer staff in
+
+Today customer staff sign in to the same sign-in app, as guests of your partner directory. STYRIMP has no separate customer sign-in. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
+
+1. Do the directory checks and create the three policies and the guest group ([Check the whole directory](GUEST-ISOLATION.md#check-the-whole-directory), [Create three policies](GUEST-ISOLATION.md#create-three-policies)).
+2. For each guest, work through [Prepare the guest before sending the invitation](GUEST-ISOLATION.md#prepare-the-guest-before-sending-the-invitation). It covers MFA, the invitation without a message, the group and the direct assignment of one customer role (`Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` or `Customer.Admin`), and the direct link.
+3. Run [Test, then enforce](GUEST-ISOLATION.md#test-then-enforce) before you repeat this for further customers.
+
+A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organization, not from the e-mail domain. Then:
+
+| Situation | What happens |
+| --- | --- |
+| The tenant is not in STYRIMP and Partner Center confirms it | STYRIMP creates the customer with **Devices** only and records it in the activity log. Adding the customer first is optional. Do step 4 of section 7 for it |
+| Partner Center says it is not your customer | The guest sees "Your organisation is not registered. Please contact your partner." Nothing is created |
+| Partner Center could not be reached | The guest sees "Sign-in not finished". Nothing is created. Try again later |
+| The customer is suspended | Every request is rejected |
+
+The guest sees only their own tenant, only the services you switched on, and only the areas of their role ([roles](API.md#request-context-and-role-model)). The partner console and other customers are blocked. Test with one guest holding `Customer.LicenseManager`: **Licenses** should show your products with prices. Not confirmed on a live tenant: that a guest's token carries the claims STYRIMP reads (tenant, object ID, e-mail).
+
+## 9. Handle a request
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Approve it, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
-</picture>
-
-## 8. Turn on backups
-
-Under **Settings > Backups**, choose **Back up now** and turn on the daily one. Copy the files to another computer. They contain secrets, so protect them. Then [test a restore](INSTALL.md#backups) before real customers depend on the system.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
-  <img alt="Backups page with the daily schedule and the list of backups" src="images/backups-light.png">
 </picture>
 
 ## Keep it running
@@ -131,7 +166,7 @@ Under **Settings > Backups**, choose **Back up now** and turn on the daily one. 
 | Update | **Settings > Platform updates**. STYRIMP backs up the database, tries the new version and goes back by itself if it does not start. [Details and updates without internet](INSTALL.md#platform-updates) |
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
-| Replace a client secret | **Settings > Client secrets**. The console warns 30 days before one expires |
+| Replace a client secret | **Settings > Client secrets**. The console warns 30 days before one expires, but only for secrets saved there with an expiry date |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
 
 ## If something does not work
