@@ -1245,6 +1245,51 @@ Errors include 400 invalid selection or JSON, 401 signed out, 403 role or origin
 415 wrong media type, 429 check delayed until `retryAt`, and 503 unavailable
 updater, audit or database. No raw provider or host error is exposed.
 
+## Azure usage estimates
+
+[Azure costs sync](AZURE-COSTS.md) is optional and off by default. All responses are
+`no-store`. Partner routes require exact `Partner.Admin`. The console checks same-origin mutations.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `months` |
+| PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
+| POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
+| GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
+| GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer with Azure and Costs enabled and both viewing rights |
+
+Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
+(distinct count) and `keptEarlierData`. Times are nullable UTC timestamps. Only administrators
+see problem codes and safe messages. Switch changes, manual requests, the first failure
+and recovery appear in Activity.
+
+Every five minutes a worker checks for due work. It requests current and previous unbilled
+usage from Graph at 03:00 UTC, resumes pending operations for up to six hours and backs off
+after failures. Each period publishes atomically after validation of all gzip JSON Lines
+parts (128 parts, 96 MB each, 512 MB compressed total, 256 MB expanded per part, 256 KB per
+line and 750,000 records per period). The charge start identifies the billing month.
+An empty period counts as answered. It cannot erase a month. Earlier cutoffs and fewer
+lines for the previous period retain existing data. Last success requires both periods
+to answer. Live behaviour has not been verified.
+
+Both reports accept optional `?month=yyyy-MM`, defaulting to the latest available month
+for this customer. They return `month`, `months` (descending), `currency`, `billed` (always
+false for these provisional snapshots), `dataThrough` (ISO date), `lastSyncedAt`, `stale`,
+`total`, `previousTotal`, `days`, `subscriptions` and `services`. Stale means the earlier
+snapshot was kept or no complete sync succeeded in the last 48 hours. Breakdown entries
+contain `name`, `id` (subscription GUID or null) and `total`. Only partner reports add
+`cost` to each item and `cost`, `markupPercent` and `previousCost` to the report. With no
+usage the arrays are empty and the month is null. A missing selected month returns 404.
+Previous totals compare the same elapsed days, or null without an adjacent month in the
+same currency.
+
+Amounts are provisional estimates before tax. Reservations and savings plan purchases
+are excluded. Costs include negative credits and are summed before storage at 12 decimal
+places. Selling price uses the current customer markup or partner default for both months.
+With neither, prices are null. Round to cents with midpoint ties away from zero. Each
+breakdown line is the difference between consecutive rounded cumulative amounts in display
+order, so each breakdown adds up to the displayed total.
+
 ## Billing estimates
 
 All routes require authentication. All partner

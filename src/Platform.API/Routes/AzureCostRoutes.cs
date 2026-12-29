@@ -1,0 +1,104 @@
+using System.Globalization;
+using Hangfire;
+using Platform.Core.Entities;
+using Microsoft.EntityFrameworkCore;
+using Platform.API.Services.Billing;
+using Platform.Core.Infrastructure;
+using Platform.Core.Models;
+using Platform.Core.Services;
+
+namespace Platform.API.Routes;
+
+public static class AzureCostRoutes
+{
+    public static void MapAzureCostRoutes(this IEndpointRouteBuilder app)
+    {
+        var admin = app.MapGroup("/api/v1/admin").RequireAuthorization();
+        admin.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            http.Response.Headers.CacheControl = "no-store";
+            if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return Results.Json(new { message = "Only partner administrators can manage Azure usage." }, statusCode: 403);
+            return await BillingRoutes.HandleAsync(context, next);
+        });
+        const string sync = "/billing/azure-costs/sync";
+        admin.MapGet(sync, async (PlatformDbContext db, CancellationToken token) =>
+        {
+            var status = await db.Set<AzureCostSync>().AsNoTracking().SingleAsync(token);
+            var months = await db.AzureCostSnapshots.AsNoTracking().OrderByDescending(x => x.Month).ToListAsync(token);
+            var working = await Working(db, token);
+            var pending = await Pending(db, token);
+            var stale = status.LastSuccessAt == null || status.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48);
+            return Results.Ok(new
+            {
+                status.Enabled, status.LastAttemptAt, status.LastSuccessAt, status.NextAttemptAt,
+                status.Problem, message = status.UserErrorReason, stale,
+                state = !status.Enabled ? "off" : working ? "running" : status.RequestedAt != null ? "waiting" :
+                    status.Problem != null ? "failed" : pending ? "running" : status.LastAttemptAt == null ? "never" : "ok",
+                months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })
+            });
+        });
+        admin.MapPut(sync, async (HttpContext http, PlatformDbContext db, IAuditService audit, CancellationToken token) =>
+        {
+            var input = await http.Request.ReadFromJsonAsync<Switch>(token);
+            if (input?.Enabled is not bool enabled) throw new BillingError("Choose whether to enable Azure costs sync.");
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            await AzureCostJob.Lock(db, token);
+            var state = await db.Set<AzureCostSync>().SingleAsync(token);
+            if (state.Enabled != enabled)
+            {
+                state.Enabled = enabled;
+                state.Generation++;
+                state.RequestedAt = null;
+                state.NextAttemptAt = enabled ? DateTimeOffset.UtcNow : null;
+                await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
+                    .SetProperty(x => x.OperationId, (string?)null).SetProperty(x => x.StartedAt, (DateTimeOffset?)null)
+                    .SetProperty(x => x.PollAt, (DateTimeOffset?)null), token);
+                await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
+                    enabled ? "billing.azure_sync.enabled" : "billing.azure_sync.disabled", "azure_sync", null, "success", new { }, token);
+                await tx.CommitAsync(token);
+            }
+            return Results.Ok(new { enabled });
+        });
+        admin.MapPost(sync + "/run", async (HttpContext http, PlatformDbContext db, IAuditService audit,
+            IConfiguration config, CancellationToken token) =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            await AzureCostJob.Lock(db, token);
+            var state = await db.Set<AzureCostSync>().SingleAsync(token);
+            if (!state.Enabled || await Working(db, token) || state.Problem == null && await Pending(db, token) || state.RequestedAt > DateTimeOffset.UtcNow.AddMinutes(-1) ||
+                state.LastAttemptAt > DateTimeOffset.UtcNow.AddMinutes(-1))
+                throw new BillingError("Enable sync and wait for any current request to finish. Try again in a minute.", 409);
+            if (!config.GetValue("Hangfire:ServerEnabled", true)) throw new BillingError("Enable background jobs in Settings first.", 409);
+            state.NextAttemptAt = state.RequestedAt = DateTimeOffset.UtcNow;
+            await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
+                "billing.azure_sync.requested", "azure_sync", null, "success", new { }, token);
+            await tx.CommitAsync(token);
+            http.RequestServices.GetRequiredService<IBackgroundJobClient>().Enqueue<AzureCostJob>(job => job.RunAsync(CancellationToken.None));
+            return Results.Accepted();
+        });
+        admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, PlatformDbContext db, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, true, token));
+        app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, PlatformDbContext db, CancellationToken token) =>
+            AzureCostReport.ReadAsync(db, customerId, month, false, token))
+            .RequireAuthorization().RequireCustomerScope().RequireModule("azure").RequireModule("costs")
+            .AddEndpointFilter(async (context, next) =>
+            {
+                var user = context.HttpContext.GetRequiredResolvedRequestContext();
+                // Middleware enforces the last module. This report also requires Azure access.
+                if (!user.CanOpen("azure") || !(user.IsPartnerUser || CustomerRoles.CanReadBilling(user.Roles)))
+                    return Results.Json(new { message = "You need access to Azure and Billing." }, statusCode: 403);
+                return await BillingRoutes.HandleAsync(context, next);
+            });
+    }
+
+    private sealed record Switch(bool? Enabled);
+
+    private static async Task<bool> Working(PlatformDbContext db, CancellationToken token) =>
+        !await db.Database.SqlQueryRaw<bool>("SELECT pg_try_advisory_xact_lock(751403892) AS \"Value\"").SingleAsync(token);
+
+    private static Task<bool> Pending(PlatformDbContext db, CancellationToken token) =>
+        db.Set<AzureCostOperation>().AnyAsync(x => x.OperationId != null, token);
+}

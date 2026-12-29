@@ -147,6 +147,10 @@ builder.Services.AddSingleton<WebhookSender>();
 builder.Services.AddScoped<WebhookJob>();
 builder.Services.AddSingleton<LicenseCatalog>();
 builder.Services.AddScoped<PriceListImport>();
+builder.Services.AddKeyedSingleton<PartnerCenterTokenCache>("azure-billing");
+builder.Services.AddHttpClient<AzureBillingClient>().RemoveAllLoggers()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddScoped<AzureCostJob>();
 builder.Services.AddScoped<EstimateService>();
 builder.Services.AddScoped<ILicenseOfferChecker, LicenseOfferChecker>();
 builder.Services.Configure<LicenseOptions>(options =>
@@ -202,6 +206,7 @@ if (hangfireServerEnabled)
 {
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+    recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
         job => job.RunAsync(CancellationToken.None), Cron.Minutely());
@@ -790,6 +795,7 @@ app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
+app.MapAzureCostRoutes();
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
 app.MapWebhookRoutes();
