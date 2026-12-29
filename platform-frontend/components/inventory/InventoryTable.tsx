@@ -47,6 +47,8 @@ type Props<T> = {
   clear: () => void
   empty: ReactNode
   detailRows?: T[]
+  /** Keep an open drawer when a server refresh moves its row outside the loaded range. */
+  retainDetail?: boolean
   details: (row: T, close: () => void) => ReactNode
   detailBusy?: boolean
   selectable?: boolean
@@ -215,7 +217,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const inView = rows.filter(row => selected.has(row.id))
   const selectedRows = selection?.rows ?? inView
   const outside = selectedRows.length - inView.length
-  const item = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
+  const [snapshot, setSnapshot] = useState<T>()
+  const current = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
+  const item = current ?? (props.retainDetail && active && snapshot?.id === active ? snapshot : undefined)
+  if (props.retainDetail && current && current !== snapshot) setSnapshot(current)
+  if (!active && snapshot) setSnapshot(undefined)
   if (query !== previous) {
     setPrevious(query)
     setLimit(pageSize)

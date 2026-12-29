@@ -28,3 +28,12 @@ export function requestedCustomer(userId: string, requested: string | string[] |
   const value = cookies.split(";").map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length)
   return value === "" ? "invalid" : value
 }
+
+/** An empty selection may mean the requested tenant disappeared, even when others exist. */
+export function selectPartnerCustomer<T extends { id: string }>(data: { customer: T | null; hasCustomers: boolean } | null,
+  requested?: string): CustomerSelection<T> {
+  if (!data) return { customer: null, problem: "failed" }
+  if (!data.hasCustomers) return { customer: null, problem: "empty" }
+  if (!data.customer) return { customer: null, problem: "unknown" }
+  return selectCustomer([data.customer], requested)
+}

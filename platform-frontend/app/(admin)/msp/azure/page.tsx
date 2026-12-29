@@ -17,8 +17,8 @@ export default async function AdminAzureRoute({ searchParams }: PageProps) {
 
   const query = await searchParams
   if (query.tab === "costs") redirect(azureBillingUrl(true, query))
-  const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
-  return <PortalShell variant="admin" active="azure" me={me} customerId={customer?.id} customers={customers} unavailableId={unavailableId}
+  const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
+  return <PortalShell variant="admin" active="azure" me={me} customerId={customer?.id} customers={customers} hasCustomers={hasCustomers} unavailableId={unavailableId}
     title={customer ? undefined : "Azure subscriptions"}>
     {customer ? <AzurePage userId={me.userId} customerId={customer.id} customers={customers} roles={roles} commerceMode={customer.licensesCommerceMode} />
       : <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />}

@@ -5,12 +5,12 @@ import EstimateView from "./EstimateView"
 import CreateEstimate from "./CreateEstimate"
 
 type Props = {
-  customers: Customer[]; lists: Lists | null
+  hasCustomers: boolean; lists: Lists | null
   customer?: Customer; unavailableId?: string; estimate?: Estimate<AdminLine> | null; preview?: boolean
 }
 
 /** Estimates only. Markup, customer pricing and price lists are settings. */
-export default function AdminBilling({ customers, lists, customer, unavailableId, estimate, preview }: Props) {
+export default function AdminBilling({ hasCustomers, lists, customer, unavailableId, estimate, preview }: Props) {
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: customer?.id, unavailableId, preview })
   const missing = lists && missingLists(lists)
   return <section className="billing-page">
@@ -28,7 +28,7 @@ export default function AdminBilling({ customers, lists, customer, unavailableId
       <span>Selling prices need a default or customer markup.</span>
       <a className="summary-link" href={links.customer}>Set markup</a>
     </div>}
-    {customer && estimate ? <EstimateView estimate={estimate} customerId={preview ? undefined : customer.id} admin /> : <div className="empty-panel">{!customers.length
+    {customer && estimate ? <EstimateView estimate={estimate} customerId={preview ? undefined : customer.id} admin /> : <div className="empty-panel">{!hasCustomers
       ? "No customers yet. Add a customer to review estimates and renewals." : customer
         ? "Estimates could not be loaded. Reload the page to try again." : "This customer is unavailable. Choose another customer at the top."}</div>}
   </section>

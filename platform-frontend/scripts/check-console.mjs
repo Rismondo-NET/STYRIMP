@@ -1,3 +1,4 @@
+import { checkCustomers } from "./check-customers.mjs"
 import { checkConnections } from "./check-connections.mjs"
 import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
@@ -274,6 +275,7 @@ await withPreview(async newTab => {
   await other.evaluate(approve + ".click()")
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkInventory(other)
+  await checkCustomers(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)

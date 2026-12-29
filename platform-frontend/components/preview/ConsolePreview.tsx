@@ -178,6 +178,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
         initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
-      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
+      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
   </PortalShell>
 }

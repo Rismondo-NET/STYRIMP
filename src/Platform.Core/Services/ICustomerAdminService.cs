@@ -5,6 +5,7 @@ namespace Platform.Core.Services;
 public interface ICustomerAdminService
 {
     Task<IReadOnlyCollection<CustomerListItem>> ListCustomersAsync(CancellationToken cancellationToken = default);
+    Task<CustomerListItem?> SelectedCustomerAsync(Guid? id, CancellationToken cancellationToken);
     Task<CustomerDetail?> GetCustomerAsync(Guid customerId, CancellationToken cancellationToken = default);
     Task<CustomerSummary?> SuspendCustomerAsync(Guid customerId, AuthenticatedUserContext actor, CancellationToken cancellationToken = default);
     Task<CustomerSummary?> ReactivateCustomerAsync(Guid customerId, AuthenticatedUserContext actor, CancellationToken cancellationToken = default);

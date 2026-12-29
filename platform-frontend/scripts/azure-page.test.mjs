@@ -250,7 +250,7 @@ function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false,
     "@/lib/internal-api": { portalAccess: async () => ({ me, roles: me.roles }) },
     "@/lib/partner-scope": { loadPartnerShell: async (_, options) => {
       assert.equal(options.allCustomers, true)
-      return { me, ...shell }
+      return { me, hasCustomers: true, ...shell }
     } },
     "@/lib/overview-loader": {
       loadModuleAccess: async () => ({ licensesEnabled: enabled, azureEnabled }),
@@ -275,7 +275,7 @@ test("partner Orders refuses device operators and unavailable selections before 
     assert.equal(page.props.title, "Orders")
   }
   assert.deepEqual(paths, [])
-  const all = await ordersRoute({ ...actor, shell: { customers } })
+  const all = await ordersRoute({ ...actor, shell: { customers: [] } })
   assert.equal(all.props.active, "orders")
   assert.equal(all.props.allCustomers, true)
   assert.equal(all.props.children.props.newOrderHref, undefined)

@@ -32,11 +32,11 @@ export const customerCondition = (status: string) => {
   return value === "active" ? "success" as const : value === "suspended" ? "destructive" as const : "neutral" as const
 }
 
-export function deviceSyncFailed({ autopilotPartnerCenterLastFailedAt: failed, autopilotPartnerCenterLastSyncedAt: synced }: CustomerSummary) {
+export function deviceSyncFailed({ autopilotPartnerCenterLastFailedAt: failed, autopilotPartnerCenterLastSyncedAt: synced }: Pick<CustomerSummary, "autopilotPartnerCenterLastFailedAt" | "autopilotPartnerCenterLastSyncedAt">) {
   return Boolean(failed && (!synced || Date.parse(failed) > Date.parse(synced)))
 }
 
-export const licenseSyncFailed = ({ licensesLastSyncStatus }: CustomerSummary) =>
+export const licenseSyncFailed = ({ licensesLastSyncStatus }: Pick<CustomerSummary, "licensesLastSyncStatus">) =>
   ["failed", "error"].includes(licensesLastSyncStatus?.trim().toLowerCase() ?? "")
 
 export function matchesCustomer(customer: CustomerSummary, search: string, ordering: string, sync: string, module: string) {

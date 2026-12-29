@@ -29,8 +29,8 @@ export default function AdminLicensesPage({ me, customer, subscriptions }: Props
 
   useEffect(() => {
     let active = true
-    billingRequest<BillingCustomer[]>("/customers").then(
-      rows => { if (active) setWithoutMarkup(rows.some(row => row.id === customer.id && row.effectiveMarkup === null)) }, () => {})
+    billingRequest<BillingCustomer>("/customers/" + customer.id).then(
+      row => { if (active) setWithoutMarkup(row.id === customer.id && row.effectiveMarkup === null) }, () => {})
     return () => { active = false }
   }, [customer.id])
 
