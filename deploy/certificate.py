@@ -503,6 +503,7 @@ def main():
         require(not (root / ".updater/journal").exists())
         require(not (root / ".updater/settings-journal").exists())
         require(not (root / ".updater/backup-journal").exists())
+        require(not (root / ".updater/restore-journal").exists())
         Installer(root).run()
 
 

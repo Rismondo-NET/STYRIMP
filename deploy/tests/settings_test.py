@@ -375,6 +375,11 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(all(path.exists() for path in paths))
         self.make_set("20250104-000000")
         self.assertFalse(any(path.exists() for path in paths))
+        # Checksums leave together with their set and never count as one.
+        sums = self.host.checksums("20250103-000000")
+        sums.write_text("synthetic")
+        self.make_set("20250105-000000")
+        self.assertFalse(sums.exists())
 
     def test_strict_settings_and_untrusted_claims(self):
         valid = json.dumps(self.item).encode()

@@ -463,10 +463,15 @@ or replace the name with `--clear`.
 
 ## Operations
 
+> [!WARNING]
+> **Version 0.4.2 and earlier can lose all data during a restore.** Their `restore.sh` deletes the current
+> database before it knows that the backup is complete. Update first, then restore. If you cannot update,
+> follow [Restore with 0.4.2 and earlier](#restore-with-042-and-earlier) before you start.
+
 New backups use `styrimp-` in both layouts. The inventory, collision checks,
 retention and restore accept both prefixes. In each restore example, replace
 the timestamp with the actual UTC timestamp and use `prefix=skye` for older
-archives. Keep the four files from the same run together.
+archives. Keep all files from the same run together.
 
 ```bash
 cd "$ROOT/current/deploy"
@@ -478,6 +483,77 @@ sudo ./restore.sh "$ROOT/backups/$prefix-db-$stamp.dump" "$ROOT/backups/$prefix-
 sudo bash -c '. ./lib.sh; compose ps'
 sudo bash -c '. ./lib.sh; compose logs -f api'
 ```
+
+### Restore safely
+
+A restore replaces the current data for good. If you may need it again, run `backup.sh` first.
+
+`restore.sh` works on a second copy and replaces the current data last:
+
+| Step | STYRIMP is | If it fails |
+| --- | --- | --- |
+| Compare checksums, read every archive to the end, check the free disk space | running | Nothing was changed |
+| Restore the database, files and credentials next to the current ones, bring the copy to the installed version and read the credentials with the current key | running | The copy is removed |
+| Replace the current data and start STYRIMP with the restored data. It is not reachable yet, background jobs and device changes are off | stopped | The previous data returns by itself |
+| STYRIMP answers | running again | The previous data has been removed |
+
+The second copy needs free disk space for the database and the uploaded files. The script estimates it
+first. If the space runs out later, the current data stays in use. After a power cut or a lost server
+connection, finish or undo the restore with one command. Other maintenance waits for it.
+
+```bash
+sudo "$ROOT/current/deploy/restore.sh" --recover
+```
+
+If the console update itself was interrupted while it went back to its backup, the update service
+finishes the restore. By hand, use `update.sh --resume` instead of the command above.
+
+`backup.sh` writes `styrimp-checksums-<time>.sha256` next to each set. Keep the file with the archives
+when you copy them. It finds every changed byte, but it does not protect against a person who can
+change both.
+
+**Backups of version 0.4.2 and earlier have no checksums.** Cut-off files are still found, a changed
+byte may not be. `restore.sh` therefore first copies the current data to
+`backups/before-restore-<time>` and names the folder at the end. Restore from it in the same way if
+something is wrong. Retention never removes these folders. Delete them yourself when STYRIMP works as
+expected, they contain customer data. If the database is already gone,
+the copy holds only the uploaded files and credentials. If the current data cannot be copied at all, add
+`--without-copy`.
+
+If `restore.sh` reports **Data of another restore is still present** and there is no interrupted
+restore, it found a database or `.restore-` entries that it did not create. It never removes them. Find
+out what they contain, move them away and start again.
+
+#### Restore with 0.4.2 and earlier
+
+These versions delete the current database before they know that the backup is complete.
+A damaged backup then leaves STYRIMP without data. Update before you restore. If you cannot update,
+first put the set you want to restore where retention cannot remove it, because `backup.sh` deletes
+old sets. Then back up the current data, copy that set as well, and read every archive to the end:
+
+```bash
+cd "$ROOT/current/deploy"
+keep="$ROOT/keep-$stamp"
+sudo install -d -m 0700 "$keep"
+sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$stamp" "$keep"
+sudo ./backup.sh
+now=20260102-030000   # the time backup.sh printed
+sudo bash -c 'cp -a "$1"/backups/*-"$2".* "$3"/' bash "$ROOT" "$now" "$keep"
+sudo bash -c '. ./lib.sh; set -e
+  for time in "$2" "$3"; do ls "$1"/*-db-"$time".dump "$1"/*-storage-"$time".tar.gz "$1"/*-env-"$time".env "$1"/*-client-secrets-"$time".tar.gz; done
+  for file in "$1"/*.dump; do compose exec -T postgres pg_restore --file=/dev/null < "$file"; done
+  for file in "$1"/*.tar.gz; do tar -tzf "$file" > /dev/null; done
+  echo "Every archive can be read."' bash "$keep" "$stamp" "$now"
+```
+
+Continue only after **Every archive can be read.** and restore from the files in `$keep`.
+A set from before STYRIMP stored client secrets has no `client-secrets` archive. Leave that name out then. This finds a
+cut-off file, but it does not prove that the restore will succeed. Keep the folder until STYRIMP works
+with the restored data.
+
+If a restore with one of these versions already failed, do not start it again with the same file. Leave the
+backups in place and restore the newest set that passes the check. Uploaded files are replaced only after
+the database, so they are usually still complete.
 
 ### Backups
 
@@ -883,7 +959,8 @@ sudo "$ROOT/current/deploy/restore.sh" "$ROOT/backups/$prefix-db-$stamp.dump" \
   --client-secrets "$ROOT/backups/$prefix-client-secrets-$stamp.tar.gz"
 ```
 
-The script stops API/web, restores the selected archives, then starts the stack.
+The script checks and unpacks the selected archives first and replaces the current data last.
+See [Restore safely](#restore-safely).
 Pause administrative changes and do not run recovery commands during restoration.
 Credential archives exclude the lock file; extraction holds the lock and preserves
 its inode, so concurrent writers cannot acquire a different lock.

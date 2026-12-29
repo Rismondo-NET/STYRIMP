@@ -36,6 +36,7 @@ require_installed
 [ ! -e "$STYRIMP_PRIVATE/backup-journal" ] || die "Recover the backup first. See docs/INSTALL.md."
 [ ! -e "$STYRIMP_PRIVATE/settings-journal" ] || die "Recover general settings first. See docs/INSTALL.md."
 [ ! -e "$STYRIMP_PRIVATE/certificate-journal" ] || die "Recover the certificate change first. See docs/INSTALL.md."
+[ ! -e "$STYRIMP_PRIVATE/restore-journal" ] || die "A restore was interrupted. Run restore.sh --recover first."
 if [ "${STYRIMP_CONSOLE_UPDATE:-}" = 1 ]; then
   [ "$SCRIPT_DIR" = "$STYRIMP_PRIVATE" ] || die "Run the installed host updater."
   SOURCE_DIR="${STYRIMP_PREPARED_TREE:?Missing staged release}"
