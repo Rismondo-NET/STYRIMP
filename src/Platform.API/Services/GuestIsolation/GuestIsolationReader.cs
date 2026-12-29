@@ -78,8 +78,7 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, outer);
             timeout.CancelAfter(limit * limits);
             try { return new Read<T>.Success(at, await action(timeout.Token)); }
-            // Every cancellation but the caller's is a time limit. The one for a stalled body can end first.
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
             {
                 return new Read<T>.Incomplete(at);
             }
@@ -97,7 +96,11 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (response.StatusCode == HttpStatusCode.OK)
-                    return await IntegrationGraphToken.Json(response, limit, ct);
+                {
+                    try { return await IntegrationGraphToken.Json(response, limit, ct); }
+                    // The body has its own time limit, which can end before the one of the whole read.
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new Stopped(); }
+                }
                 var kind = Classify(response.StatusCode);
                 if (kind == Failure.Permission) cache.Remove(bearer);
                 if (kind != Failure.Provider || attempt >= 2 || IntegrationGraphToken.Retry(response) is not { } delay ||
