@@ -26,6 +26,9 @@ function MarkupInput({ value, change, label, placeholder }: { value: string; cha
 
 type Prices = Pick<Customer, "market" | "markupPercent" | "azureMarkupPercent">
 
+/** The form sends the values it started from. This key starts it again as soon as they are different. */
+export const pricesKey = (prices: Partial<Prices>) => [prices.market, prices.markupPercent, prices.azureMarkupPercent].join(":")
+
 /** Country and markup of one customer. The caller sends them, so it can show its own progress. */
 export function CustomerPriceForm({ customer, settings, save, close, busy }: {
   customer: Customer; settings: Settings; save: (values: Prices, submit: () => Promise<unknown>) => void; close?: () => void; busy: boolean
@@ -40,7 +43,8 @@ export function CustomerPriceForm({ customer, settings, save, close, busy }: {
     let values: Prices
     try { values = { market: market.trim() ? marketCode(settings, market) : null, markupPercent: parseMarkup(markup), azureMarkupPercent: parseMarkup(azure) } }
     catch (error) { setProblem((error as Error).message); return }
-    save(values, () => request("/customers/" + customer.id, values))
+    const original: Prices = { market: customer.market, markupPercent: customer.markupPercent, azureMarkupPercent: customer.azureMarkupPercent ?? null }
+    save(values, () => request("/customers/" + customer.id, { ...values, original }))
   }}>
     <fieldset className="billing-row" disabled={busy}>
       <Country settings={settings} value={market} onChange={setMarket} optional />
@@ -86,25 +90,31 @@ function useBillingAction(preview?: boolean) {
   return { busy, run, save, notice }
 }
 
-export function CustomerPricing({ settings, customers, preview }: { settings: Settings; customers: Customer[]; preview?: boolean }) {
+function DefaultMarkupForm({ settings, busy, save }: { settings: Settings; busy: boolean; save: (submit: () => Promise<unknown>) => void }) {
   const [azure, setAzure] = useState(settings.azureMarkupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
-  const [editing, setEditing] = useState<string>()
   const [markup, setMarkup] = useState(settings.markupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
+  return <form className="billing-row" onSubmit={event => {
+    event.preventDefault()
+    save(async () => request("/markup", { markupPercent: parseMarkup(markup), azureMarkupPercent: parseMarkup(azure),
+      original: { markupPercent: settings.markupPercent, azureMarkupPercent: settings.azureMarkupPercent ?? null } }))
+  }}>
+    <MarkupInput value={markup} change={setMarkup} label="License markup" placeholder="Not set" />
+    <MarkupInput value={azure} change={setAzure} label="Azure markup" placeholder="Same as licenses" />
+    <Button disabled={busy}>Save markup</Button>
+    <span className="billing-note">0–1000 %. Leave Azure blank to use each customer’s license markup.</span>
+  </form>
+}
+
+export function CustomerPricing({ settings, customers, preview }: { settings: Settings; customers: Customer[]; preview?: boolean }) {
+  const [editing, setEditing] = useState<string>()
   const page = (customerId: string) => buildConsoleLinks({ variant: "admin", roles: [], customerId, preview }).customer
   const { busy, save, notice } = useBillingAction(preview)
   return <section className="billing-page">
     <h1 className="page-heading">Markup and customers</h1>
     <SettingsNav active="customerPricing" preview={preview} />
     {notice}
-    <form className="billing-row" onSubmit={event => {
-      event.preventDefault()
-      void save(() => request("/markup", { markupPercent: parseMarkup(markup), azureMarkupPercent: parseMarkup(azure) }), "Default markup saved.")
-    }}>
-      <MarkupInput value={markup} change={setMarkup} label="License markup" placeholder="Not set" />
-      <MarkupInput value={azure} change={setAzure} label="Azure markup" placeholder="Same as licenses" />
-      <Button disabled={busy}>Save markup</Button>
-      <span className="billing-note">0–1000 %. Leave Azure blank to use each customer’s license markup.</span>
-    </form>
+    <DefaultMarkupForm key={pricesKey({ markupPercent: settings.markupPercent, azureMarkupPercent: settings.azureMarkupPercent })} settings={settings} busy={busy}
+      save={submit => void save(submit, "Default markup saved.")} />
     <h2>Customer pricing</h2>
     {!customers.length ? <div className="empty-panel">Add a customer to set a country or markup override.</div> :
       <TableWrap><Table aria-label="Customer pricing">
@@ -120,7 +130,7 @@ export function CustomerPricing({ settings, customers, preview }: { settings: Se
             <td data-label="Prices in store">{c.showPrices ? "Shown" : "Hidden"}</td>
             <td><Button variant="outline" size="sm" disabled={busy} aria-expanded={editing === c.id} onClick={() => setEditing(editing === c.id ? undefined : c.id)}>Edit prices</Button></td>
           </tr>
-          {editing === c.id && <tr><td colSpan={9}><CustomerPriceForm customer={c} settings={settings} save={(_, submit) => void save(submit, `Prices saved for ${c.name}.`, () => setEditing(undefined))} close={() => setEditing(undefined)} busy={busy} /></td></tr>}
+          {editing === c.id && <tr><td colSpan={9}><CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} save={(_, submit) => void save(submit, `Prices saved for ${c.name}.`, () => setEditing(undefined))} close={() => setEditing(undefined)} busy={busy} /></td></tr>}
         </tbody>)}
       </Table></TableWrap>}
   </section>

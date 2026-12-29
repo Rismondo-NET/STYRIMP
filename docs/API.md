@@ -1308,7 +1308,9 @@ routes, including the impact preview, require exactly `Partner.Admin`. The conso
 same-origin requests. Error bodies have a plain `message`. Settings changes
 and imports include an audit event. Amounts are decimal, excl. VAT.
 On both markup writes, omitting `azureMarkupPercent` preserves its stored value. Explicit
-null clears it and zero means no markup. License estimates, PDFs and store prices use only
+null clears it and zero means no markup. Both accept an optional `original` with the values
+the sender started from: `markupPercent` and `azureMarkupPercent`, and for a customer also
+`market`. If the stored values differ, nothing is saved and the answer is 409. License estimates, PDFs and store prices use only
 the license rate.
 
 | Method | Under `/api/v1/admin/billing` | Contract |

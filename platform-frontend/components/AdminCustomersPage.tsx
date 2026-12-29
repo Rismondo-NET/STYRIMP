@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { formatDateTime } from "@/lib/datetime"
 import { percent, type Customer as Pricing } from "@/lib/billing"
-import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleLabels, orderModes, visibleModules } from "@/lib/customers"
+import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleLabels, orderModes, switchModule, visibleModules } from "@/lib/customers"
 import { buildLinks } from "@/lib/navigation"
 import { Building2, Plus, X } from "lucide-react"
 import { SearchField, Match } from "@/components/ui/search"
@@ -106,8 +106,7 @@ export default function AdminCustomersPage({ customers, pricing, customersUnavai
     setChanging(true)
     setProblem("")
     const originalAllowedModules = access[customer.id] ?? customer.allowedModules
-    const allowedModules = originalAllowedModules.filter(item => item.toLowerCase() !== key)
-    if (on) allowedModules.push(key)
+    const allowedModules = switchModule(originalAllowedModules, key, on)
     const result = await sendRequest(`/api/admin/customers/${customer.id}/modules`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowedModules, originalAllowedModules }),
     })

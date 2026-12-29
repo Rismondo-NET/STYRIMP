@@ -15,6 +15,12 @@ export const moduleKeys = Object.keys(moduleLabels) as ModuleKey[]
 export const visibleModules = (modules: readonly string[] = []) =>
   moduleKeys.filter((key) => modules.some((entry) => entry.toLowerCase() === key))
 
+/** The list to store after one switch. It leaves out names of older versions, which the API no longer accepts. */
+export const switchModule = (modules: readonly string[], key: ModuleKey, on: boolean) => {
+  const permitted = visibleModules(modules)
+  return moduleKeys.filter((entry) => entry === key ? on : permitted.includes(entry))
+}
+
 export const orderModes: Record<string, { label: string; detail: string }> = {
   view_only: { label: "View only", detail: "The customer sees licenses but cannot request changes." },
   approval_required: { label: "Approval required", detail: "Each request waits until a partner administrator approves it." },

@@ -24,7 +24,12 @@ public static class BillingRoutes
             get;
             init { field = value; HasAzureMarkup = true; }
         }
+        /// <summary>The values the sender started from. When given, a change made in the meantime is refused, not overwritten.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Starting? Original { get; init; }
     }
+    private sealed record Starting([property: JsonRequired] decimal? MarkupPercent,
+        [property: JsonRequired] decimal? AzureMarkupPercent, string? Market = null);
+    private const string PricesChanged = "These prices were changed in the meantime. Reload the page, then make your change again.";
     private sealed record Overrides(decimal? MarkupPercent,
         [property: JsonRequired] string? Market, bool? Enabled, bool? ShowPrices, bool? AzureEnabled = null) : Markup(MarkupPercent);
     private sealed record Change(string Market, string Currency, int? Customers, int? Products);
@@ -255,6 +260,8 @@ public static class BillingRoutes
         var settings = await LockSettingsAsync(db, token);
         var previous = settings.MarkupPercent;
         var previousAzure = settings.AzureMarkupPercent;
+        if (input.Original is { } start && (start.MarkupPercent != previous || start.AzureMarkupPercent != previousAzure))
+            return Error(409, PricesChanged);
         settings.MarkupPercent = value;
         if (input.HasAzureMarkup) settings.AzureMarkupPercent = input.AzureMarkupPercent;
         await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "billing.markup.changed",
@@ -273,10 +280,12 @@ public static class BillingRoutes
         await db.Database.ExecuteSqlAsync($"SELECT 1 FROM customers WHERE id = {customerId} FOR NO KEY UPDATE", token);
         var c = await db.Customers.SingleOrDefaultAsync(c => c.Id == customerId, token);
         if (c == null) return Error(404, "Customer not found. Choose another customer.");
+        if (input.Original is { } start && (start.MarkupPercent != c.BillingMarkupPercent
+            || start.AzureMarkupPercent != c.AzureMarkupPercent || start.Market != c.BillingMarket)) return Error(409, PricesChanged);
         var previous = new Overrides(c.BillingMarkupPercent, c.BillingMarket,
             HasModule(c, "costs"), HasModule(c, "prices"), HasModule(c, "azure-costs")) { AzureMarkupPercent = c.AzureMarkupPercent };
         if (input.HasAzureMarkup) c.AzureMarkupPercent = input.AzureMarkupPercent;
-        input = input with { AzureMarkupPercent = c.AzureMarkupPercent };
+        input = input with { AzureMarkupPercent = c.AzureMarkupPercent, Original = null };
         c.BillingMarkupPercent = input.MarkupPercent;
         c.BillingMarket = input.Market;
         SetModule(c, "costs", input.Enabled);

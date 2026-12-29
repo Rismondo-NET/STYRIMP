@@ -41,6 +41,7 @@ function answer(request, response) {
   if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
     return send(503, {})
   if (url.pathname.endsWith("/modules")) return send(200, Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })))
+  if (state.noSubscription && url.searchParams.has("subscriptionId")) return send(404, { message: "This subscription has no usage in this month." })
   if (url.pathname.endsWith("/azure/costs")) return state.partner || opens("azure-costs")
     ? send(200, { month: null }) : send(403, { message: "This module is not enabled for your customer." })
   for (const [part, key] of [["/licenses/", "licenses"], ["/azure/", "azure"], ["/billing/", "costs"], ["/devices/", "autopilot"]])
@@ -178,6 +179,15 @@ test("billing loads only the selected permitted report", async () => {
     assert.equal(calls.some(path => path.endsWith("/billing/estimate")), !azure)
     assert.equal(reply.body.includes('aria-label="Billing"'), modules.length === 2)
   }
+})
+
+test("a month without the selected subscription explains itself and keeps the month", async () => {
+  state = { roles: ["Customer.BillingReader"], modules: ["costs", "azure-costs"], noSubscription: true }
+  const { body } = await get("/billing?tab=azure&month=2026-10&subscriptionId=sample")
+  assert.match(body, /This subscription has no usage in this month/)
+  assert.match(body, /href="\?tab=azure&amp;month=2026-10"[^>]*>Show all subscriptions/)
+  assert.match(body, /href="\?tab=azure"[^>]*>Show the latest month/)
+  assert.match(body, /href="\?month=2026-10&amp;subscriptionId=sample&amp;tab=licenses"/)
 })
 
 test("a customer with Azure but without Licenses finds its requests on Orders", async () => {

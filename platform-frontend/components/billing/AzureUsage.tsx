@@ -15,8 +15,9 @@ export type SyncStatus = {
 }
 
 export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "licenses" | "azure" | "usage"; admin?: boolean }) {
-  const id = useSearchParams().get("customerId")
-  const base = id ? `?customerId=${encodeURIComponent(id)}&` : "?"
+  const params = useSearchParams()
+  const kept = new URLSearchParams([...params].filter(([key]) => ["customerId", "month", "subscriptionId"].includes(key))).toString()
+  const base = kept ? `?${kept}&` : "?"
   return <nav className="autopilot-workspace-tabs link-tabs" aria-label="Billing">
     <a href={base + "tab=licenses"} aria-current={tab === "licenses" ? "page" : undefined}>Licenses</a>
     <a href={base + "tab=azure"} aria-current={tab === "azure" ? "page" : undefined}>Azure</a>

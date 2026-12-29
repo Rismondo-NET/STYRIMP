@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { deviceSyncFailed, licenseSyncFailed, visibleModules } from "./customers.ts"
+import { deviceSyncFailed, licenseSyncFailed, switchModule, visibleModules } from "./customers.ts"
 
 test("a sync counts as failed only until a later one succeeds", () => {
   assert.equal(deviceSyncFailed({}), false)
@@ -13,4 +13,9 @@ test("a sync counts as failed only until a later one succeeds", () => {
 test("modules keep one order and unknown ones are not shown", () => {
   assert.deepEqual(visibleModules(["Costs", "legacy", "autopilot"]), ["autopilot", "costs"])
   assert.deepEqual(visibleModules(undefined), [])
+})
+
+test("one switch keeps the other modules and drops names the API refuses", () => {
+  assert.deepEqual(switchModule(["catalog", "Costs", "autopilot"], "azure-costs", true), ["autopilot", "costs", "azure-costs"])
+  assert.deepEqual(switchModule(["catalog", "Costs", "autopilot"], "costs", false), ["autopilot"])
 })

@@ -4,13 +4,13 @@ import { SoftwareSettings } from "@/components/Software"
 import { useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { ChevronLeft } from "lucide-react"
-import { CustomerPriceForm } from "@/components/billing/PricingSettings"
+import { CustomerPriceForm, pricesKey } from "@/components/billing/PricingSettings"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { count, percent, type Customer as Pricing, type Settings } from "@/lib/billing"
 import { useBusy } from "@/lib/busy"
-import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, visibleModules, type ModuleKey } from "@/lib/customers"
+import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, switchModule, visibleModules, type ModuleKey } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
 import { buildConsoleLinks } from "@/lib/navigation"
 import { CUSTOMER_ROLES } from "@/lib/roles"
@@ -123,7 +123,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const reload = async () => setDetail(await send<CustomerDetail>(base, "GET"))
 
   function setModule(key: ModuleKey, on: boolean) {
-    void change(`${base}/modules`, "PATCH", { originalAllowedModules: customer.allowedModules, allowedModules: moduleKeys.filter((entry) => entry === key ? on : modules.includes(entry)) },
+    void change(`${base}/modules`, "PATCH", { originalAllowedModules: customer.allowedModules, allowedModules: switchModule(customer.allowedModules, key, on) },
       `${moduleLabels[key]} ${on ? "is now permitted for" : "is now hidden from"} this customer.`)
   }
 
@@ -178,7 +178,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             {mode ? <span className="field-helper-text">{mode.detail}</span> : null}
           </label>
           {pricing ? <>
-            <CustomerPriceForm key={`${pricing.customer.market}:${pricing.customer.markupPercent}:${pricing.customer.azureMarkupPercent}`} settings={pricing.settings} customer={pricing.customer} busy={busy}
+            <CustomerPriceForm key={pricesKey(pricing.customer)} settings={pricing.settings} customer={pricing.customer} busy={busy}
               save={(values, submit) => void run("save", async () => {
                 if (!preview) await submit()
                 const { settings } = pricing

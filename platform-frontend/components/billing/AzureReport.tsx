@@ -9,6 +9,6 @@ export default async function AzureReport({ admin, customerId, query, both }: {
   const params = new URLSearchParams()
   if (query.month) params.set("month", query.month)
   if (query.subscriptionId) params.set("subscriptionId", query.subscriptionId)
-  const { data } = await loadOptionalJson<Usage>(path + (params.size ? "?" + params : ""))
-  return <AzureCosts admin={admin} customerId={customerId} data={data} both={both} />
+  const { data, error } = await loadOptionalJson<Usage>(path + (params.size ? "?" + params : ""))
+  return <AzureCosts admin={admin} customerId={customerId} data={data} error={error} both={both} />
 }

@@ -380,6 +380,34 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
     }
 
     [Fact]
+    public async Task A_form_opened_before_another_price_change_cannot_overwrite_it()
+    {
+        var admin = await host.AddPartnerAsync();
+        var id = (await host.AddCustomerAsync()).Customer.Id;
+        async Task<HttpStatusCode> Send(string path, object body) => (await admin.PostAsJsonAsync(Admin + path, body, Token)).StatusCode;
+        await Post(admin, "/markup", new { markupPercent = 10, azureMarkupPercent = 20 });
+        var opened = new { markupPercent = 10.00m, azureMarkupPercent = 20m };
+        Assert.Equal(HttpStatusCode.OK, await Send("/markup", new { markupPercent = 10, azureMarkupPercent = 30, original = opened }));
+        Assert.Equal(HttpStatusCode.Conflict, await Send("/markup", new { markupPercent = 15, azureMarkupPercent = 20, original = opened }));
+        Assert.Equal(HttpStatusCode.OK, await Send("/markup", new { markupPercent = 15, azureMarkupPercent = 30, original = new { markupPercent = 10, azureMarkupPercent = 30 } }));
+        Assert.Equal(HttpStatusCode.Conflict, await Send("/markup", new { markupPercent = 10, azureMarkupPercent = 35, original = new { markupPercent = 10, azureMarkupPercent = 30 } }));
+        var settings = await Get(admin, Admin + "/settings");
+        Assert.Equal(15m, settings.GetProperty("markupPercent").GetDecimal());
+        Assert.Equal(30m, settings.GetProperty("azureMarkupPercent").GetDecimal());
+
+        var path = "/customers/" + id;
+        var empty = new { market = (string?)null, markupPercent = (decimal?)null, azureMarkupPercent = (decimal?)null };
+        Assert.Equal(HttpStatusCode.OK, await Send(path, new { market = "AT", markupPercent = (decimal?)null, azureMarkupPercent = 5, original = empty }));
+        Assert.Equal(HttpStatusCode.Conflict, await Send(path, new { market = (string?)null, markupPercent = 7, azureMarkupPercent = (decimal?)null, original = empty }));
+        Assert.Equal(HttpStatusCode.Conflict, await Send(path, new { market = "DE", markupPercent = 7, azureMarkupPercent = 5,
+            original = new { market = "DE", markupPercent = (decimal?)null, azureMarkupPercent = 5 } }));
+        var saved = (await Get(admin, Admin + "/customers")).EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == id);
+        Assert.Equal("AT", saved.GetProperty("market").GetString());
+        Assert.Equal(JsonValueKind.Null, saved.GetProperty("markupPercent").ValueKind);
+        Assert.Equal(5m, saved.GetProperty("azureMarkupPercent").GetDecimal());
+    }
+
+    [Fact]
     public async Task Store_prices_have_their_own_switch()
     {
         var admin = await host.AddPartnerAsync();
