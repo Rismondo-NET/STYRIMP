@@ -66,6 +66,8 @@ record its expiry securely. The secret ID cannot authenticate the application.
 | Sign-in and Graph | Under **Authentication > Web** register each exact redirect URI printed by setup. Under **Expose an API** configure `api://<clientId>/access_as_user`. Define app roles `Partner.Admin`, `Partner.DeviceOperator`, `Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` and `Customer.Admin`. See [role rights](API.md). |
 | Partner Center integration | Ask the CSP administrator for the separate app registered for app-only access in [Partner Center](https://partner.microsoft.com/dashboard). Use its own tenant ID, client ID and secret. Keep device changes off for the first walkthrough. |
 
+Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+
 ### Permissions by feature
 
 | Feature | Access to configure |

@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.2 · not released yet
 
+### New
+
+- A [guest access guide](docs/GUEST-ISOLATION.md) includes three report-only policy templates for partner administrators. Sign-in is unchanged.
+
 ### Changed
 
 - Devices in both portals and Licenses > Subscriptions in the partner console have counted categories, removable filters and saved column layouts. Open a row for details. Device selections survive filtering and can be exported separately.
