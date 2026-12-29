@@ -42,14 +42,31 @@ public sealed class GuestIsolationReaderTests
         state = "enabled", displayName = "private-marker", sessionControls = (object?)null,
         conditions = new
         {
-            users = new { includeGroups = new[] { Id(2) }, excludeUsers = Array.Empty<string>() },
+            users = new { includeUsers = Array.Empty<string>(), includeGroups = new[] { Id(2) }, excludeUsers = Array.Empty<string>(),
+                excludeGroups = Array.Empty<string>(), includeRoles = Array.Empty<string>(), excludeRoles = Array.Empty<string>(),
+                includeGuestsOrExternalUsers = (object?)null, excludeGuestsOrExternalUsers = (object?)null },
             applications = new { includeApplications = new[] { mfa ? Id(3).ToString() : "All" },
-                excludeApplications = mfa || legacy ? Array.Empty<Guid>() : [Id(3)] },
+                excludeApplications = mfa || legacy ? Array.Empty<Guid>() : [Id(3)],
+                includeUserActions = Array.Empty<string>(), includeAuthenticationContextClassReferences = Array.Empty<string>(),
+                applicationFilter = (object?)null },
             clientAppTypes = legacy ? new[] { "exchangeActiveSync", "other" } : ["all"],
-            signInRiskLevels = Array.Empty<string>(), locations = (object?)null
+            signInRiskLevels = Array.Empty<string>(), userRiskLevels = Array.Empty<string>(), locations = (object?)null,
+            servicePrincipalRiskLevels = Array.Empty<string>(), insiderRiskLevels = (object?)null,
+            platforms = (object?)null, devices = (object?)null, clientApplications = (object?)null
         },
-        grantControls = new { @operator = "OR", builtInControls = mfa ? Array.Empty<string>() : ["block"],
-            authenticationStrength = mfa ? new { id = Id(8) } : null }
+        grantControls = new Dictionary<string, object?>
+        {
+            ["operator"] = "OR", ["builtInControls"] = mfa ? Array.Empty<string>() : ["block"],
+            ["customAuthenticationFactors"] = Array.Empty<string>(), ["termsOfUse"] = Array.Empty<string>(),
+            ["authenticationStrength@odata.context"] = "https://graph.microsoft.com/v1.0/$metadata#strength/$entity",
+            ["authenticationStrength"] = mfa ? new Dictionary<string, object>
+            {
+                ["id"] = Id(8), ["displayName"] = "private-marker", ["policyType"] = "builtIn",
+                ["requirementsSatisfied"] = "mfa", ["allowedCombinations"] = new[] { "fido2" },
+                ["combinationConfigurations@odata.context"] = "https://graph.microsoft.com/v1.0/$metadata#combinations",
+                ["combinationConfigurations"] = Array.Empty<object>()
+            } : null
+        }
     };
 
     private sealed class DirectoryFake : HttpMessageHandler, IRuntimeClientSecrets
@@ -72,6 +89,7 @@ public sealed class GuestIsolationReaderTests
         internal int InFlight;
         internal readonly ConcurrentBag<int> Counts = [];
         internal bool Pause;
+        internal string[] Stalled = [];
         public CurrentClientSecret GetCurrent(string key) => key == ClientSecretKeys.PartnerCenter
             ? new("secret-marker", Guid.Empty) : throw new InvalidOperationException();
 
@@ -89,17 +107,18 @@ public sealed class GuestIsolationReaderTests
             Counts.Add(Interlocked.Increment(ref InFlight));
             try
             {
+                if (Stalled.Contains(path)) await Task.Delay(Timeout.Infinite, token);
                 if (Pause && path.EndsWith("/appRoleAssignedTo")) await Task.Delay(20, token);
                 return Override?.Invoke(path, uri) ?? new(HttpStatusCode.OK) { Content = new StringContent(Data[path].ToJsonString()) };
             }
             finally { Interlocked.Decrement(ref InFlight); }
         }
 
-        internal GuestIsolationReader Reader(PartnerCenterTokenCache cache) => new(
+        internal GuestIsolationReader Reader(PartnerCenterTokenCache cache, TimeSpan? limit = null) => new(
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["PartnerCenter:TenantId"] = Id(9).ToString(), ["PartnerCenter:ClientId"] = Id(10).ToString()
-            }).Build(), this, cache, this);
+            }).Build(), this, cache, this) { Limit = limit ?? TimeSpan.FromMinutes(1) };
 
         internal async Task<Evidence> Run()
         {
@@ -342,6 +361,30 @@ public sealed class GuestIsolationReaderTests
             Assert.IsType<Read<DirectoryRole[]>.Incomplete>((await f.Run()).Eligible);
             Assert.Equal(broken ? 2 : 128, f.Calls.Count(p => p == Eligible));
         }
+    }
+
+    private sealed class StalledBody : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.Delay(Timeout.Infinite);
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token) =>
+            Task.Delay(Timeout.Infinite, token);
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stalled_answers_end_at_the_limit(bool body)
+    {
+        var f = new DirectoryFake();
+        if (body) f.Override = (p, _) => p == Eligible || p == Grants(5) ? new(HttpStatusCode.OK) { Content = new StalledBody() } : null;
+        else f.Stalled = [Eligible, Grants(5)];
+        using var cache = new PartnerCenterTokenCache();
+        using var reader = f.Reader(cache, TimeSpan.FromSeconds(1));
+        var e = await reader.ReadAsync(Id(1), Id(2), Id(3), Token).WaitAsync(TimeSpan.FromSeconds(20), Token);
+        Assert.Equal("incomplete", Assess(e).Controls[Control.EligibleRoles].Reason);
+        Assert.Equal("incomplete", Assess(e).Controls[Control.OtherApps].Reason);
+        Assert.Equal(Status.Enforced, Assess(e).Controls[Control.Portal].Status);
     }
 
     [Fact]

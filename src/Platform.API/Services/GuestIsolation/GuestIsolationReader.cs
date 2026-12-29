@@ -71,11 +71,12 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
     private sealed class Scan(HttpClient http, PartnerCenterTokenCache cache, string bearer, TimeSpan limit,
         CancellationToken token)
     {
-        private async Task<Read<T>> Attempt<T>(Func<CancellationToken, Task<T>> action, CancellationToken outer = default)
+        private async Task<Read<T>> Attempt<T>(Func<CancellationToken, Task<T>> action, CancellationToken outer = default,
+            int limits = 1)
         {
             var at = DateTimeOffset.UtcNow;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, outer);
-            timeout.CancelAfter(limit);
+            timeout.CancelAfter(limit * limits);
             try { return new Read<T>.Success(at, await action(timeout.Token)); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout.IsCancellationRequested)
             {
@@ -152,17 +153,17 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
 
         internal Task<Read<Application[]>> Applications(Guid portal, Guid guest) => Attempt(async ct =>
         {
-            var apps = await Pages($"servicePrincipals?$select={AppFields},appOwnerOrganizationId,appRoles&$top=20",
-                item => (App: App(item), Roles: RoleValues(item)), ct);
-            if (apps.Select(a => a.App.ObjectId).Distinct().Count() != apps.Count) throw new Stopped();
+            var apps = await Pages($"servicePrincipals?$select={AppFields}&$top=100", App, ct);
+            if (apps.Select(a => a.ObjectId).Distinct().Count() != apps.Count) throw new Stopped();
             var results = new Application[apps.Count];
             await Parallel.ForEachAsync(Enumerable.Range(0, apps.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (index, cancel) =>
             {
-                var (app, values) = apps[index];
+                var app = apps[index];
                 var grants = await Attempt(async inner =>
                 {
-                    var roles = values;
+                    // Role names matter only for STYRIMP. For another app every assignment counts.
+                    var roles = new Dictionary<Guid, string?>();
                     if (app.ClientId == portal)
                     {
                         var details = await Get(Root + $"servicePrincipals(appId='{portal}')?$select={AppFields},appRoles", inner);
@@ -175,7 +176,7 @@ internal sealed class GuestIsolationReader(IConfiguration config, IRuntimeClient
                 results[index] = new(app.ClientId, app.Enabled, app.Required, grants);
             });
             return results;
-        });
+        }, limits: 5); // One call per app. A directory can hold more than a thousand.
 
         internal Task<Read<Policy[]>> Policies() => Attempt(async ct =>
         {

@@ -16,8 +16,10 @@ internal static class PolicyMapping
         _ => true
     };
 
+    // Graph adds "<name>@odata.context" next to a property, even if that is null. It only says where the schema is.
     private static bool Extra(JsonElement obj, params string[] known) =>
-        obj.EnumerateObject().Any(p => !known.Contains(p.Name) && Content(p.Value));
+        obj.EnumerateObject().Any(p => !known.Contains(p.Name) && Content(p.Value) &&
+            !(p.Name.EndsWith("@odata.context", StringComparison.Ordinal) && known.Contains(p.Name[..^14])));
 
     private static JsonElement Field(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var value) ? value : default;
@@ -113,8 +115,10 @@ internal static class PolicyMapping
         if (strength.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
         {
             strengthId = DirectoryMapping.Id(strength);
+            // combinationConfigurations can only narrow the methods.
             unsupported |= Extra(strength, "id", "displayName", "description", "policyType", "requirementsSatisfied",
-                "createdDateTime", "modifiedDateTime", "allowedCombinations", "@odata.type");
+                "createdDateTime", "modifiedDateTime", "allowedCombinations",
+                "combinationConfigurations", "@odata.type");
         }
         return new(new(state, Audience(users, "include"), Audience(users, "exclude"),
             Values(apps, "includeApplications"), Values(apps, "excludeApplications"), Values(conditions, "clientAppTypes"),
