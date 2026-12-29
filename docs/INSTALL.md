@@ -564,7 +564,9 @@ After restoring a **whole-machine snapshot**, keep the server isolated and run
 `sudo ./access.sh pause` before reconnecting it. A snapshot can roll back the database
 and the live record together. STYRIMP cannot detect this. Check later changes against
 a newer copy or your own records. A database loss just after a change can also lose
-that decision if the record had not yet been written.
+that decision if the record had not yet been written. The same applies as long as a full disk prevents
+writing, so free the space soon. Customers stay out until then. `restore.sh` always pauses access, a
+database put back by hand from that time may not.
 
 `restore.sh` works on a second copy and replaces the current data last:
 

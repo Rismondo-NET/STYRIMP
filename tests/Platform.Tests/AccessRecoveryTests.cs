@@ -71,8 +71,10 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         await using var foreign = File.OpenRead(Path.Combine(other.AccessDirectory, "current.json"));
         Assert.False(await Run("use-record", copy: foreign));
         Assert.True(await Held());
-        // Without any customer there is no list to go through, so the confirmation alone ends the pause.
-        Assert.True(await Run("open"));
+        // Nothing says who was suspended, so the administrator first adds the customers and then opens them.
+        Assert.False(await Run("open"));
+        var added = (await host.AddCustomerAsync()).Customer;
+        Assert.True(await Run("open", Guid.Parse(added.TenantId)));
         Assert.False(await Held());
     }
 
@@ -239,6 +241,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         if (databaseFirst)
         {
             Assert.False(await Run("open"));
+            await Change(customer.Id, c => c.DisabledModules = ["licenses"]);
             Assert.True(await Run("use-record", copy: Copy()));
         }
         Assert.True(await Held());

@@ -144,7 +144,7 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
                 // The backup came from before counting began and took the ID of this new, still empty server.
-                if (supplied != null && state.Counter == 0 && file.Record is { Counter: 0, Customers: [], People: [] } &&
+                if (supplied != null && file.Record is { Counter: 0, Customers: [], People: [] } &&
                     file.Record.Installation == state.Installation) state.Installation = supplied.Installation;
                 if (supplied != null && supplied.Installation != state.Installation)
                     return Refuse("This access record belongs to another installation.");
@@ -171,8 +171,10 @@ public sealed class AccessRecovery(PlatformDbContext db, AccessRecordStore store
                 // Show newly discovered restrictions before accepting confirmation.
                 if (pause || applied) return Refuse("The access data has just changed. Check the list again, then repeat the command.");
                 var customers = await db.Customers.Where(c => c.AccessHold).ToListAsync(token);
-                if (tenant == null && customers.Count != 0 && (!state.RecordApplied || state.Unmatched.Length != 0))
-                    return Refuse(state.RecordApplied
+                if (tenant == null && (!state.RecordApplied || state.Unmatched.Length != 0))
+                    return Refuse(customers.Count == 0
+                        ? "The database has no customers and no access record was applied, so a suspended customer could come back. Add your customers in the console, suspend those who must stay out, then open each one with open --customer <tenant-id>."
+                        : state.RecordApplied
                         ? "Some entries need your own decision. Check them, then open each customer with open --customer <tenant-id>."
                         : "No access record was applied. Add one with use-record <file>, or check and open each customer with open --customer <tenant-id>.");
                 if (tenant != null)
