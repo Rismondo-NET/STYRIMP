@@ -118,7 +118,6 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
         <p className="autopilot-stats"><span>{customersUnavailable ? "Customers unavailable" : `${customers.length} ${customers.length === 1 ? "customer" : "customers"}`}</span></p>
       </div>
       <div className="autopilot-page-actions">
-        <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? "/preview/customers/partner-center" : "/admin/customers/partner-center"}>Partner Center customers</a>
         <Button type="button" onClick={() => { setCreateError(null); setIsCreateOpen(true) }}><Plus className="ui-inline-icon" aria-hidden="true" />Add customer</Button>
       </div>
     </header>
