@@ -150,7 +150,7 @@ export function buildNavigation(input: NavigationInput): NavGroup[] {
       ...(devices ? [{ key: "devices", label: "Devices", href: links.devices } as const] : []),
     ] },
     { label: "Operations", items: [
-      ...(licenses ? [{ key: "orders", label: "Orders", href: links.orders } as const] : []),
+      ...(licenses || azure ? [{ key: "orders", label: "Orders", href: links.orders } as const] : []),
       ...(history ? [{ key: "activity", label: "Activity", href: links.activity } as const] : []),
     ] },
     { label: "Administration", items: [
@@ -171,6 +171,7 @@ export function buildCommands(input: NavigationInput, customers: readonly { id: 
   function description(key: NavKey) {
     if (key === "settings" && input.variant === "customer") return "Choose which areas your organisation can open"
     if (key === "billing" && input.variant === "customer") return "Estimated recurring charges"
+    if (key === "orders" && !licenses) return "Azure requests"
     if (key === "orders" && !azure) return "License requests"
     return pageDescriptions[key]
   }

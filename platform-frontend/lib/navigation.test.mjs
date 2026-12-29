@@ -44,7 +44,7 @@ test("Azure is a read-only page in search and navigation, independently entitled
   const azure = (input) => filterCommands(buildCommands(input), "azure")
   assert.deepEqual(azure({ ...viewer, licensesEnabled: true }), [])
   assert.deepEqual(azure({ ...viewer, azureEnabled: false }), [])
-  assert.deepEqual(azure({ ...viewer, azureEnabled: true }).map(target), [{ label: "Azure subscriptions", hint: "Page", href: "/azure" }])
+  assert.deepEqual(azure({ ...viewer, azureEnabled: true }).map(target), [{ label: "Azure subscriptions", hint: "Page", href: "/azure" }, { label: "Orders", hint: "Page", href: "/orders" }])
   assert.deepEqual(azure({ variant: "admin", roles: ["Partner.DeviceOperator"], customerId: "a&b" }), [])
   assert.deepEqual(azure({ variant: "admin", roles: ["Partner.Admin"], customerId: "a&b" }).map(target).slice(0, 1),
     [{ label: "Azure subscriptions", hint: "Page", href: "/msp/azure?customerId=a%26b" }])

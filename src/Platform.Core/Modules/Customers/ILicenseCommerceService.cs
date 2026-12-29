@@ -16,6 +16,8 @@ public interface ILicenseCommerceService
     Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
     Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
     Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId, CancellationToken cancellationToken);
+    Task<PartnerRequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, RequestPosition? after, Guid? requestId, CancellationToken token);
+    Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token);
     Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken);
     Task<LicenseSubscriptionsExportResult> ExportSubscriptionsCsvAsync(AuthenticatedUserContext actor, Guid? customerId, string? status, string? search, string? renewal, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogProductSummary>> ListCatalogProductsAsync(string country, string targetView, string? targetSegment = null, string? search = null, int take = 50, CancellationToken cancellationToken = default);

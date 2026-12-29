@@ -59,7 +59,7 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
   const requests = licenses ?? azureRequests
   if (requests) {
     const { waiting, toOrder, newestWaitingAt, newestApprovedAt } = requests
-    const href = licenses || partnerAdmin ? links.orders : `${links.azure}#requests`
+    const href = links.orders
     if (waiting == null) issue("requests-unavailable", "Requests could not be loaded. Open the request list to try again.", href, "Open requests", "error", true)
     else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
     if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")

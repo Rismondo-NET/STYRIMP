@@ -148,7 +148,8 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   }
   await visit("customer-devices?state=inventory")
   await count(50)
-  assert.ok(await evaluate(`getComputedStyle(${first}.querySelector("[aria-haspopup=dialog]")).fontFamily === getComputedStyle(document.body).fontFamily`), "device names use the page font")
+  // Device names use the page font. The styles can arrive after the rows.
+  await wait(`getComputedStyle(${first}.querySelector("[aria-haspopup=dialog]")).fontFamily === getComputedStyle(document.body).fontFamily`)
   await evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").focus()')
   await click("tbody button[aria-haspopup=dialog]")
   await wait('document.querySelector("dialog[open] h2")?.innerText === "DEMO-120"')
@@ -225,6 +226,58 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await change('input[aria-label="Search requests"]', "Subscription 1000")
   await count(1)
   await wait(first + '.innerText.includes("Subscription 1000")')
+
+  // The all-customer fixture serves pages, including one recoverable failure and a separate deep link.
+  await resize(1440)
+  await visit("admin-orders?customerId=all&state=partial&requestId=order-999")
+  await wait('document.querySelector("dialog[open] h2")?.innerText.includes("Subscription 1000")')
+  await key("Escape", 27)
+  await wait('document.activeElement.matches("button[aria-pressed=true]")')
+  await count(50)
+  await evaluate("scrollTo(0, document.body.scrollHeight)")
+  await wait('document.body.innerText.includes("Retry page")')
+  await count(50)
+  await button("Retry page")
+  await count(100)
+  await evaluate("scrollTo(0, document.body.scrollHeight)")
+  await count(150)
+  assert.equal(await evaluate(`new Set(Array.from(${rows}, r => r.cells[1].innerText + r.cells[2].innerText)).size`), 150)
+  await evaluate(entry(120) + '.scrollIntoView({block:"center"})')
+  await evaluate(entry(120) + '.closest("tr").querySelector("td:nth-child(5) button:last-child").focus()')
+  const beforeApproval = await evaluate("scrollY")
+  assert.ok(beforeApproval > 0)
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+  await wait('document.body.innerText.includes("Request approved.")')
+  await wait('document.activeElement.matches("tbody button[aria-haspopup=dialog]")')
+  assert.equal(await evaluate("scrollY"), beforeApproval)
+  await wait('document.body.innerText.includes("150 of 2000 requests loaded")')
+  // Capture the fictional CSV before the browser saves it. Column order includes folded fields.
+  await evaluate("scrollTo(0,0)")
+  await button("Columns")
+  await click('[aria-label="Move up Status"]')
+  await button("Apply")
+  await evaluate(`window.csv = null; window.originalClick = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      HTMLAnchorElement.prototype.click = window.originalClick
+      fetch(this.href).then(response => response.text()).then(text => { window.csv = text })
+    }`)
+  await button("Export all matching")
+  await wait("window.csv")
+  assert.equal(await evaluate('window.csv.split("\\n").length'), 2001)
+  assert.equal(await evaluate('window.csv.split("\\n")[0]'), "request,status,customer,actions,updated")
+  await change('input[aria-label="Search requests"]', "Subscription 1000")
+  await wait('document.body.innerText.includes("2 of 2 requests loaded")')
+  await count(2)
+  await button("Customer", "thead ")
+  await wait('document.querySelector("th[aria-sort=ascending]")?.innerText.includes("Customer")')
+  await wait('document.body.innerText.includes("End of results.")')
+  // A restarted server refuses the page mark. The list continues without a click, a gap or a duplicate.
+  await visit("admin-orders?customerId=all&state=expired")
+  await count(50)
+  await evaluate("scrollTo(0, document.body.scrollHeight)")
+  await count(100)
+  assert.ok(await evaluate('!document.body.innerText.includes("Retry page")'))
+  assert.equal(await evaluate(`new Set(Array.from(${rows}, r => r.cells[1].innerText + r.cells[2].innerText)).size`), 100)
 
   async function checkWidths(page) {
     for (const width of [360, 690]) {

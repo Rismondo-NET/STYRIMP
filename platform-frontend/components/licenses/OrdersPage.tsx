@@ -1,11 +1,13 @@
 "use client"
 
+import { useState } from "react"
+import { useRequestPages } from "./useRequestPages"
 import { useRequestList } from "@/lib/use-request-list"
 import { useSearchParams } from "next/navigation"
 import { keepInAddress } from "@/lib/address"
 import { awaitsApproval } from "@/lib/dashboard-data"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
-import RequestsTable, { type RequestItem, type RequestSender } from "./RequestsTable"
+import RequestsTable, { requestView, type RequestItem, type RequestSender } from "./RequestsTable"
 
 type Props = {
   userId: string
@@ -16,30 +18,34 @@ type Props = {
   newOrderHref?: string
   azure?: boolean
   allCustomers?: boolean
-  finishedLimit?: number
   send?: RequestSender
 }
 
-export default function OrdersPage({ userId, audience, initialActions, subscriptions, requestId, newOrderHref, azure, allCustomers, finishedLimit, send }: Props) {
-  const [actions, setActions, loaded] = useRequestList(initialActions)
+export default function OrdersPage({ userId, audience, initialActions, subscriptions, requestId, newOrderHref, azure, allCustomers, send }: Props) {
+  const [actions, setActions, loaded] = useRequestList(initialActions, allCustomers ? null : undefined)
+  const [exportTarget, setExportTarget] = useState<HTMLDivElement | null>(null)
   const params = useSearchParams()
-  const waiting = actions.filter(awaitsApproval).length
-  const approved = actions.filter(row => row.status === "approved").length
+  const [view, setView] = useState(() => requestView({ status: params.get("status"), search: params.get("search"), type: params.get("type") }))
+  const server = useRequestPages(Boolean(allCustomers), view, requestId, send)
+  const waiting = server ? server.counts.pending_approval : actions.filter(awaitsApproval).length
+  const approved = server ? server.counts.approved : actions.filter(row => row.status === "approved").length
 
   return <div className="portal-page-stack license-console-page">
     <header className="autopilot-page-header">
       <div>
         <h1 className="page-heading">Orders</h1>
-        {loaded && <div className="autopilot-stats" aria-live="polite">
-          <span><b>{waiting}</b> waiting for approval</span><span><b>{approved}</b> to order</span>
+        {(server ? waiting != null : loaded) && <div className="autopilot-stats" aria-live="polite">
+          <span><b>{waiting}</b> waiting for approval</span><span><b>{approved}</b> {audience === "admin" ? "to order" : "waiting for your partner to order"}</span>
         </div>}
       </div>
+      {server && <div ref={setExportTarget} />}
       {newOrderHref && !allCustomers && <a className="ui-button ui-button-default ui-button-size-default" href={newOrderHref}>New order...</a>}
     </header>
-    <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>
-    {finishedLimit && <p className="license-console-operational-note">Showing the latest {finishedLimit} finished requests{requestId ? " and the linked request if available" : ""}. Choose a customer for the full history.</p>}
-    {loaded ? <RequestsTable userId={userId} azure={azure} audience={audience} actions={actions} updateRequests={setActions} subscriptions={subscriptions}
-      requestId={requestId} view={{ status: params.get("status"), search: params.get("search"), type: params.get("type"), keep: keepInAddress }} allCustomers={allCustomers} send={send} />
+    <p className="license-console-operational-note">{audience === "admin"
+      ? "STYRIMP only records requests. A partner administrator orders in Partner Center."
+      : "Your partner places the order after approval. Check the request for updates."}</p>
+    {loaded || server ? <RequestsTable userId={userId} azure={azure} audience={audience} actions={server?.items ?? actions} updateRequests={setActions} subscriptions={subscriptions}
+      server={server} exportTarget={exportTarget} requestId={requestId} view={{ ...view, keep: next => { setView(requestView(next)); keepInAddress(next) } }} allCustomers={allCustomers} send={send} />
       : <div className="notice-banner notice-banner-error" role="alert">Requests could not be loaded. Reload the page to try again.</div>}
   </div>
 }

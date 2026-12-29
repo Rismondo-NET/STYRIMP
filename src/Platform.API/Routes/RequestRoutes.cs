@@ -20,6 +20,27 @@ public static class RequestRoutes
                 Results.Ok(await service.ListPartnerRequestsAsync(actor, requestId, token)));
         }).RequireAuthorization();
 
+        app.MapGet("/api/v1/admin/requests/page", async Task<IResult> (HttpContext context) => await ReadPage(context, false)).RequireAuthorization();
+        app.MapGet("/api/v1/admin/requests/export", async Task<IResult> (HttpContext context) => await ReadPage(context, true)).RequireAuthorization();
+
+        async Task<IResult> ReadPage(HttpContext context, bool export)
+        {
+            var actor = Actor(context);
+            if (!LicenseRequestPolicy.IsAdmin(actor)) return Forbidden();
+            return await HandleAsync(context, null, async (service, token) =>
+            {
+                var query = RequestPageQuery.Parse(context.Request.Query, export);
+                if (export)
+                    return Results.File(await service.ExportRequestsAsync(actor, query.Filter, query.Columns, token),
+                        "text/csv; charset=utf-8", "requests.csv");
+                var page = await service.PageRequestsAsync(actor, query.Filter, query.After, query.RequestId, token);
+                return Results.Ok(new
+                {
+                    page.Items, page.Counts, page.Linked, total = page.Counts[query.Filter.Status], nextCursor = query.Cursor(page.Next)
+                });
+            });
+        }
+
         foreach (var module in new[] { "licenses", "azure" })
         {
             var azure = module == "azure";

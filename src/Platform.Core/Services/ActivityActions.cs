@@ -69,6 +69,7 @@ public static class ActivityActions
         ["licenses.sync.failed"] = new("licenses", ActivityAudience.Customer, "Could not sync subscriptions.", "subscriptions"),
         ["licenses.sync.completed"] = new("licenses", ActivityAudience.Customer, "Synced subscriptions.", "subscriptions"),
         ["licenses.exported"] = new("licenses", ActivityAudience.Partner, "Exported subscriptions."),
+        ["licenses.requests.exported"] = new("licenses", ActivityAudience.Administrator, "Exported requests."),
 
         // Costs, markups and price lists are internal to the partner.
         ["billing.estimate.generated"] = new("billing", ActivityAudience.Partner, "Created an estimate PDF.", "billing"),
