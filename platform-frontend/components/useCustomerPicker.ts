@@ -13,7 +13,7 @@ export function useCustomerPicker(open: boolean, search: string, preview?: reado
   }, [preview])
   const local = preview && preview.length <= 50
   const server = useServerPages<SwitcherCustomer, ServerPage<SwitcherCustomer>>("/api/v1/admin/customers/picker",
-    new URLSearchParams({ search, mode }).toString(), preview ? fixture : fetch, { enabled: open && !local, live: false })
+    new URLSearchParams({ search: search.slice(0, 256), mode }).toString(), preview ? fixture : fetch, { enabled: open && !local, live: false })
   const items = local ? filterSwitcherCustomers(preview, search) : server.page?.items ?? []
   function scroll(event: React.UIEvent<HTMLElement>) {
     const node = event.currentTarget

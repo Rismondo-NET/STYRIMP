@@ -84,7 +84,7 @@ export default function CustomerInventory({ userId, list, access, address, chang
       { label: "Sync", value: sync, change: setSync, options: { "": "All sync states", failed: "Last sync failed", off: "Auto-sync off" } },
       { label: "Portal access", value: moduleKey, change: setModule, options: { "": "All modules", ...moduleLabels } },
     ]}
-    search={search} placeholder="Search name or tenant ID" onSearch={setSearch}
+    search={search} placeholder="Search name or tenant ID" onSearch={value => setSearch(value.slice(0, 256))}
     clear={() => { setSearch(""); setView(""); setOrdering(""); setSync(""); setModule("") }}
     identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: <Match text={row.tenantId} query={search} />,
       copy: row.tenantId })}

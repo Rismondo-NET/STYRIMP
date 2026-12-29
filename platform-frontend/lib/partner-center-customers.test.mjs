@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { discoveryView } from "./partner-center-customers.ts"
+import { discoveryPage } from "../components/preview/discovery-page.ts"
 
 const items = [
   { tenantId: "00000000-0000-0000-0000-000000000001", name: "Cedar", domain: "cedar.example", customerId: "local", status: "suspended", possibleDuplicate: true },
@@ -9,12 +9,12 @@ const items = [
 ]
 
 test("discovery counts overlapping categories within search and filters", () => {
-  const view = (search, category = "", status = "", relationship = "") => discoveryView(items, search, category, status, relationship)
+  const view = (search, category = "", status = "", relationship = "") => discoveryPage("?" + new URLSearchParams({ search, view: category, status, relationship }), items)
   assert.deepEqual(view(" CEDAR ", "other").counts, { "": 2, local: 1, other: 1, duplicates: 2 })
-  assert.equal(view("east.EXAMPLE", "duplicates").rows[0].id, items[1].tenantId)
-  assert.equal(view("000003").rows[0].id, items[2].tenantId)
-  assert.equal(view("", "local", "suspended").rows.length, 1)
-  assert.equal(view("", "local", "", "advisor").rows.length, 0)
-  assert.equal(view("", "other", "", "advisor").rows.length, 1)
-  assert.equal(view("", "other", "", "reseller").rows.length, 1)
+  assert.equal(view("east.EXAMPLE", "duplicates").items[0].id, items[1].tenantId)
+  assert.equal(view("000003").items[0].id, items[2].tenantId)
+  assert.equal(view("", "local", "suspended").items.length, 1)
+  assert.equal(view("", "local", "", "advisor").items.length, 0)
+  assert.equal(view("", "other", "", "advisor").items.length, 1)
+  assert.equal(view("", "other", "", "reseller").items.length, 1)
 })
