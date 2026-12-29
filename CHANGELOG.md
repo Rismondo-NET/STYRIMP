@@ -2,6 +2,30 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.3 · 29.12.2026
+
+### Before you update
+
+- **Do not restore a backup with version 0.4.2 or earlier.** Its `restore.sh` deletes the current database before it knows that the backup is complete, so a damaged backup can cost all data. Update first. If you cannot update, follow [Restore with 0.4.2 and earlier](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.3/docs/INSTALL.md#restore-with-042-and-earlier).
+- **If you want to restore an older backup, copy all its files out of the `backups` folder first.** Every update makes a backup and removes the oldest ones beyond the number you keep.
+- An update started in the console still uses the old backup and restore scripts for this one update. To use the new ones already now, [update manually](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.3/docs/INSTALL.md#update-manually).
+
+### Fixed
+
+- A restore checks the whole backup and loads it into a separate copy. The current data stays until the restored version has started. A restore that was interrupted, for example by a power cut, can be continued or undone.
+- The restored version is first tested without background jobs or device changes.
+
+### New
+
+- Backups include checksums of the database, files and other archives, so a restore finds changed files. Older backups have none. Before restoring one, STYRIMP saves a copy of the current data.
+- Setup checks the DNS name, the ports and the sign-in of both app registrations before it changes the server. It names a wrong tenant, app or secret and the next step. It cannot check consent, roles or Partner Center access, and it continues if Microsoft does not answer.
+- New guides lead through [both app registrations](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.3/docs/APP-REGISTRATION.md) and to the [first customer](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.3/docs/GETTING-STARTED.md).
+
+### Changed
+
+- Sign-in and Partner Center problems say more clearly what is wrong and what to do.
+- `update.sh` refuses a version older than the installed one.
+
 ## 0.4.2 · 29.12.2026
 
 ### New

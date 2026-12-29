@@ -499,7 +499,8 @@ or replace the name with `--clear`.
 
 > [!WARNING]
 > **Version 0.4.2 and earlier can lose all data during a restore.** Their `restore.sh` deletes the current
-> database before it knows that the backup is complete. Update first, then restore. If you cannot update,
+> database before it knows that the backup is complete. Copy the backup you want to restore out of the
+> `backups` folder, because an update removes the oldest ones. Then update and restore. If you cannot update,
 > follow [Restore with 0.4.2 and earlier](#restore-with-042-and-earlier) before you start.
 
 New backups use `styrimp-` in both layouts. The inventory, collision checks,
