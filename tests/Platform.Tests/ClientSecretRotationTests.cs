@@ -84,11 +84,11 @@ public sealed class ClientSecretRotationTests
     }
 
     [Theory]
-    [InlineData(true, EncryptedClientSecretStore.CustomerFile)]
-    [InlineData(true, "customer-app.pending.json")]
-    [InlineData(false, EncryptedClientSecretStore.CustomerFile)]
-    [InlineData(false, "customer-app.pending.json")]
-    public async Task An_unreadable_customer_app_can_be_removed_without_touching_staff_overrides(bool console, string file)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task An_unreadable_customer_app_can_be_removed_without_touching_staff_overrides(bool console, bool journal)
     {
         using var f = new RotationFixture();
         var token = TestContext.Current.CancellationToken;
@@ -99,7 +99,8 @@ public sealed class ClientSecretRotationTests
             DateTimeOffset.UtcNow.AddDays(60), revision, null, "console", null, token, Guid.NewGuid());
         await Save(Guid.Empty);
         var readable = f.Store.Read(true).Revision;
-        File.WriteAllText(Path.Combine(f.Root, file), "damaged");
+        File.WriteAllText(Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile), "damaged");
+        if (journal) File.WriteAllText(Path.Combine(f.Root, "customer-app.pending.json"), "damaged");
         var shown = (await f.Service.GetMetadataAsync(token)).Credentials[2];
         Assert.True(shown.Unreadable);
         Task Change(Guid revision, DateTimeOffset? expiry = null) =>
@@ -116,6 +117,33 @@ public sealed class ClientSecretRotationTests
         Assert.Equal(original, File.ReadAllBytes(staff));
         await Save(f.Store.Read(true).Revision);
         Assert.NotNull(f.Store.CustomerId());
+    }
+
+    [Fact]
+    public async Task A_damaged_journal_is_discarded_and_the_working_customer_app_stays()
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid();
+        await f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override", DateTimeOffset.UtcNow.AddDays(60),
+            Guid.Empty, null, "console", null, token, id);
+        var revision = f.Store.Read(true).Revision;
+        var journal = Path.Combine(f.Root, "customer-app.pending.json");
+        File.WriteAllText(journal, "damaged");
+        f.Audit.FailPhase = "recovery_from_unreadable_store";
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.GetMetadataAsync(token));
+        Assert.True(File.Exists(journal));
+        f.Audit.FailPhase = null;
+        var shown = (await f.Service.GetMetadataAsync(token)).Credentials[2];
+        Assert.False(shown.Unreadable);
+        Assert.Equal((id, revision), (shown.ClientId, shown.Revision));
+        Assert.False(File.Exists(journal));
+        Assert.Equal("recovery_from_unreadable_store", f.Audit.Phases.Last());
+        // A change that meets the damaged journal first keeps its normal checks.
+        File.WriteAllText(journal, "damaged");
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, revision, Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(90), token);
+        Assert.Equal(id, f.Store.CustomerId());
+        Assert.Equal("customer-override", f.Store.GetCurrent(ClientSecretKeys.Customer).Value);
     }
 
     [Fact]

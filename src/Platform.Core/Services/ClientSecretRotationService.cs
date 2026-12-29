@@ -188,7 +188,18 @@ public sealed class ClientSecretRotationService(
 
     public async Task ReconcileAsync(CancellationToken cancellationToken, bool customer = false)
     {
-        var pending = store.ReadPending(customer);
+        PendingClientSecretRotation? pending;
+        try { pending = store.ReadPending(customer); }
+        catch (ClientSecretException exception) when (customer && exception.Code == "CREDENTIAL_STORE_UNREADABLE")
+        {
+            // Only the journal is damaged when the app itself can be read. Keep the app and discard the journal.
+            var current = store.Read(customer);
+            await WriteAuditAsync(CreateOperation(current, ClientSecretKeys.Customer, null, "system",
+                "Discard unreadable change journal", null, current.Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId),
+                "recovery_from_unreadable_store", cancellationToken);
+            store.ClearPending(customer);
+            return;
+        }
         if (pending is null)
         {
             return;
