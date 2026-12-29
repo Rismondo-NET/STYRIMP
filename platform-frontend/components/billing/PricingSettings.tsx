@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
+import { Building2 } from "lucide-react"
+import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import SettingsNav from "@/components/SettingsNav"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -88,7 +90,7 @@ function useBillingAction(preview?: boolean) {
     {message && <p className="notice-banner notice-banner-success" role="status">{message}</p>}
     {error && <p className="notice-banner notice-banner-error" role="alert">{error}</p>}
   </>
-  return { busy, run, save, notice }
+  return { busy, run, save, notice, error }
 }
 
 function DefaultMarkupForm({ settings, busy, save }: { settings: Settings; busy: boolean; save: (submit: () => Promise<unknown>) => void }) {
@@ -107,33 +109,49 @@ function DefaultMarkupForm({ settings, busy, save }: { settings: Settings; busy:
 }
 
 export function CustomerPricing({ settings, customers, preview }: { settings: Settings; customers: Customer[]; preview?: boolean }) {
-  const [editing, setEditing] = useState<string>()
+  const [submittedCustomer, setSubmittedCustomer] = useState<string>()
+  const pricing = (c: Customer) => c.market || c.markupPercent != null || c.azureMarkupPercent != null ? "Overrides" : "Defaults"
+  const country = (c: Customer) => settings.countries[c.effectiveMarket] ?? c.effectiveMarket
+  const licenses = (c: Customer) => percent(c.effectiveMarkup) + (c.markupPercent == null ? " (default)" : "")
+  const azure = (c: Customer) => percent(c.effectiveAzureMarkup ?? null) + (c.azureMarkupPercent != null ? ""
+    : settings.azureMarkupPercent == null ? " (same as licenses)" : " (default)")
   const page = (customerId: string) => buildConsoleLinks({ variant: "admin", roles: [], customerId, preview }).customer
-  const { busy, save, notice } = useBillingAction(preview)
+  const { busy, save, notice, error } = useBillingAction(preview)
   return <section className="billing-page">
     <h1 className="page-heading">Markup and customers</h1>
     <SettingsNav active="customerPricing" preview={preview} />
     {notice}
     <DefaultMarkupForm key={pricesKey({ markupPercent: settings.markupPercent, azureMarkupPercent: settings.azureMarkupPercent })} settings={settings} busy={busy}
-      save={submit => void save(submit, "Default markup saved.")} />
+      save={submit => { setSubmittedCustomer(undefined); void save(submit, "Default markup saved.") }} />
     <h2>Customer pricing</h2>
     {!customers.length ? <div className="empty-panel">Add a customer to set a country or markup override.</div> :
-      <TableWrap><Table aria-label="Customer pricing">
-        <thead><tr><th>Customer</th><th>Country</th><th>Currency</th><th className="billing-number">License markup</th><th className="billing-number">Azure markup</th><th>License billing</th><th>Azure billing</th><th>Prices in store</th><th>Actions</th></tr></thead>
-        {customers.map(c => <tbody key={c.id}>
-          <tr><td><a className="summary-link" href={page(c.id)}>{c.name}</a></td>
-            <td data-label="Country">{settings.countries[c.effectiveMarket] ?? c.effectiveMarket}{!c.market && <small>Default</small>}</td>
-            <td data-label="Currency">{c.effectiveCurrency}</td>
-            <td data-label="License markup" className="billing-number">{percent(c.effectiveMarkup)}{c.markupPercent === null && <small>Default</small>}</td>
-            <td data-label="Azure markup" className="billing-number">{percent(c.effectiveAzureMarkup ?? null)}{c.azureMarkupPercent == null && <small>{settings.azureMarkupPercent == null ? "Same as licenses" : "Default"}</small>}</td>
-            <td data-label="License billing">{c.enabled ? "Permitted" : "Hidden"}</td>
-            <td data-label="Azure billing">{c.azureEnabled ? "Permitted" : "Hidden"}</td>
-            <td data-label="Prices in store">{c.showPrices ? "Shown" : "Hidden"}</td>
-            <td><Button variant="outline" size="sm" disabled={busy} aria-expanded={editing === c.id} onClick={() => setEditing(editing === c.id ? undefined : c.id)}>Edit prices</Button></td>
-          </tr>
-          {editing === c.id && <tr><td colSpan={9}><CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} save={(_, submit) => void save(submit, `Prices saved for ${c.name}.`, () => setEditing(undefined))} close={() => setEditing(undefined)} busy={busy} /></td></tr>}
-        </tbody>)}
-      </Table></TableWrap>}
+      <SettingsInventory table="pricing" noun="customers" label="Customer pricing" rows={customers}
+        category="Pricing source" status={pricing} busy={busy} icon={<Building2 size={20} aria-hidden="true" />}
+        secondary={pricing} keys={["customer", "country", "currency", "licenses", "azure"]}
+        columns={[
+          { key: "customer", label: "Customer", width: 230, min: 145, max: 440, text: c => c.name },
+          { key: "country", label: "Country", width: 180, min: 110, max: 320, text: c => country(c) + (c.market ? "" : " (default)") },
+          { key: "currency", label: "Currency", width: 142, min: 100, max: 220, text: c => c.effectiveCurrency },
+          { key: "licenses", label: "License markup", width: 190, min: 130, max: 320, text: licenses, sort: c => c.effectiveMarkup },
+          { key: "azure", label: "Azure markup", width: 220, min: 130, max: 340, text: azure, sort: c => c.effectiveAzureMarkup },
+          { key: "licenseBilling", label: "License billing", width: 175, min: 115, max: 300, text: c => c.enabled ? "Permitted" : "Hidden" },
+          { key: "azureBilling", label: "Azure billing", width: 170, min: 115, max: 300, text: c => c.azureEnabled ? "Permitted" : "Hidden" },
+          { key: "store", label: "Prices in store", width: 170, min: 115, max: 300, text: c => c.showPrices ? "Shown" : "Hidden" },
+        ]}
+        details={(c, close) => <>
+          <a className="summary-link" href={page(c.id)}>Open customer</a>
+          <p>{country(c)} · {c.effectiveCurrency}</p>
+          <p>License billing · {c.enabled ? "Permitted" : "Hidden"}</p>
+          <p>Azure billing · {c.azureEnabled ? "Permitted" : "Hidden"}</p>
+          <p>Prices in store · {c.showPrices ? "Shown" : "Hidden"}</p>
+          <h3>Edit prices</h3>
+          <CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} busy={busy} close={close}
+            save={(_, submit) => {
+              setSubmittedCustomer(c.id)
+              void save(submit, `Prices saved for ${c.name}.`, close)
+            }} />
+          {submittedCustomer === c.id && error && <p role="alert" className="field-error-text">{error}</p>}
+        </>} />}
   </section>
 }
 

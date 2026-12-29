@@ -9,6 +9,7 @@
 .page p { margin: 0; overflow-wrap: anywhere; }
 .page label { min-width: 0; overflow-wrap: anywhere; }
 .page :is(button, input:not([type="checkbox"]), select) { min-height: 44px; min-width: 0; }
+.receiver { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--table-row-border); }
 .panel {
   background: var(--card);
   border: 1px solid var(--border);

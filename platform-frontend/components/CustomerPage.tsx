@@ -3,7 +3,8 @@
 import { SoftwareSummary, useSoftware } from "@/components/Software"
 import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
-import { ChevronLeft } from "lucide-react"
+import { SettingsInventory } from "@/components/inventory/SettingsInventory"
+import { ChevronLeft, UserRound } from "lucide-react"
 import { CustomerPriceForm, pricesKey } from "@/components/billing/PricingSettings"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,6 +18,11 @@ import { CUSTOMER_ROLES } from "@/lib/roles"
 import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, CustomerLicenseSubscriptionsSummary, CustomerSummary } from "@/types/customers"
 
 export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
+type Person = CustomerDetail["users"][number]
+const roleName = (user: Person) => Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"
+const updates = (user: Person) => !user.hasContactEmail ? "No email address for updates"
+  : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"
+
 type Notice = { refresh?: boolean; tone: "success" | "error" | "info"; message: string }
 type Props = {
   detail: CustomerDetail
@@ -258,11 +264,16 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       </div>
       <Panel wide title="People" note={<a className="summary-link" href={links.accessRequests}>Access requests</a>}>
         {users.length === 0 ? <p className="table-secondary-text">Nobody has signed in yet. Users appear here after their first sign-in.</p>
-          : <div className="table-wrap"><table className="ui-table" aria-label="Customer users"><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Last known role</th></tr></thead>
-            <tbody>{users.map((user) => <tr key={user.userId}><td>{user.displayName}</td><td data-label="Email">{user.email}
-              <span className="table-secondary-text">{!user.hasContactEmail ? "No email address for updates"
-                : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"}</span></td>
-              <td data-label="Last known role">{Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"}</td></tr>)}</tbody></table></div>}
+          : <SettingsInventory table="people" noun="people" label="Customer users" category="Last known role"
+            rows={users.map(user => ({ ...user, id: user.userId }))} status={roleName}
+            icon={<UserRound size={20} aria-hidden="true" />} secondary={user => user.email}
+            columns={[
+              { key: "name", label: "Name", width: 280, min: 140, max: 520, text: user => user.displayName || user.email },
+              { key: "role", label: "Last known role", width: 200, min: 130, max: 360, text: roleName },
+              { key: "updates", label: "Request updates", width: 250, min: 140, max: 420, text: updates },
+              { key: "email", label: "Email", width: 250, min: 140, max: 500, text: user => user.email },
+            ]} keys={["name", "role", "updates"]}
+            details={user => <><p>{user.email}</p><p>Last known role · {roleName(user)}</p><p>{updates(user)}</p></>} />}
       </Panel>
     </div>
 

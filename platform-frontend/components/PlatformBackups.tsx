@@ -98,7 +98,7 @@ export default function PlatformBackups({ initial, preview = false }: { initial:
     <header className="portal-page-title">
       <div><h1>Backups</h1>
         {status && <div className="autopilot-stats"><span>Free disk space <b>{backupSize(status.freeBytes)}</b></span>
-          <span>Last result <b>{last ? `${formatDateTime(last.at)} · ${backupMessages[last.state]}` : "No recorded backup run"}</b></span>
+          <span>Last result <b>{last ? `${formatDateTime(last.at)} Vienna time · ${backupMessages[last.state]}` : "No recorded backup run"}</b></span>
         </div>}
       </div>
       <Button disabled={disabled || status?.lowSpace} onClick={() => void send(null)}>Back up now</Button>
@@ -117,7 +117,7 @@ export default function PlatformBackups({ initial, preview = false }: { initial:
         </span><input type="checkbox" className="customers-switch" role="switch" name="enabled" aria-label="Daily backup"
           defaultChecked={status.values.enabled} disabled={disabled} /></label>
         <div className={styles.section}>
-          <label>Time in Vienna<Input type="time" name="time" required defaultValue={status.values.time} disabled={disabled} /></label>
+          <label>Vienna time (24-hour)<Input type="text" placeholder="HH:MM" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxLength={5} name="time" required defaultValue={status.values.time} disabled={disabled} /></label>
           <label>Backups to keep<Input type="number" min={1} max={90} required name="keep" defaultValue={status.values.keep} disabled={disabled} /></label>
           <p className={styles.hint}>Keep 1 to 90 verified backups. After each successful backup, STYRIMP removes older verified sets. The limit covers manual and scheduled backups.</p>
           <div className={styles.actions}><Button variant="outline" type="submit" disabled={disabled}>Save settings</Button></div>
@@ -127,7 +127,7 @@ export default function PlatformBackups({ initial, preview = false }: { initial:
         <h2>Existing backups</h2>
         {status.backups.length ? <div className="table-wrap">
           <table className="ui-table" aria-label="Existing backups">
-            <thead><tr><th>Date (Vienna)</th><th>Size</th><th>Verification</th></tr></thead>
+            <thead><tr><th>Date (Vienna time)</th><th>Size</th><th>Verification</th></tr></thead>
             <tbody>{status.backups.map(row => <tr key={row.at}>
               <td>{formatDateTime(row.at)}</td><td>{backupSize(row.sizeBytes)}</td>
               <td><Badge variant={row.verified ? "success" : "neutral"}>{row.verified ? "Verified" : "Unverified"}</Badge></td>
@@ -135,7 +135,7 @@ export default function PlatformBackups({ initial, preview = false }: { initial:
           </table>
         </div> : <p className={styles.note}>No backups found. Select Back up now to create the first backup.</p>}
         {status.total > status.backups.length && <p className={styles.note}>Showing the latest {status.backups.length} of {status.total} backups.</p>}
-        <p className={styles.note}>Backups stay on the host. For restore instructions, see “Operations” in docs/INSTALL.md.</p>
+        <p className={styles.note}>Backups stay on the host. Ask the host administrator to restore a verified backup.</p>
       </section>
     </div>}
   </div>

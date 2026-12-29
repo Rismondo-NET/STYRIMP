@@ -980,6 +980,18 @@ button, input, select, textarea { font-family: inherit; }
 .customers-switch::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--muted-foreground); transition: transform 120ms ease; }
 .customers-switch:checked { background: var(--primary); border-color: var(--primary); }
 .customers-switch:checked::before { transform: translateX(14px); background: var(--primary-foreground); }
+@media (max-width: 700px) {
+  .customers-switch, .customers-switch:checked {
+    width: 44px; height: 44px; padding: 15px 7px; border: 0; background: transparent; position: relative;
+  }
+  .customers-switch::after {
+    content: ""; position: absolute; inset: 12px 4px; background: var(--muted-surface);
+    border: 1px solid var(--input); border-radius: 12px;
+  }
+  .customers-switch:checked::after { background: var(--primary); border-color: var(--primary); }
+  .customers-switch::before { position: relative; z-index: 1; }
+  .customers-switch:checked::before { transform: translateX(16px); }
+}
 .customers-switch:disabled { opacity: 0.5; cursor: wait; }
 .customers-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 @media (max-width: 700px) {

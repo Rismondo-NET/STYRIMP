@@ -166,7 +166,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
         <h1>Platform updates</h1>
         <div className="autopilot-stats">
           <span>Installed version <b>{current.installedVersion || process.env.STYRIMP_VERSION || "Unavailable"}</b></span>
-          <span>Last check <b>{formatDateTime(current.lastCheck, "Never")}</b></span>
+          <span>Last check (Vienna time) <b>{formatDateTime(current.lastCheck, "Never")}</b></span>
         </div>
       </div>
       {actions.includes("check") && <Button variant={release ? "outline" : "default"} onClick={() => void send("check")}><RefreshCw size={16} aria-hidden="true" />Check for updates</Button>}
@@ -180,7 +180,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
             ["current", "prepared", "complete"].includes(state) ? <CircleCheck className="state-icon is-ok" aria-hidden="true" /> : null}
             {title}{release && !failed ? ` · STYRIMP ${release.version}` : ""}</h2>
           {detail && <p>{detail}</p>}
-          {limited && <p>Next retry {formatDateTime(current.retryAt)}</p>}
+          {limited && <p>Next retry {formatDateTime(current.retryAt)} Vienna time</p>}
         </div>
         <div className="update-actions">
           {actions.includes("prepare") && <Button onClick={() => void send("prepare")}><Download size={16} aria-hidden="true" />Download and check</Button>}
@@ -199,7 +199,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
           <p>STYRIMP checks for releases. Installation always needs your confirmation.</p>
           <p role="status">{pending?.action === "schedule" ? "Saving schedule…" : !current.automaticChecks ? "Daily checks are off."
             : !current.connected ? "Connect GitHub to start checking." : current.state === "prepared" ? "Checks resume after you install or discard the release."
-            : current.nextCheck ? `Next check ${formatDateTime(current.nextCheck)} (Vienna)` : "Checks resume after maintenance."}</p>
+            : current.nextCheck ? `Next check ${formatDateTime(current.nextCheck)} (Vienna time)` : "Checks resume after maintenance."}</p>
         </div>
         <input type="checkbox" className="customers-switch" role="switch" aria-label="Daily update checks"
           checked={current.automaticChecks} onChange={() => void send("schedule")} disabled={offline || busy || status.state === "recovery"} />
@@ -225,7 +225,7 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
       <p className="update-notes">{release.notes || "No notes were published for this release."}</p>
     </section>}
     {lastResult && <section className="overview-panel">
-      <div className="overview-panel-title"><h2>Last result</h2><time className="overview-note" dateTime={lastResult.at}>{formatDateTime(lastResult.at)}</time></div>
+      <div className="overview-panel-title"><h2>Last result</h2><time className="overview-note" dateTime={lastResult.at}>{formatDateTime(lastResult.at)} Vienna time</time></div>
       <div className="update-notes">
         {resultText(lastResult)}
         {lastResult.rolledBack && ` Version ${current.installedVersion} was restored and passed the readiness check.`}

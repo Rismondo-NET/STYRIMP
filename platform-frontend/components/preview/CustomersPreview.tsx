@@ -43,10 +43,14 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const scope = created ? { customers: [...autopilotCustomers, created], customerId: created.id }
     : single ? { customers: softwareCustomers, customerId } : previewScope(customerId)
   const customer = created ?? scope.customers.find(item => item.id === scope.customerId)
+  const users = customer ? customerUsers[customer.id] ?? [] : []
+  const people = state === "inventory" && users.length ? Array.from({ length: 1000 }, (_, index) => ({
+    ...users[index % users.length], userId: `person-${index}`, displayName: `Person ${index}`, email: `person${index}@example.test`,
+  })) : users
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
   return <PortalShell preview variant="admin" active="customers" me={me} {...scope}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />
-      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: customerUsers[customer.id] ?? [] }}
+      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
       pricing={state === "no-prices" || !price ? null : { settings, customer: price }}
       schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
       : single ? <p role="status">{customerId ? "This customer is no longer available." : "Choose a customer."}{" "}

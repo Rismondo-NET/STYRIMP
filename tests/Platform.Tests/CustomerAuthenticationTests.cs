@@ -86,6 +86,15 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         await Status("active");
         Assert.Equal(NoContent, await Set(true));
         Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
+        async Task Counts(int pending, int approved)
+        {
+            var summary = await staff.GetFromJsonAsync<JsonElement>(Settings, Token);
+            var entry = summary.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == customer.Id);
+            Assert.Equal(pending, entry.GetProperty("pending").GetInt32());
+            Assert.Equal(approved, entry.GetProperty("approved").GetInt32());
+            Assert.Equal(pending == 0, entry.GetProperty("oldestPendingAt").ValueKind == JsonValueKind.Null);
+        }
+        await Counts(1, 0);
         var guest = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(path + "/guests", Token))!).GetProperty("id").GetGuid();
         var admin = $"/api/v1/admin/customers/{customer.Id}/identities";
         var id = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(admin, Token))!).GetProperty("id").GetGuid();
@@ -94,6 +103,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         Assert.Equal(Conflict, (await staff.PostAsJsonAsync($"{admin}/{id}/suspend",
             new { expectedState = "Approved", expectedRevision = "initial" }, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Me, Token)).StatusCode);
+        await Counts(0, 1);
         // The console sends the revision of the list back with every decision.
         async Task<HttpStatusCode> Decide(string action, string state)
         {
@@ -375,7 +385,14 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         Assert.Equal(Forbidden, (await client.PostAsync("/api/auth/sync-login", null, Token)).StatusCode);
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         using var unknown = Client(app, Jwt(Guid.NewGuid().ToString()));
-        Assert.Equal(await unknown.GetStringAsync(SignIn, Token), await client.GetStringAsync(SignIn, Token));
+        var neutral = await unknown.GetStringAsync(SignIn, Token);
+        Assert.Equal(neutral, await client.GetStringAsync(SignIn, Token));
+        async Task Reason(string reason)
+        {
+            var result = await client.GetFromJsonAsync<JsonElement>(SignIn, Token);
+            Assert.Equal("refused", result.GetProperty("status").GetString());
+            Assert.Equal(reason, result.GetProperty("reason").GetString());
+        }
         Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
@@ -402,11 +419,13 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         Assert.Equal(NoContent, await Change("change-role", "Approved", "Customer.Viewer"));
         Assert.Equal(Forbidden, (await client.GetAsync(own + "/modules", Token)).StatusCode);
         Assert.Equal(NoContent, await Change("suspend", "Approved"));
+        await Reason("person_suspended");
         Assert.Equal(Conflict, (await staff.PostAsJsonAsync(rolePath, new { role = "Customer.Admin" }, Token)).StatusCode);
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(NoContent, await Change("reactivate", "Suspended"));
         Assert.Equal(OK, (await client.GetAsync(Me, Token)).StatusCode);
         hold.Held = true;
+        await Reason("recovery_hold");
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         hold.Held = false;
         async Task Update(Action<Customer> change) => await db.UseDatabaseAsync(async database =>
@@ -417,10 +436,16 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
         await Update(c => c.DisabledModules = ["autopilot"]);
         Assert.Equal(Forbidden, (await client.GetAsync(own + "/devices/autopilot/capabilities", Token)).StatusCode);
         await Update(c => c.Status = "suspended");
+        await Reason("organisation_suspended");
+        using var stranger = Client(app, Jwt(customer.TenantId, c => c["oid"] = Guid.NewGuid().ToString()));
+        Assert.Equal(neutral, await stranger.GetStringAsync(SignIn, Token));
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         await Update(c => { c.Status = "active"; c.PortalSignInEnabled = false; });
         Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(NoContent, await Change("revoke", "Approved"));
+        hold.Held = true;
+        Assert.Equal(neutral, await client.GetStringAsync(SignIn, Token));
+        hold.Held = false;
         Assert.Equal(NoContent, await Change("allow-request", "Revoked"));
         Assert.Equal(NoContent, await Change("reject", "Pending"));
 

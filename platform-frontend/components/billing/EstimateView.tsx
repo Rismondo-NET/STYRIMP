@@ -10,7 +10,7 @@ export default function EstimateView({ estimate, customerId, admin = false }: { 
   const stale = estimate.subscriptionsReadAt && Date.parse(estimate.asOf) - Date.parse(estimate.subscriptionsReadAt) > 48 * 60 * 60 * 1000
   const heading = <div className="billing-heading">
     <h2>Recurring estimate · excl. VAT</h2>
-    <p>Calculated {formatDateTime(estimate.asOf)}{estimate.listMonth ? ` · Price list ${month(estimate.listMonth)} (UTC)` : ""}</p>
+    <p>Calculated {formatDateTime(estimate.asOf)} Vienna time{estimate.listMonth ? ` · Price list ${month(estimate.listMonth)} (UTC)` : ""}</p>
     <p className={failed || stale ? "notice-banner notice-banner-warning" : undefined}>{estimateStatus(estimate)}{stale && !failed ? ". The estimate may be out of date." : null}<InventoryUpdate area="licenses" admin={admin} customerId={customerId} at={estimate.subscriptionsReadAt} /></p>
   </div>
   if (!rows.length) return <>{heading}<div className="empty-panel">

@@ -184,7 +184,7 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
     </div>
     <div className={styles.actions}>
       <Button disabled={disabled || !dirty || Boolean(invalid)} onClick={() => setConfirm(true)}>Save settings</Button>
-      {edits && <Button variant="outline" disabled={busy} onClick={() => { setEdits(null); setError("") }}>Discard changes</Button>}
+      <Button variant="outline" disabled={busy || !edits} onClick={() => { setEdits(null); setError("") }}>Cancel</Button>
     </div>
     {confirm && <Modal title="Apply general settings" description="The console may be unavailable briefly. This page will reconnect automatically."
       onClose={() => setConfirm(false)} footer={<>

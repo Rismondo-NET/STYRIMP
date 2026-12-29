@@ -23,14 +23,23 @@ internal static class CustomerSignInAdminRoutes
         {
             if (!Admin(http)) return Denied();
             var paused = await hold.IsHeldAsync(token);
-            var customers = await db.Customers.OrderBy(c => c.Name).ThenBy(c => c.Id).Select(c => new
+            var counts = db.CustomerIdentities.GroupBy(i => i.CustomerId).Select(g => new
             {
-                c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
-                approved = db.CustomerIdentities.Count(i => i.CustomerId == c.Id && i.Status == IdentityState.Approved),
-                pending = db.CustomerIdentities.Count(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending),
-                oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
-                    .Min(i => (DateTimeOffset?)i.RequestedAt)
-            }).ToListAsync(token);
+                CustomerId = g.Key,
+                Approved = g.Count(i => i.Status == IdentityState.Approved),
+                Pending = g.Count(i => i.Status == IdentityState.Pending),
+                Oldest = g.Min(i => i.Status == IdentityState.Pending ? (DateTimeOffset?)i.RequestedAt : null)
+            });
+            var customers = await (from c in db.Customers
+                                   join count in counts on c.Id equals count.CustomerId into matches
+                                   from count in matches.DefaultIfEmpty()
+                                   orderby c.Name, c.Id
+                                   select new
+                                   {
+                                       c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
+                                       approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
+                                       oldestPendingAt = count.Oldest
+                                   }).ToListAsync(token);
             return Results.Ok(new { configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending) });
         });
 

@@ -34,7 +34,7 @@ function answer(request, response) {
   if (url.pathname === "/organizations/oauth2/v2.0/token") return send(200, state.exchange)
   if (url.pathname === "/common/discovery/v2.0/keys") return send(200, { keys: [state.key] })
   if (url.pathname.endsWith("/oauth2/v2.0/token")) return state.refreshError ? send(400, state.refreshError) : send(200, { access_token: `x.${Buffer.from(JSON.stringify(state.claims)).toString("base64url")}.x`, expires_in: 3600 })
-  if (url.pathname === "/api/v1/customer-sign-in") return send(state.signInStatus ?? 200, { status: state.access, code: state.signInCode })
+  if (url.pathname === "/api/v1/customer-sign-in") return send(state.signInStatus ?? 200, { status: state.access, code: state.signInCode, reason: state.reason })
   if (url.pathname === "/api/me" && state.nonJson) return response.end("unavailable")
   if (url.pathname === "/api/me" && state.meStatus) return send(state.meStatus, {})
   if (url.pathname === "/api/auth/sync-login" && state.syncReady) return send(200, { userId: "u" })
@@ -45,6 +45,7 @@ function answer(request, response) {
   if (url.pathname === "/api/v1/admin/client-secrets") return send(200, { credentials: [], rotationEnabled: false, revision: "test" })
   if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
     return send(503, {})
+  if (state.moduleReadFailed && url.pathname === `/api/v1/customers/${customer}/modules`) return send(503, {})
   if (url.pathname.endsWith("/modules")) return send(200, Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })))
   if (state.noSubscription && url.searchParams.has("subscriptionId")) return send(404, { message: "This subscription has no usage in this month." })
   if (url.pathname.endsWith("/azure/costs")) return state.partner || opens("azure-costs")
@@ -234,6 +235,20 @@ test("old Azure costs links keep customer and month in Billing", async () => {
     const query = `&customerId=${customer}&month=2026-11`
     assert.equal((await get(base + "/azure?tab=costs" + query)).location, base + "/billing?tab=azure" + query)
   }
+})
+
+test("a failed module form keeps links from the separate permitted module manifest", async () => {
+  state = { roles: ["Customer.Admin"], modules: ["licenses", "azure"], moduleReadFailed: true }
+  const { body } = await get("/settings/modules")
+  assert.match(body, /Try again/)
+  assert.match(body, /href="\/licenses"/)
+  assert.match(body, /href="\/azure"/)
+  assert.doesNotMatch(body, /href="\/billing"/)
+})
+
+test("billing explains the role limit before the module setting", async () => {
+  state = { roles: ["Customer.Viewer"], modules: ["costs"] }
+  assert.match((await get("/billing")).body, /Your role does not include this area/)
 })
 
 test("billing loads only the selected permitted report", async () => {
@@ -706,6 +721,14 @@ test("optional organisation login, portal access withdrawal and console separati
     const response = await page("/customer-access", cookie)
     assert.equal(response.status, 200)
     assert.ok((await response.text()).includes(message))
+  }
+  state.access = "refused"
+  for (const [reason, title] of [["recovery_hold", "Sign-in paused"], ["person_suspended", "Account suspended"],
+    ["organisation_suspended", "Organisation suspended"], ["unknown", "Access refused"]]) {
+    state.reason = reason
+    const html = await (await page("/customer-access", cookie)).text()
+    assert.ok(html.includes(title))
+    assert.ok(!html.includes("Organisation (tenant ID)"))
   }
   state = { roles: ["Partner.Admin"], partner: true, modules: [] }
   const both = cookie + "; authjs.session-token=" + await encode({ salt: "authjs.session-token", secret,

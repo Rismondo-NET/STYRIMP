@@ -211,7 +211,7 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
     {list?.receivers.map(h => {
       const expired = h.expiresAt && Date.parse(h.expiresAt) <= now
       const state = expired ? "Expired" : !h.enabled ? "Off" : h.failingSince ? "Failing" : "On"
-      return <article className={styles.panel} key={h.id}>
+      return <article className={styles.receiver} key={h.id}>
         <div className={styles.row}>
           <p><strong>{h.name}</strong> · {h.host}</p>
           <p><Badge variant={state === "On" ? "success" : state === "Failing" ? "destructive" : "neutral"}>{state}</Badge>

@@ -4,6 +4,9 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 
 const messages = {
   pending: ["Pending approval", "You requested access to the customer portal. Your partner will decide whether to approve your request."],
+  person_suspended: ["Account suspended", "Your access to the customer portal has been suspended. Contact your partner."],
+  organisation_suspended: ["Organisation suspended", "Your organisation’s access to the customer portal has been suspended. Contact your partner."],
+  recovery_hold: ["Sign-in paused", "Sign-in is temporarily paused while your provider verifies access. No new request is needed."],
   refused: ["Access refused", "You cannot open the customer portal. Contact your partner."],
   mfa: ["Multifactor authentication needed", "Sign in again with multifactor authentication to open the customer portal."],
   account: ["Work or school account needed", "You used a personal Microsoft account. Sign in with the account of your organisation."],

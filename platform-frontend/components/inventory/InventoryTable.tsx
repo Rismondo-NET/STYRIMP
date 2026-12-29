@@ -45,7 +45,8 @@ type Props<T> = {
   clear: () => void
   empty: ReactNode
   detailRows?: T[]
-  details: (row: T) => ReactNode
+  details: (row: T, close: () => void) => ReactNode
+  detailBusy?: boolean
   selectable?: boolean
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
@@ -377,8 +378,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       </> : <>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</>}
     </div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
-    {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}
-    </>}>{props.details(item)}</Drawer>}
+    {item && <Drawer busy={props.detailBusy} title={columns[0].text(item) || "Details"} close={close} footer={<>
+      <Button variant="outline" disabled={props.detailBusy} onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}
+    </>}>{props.details(item, () => setActive(undefined))}</Drawer>}
   </div>
 }

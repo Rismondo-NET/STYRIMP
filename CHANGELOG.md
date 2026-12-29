@@ -8,9 +8,14 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Staff sign in at `/msp/login`.** With one host name and two application proxy apps, the proxy prompt now comes first. `/login` stays for customers and guests.
 - **Sign-in leads back to the page you wanted.** Bookmarks and links from emails open that page instead of the overview.
+- **Settings lists you can search.** Customer pricing, customer sign-in and the people of a customer have search, categories and columns like every other list. Prices are edited in a drawer.
 
 ### Fixed
 
+- **People who cannot open the portal see why.** The page now says whether the person or the organisation is suspended, or whether access waits for a check after a restore. Unknown and revoked people get the same neutral answer as before.
+- **Viewers no longer see buttons for changing devices.**
+- **The menu stays complete when Portal modules cannot be loaded.** It looked as if every service were switched off.
+- **Times in Settings and Billing say that they are Vienna time.**
 - **An ended sign-in is no longer mistaken for missing data.** When a background request finds that the sign-in or the proxy session has ended, the console says so. What you typed stays on the page so that you can copy it.
 - **Personal Microsoft accounts get a clear answer** when they try to open the customer portal.
 - **Long device lists read Partner Center once.** The console loads devices in pages of 200 and read the whole list from Partner Center for every page. With 1,000 devices that was five full reads. All pages now come from the same read, so no device is missing or doubled when the list changes while it loads.

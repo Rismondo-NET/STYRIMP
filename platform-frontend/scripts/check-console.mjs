@@ -1,3 +1,4 @@
+import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
@@ -255,6 +256,8 @@ await withPreview(async newTab => {
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)
+  await checkPortalSettings(tab)
+  await visit("customer-devices?role=viewer")
   // The fixture has no session. Use the actual 401 from the local data route.
   const input = 'document.querySelector("input.ui-input")'
   await wait(input)

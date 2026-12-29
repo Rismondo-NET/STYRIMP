@@ -20,6 +20,7 @@ const VIEWS = {
   devices: ["Customer.Viewer", "Customer.DeviceOperator", "Customer.Admin"],
   licenses: ["Customer.Viewer", "Customer.LicenseManager", "Customer.Admin"],
   users: ["Customer.Admin"],
+  billing: ["Customer.BillingReader", "Customer.Admin"],
 }
 
 /** Which areas a role includes, apart from what is turned on for the customer. Licenses covers Azure and orders. Partner device operators work on devices only. */

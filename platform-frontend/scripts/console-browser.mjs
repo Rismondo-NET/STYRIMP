@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 async function previewOrigin() {
+  if (process.env.CONSOLE_PREVIEW_PORT) return "http://127.0.0.1:" + Number(process.env.CONSOLE_PREVIEW_PORT)
   for (let port = 3500; port <= 3520; port++) {
     const probe = createServer()
     try {

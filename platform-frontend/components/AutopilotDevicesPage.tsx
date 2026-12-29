@@ -733,7 +733,7 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
           <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>
-          {capabilities?.canUploadToExistingDeviceGroup ? <><Button variant="outline" onClick={() => openUpload("single")} disabled={!canStartUpload}><PlusCircle aria-hidden="true" />Register device</Button>
+          {canUseOperations && capabilities?.canUploadToExistingDeviceGroup ? <><Button variant="outline" onClick={() => openUpload("single")} disabled={!canStartUpload}><PlusCircle aria-hidden="true" />Register device</Button>
           <Button onClick={() => openUpload("csv")} disabled={!canStartUpload}><UploadIcon />Upload CSV</Button></> : null}
         </div>
       </header>
@@ -763,7 +763,7 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
         {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry devices</Button></div> :
           isLoading ? <TableSkeleton /> :
-          <DeviceInventory userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
+          <DeviceInventory selectable={canUseOperations} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
             selected={selectedIdSet} onSelection={setSelectedIds} actions={<>
               {capabilities?.canRemoveDevices ? <Button variant="outline" size="sm" onClick={() => setIsRemoveModalOpen(true)} disabled={!canWriteDevices}><TrashIcon />Remove selected</Button> : null}
               {capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? <>
@@ -776,9 +776,9 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
               </> : null}
             </>} />}
       </div> : <div id="autopilot-panel-groups" className="autopilot-groups-region" role="tabpanel" aria-labelledby="autopilot-tab-groups">
-        <div className="autopilot-groups-heading">{capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => openUpload("csv", NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create Device Group</Button> : null}</div>
-        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry Device Groups</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
-          <div className="table-wrap"><table className="ui-table" aria-label="Device Groups"><thead><tr><th scope="col">Device Group</th><th scope="col">Devices</th><th scope="col">Created</th><th scope="col">Actions</th></tr></thead><tbody>{sortedDeviceGroups.map((group) => <tr key={group.deviceGroupId}><td><span className="autopilot-group-tag" title={group.deviceGroupId}>{group.deviceGroupName}</span><div className="table-secondary-text detail-mono">{group.deviceGroupId}</div></td><td>{group.deviceCount}</td><td>{formatDateTime(group.createdAt)}</td><td><div className="autopilot-group-actions">{capabilities?.canUploadToExistingDeviceGroup ? <Button variant="outline" size="sm" onClick={() => openUpload("single", group.deviceGroupId)} disabled={!canWriteDevices}>Quick upload</Button> : null}{capabilities?.canRenameDeviceGroup ? <Button variant="ghost" size="sm" onClick={() => openRenameModal(group)} disabled title="Renaming device groups is not enabled in this release.">Rename group</Button> : null}</div></td></tr>)}</tbody></table></div>}
+        <div className="autopilot-groups-heading">{canUseOperations && capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => openUpload("csv", NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create Device Group</Button> : null}</div>
+        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry Device Groups</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
+          <div className="table-wrap"><table className="ui-table" aria-label="Device Groups"><thead><tr><th scope="col">Device Group</th><th scope="col">Devices</th><th scope="col">Created</th><th scope="col">Actions</th></tr></thead><tbody>{sortedDeviceGroups.map((group) => <tr key={group.deviceGroupId}><td><span className="autopilot-group-tag" title={group.deviceGroupId}>{group.deviceGroupName}</span><div className="table-secondary-text detail-mono">{group.deviceGroupId}</div></td><td>{group.deviceCount}</td><td>{formatDateTime(group.createdAt)}</td><td><div className="autopilot-group-actions">{canUseOperations && capabilities?.canUploadToExistingDeviceGroup ? <Button variant="outline" size="sm" onClick={() => openUpload("single", group.deviceGroupId)} disabled={!canWriteDevices}>Quick upload</Button> : null}{canUseOperations && capabilities?.canRenameDeviceGroup ? <Button variant="ghost" size="sm" onClick={() => openRenameModal(group)} disabled title="Renaming device groups is not enabled in this release.">Rename group</Button> : null}</div></td></tr>)}</tbody></table></div>}
         {devicesError ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesError}</p></div> : null}
       </div>}
 
@@ -806,7 +806,7 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
               <select id="add-device-group" className="ui-input" value={addDeviceGroupId} onChange={(event) => { setAddDeviceGroupId(event.target.value); setAddModalError(null) }} required disabled={isSubmittingAdd}>
                 <option value="">Select a Device Group</option>
                 {sortedDeviceGroups.map((group) => <option key={group.deviceGroupId} value={group.deviceGroupId}>{group.deviceGroupName}</option>)}
-                {capabilities?.canCreateDeviceGroup ? <option value={NEW_GROUP}>New Device Group...</option> : null}
+                {canUseOperations && capabilities?.canCreateDeviceGroup ? <option value={NEW_GROUP}>New Device Group...</option> : null}
               </select>
             </label>
             {isNewGroup ? <div>
