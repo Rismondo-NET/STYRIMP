@@ -7,26 +7,22 @@ import { useLicenseCatalog } from "./liveCatalog"
 import { CatalogQuantityControl, countryName, LicenseShop } from "./LicenseShop"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
-import { cancellationLabel, changeNotice, matchesRenewal, renewalFilters, renewalLabel, renewalSort, type RenewalFilter } from "@/lib/subscription-dates"
+import { changeNotice, matchesRenewal, renewalFilters, type RenewalFilter } from "@/lib/subscription-dates"
 import { formatDateTime } from "@/lib/datetime"
 import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
 import { offerTotals, validQuantity } from "@/lib/billing"
 import { useOfferPrices, type PreviewPrices } from "./useOfferPrices"
-import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { buildLinks } from "@/lib/navigation"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { SearchField, Match } from "@/components/ui/search"
-import { useTableSort } from "@/components/ui/table-sort"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChevronDown, ListChecks, ShoppingCart } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
-import { draftPriceKey, isAzurePlanSubscription, offerId, type LicenseCatalog } from "./catalog"
-import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, matchesSubscriptionStatus, exportPath, subscriptionChanges, subscriptionStatusLabel } from "./subscription-status"
+import { draftPriceKey, offerId, type LicenseCatalog } from "./catalog"
+import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, matchesSubscriptionStatus, exportPath, subscriptionChanges } from "./subscription-status"
 
 type CommerceMode = "view_only" | "approval_required" | "self_service"
 type NoticeTone = "success" | "info" | "error"
@@ -107,12 +103,6 @@ export function formatNumber(value?: number | null) {
 
 function isSuspendedStatus(status?: string | null) {
   return normalize(status) === "suspended"
-}
-
-function subscriptionStatusClass(status?: string | null) {
-  if (isSuspendedStatus(status)) return "license-pill warning"
-  if (normalize(status) !== "active") return "license-pill muted"
-  return "license-pill success"
 }
 
 function isDraftQuantityEditable(draft: LicenseBasketDraft) {
@@ -370,7 +360,6 @@ export default function LicenseWorkbench({
   const offers = catalog?.items
   const activeTab: TabKey = normalize(searchParams.get("tab")) === "subscriptions" ? "subscriptions" : "shop"
 
-  const subscriptionsSort = useTableSort()
   const status = searchParams.get("status")
   const subscriptionFilter = status === "suspended" || status === "deleted" || status === "all" ? status : DEFAULT_SUBSCRIPTION_FILTER
   const filter = searchParams.get("renewal")
@@ -547,27 +536,6 @@ export default function LicenseWorkbench({
     return { totals, notes, loading: cartPrices.loading }
   })()
 
-  function renderActiveToolbar() {
-    if (activeTab !== "subscriptions" || audience === "admin") return null
-    return <div className="license-console-toolbar-strip">
-        <SearchField className="license-console-toolbar-search" label="Search subscriptions" placeholder="Name, SKU or offer ID" value={subscriptionSearch} onChange={setSubscriptionSearch} />
-        <label className="license-console-toolbar-compact">
-          <span className="sr-only">Subscription status</span>
-          <select className="ui-input" value={subscriptionFilter} onChange={(event) => keepInAddress({ status: event.target.value === DEFAULT_SUBSCRIPTION_FILTER ? "" : event.target.value })}>
-            <option value="active">Active</option><option value="suspended">Suspended</option><option value="deleted">Deleted or no longer listed</option><option value="all">All</option>
-          </select>
-        </label>
-        <label className="license-renewal-filter">
-          <span className="sr-only">Renewal or end</span>
-          <select className="ui-input" value={renewal} onChange={event => keepInAddress({ renewal: event.target.value })}>
-            <option value="">All renewal dates</option>
-            {Object.entries(renewalFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        {hasFilters ? <Button variant="ghost" onClick={() => { setSubscriptionSearch(""); keepInAddress({ status: "", renewal: "" }) }}>Clear filters</Button> : null}
-    </div>
-  }
-
   function renderShopTab() {
     if (moduleDisabled) return null
     if (catalog === undefined) return <LicenseWorkbenchSkeleton activeTab="shop" />
@@ -603,54 +571,9 @@ export default function LicenseWorkbench({
   function renderSubscriptionsTab() {
     if (error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : subscriptions.length ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : subscriptions.length ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
-    if (audience === "admin") return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={filteredSubscriptions}
+    return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={filteredSubscriptions}
       status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
       onSelectedView={setSelectedView} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
-    return (
-      <div className="table-wrap autopilot-table-wrap">
-        <table className="ui-table license-console-data-table" aria-label="Customer subscriptions">
-          <thead>
-            <tr>{subscriptionsSort.header("product", "Subscription")}<th scope="col">Status</th>{subscriptionsSort.header("seats", "Seats / units")}<th scope="col">Billing / term</th>{subscriptionsSort.header("renewal", "Renewal")}<th scope="col">Request</th></tr>
-          </thead>
-          <tbody>
-            {subscriptionsSort.order(filteredSubscriptions, {
-              product: item => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId,
-              seats: item => item.quantity,
-              renewal: renewalSort,
-            }).map((item) => {
-              const action = subscriptionAction(item)
-              return (
-                <tr key={item.id}>
-                  <td>
-                    <div className="license-console-table-product">
-                      <ProductMark title={[item.friendlyName, item.skuPartNumber, item.offerId].join(" ")} />
-                      <div>
-                        <strong><Match text={item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId} query={subscriptionSearch} /></strong>
-                        <span className="license-console-muted-copy detail-mono"><Match text={item.skuPartNumber || item.offerId || item.partnerCenterSubscriptionId} query={subscriptionSearch} /></span>
-                        {subscriptionSearch && item.skuPartNumber && item.offerId && normalize(item.offerId).includes(normalize(subscriptionSearch)) ? <span className="license-console-muted-copy detail-mono"><Match text={item.offerId} query={subscriptionSearch} /></span> : null}
-                        {isAzurePlanSubscription(item) ? <span className="license-console-muted-copy">One Azure Plan per customer</span> : null}
-                      </div>
-                    </div>
-                  </td>
-                  <td data-label="Status"><Badge variant="outline" className={subscriptionStatusClass(item.status)}>{subscriptionStatusLabel(item.status)}</Badge></td>
-                  <td data-label="Seats / units">{formatNumber(item.quantity)}</td>
-                  <td data-label="Billing / term"><div className="license-console-table-facts"><span>{item.billingCycle || "—"}</span><span>{item.termDuration || "—"}</span></div></td>
-                  <td data-label="Renewal"><div className="license-renewal">
-                    {renewalLabel(item)}
-                    {normalize(item.status) === "active" && cancellationLabel(item, now) && <span className="license-console-muted-copy">{cancellationLabel(item, now)}</span>}
-                    {normalize(item.status) === "not_returned" && <span className="license-console-muted-copy">Last seen {formatDateTime(item.lastSeenAt)}</span>}
-                  </div></td>
-                  <td>
-                    {action && !item.isAzurePlan ? <div className="license-console-chip-row">{action}</div> : action ?? "—"}
-                  </td>
-                </tr>
-              )
-            })}
-            {filteredSubscriptions.length === 0 ? <tr><td colSpan={6}>{empty}</td></tr> : null}
-          </tbody>
-        </table>
-      </div>
-    )
   }
 
   const tabs: Array<[TabKey, string]> = [["shop", "Catalogue"], ["subscriptions", "Subscriptions"]]
@@ -712,7 +635,6 @@ export default function LicenseWorkbench({
       </div>
       <div className="license-workspace-with-cart">
         <section id={`license-panel-${activeTab}`} role="tabpanel" aria-labelledby={`license-tab-${activeTab}`} className="autopilot-table-region">
-          {renderActiveToolbar()}
           {!isLoading && !error && activeTab === "subscriptions" ? <span className="sr-only" role="status">{filteredSubscriptions.length} subscriptions</span> : null}
           {isLoading ? <LicenseWorkbenchSkeleton activeTab={activeTab} /> : <>
             {activeTab === "shop" ? renderShopTab() : null}
