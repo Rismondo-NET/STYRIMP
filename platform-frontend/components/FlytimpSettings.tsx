@@ -1,15 +1,14 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useCallback, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "next/navigation"
-import { useQuery } from "@tanstack/react-query"
+import { useServerPages, type ServerPage } from "./inventory/useServerPages"
 import { Building2 } from "lucide-react"
 import SettingsNav from "@/components/SettingsNav"
-import { InventoryTable, type Column } from "@/components/inventory/InventoryTable"
+import { InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { formatDate, formatDateTime } from "@/lib/datetime"
-import { statusCategories } from "@/lib/inventory-table"
 import { buildConsoleLinks } from "@/lib/navigation"
 
 import { connectionLabels as labels, FlytimpStatus, portalVisibility, reportAge, useReportClock } from "./FlytimpStatus"
@@ -21,6 +20,8 @@ type Connection = {
   credentialExpiresAt: string | null; summaryAt: string | null; lastAttemptAt: string | null
 }
 type Row = Connection & { id: string }
+type Page = ServerPage<Row> & { addresses: string[]; linked: Connection | null }
+const defaultSort = { key: "customer", descending: false }
 type Match = { flytimpCustomerId: string; flytimpCustomerName: string; tenantId: string }
 const status = (row: Row) => labels[row.state]
 const columns = (now: number): Column<Row>[] => [
@@ -39,38 +40,43 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
   const now = useReportClock()
   const params = useSearchParams()
   const customer = params.get("customerId")
-  const opened = params.get("setup") === "1" && customer ? customer : undefined
+  const opened = params.get("setup") === "1" && customer && (preview || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(customer))
+    ? customer : undefined
   const [search, setSearch] = useState("")
   const [view, setView] = useState("")
-  const list = useQuery({
-    queryKey: ["flytimp", userId, preview], gcTime: 0, retry: false,
-    queryFn: async ({ signal }): Promise<Row[]> => {
-      const response = await request("/api/v1/admin/flytimp", { cache: "no-store", signal })
-      if (!response.ok) throw new Error("Could not load connections.")
-      const rows: Connection[] = await response.json()
-      return rows.map(row => ({ ...row, id: row.customerId }))
-    },
-  })
-  const all = list.data ?? []
-  const usage = new Map<string, number>()
-  for (const { baseUrl } of all) if (baseUrl) usage.set(baseUrl, (usage.get(baseUrl) ?? 0) + 1)
-  const addresses = [...usage.keys()].sort((a, b) => usage.get(b)! - usage.get(a)!)
-  const matching = all.filter(row => [row.name, row.tenantId, row.baseUrl, row.flytimpCustomerName]
-    .some(field => field?.toLowerCase().includes(search.trim().toLowerCase())))
-  const category = statusCategories(all, matching, status, view)
+  const [sort, setSort] = useState(defaultSort)
+  const query = new URLSearchParams({ search, view, sort: sort.key, direction: sort.descending ? "desc" : "asc" })
+  // Include the changed connection on refresh even if its new state leaves this view.
+  const changed = useRef<string | undefined>(undefined)
+  const send = useCallback((url: string, init?: RequestInit) => {
+    const id = changed.current ?? opened
+    if (id && !url.includes("&cursor=")) url += "&customerId=" + encodeURIComponent(id)
+    return request(url, init)
+  }, [opened, request])
+  // No refresh by itself. It could close a form that is being filled in.
+  const list = useServerPages<Row, Page>("/api/v1/admin/flytimp/page", query.toString(), send, { live: false })
+  const page = list.page
+  const rows = page?.items ?? []
+  const linked = page?.linked
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  if (page && counts !== page.counts) setCounts(page.counts)
+  const options = { "": "All", ...Object.fromEntries(Object.entries(labels).filter(([key]) => key in counts || key === view)) }
   return <div className="portal-page-stack">
     <header className="portal-page-title"><h1 className="page-heading">FLYTIMP</h1></header>
     <SettingsNav active="flytimp" preview={preview} />
-    {list.isError ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
-      : !list.data ? <p>Loading FLYTIMP connections...</p>
+    {list.failure && !Object.keys(counts).length ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
       : <InventoryTable selectable={false} key={customer} noun="customers" label="FLYTIMP connections" storageKey={`styrimp:inventory:flytimp:${userId}`}
-        rows={category.rows} detailRows={all} columns={columns(now)} defaults={defaults} opened={opened}
-        category={{ ...category, label: "Connection status", change: setView }} filters={[]}
-        search={search} placeholder="Search customers or addresses" onSearch={setSearch}
+        rows={rows} total={page?.total ?? 0} detailRows={linked ? [...rows, { ...linked, id: linked.customerId }] : rows}
+        columns={columns(now)} defaults={defaults} opened={page ? opened : undefined}
+        server={{ ...list, nextCursor: page?.nextCursor ?? null }}
+        order={{ sort, change: (next?: InventorySort) => setSort(next ?? defaultSort) }}
+        category={{ initial: "", value: view, counts, options, label: "Connection status", change: setView }} filters={[]}
+        search={search} placeholder="Search customers or addresses" onSearch={value => setSearch(value.slice(0, 256))}
         clear={() => { setSearch(""); setView("") }}
         identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: row.status === "suspended" ? "Suspended" : row.tenantId, copy: row.tenantId })}
-        empty={<p className="empty-panel">{all.length ? "No matching customers. Try another name or address." : "Add a customer before setting up FLYTIMP."}</p>}
-        details={row => <ConnectionDetails key={row.id} row={row} addresses={addresses} request={request} reload={list.refetch} preview={preview} />} />}
+        empty={<p className="empty-panel">{Object.keys(counts).length > 1 ? "No matching customers. Try another name or address." : "Add a customer before setting up FLYTIMP."}</p>}
+        details={row => <ConnectionDetails key={row.id} row={row} addresses={page?.addresses ?? []} request={request}
+          reload={() => { changed.current = row.id; return list.refresh() }} preview={preview} />} />}
   </div>
 }
 

@@ -79,7 +79,7 @@ export async function proxyToPlatformApi(
   if (session?.kind === "customer" && /^\/api\/(?:v1\/)?admin(?:\/|$)/i.test(pathname))
     return new NextResponse(null, { status: 403 })
   const url = `${getPlatformApiUrl()}${options?.path ?? path}`
-  const discovery = /^\/api\/v1\/admin\/customers\/partner-center\/?$/i.test(new URL(url).pathname)
+  const discovery = /^\/api\/v1\/admin\/customers\/partner-center(?:\/page)?\/?$/i.test(new URL(url).pathname)
   const notifications = notificationLimit(url)
   const silenced = isSilencedPath(url)
   const modules = isCustomerModulesPath(options?.path ?? path)

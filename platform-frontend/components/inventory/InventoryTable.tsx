@@ -29,10 +29,12 @@ type Props<T> = {
   server?: {
     loading: boolean
     failure: string
+    /** What the server said about the failure. */
+    message?: string
     nextCursor: string | null
     more: () => void
     retry: () => void
-    exportControl: (keys: string[]) => ReactNode
+    exportControl?: (keys: string[]) => ReactNode
   }
   columns: Column<T>[]
   defaults: Layout
@@ -292,7 +294,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true })
   }, [removed])
   return <div className={styles.root} ref={surface}>
-    {server?.exportControl(layout.keys)}
+    {server?.exportControl?.(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
       <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
@@ -375,7 +377,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">Could not load {noun}. <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
     <div ref={end} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}

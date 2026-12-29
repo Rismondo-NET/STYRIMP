@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.9 · 29.12.2026
+
+### New
+
+- **Long lists open faster.** **Partner Center customers** and **FLYTIMP** load 50 rows at a time while you scroll. Search, filters, counts and order cover the full list. Partner Center is read once, not again for every search. If a page fails, your rows, search and filters stay.
+
 ## 0.4.8 · 29.12.2026
 
 ### Before you update
