@@ -22,44 +22,19 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     private const string Operations = Root + "operations/";
     internal const string NavigationLink = "@odata.navigationLink";
     internal Func<Task> CheckEnabled { get; set; } = () => Task.CompletedTask;
-    private Guid Tenant => Guid.TryParse(config["PartnerCenter:TenantId"], out var id) ? id : throw new SyncProblem("signin");
-
-    private static TimeSpan? Retry(HttpResponseMessage response) =>
-        response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow;
-
-    // HttpClient stops counting once the headers arrive. A stalled body must not hold the job lock.
     internal TimeSpan BodyTimeout { get; init; } = TimeSpan.FromMinutes(1);
+    private readonly IntegrationGraphToken credential = new(http, config, secrets, cache);
 
-    private async Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(BodyTimeout);
-        await response.Content.LoadIntoBufferAsync(1024 * 1024, timeout.Token);
-        return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(timeout.Token),
-            new JsonSerializerOptions { AllowDuplicateProperties = false });
-    }
+    private Task<JsonElement> Json(HttpResponseMessage response, CancellationToken token) =>
+        IntegrationGraphToken.Json(response, BodyTimeout, token);
 
     private async Task<string> Bearer(CancellationToken token)
     {
-        var secret = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
-        var client = config["PartnerCenter:ClientId"] ?? throw new SyncProblem("signin");
-        return await cache.GetAsync($"{Tenant}:{client}:{secret.Revision}", async () =>
+        try { return await credential.Bearer(CheckEnabled, BodyTimeout, token); }
+        catch (GraphSignInProblem problem)
         {
-            await CheckEnabled();
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"https://login.microsoftonline.com/{Tenant}/oauth2/v2.0/token")
-            {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["grant_type"] = "client_credentials", ["client_id"] = client, ["client_secret"] = secret.Value,
-                    ["scope"] = "https://graph.microsoft.com/.default"
-                })
-            };
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-            if (!response.IsSuccessStatusCode)
-                throw new SyncProblem((int)response.StatusCode is 400 or 401 or 403 ? "signin" : "temporary", Retry(response), true);
-            var json = await Json(response, token);
-            return (json.GetProperty("access_token").GetString()!, DateTime.UtcNow.AddSeconds(json.GetProperty("expires_in").GetInt32()));
-        }, token);
+            throw new SyncProblem(problem.Message, problem.Retry, problem.Status != null);
+        }
     }
 
     private static bool NoData(JsonElement json) => json.ValueKind == JsonValueKind.Object &&
@@ -78,7 +53,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         await CheckEnabled();
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        var retry = Retry(response);
+        var retry = IntegrationGraphToken.Retry(response);
         // A token issued before consent lacks the role. Ask for a new one next time.
         if ((int)response.StatusCode is 401 or 403) cache.Remove(bearer);
         if ((int)response.StatusCode is 401 or 403) throw new SyncProblem("permission", retry);
@@ -115,9 +90,9 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             await CheckEnabled();
             using var manifest = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, token);
             if ((int)manifest.StatusCode is 401 or 403) cache.Remove(bearer);
-            if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", Retry(manifest));
-            if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", Retry(manifest));
-            if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", Retry(manifest));
+            if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", IntegrationGraphToken.Retry(manifest));
+            if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", IntegrationGraphToken.Retry(manifest));
+            if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", IntegrationGraphToken.Retry(manifest));
             return (null, await Json(manifest, token), null);
         }
         return status switch
@@ -130,7 +105,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
 
     internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
-        if (manifest.GetProperty("partnerTenantId").GetGuid() != Tenant ||
+        if (manifest.GetProperty("partnerTenantId").GetGuid() != (IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin")) ||
             manifest.GetProperty("dataFormat").GetString() != "compressedJSON") throw new SyncProblem("invalid");
         var blobs = manifest.GetProperty("blobs");
         if (blobs.GetArrayLength() > 128 || blobs.GetArrayLength() != manifest.GetProperty("blobCount").GetInt32())
@@ -156,7 +131,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             await CheckEnabled();
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new SyncProblem((int)response.StatusCode is 403 or 410 ? "expired" : "temporary", Retry(response));
+                throw new SyncProblem((int)response.StatusCode is 403 or 410 ? "expired" : "temporary", IntegrationGraphToken.Retry(response));
             if (response.Content.Headers.ContentLength is not long length || length is < 18 or > PriceListReader.MaxFile ||
                 (total += length) > 512L * 1024 * 1024) throw new SyncProblem("invalid");
             var options = new FileStreamOptions
