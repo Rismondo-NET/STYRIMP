@@ -559,6 +559,16 @@ still sign in. STYRIMP keeps the stricter restrictions from the database and the
 record. A missing customer returns suspended. Review the tenant IDs, guests, people,
 roles and modules before opening access.
 
+Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
+If prompted, check the record first. Compare each customer with your current records,
+including guest roles in Entra. Resolve differences, then confirm each review. Lift
+one pause at a time or mark every customer reviewed and choose **Lift all pauses**
+when available. Refresh and review again if access changes. If a record write fails,
+check free space and permissions on the server and retry. Customers remain paused
+until the record is written.
+
+If the console is unavailable, use the server commands instead.
+
 ```bash
 cd "$ROOT/current/deploy"
 sudo ./access.sh status

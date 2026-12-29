@@ -143,7 +143,7 @@ test("every search result belongs to a shown group and has an icon", () => {
   const commands = buildCommands({ variant: "admin", roles: ["Partner.Admin"], customerId: "a", commerceMode: "self_service" }, customers)
   const groups = COMMAND_GROUPS.map((group) => group.hint)
   assert.ok(commands.every((command) => command.icon && groups.includes(command.hint)))
-  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Client secrets", "API access", "FLYTIMP", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
+  assert.deepEqual(commands.filter((command) => command.hint === "Setting").map((command) => command.label), ["Markup and customers", "Price lists", "Region", "Customer sign-in", "Client secrets", "API access", "FLYTIMP", "Notifications", "Backups", "General", "Certificate", "Platform updates"])
   // The keyboard steps through the list in this order, so it must match the groups on screen.
   const order = commands.map((command) => groups.indexOf(command.hint))
   assert.deepEqual(order, [...order].sort((left, right) => left - right))

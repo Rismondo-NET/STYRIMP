@@ -23,6 +23,8 @@ type Props<T> = {
   label: string
   storageKey: string
   rows: T[]
+  /** Server count when only a page of matching rows has loaded. */
+  total?: number
   columns: Column<T>[]
   defaults: Layout
   identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
@@ -64,15 +66,15 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
   </button>
 }
 
-function Drawer({ title, children, footer, close }: { title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
+export function Drawer({ title, children, footer, close, busy }: { busy?: boolean; title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={close}>
-    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" onClick={close}><X size={20} /></Button></header>
+  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <article>{children}</article>
     <footer>{footer}</footer>
   </dialog>
@@ -260,7 +262,12 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   // A column may grow only as far as the others keep their place in the table.
   const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
-  const close = () => setActive(undefined)
+  const close = () => {
+    setActive(undefined)
+    // A decision may have removed the launching row from the current category.
+    if (!shown.some(row => row.id === active))
+      requestAnimationFrame(() => surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true }))
+  }
   return <div className={styles.root} ref={surface}>
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
@@ -335,10 +342,10 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       })}</tbody>
     </table>}
     {space > 0 && !shown.length && props.empty}
-    <div ref={end} role="status" hidden={!space}>{shown.length} of {results.length} {noun}</div>
+    <div ref={end} role="status" hidden={!space}>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, close)}
+      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}
     </>}>{props.details(item)}</Drawer>}
   </div>
 }

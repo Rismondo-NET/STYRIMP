@@ -29,7 +29,25 @@ Read this before changing controllers, DTOs, or frontend API calls.
 
 ## Customer portal sign-in
 
-These routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
+The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
+The common prefix is `/api/v1/admin/customer-sign-in`.
+
+- GET returns `configured`, total `pending` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
+  `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
+  `oldestPendingAt` per customer only to administrators (otherwise null).
+- POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
+  from the confirmation returns 204. Stale values or enabling without an app, during suspension or
+  during a recovery pause return 409. Disabling preserves decisions and guest blocks.
+- GET `/requests` accepts optional `customerId`, `id`, `search` (up to 256 characters) and `state`
+  (an exact identity status or `Closed` for Rejected and Revoked). Returns `counts` by status before
+  filtering by state (absent means zero), `more` and up to 50 `items` in descending request time
+  and ID order. Pass the last item's UTC `requestedAt` and `id` as `before` and `beforeId` for the
+  next page. Each item adds `customerId`, `customer` (name), `tenantId`, `wasGuest` and `revision`
+  to the per-customer identity fields below.
+- GET `/{customerId}/guests` lists unlinked users belonging to that customer and home tenant
+  with `id`, `displayName`, `email` and `entraOid`. Email does not establish a match.
+
+The following customer and per-customer identity routes exist only when `CustomerPortal:ClientId` is configured. Restart the API after changing the ID.
 The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
@@ -52,7 +70,8 @@ The web server calls the status routes below directly. Its general browser proxy
 Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
 GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
 `lastSignInAt`, `decidedAt` and `guestBlocked`. POST to `/{identityId}/{action}` under this path with
-`expectedState` copied from the list. Success returns 204. Invalid input returns 400 and a stale or
+`expectedState` copied from the list. Include optional `expectedRevision` from the cross-customer list
+to reject intervening decisions even when the status stayed the same. Success returns 204. Invalid input returns 400 and a stale or
 unavailable change returns 409. Reload the list before trying again.
 
 | Action | Expected state | Additional fields |
@@ -1036,10 +1055,62 @@ missing or malformed codes keep the generic rejection message. Provider reply
 bodies, descriptions, secret values and tokens are never returned, logged or
 persisted by validation.
 
+## Partner setup
+
+`GET /api/v1/admin/setup` requires exact `Partner.Admin` (403 otherwise). The response is
+`no-store`. This read never contacts Microsoft or starts a backup. Each check returns
+true for recorded evidence, false for an open step and null when its source could not be read.
+
+| Field | Evidence |
+| --- | --- |
+| `connected` | Successful Partner Center discovery in this API process, stored tenant verification or successful inventory sync |
+| `customer` | At least one customer exists |
+| `synced` | At least one customer has a successful sync for each permitted inventory. Devices use the device sync and Licenses and Azure share the subscription sync |
+| `prices` | An active price list with rows |
+| `backup` | The host lists at least one verified backup, whatever its age |
+| `configured` | The installation has a customer app |
+| `signIn` | The customer app is configured and sign-in is enabled for an active customer |
+| `approved` | At least one approved customer identity |
+
+The checklist closes when `connected`, `customer`, `synced` and `backup` are true.
+Sign-in settings describe configuration only. Access holds and role checks still apply.
+
+## Customer access recovery
+
+The following routes under `/api/v1/admin/access-recovery` always require exact
+`Partner.Admin` and return `Cache-Control: no-store`. They also cover existing guests
+when customer sign-in is disabled.
+
+- `GET` reads the review without changing access. The response includes `state`
+  (`none`, `held` or `waiting` for a record write), nullable `since` and `reason`,
+  `recordApplied`, `needsCheck`, `unmatched`, `total`, `revision` and `customers`.
+  Each paused customer includes its ID, name, tenant ID, status, sign-in setting,
+  allowed and disabled modules, people with roles and guest restrictions, guest
+  accounts and a `fingerprint`. Guest roles come from Entra at sign-in.
+- `GET /status` returns only `{ accessPaused }` for Overview, independently of other
+  alerts. A null value means the state could not be checked.
+- `POST /check` with `{ revision, fingerprints: [] }` when `needsCheck` is true
+  checks the local record, applies restrictions or retries a pending write.
+  A trusted replacement file can only be supplied on the server.
+- `POST /open/{tenantId}` with `{ revision, fingerprints: [fingerprint] }` lifts
+  the reviewed customer's pause. `POST /open-all` requires the same body with
+  every paused customer's fingerprint exactly once, an applied record and no
+  unmatched entries. With no customers, an empty fingerprint list can lift a
+  general pause under the same conditions. Suspensions, revocations and sign-in
+  settings remain in force.
+
+Successful changes return the current review and record the actor in the audit.
+A single opening records the customer ID. A check that does not start a pause
+records `access.checked`. Refusals return 409 with `REVIEW_CHANGED`,
+`RECORD_NOT_APPLIED`, `UNMATCHED_ENTRIES` or `NOT_PAUSED`. Read again before
+confirming. A saved
+change whose access record could not be written returns 503 with
+`ACCESS_WRITE_FAILED`. Customers stay out until the record can be written.
+
 ## Attention
 
 - `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
-- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
 
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
@@ -1684,7 +1755,7 @@ Per-customer partner routes start at
 device operators can read and refresh. Only exact `Partner.Admin` can change the connection.
 The console checks the origin of writes.
 
-- `GET` includes `state`, `ready` and `readyReason`. When unlinked, `linked:false` and
+- `GET` includes `state`, `ready` and `readyReason`. Overview passes `?storedOnly=true` to read the saved summary without starting a refresh. When unlinked, `linked:false` and
   `baseUrl` give the most recently linked address or null.
   A linked response has `linked:true`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`,
   `showToCustomer`, `lastAttemptAt`, `userErrorReason` and the software status below.

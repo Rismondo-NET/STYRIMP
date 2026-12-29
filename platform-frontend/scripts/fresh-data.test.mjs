@@ -26,6 +26,9 @@ test("Overview reads the live device list once per minute, and never without acc
     } },
   }, { Date })
   const devices = async (customerId = "c1") => (await loadOverview({ audience: "customer", customerId, licensesEnabled: false, azureEnabled: false, autopilotEnabled: true })).devices
+  const partner = await loadOverview({ audience: "partner", customerId: "c1", licensesEnabled: false })
+  assert.equal(partner.devices.data, stored)
+  assert.equal(live, 0)
   assert.equal((await devices()).data.totalCount, 1)
   await devices()
   assert.equal(live, 1)

@@ -15,12 +15,11 @@ type Props = {
   pricing: Pricing[] | null
   access: Record<string, string[]>
   address: (id: string) => string
-  changing: boolean
-  problem: string
+  changes: Record<string, "saving" | "failed" | "saved" | "stale">
   toggleBilling: (customer: Customer, key: "costs" | "azure-costs", on: boolean) => void
 }
 
-const defaults = { keys: ["customer", "status", "access", "devices", "open"], widths: {}, height: 56 }
+const defaults = { keys: ["customer", "status", "devices", "access"], widths: {}, height: 56 }
 const orderingOptions = Object.fromEntries(Object.entries(orderModes).map(([key, mode]) => [key, mode.label]))
 const status = (row: Customer) => row.status.charAt(0).toUpperCase() + row.status.slice(1)
 const time = (at?: string) => at ? Date.parse(at) : null
@@ -28,7 +27,7 @@ function synced(at: string | undefined, on: boolean, failed: boolean) {
   return [formatDateTime(at, "Never"), failed && "Last sync failed", !on && "Auto-sync off"].filter(Boolean).join(" · ")
 }
 
-export default function CustomerInventory({ userId, customers, pricing, access, address, changing, problem, toggleBilling }: Props) {
+export default function CustomerInventory({ userId, customers, pricing, access, address, changes, toggleBilling }: Props) {
   const [search, setSearch] = useState("")
   const [view, setView] = useState("")
   const [ordering, setOrdering] = useState("")
@@ -83,9 +82,11 @@ export default function CustomerInventory({ userId, customers, pricing, access, 
       {(["costs", "azure-costs"] as const).map(key => <label className="customers-toggle-row" key={key}>
         {moduleLabels[key]}
         <input type="checkbox" className="customers-switch" role="switch" aria-label={`${moduleLabels[key]} for ${row.name}`}
-          disabled={changing || !!problem} checked={visibleModules(row.allowedModules).includes(key)}
+          disabled={!!changes[row.id] && changes[row.id] !== "saved"} checked={visibleModules(row.allowedModules).includes(key)}
           onChange={event => toggleBilling(row, key, event.target.checked)} />
       </label>)}
-      {problem && <p className="field-error-text" role="alert">{problem}</p>}
-    </>} actions={open} />
+      {changes[row.id] === "stale" && <p className="field-error-text" role="alert">Permissions changed for {row.name}. Reload the page to review them before trying again.</p>}
+      {changes[row.id] === "failed" && <p className="field-error-text" role="alert">Could not confirm billing access for {row.name}. Reload the page before trying again.</p>}
+      {changes[row.id] === "saved" && <p role="status">Billing access saved for {row.name}.</p>}
+    </>} actions={row => <a className="ui-button ui-button-default ui-button-size-default" href={address(row.id)}>Open customer</a>} />
 }

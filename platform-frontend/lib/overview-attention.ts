@@ -11,6 +11,7 @@ export type AttentionItem = {
   href: string
   action: string
   customer?: string
+  due?: string
   /** Says that something could not be read. It is gone after the next good read, so it cannot be silenced. */
   transient?: true
 }
@@ -74,8 +75,9 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     for (const [filter, verb, keys] of [["ending", "end", licenses.endingKeys], ["renewing", "renew", licenses.renewingKeys]] as const) {
       if (!keys?.length) continue
       const subject = keys.length === 1 ? `1 subscription ${verb}s` : `${keys.length} subscriptions ${verb}`
-      issue(`${filter}:${keys.length}:${[...keys].sort().join()}`, `${subject} within 30 days.`,
-        `${links.subscriptions}&renewal=${filter}`, `Review ${filter} subscriptions`)
+      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} within 30 days.`,
+        href: `${links.subscriptions}&renewal=${filter}`, action: `Review ${filter} subscriptions`, state: "attention",
+        due: keys.map(key => key.slice(-10)).sort()[0] })
     }
     // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
     const failed = ["failed", "error"].includes(status(licenses.licensesLastSyncStatus))
@@ -103,9 +105,24 @@ export function updateAttention(version: string, links: Pick<Links, "updates">):
   return { id: `update:${version}`, text: `STYRIMP ${version} is available.`, href: links.updates, action: "Review update", state: "attention" }
 }
 
+export function recoveryAttention(links: { recovery: string }, paused: boolean | null): AttentionItem {
+  if (paused === null) return { id: "access-recovery", state: "error", transient: true, text: "Access state could not be checked. Try again in Access recovery.", href: links.recovery, action: "Check access" }
+  return { id: "access-recovery", state: "error", transient: true, text: "Customer access is paused. Review access before customers sign in again.", href: links.recovery, action: "Review access" }
+}
+
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function storedAttention(data: { readAt: string; updateVersion?: string | null; customers: (Facts & { id: string; name: string })[] }, scope: NavigationInput): AttentionSnapshot {
+export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null }, scope: NavigationInput, readAt?: string): AttentionItem[] {
+  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin") || !customer.oldestPendingAt) return []
+  const time = Date.parse(customer.oldestPendingAt)
+  const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
+  const age = minutes < 1 ? "less than a minute" : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`
+  return [{ id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
+    text: `${customer.name} · Oldest access request received ${age} ago.`,
+    href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
+}
+
+export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
@@ -116,8 +133,10 @@ export function storedAttention(data: { readAt: string; updateVersion?: string |
       throw new Error("Incomplete alert data.")
     if (customer.devices && !customer.devices.syncedAt) missingInventory = true
     const links = buildLinks({ ...scope, customerId: customer.id })
-    return buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
+    const items = buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
+    return [...items, ...accessAttention(customer, scope, data.readAt)]
   })
+  if (data.accessPaused !== undefined && data.accessPaused !== false && scope.variant === "admin" && scope.roles.includes("Partner.Admin")) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
   if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }
 }

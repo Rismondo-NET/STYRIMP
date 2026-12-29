@@ -180,6 +180,10 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
         (await admin.GetAsync(ListPath, Token)).EnsureSuccessStatusCode();
         Assert.False(fake.Started.Task.IsCompleted);
+        var overview = await reader.GetFromJsonAsync<JsonElement>(path + "?storedOnly=true", Token);
+        Assert.False(overview.GetProperty("refreshing").GetBoolean());
+        Assert.Equal(fresh.GetProperty("summaryAt").GetString(), overview.GetProperty("summaryAt").GetString());
+        Assert.False(fake.Started.Task.IsCompleted);
         var stale = await admin.GetFromJsonAsync<JsonElement>(path, Token);
         Assert.True(stale.GetProperty("refreshing").GetBoolean());
         Assert.Equal(fresh.GetProperty("summaryAt").GetString(), stale.GetProperty("summaryAt").GetString());

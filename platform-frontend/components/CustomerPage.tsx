@@ -10,14 +10,14 @@ import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { count, percent, type Customer as Pricing, type Settings } from "@/lib/billing"
 import { useBusy } from "@/lib/busy"
-import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, switchModule, visibleModules, type ModuleKey } from "@/lib/customers"
+import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, portalAvailability, switchModule, visibleModules, type ModuleKey } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
 import { buildConsoleLinks } from "@/lib/navigation"
 import { CUSTOMER_ROLES } from "@/lib/roles"
 import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, CustomerLicenseSubscriptionsSummary, CustomerSummary } from "@/types/customers"
 
 export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
-type Notice = { tone: "success" | "error" | "info"; message: string }
+type Notice = { refresh?: boolean; tone: "success" | "error" | "info"; message: string }
 type Props = {
   detail: CustomerDetail
   /** Null when prices could not be read. */
@@ -25,15 +25,7 @@ type Props = {
   schedule: SyncSchedule | null
   request?: typeof fetch
   preview?: boolean
-}
-
-const moduleDetails: Record<ModuleKey, string> = {
-  autopilot: "View and register Autopilot devices.",
-  licenses: "View licenses and send requests.",
-  azure: "View Azure plans and subscriptions.",
-  costs: "View license estimates and renewal dates.",
-  "azure-costs": "View Azure usage estimates by subscription and service.",
-  prices: "See selling prices in the license store.",
+  added?: boolean
 }
 
 function Panel({ id, title, note, wide, children }: { id?: string; title: string; note?: ReactNode; wide?: boolean; children: ReactNode }) {
@@ -66,16 +58,17 @@ function Sync({ title, at, failed, facts, on, next, busy, running, blocked, togg
 }
 
 /** Everything that is set for one customer. */
-export default function CustomerPage({ detail: initial, pricing: initialPricing, schedule, request = fetch, preview }: Props) {
+export default function CustomerPage({ detail: initial, pricing: initialPricing, schedule, request = fetch, preview, added }: Props) {
   const router = useRouter()
   const [{ customer, users }, setDetail] = useState(initial)
+  const [priceRevision, resetPrices] = useState(0)
+  const [priceConflict, setPriceConflict] = useState(false)
   const [pricing, setPricing] = useState(initialPricing)
   // An answer can get lost although the change was saved. What the server returns after every change is what counts.
   const [source, setSource] = useState(initial)
   if (!preview && source !== initial) {
     setSource(initial)
     setDetail(initial)
-    setPricing(initialPricing)
   }
   const [working, setWorking] = useState<string | null>(null)
   const [refreshing, startRefresh] = useTransition()
@@ -111,6 +104,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
     const response = await request(path, { method, cache: "no-store", ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
       .catch(() => { throw new Error("Could not reach STYRIMP. Reload the page before trying again.") })
     const data = await response.json().catch(() => null)
+    if (response.status === 409 && path === `${base}/modules`) throw new Error("Someone changed these settings. Refresh this customer and review the saved values before trying again.")
     if (!response.ok || !data) throw new Error(data?.message || "The result could not be confirmed. Reload the page before trying again.")
     return data
   }
@@ -122,11 +116,12 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       const result = await action()
       setNotice(typeof result === "string" ? { tone: "success", message: result } : result)
     } catch (error) {
-      setNotice({ tone: "error", message: (error as Error).message })
+      const message = (error as Error).message
+      setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message: name === "modules" ? `Could not confirm portal permissions. ${message}` : message })
     } finally {
       setWorking(null)
       // The top bar and the other pages show these values too.
-      if (!preview) startRefresh(() => router.refresh())
+      if (!preview && name !== "modules" && name !== "refresh") startRefresh(() => router.refresh())
     }
   }
 
@@ -138,8 +133,14 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const reload = async () => setDetail(await send<CustomerDetail>(base, "GET"))
 
   function setModule(key: ModuleKey, on: boolean) {
-    void change(`${base}/modules`, "PATCH", { originalAllowedModules: customer.allowedModules, allowedModules: switchModule(customer.allowedModules, key, on) },
-      `${moduleLabels[key]} ${on ? "is now permitted for" : "is now hidden from"} this customer.`)
+    void run("modules", async () => {
+      const saved = await send<CustomerSummary>(`${base}/modules`, "PATCH", {
+        originalAllowedModules: customer.allowedModules, allowedModules: switchModule(customer.allowedModules, key, on),
+      })
+      if (saved.id !== customer.id || !Array.isArray(saved.allowedModules)) throw new Error("Could not confirm portal permissions. Refresh this customer.")
+      apply(saved)
+      return `${moduleLabels[key]} permission saved for ${customer.name}.`
+    })
   }
 
   const syncDevices = () => run("devices", async () => {
@@ -166,19 +167,25 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       <a className="summary-link customer-back" href={links.customers}><ChevronLeft aria-hidden="true" />All customers</a>
       <header className="autopilot-page-header">
         <div>
-          <div className="customers-detail-heading"><h1 className="page-heading">{customer.name}</h1><Badge variant={customerCondition(customer.status)}>{customer.status}</Badge></div>
+          <div className="customers-detail-heading"><h1 className="page-heading">{customer.name}</h1><Badge variant={customerCondition(customer.status)}>{customer.status.charAt(0).toUpperCase() + customer.status.slice(1)}</Badge></div>
           <p className="autopilot-stats"><span>Tenant <span className="detail-mono">{customer.tenantId}</span></span></p>
         </div>
         {customer.status === "active" || suspended ? <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button> : null}
       </header>
     </div>
-    {notice ? <p className={notice.tone === "success" ? "notice-banner notice-banner-success" : notice.tone === "info" ? "notice-banner notice-banner-info" : "notice-banner notice-banner-error"} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p> : null}
+    {added && <p className="notice-banner notice-banner-info">Adding a customer gives nobody portal access. Review permissions, then <a className="summary-link" href="#sync">sync permitted services</a>.</p>}
+    {notice ? <p className={notice.tone === "success" ? "notice-banner notice-banner-success" : notice.tone === "info" ? "notice-banner notice-banner-info" : "notice-banner notice-banner-error"} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}{" "}
+      {notice.refresh && <Button variant="outline" disabled={busy} onClick={() => void run("refresh", async () => {
+        await reload()
+        return "Customer permissions and sync settings refreshed."
+      })}>Refresh customer</Button>}</p> : null}
     {suspended ? <p className="notice-banner notice-banner-warning">Users of this customer cannot sign in. Settings can still be changed.</p> : null}
 
     <div className="customer-grid">
       <div className="customer-column">
-        <Panel id="portal-access" title="Portal access" note="Modules permitted by the partner">
-          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={modules.includes(key) && customer.disabledModules?.includes(key) ? "Turned off by the customer." : moduleDetails[key]} name={`${moduleLabels[key]} access`}
+        <Panel id="portal-access" title="Portal permissions">
+          <p className="table-secondary-text">Each switch saves your permission immediately for this customer. Customers can turn off a permitted service.</p>
+          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={portalAvailability(customer, key)} name={`${moduleLabels[key]} access`}
             checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}
             <div className="customers-toggle-row">
               <span><span className="customers-toggle-title">Software deployment</span>
@@ -209,9 +216,26 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             {mode ? <span className="field-helper-text">{mode.detail}</span> : null}
           </label>
           {pricing ? <>
-            <CustomerPriceForm key={pricesKey(pricing.customer)} settings={pricing.settings} customer={pricing.customer} busy={busy}
+            <CustomerPriceForm key={pricesKey(pricing.customer) + ":" + priceRevision} close={() => {
+              if (priceConflict) {
+                setPricing(initialPricing)
+                setPriceConflict(false)
+                setNotice(null)
+              }
+              resetPrices(value => value + 1)
+            }} settings={pricing.settings} customer={pricing.customer} busy={busy}
               save={(values, submit) => void run("save", async () => {
-                if (!preview) await submit()
+                if (!preview) {
+                  try { await submit() }
+                  catch (error) {
+                    if ((error as { status?: number }).status === 409) {
+                      setPriceConflict(true)
+                      throw new Error("Prices changed. Choose Cancel to load the latest values, then review your changes.")
+                    }
+                    throw error
+                  }
+                }
+                setPriceConflict(false)
                 const { settings } = pricing
                 setPricing({ settings, customer: { ...pricing.customer, ...values, effectiveMarket: values.market ?? settings.market, effectiveMarkup: values.markupPercent ?? settings.markupPercent,
                   effectiveAzureMarkup: values.azureMarkupPercent ?? settings.azureMarkupPercent ?? values.markupPercent ?? settings.markupPercent } })
@@ -232,7 +256,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             toggle={(syncEnabled) => void change(`${base}/licenses`, "PATCH", { syncEnabled }, `Automatic license sync is ${syncEnabled ? "on" : "off"}.`)} />
         </Panel>
       </div>
-      <Panel wide title="Users" note="Roles are assigned in Microsoft Entra">
+      <Panel wide title="People" note={<a className="summary-link" href={links.accessRequests}>Access requests</a>}>
         {users.length === 0 ? <p className="table-secondary-text">Nobody has signed in yet. Users appear here after their first sign-in.</p>
           : <div className="table-wrap"><table className="ui-table" aria-label="Customer users"><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Last known role</th></tr></thead>
             <tbody>{users.map((user) => <tr key={user.userId}><td>{user.displayName}</td><td data-label="Email">{user.email}

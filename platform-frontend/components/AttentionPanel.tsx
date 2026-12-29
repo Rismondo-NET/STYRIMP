@@ -5,7 +5,7 @@ import { Bell, CircleCheck, RefreshCw, X } from "lucide-react"
 import { buildLinks, type NavigationInput } from "@/lib/navigation"
 import { AttentionRows, SilencedRows } from "@/components/AttentionList"
 import { splitSilenced, useSilencedAlerts } from "@/lib/silenced-alerts"
-import { overviewDate, storedAttention, type AttentionSnapshot } from "@/lib/overview-attention"
+import { overviewDate, recoveryAttention, storedAttention, type AttentionSnapshot } from "@/lib/overview-attention"
 
 type Props = {
   scope: NavigationInput
@@ -40,7 +40,17 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
     async function read() {
       try {
         const response = await fetch(path, { cache: "no-store", signal: controller.signal })
-        if (!response.ok) throw new Error("Alerts unavailable.")
+        if (!response.ok) {
+          if (!admin || variant !== "admin" || customerId) throw new Error("Alerts unavailable.")
+          const { accessPaused } = await response.json()
+          if (accessPaused !== true && accessPaused !== null) throw new Error("Alerts unavailable.")
+          const links = buildLinks({ variant, roles: ["Partner.Admin"] })
+          if (!controller.signal.aborted) setResult({ items: [recoveryAttention(links, accessPaused), {
+            id: "alerts-unavailable", state: "error", transient: true, text: "Other alerts could not be loaded. Refresh alerts.",
+            href: links.attention, action: "Open Overview",
+          }] })
+          return
+        }
         const data = storedAttention(await response.json(), { customerId, variant, roles: admin ? ["Partner.Admin"] : [] })
         if (!controller.signal.aborted) setResult(data)
       } catch {
@@ -102,7 +112,7 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
                 <AttentionRows items={rows} named={!customerId} silence={silence} />
               </section>
             })}
-            {snapshot?.missingInventory ? <p role="status">Some device inventory has no saved copy. Open Overview to check live devices.</p>
+            {snapshot?.missingInventory ? <p role="status">Some device inventory has no saved copy. Open Devices to check the inventory.</p>
               : !count ? <p role="status"><CircleCheck className="state-icon is-ok" aria-hidden="true" />Nothing needs your attention</p> : null}
             <SilencedRows items={hidden} named={!customerId} silenced={silenced} restore={restore} />
           </>}

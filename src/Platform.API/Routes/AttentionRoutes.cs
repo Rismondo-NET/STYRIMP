@@ -3,6 +3,7 @@ using Platform.API.Services;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.API.Routes;
 
@@ -41,6 +42,7 @@ public static class AttentionRoutes
     // One query reads stored facts only. Only the condition IDs reach the response.
     private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, CancellationToken token)
     {
+        var accessPaused = admin && customerId == null ? await AccessRecoveryRoutes.PauseStatus(db, token) : false;
         try
         {
             var partner = viewer.IsPartnerUser && HasPartnerRole(viewer.Roles);
@@ -62,6 +64,8 @@ public static class AttentionRoutes
                 .Select(c => new
                 {
                     c.Id, c.Name, c.Status,
+                    OldestPendingAt = admin && c.Status == "active" ? db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                        .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new
                     {
                         c.LicensesSyncEnabled, c.LicensesLastSyncStatus, c.LicensesLastSyncSuccessAt,
@@ -118,7 +122,7 @@ public static class AttentionRoutes
                     .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
-                    row.Id, row.Name, row.Status, row.AzureRequests, row.Devices,
+                    row.Id, row.Name, row.Status, row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt,
@@ -130,11 +134,14 @@ public static class AttentionRoutes
                     }
                 };
             }).ToArray();
+            if (accessPaused != false)
+                return Results.Ok(new { readAt, updateVersion, customers, accessPaused });
             return Results.Ok(new { readAt, updateVersion, customers });
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
-            return JsonMessage(500, "Alerts could not be loaded. Try again in a moment.");
+            const string message = "Alerts could not be loaded. Try again in a moment.";
+            return accessPaused != false ? Results.Json(new { message, accessPaused }, statusCode: 500) : JsonMessage(500, message);
         }
     }
 }

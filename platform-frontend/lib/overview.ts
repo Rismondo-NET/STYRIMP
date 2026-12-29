@@ -1,5 +1,5 @@
 import { matchesRenewal, termKey } from "./subscription-dates.ts"
-import { buildAttention, overviewDate, staleSync, updateAttention, type AttentionItem, type LicenseSync } from "./overview-attention.ts"
+import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync } from "./overview-attention.ts"
 import { findCatalogOfferByAction, isAzurePlanSubscription } from "../components/licenses/catalog.ts"
 import type { OverviewDevices } from "../types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
@@ -8,7 +8,7 @@ import { activeSubscriptions, awaitsApproval, isOpenLicenseRequest, registration
 export type Result<T> = { data: T | null; error: string | null }
 /** ok is only used for data that was loaded completely and needs nobody. */
 export type State = "ok" | "attention" | "error" | "neutral"
-export type OverviewLinks = { overview: string; customer: string; licenses: string; subscriptions: string; orders: string; azure: string; billing: string; devices: string; registerDevice: string; updates: string }
+export type OverviewLinks = { overview: string; customer: string; licenses: string; subscriptions: string; orders: string; azure: string; billing: string; devices: string; registerDevice: string; updates: string; recovery: string }
 
 export { overviewDate, type LicenseSync }
 
@@ -26,6 +26,7 @@ export type OverviewInput = {
   /** False when the customer may only look at licenses. */
   canOrder: boolean
   canRegisterDevices: boolean
+  accessPaused?: boolean | null
   updateVersion?: string | null
   customerStatus?: string | null
   licenseSync?: LicenseSync | null
@@ -211,6 +212,7 @@ export function buildOverview(input: OverviewInput): Overview {
     azureRequests: !licensesEnabled && azureEnabled ? requestCounts : null,
     devices: autopilotEnabled ? { unidentified: devices ? unidentified : null, syncedAt: devices?.syncedAt, partial: partialDevices, savedAt } : null,
   }, links, partnerAdmin, input.readAt)
+  if (partnerAdmin && input.accessPaused !== undefined && input.accessPaused !== false) attention.unshift(recoveryAttention(links, input.accessPaused))
   if (partner && input.updateVersion) attention.push(updateAttention(input.updateVersion, links))
 
   // An empty list only means "nothing yet" when everything that feeds it was loaded.

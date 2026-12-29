@@ -66,3 +66,11 @@ test("roles are updated only for a provisioned user of the selected customer", a
   assert.equal((await (await request(base)).json()).users[0].role, "Customer.DeviceOperator")
   assert.equal(user.role, "Customer.Viewer")
 })
+
+test("a stale permission switch cannot overwrite a more recent change", async () => {
+  const request = setup()
+  const save = allowedModules => request(base + "/modules", update("PATCH", { originalAllowedModules: ["autopilot"], allowedModules }))
+  assert.equal((await save(["autopilot", "costs"])).status, 200)
+  assert.equal((await save(["autopilot", "licenses"])).status, 409)
+  assert.deepEqual((await (await request(base)).json()).customer.allowedModules, ["autopilot", "costs"])
+})

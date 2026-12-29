@@ -30,8 +30,8 @@ export type SoftwareStatus = {
   credentialExpiresAt?: string
 }
 
-export function useSoftware(id: string, partner: boolean, request: typeof fetch, fixture?: SoftwareStatus) {
-  const path = partner ? `/api/v1/admin/customers/${encodeURIComponent(id)}/flytimp` : `/api/v1/customers/${encodeURIComponent(id)}/software`
+export function useSoftware(id: string, partner: boolean, request: typeof fetch, fixture?: SoftwareStatus, storedOnly = false) {
+  const path = partner ? `/api/v1/admin/customers/${encodeURIComponent(id)}/flytimp${storedOnly ? "?storedOnly=true" : ""}` : `/api/v1/customers/${encodeURIComponent(id)}/software`
   const query = useQuery({
     queryKey: ["software", path],
     queryFn: async ({ signal }): Promise<SoftwareStatus | null> => {
@@ -52,7 +52,7 @@ function counts(summary: Summary) {
 }
 
 export function SoftwareTopic({ id, partner, href, fixture }: { id: string; partner: boolean; href?: string; fixture?: SoftwareStatus }) {
-  const { data, isError } = useSoftware(id, partner, fetch, fixture)
+  const { data, isError } = useSoftware(id, partner, fetch, fixture, partner)
   if (!isError && (!data || data.linked === false)) return null
   const report = data?.summary
   const failed = isError || data?.unavailable

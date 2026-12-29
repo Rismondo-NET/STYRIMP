@@ -848,6 +848,7 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 });
 
 app.MapLicenseRoutes();
+app.MapCustomerSignInAdminRoutes(!string.IsNullOrWhiteSpace(portalApp), JsonMessage);
 if (!string.IsNullOrWhiteSpace(portalApp)) app.MapCustomerIdentityRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
@@ -863,6 +864,8 @@ app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
+app.MapSetupRoutes(!string.IsNullOrWhiteSpace(portalApp));
+app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
 app.MapIntegrationRoutes();
