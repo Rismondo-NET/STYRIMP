@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.1 · not released yet
+## 0.4.1 · 29.12.2026
 
 ### New
 
@@ -23,6 +23,11 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - Device and license inventories sync hourly. Recent reads are reused, and Partner Center throttling pauses automatic syncs.
 - Activity records changes, failures and recoveries without repeating the same automatic sync every hour.
 - Orders and request lists update every minute while visible and when the window regains focus.
+
+### After the update
+
+- STYRIMP 0.4.0 without a GitHub token cannot find this version by itself. Install it once as described in [Update manually](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.1/docs/INSTALL.md#update-manually). Later updates need no token.
+- Customers that already see Billing keep License billing. Turn on Azure billing for each customer that may see Azure usage.
 
 ## 0.4.0 · 29.12.2026
 
