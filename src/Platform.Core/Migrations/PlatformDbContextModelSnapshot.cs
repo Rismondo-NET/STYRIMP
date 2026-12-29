@@ -357,6 +357,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("completed");
 
+                    b.Property<int>("FailureCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("failure_count");
+
                     b.Property<string>("OperationId")
                         .HasColumnType("text")
                         .HasColumnName("operation_id");
@@ -364,6 +368,14 @@ namespace Platform.Core.Migrations
                     b.Property<DateTimeOffset?>("PollAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("poll_at");
+
+                    b.Property<string>("Problem")
+                        .HasColumnType("text")
+                        .HasColumnName("problem");
+
+                    b.Property<DateTimeOffset?>("RetryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("retry_at");
 
                     b.Property<DateTimeOffset?>("StartedAt")
                         .HasColumnType("timestamp with time zone")
@@ -377,12 +389,14 @@ namespace Platform.Core.Migrations
                         new
                         {
                             Period = "current",
-                            Completed = false
+                            Completed = false,
+                            FailureCount = 0
                         },
                         new
                         {
                             Period = "last",
-                            Completed = false
+                            Completed = false,
+                            FailureCount = 0
                         });
                 });
 

@@ -85,7 +85,9 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         if (!response.IsSuccessStatusCode)
         {
             try { if (NoData(await Json(response, token))) return default; }
-            catch (JsonException) { }
+            // A broken or stalled error body must not hide the status and its waiting time.
+            catch (Exception ex) when (!token.IsCancellationRequested &&
+                ex is JsonException or HttpRequestException or IOException or OperationCanceledException) { }
             throw new SyncProblem((int)response.StatusCode == 400 ? "rejected" : "temporary", retry);
         }
         if (operation == null)

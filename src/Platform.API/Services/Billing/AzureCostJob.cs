@@ -45,7 +45,8 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             // A period that keeps failing must not stop the other one from refreshing.
             var due = new DateTimeOffset(now.UtcDateTime.AddHours(-3).Date.AddHours(3), TimeSpan.Zero);
             if (state.RequestedAt != null || state.LastAttemptAt < due)
-                await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false), token);
+                await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
+                    .SetProperty(x => x.RetryAt, (DateTimeOffset?)null), token);
             state.LastAttemptAt = now;
             state.NextAttemptAt = now.AddMinutes(5);
             state.RequestedAt = null;
@@ -55,29 +56,30 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         client.CheckEnabled = () => Check(db, generation, token);
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
         var deadline = now.AddMinutes(2);
-        SyncProblem? issue = null;
-        var failed = new HashSet<string>();
         foreach (var period in new[] { "current", "last" })
         {
             db.ChangeTracker.Clear();
             try
             {
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
-                if (op.Completed || op.PollAt > DateTimeOffset.UtcNow) continue;
+                if (op.Completed || op.PollAt > DateTimeOffset.UtcNow || op.RetryAt > DateTimeOffset.UtcNow) continue;
                 await Period(op, currency, generation, deadline, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
                 var problem = ex as SyncProblem ?? new SyncProblem(ex is HttpRequestException or OperationCanceledException ? "temporary" : "invalid");
-                if (issue == null || problem.Code is "permission" or "signin") issue = problem;
-                failed.Add(period);
-                var restart = problem.Code != "temporary";
-                // Keep Microsoft's waiting time for this period, also when someone asks for a sync earlier.
-                var wait = problem.Retry > TimeSpan.Zero ? DateTimeOffset.UtcNow + problem.Retry : null;
-                await db.Set<AzureCostOperation>().Where(x => x.Period == period)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.OperationId, x => restart ? null : x.OperationId)
-                        .SetProperty(x => x.StartedAt, x => restart ? null : x.StartedAt).SetProperty(x => x.PollAt, wait), token);
+                db.ChangeTracker.Clear();
+                var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
+                op.FailureCount++;
+                op.Problem = problem.Code;
+                if (problem.Code != "temporary") op.OperationId = null;
+                if (op.OperationId == null) op.StartedAt = null;
+                var failedAt = DateTimeOffset.UtcNow;
+                op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
+                op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
+                    failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
+                await db.SaveChangesAsync(token);
             }
         }
         db.ChangeTracker.Clear();
@@ -86,14 +88,13 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var status = await db.Set<AzureCostSync>().SingleAsync(token);
         if (!status.Enabled || status.Generation != generation) return;
         now = DateTimeOffset.UtcNow;
-        var daily = new DateTimeOffset(now.UtcDateTime.Date.AddHours(3), TimeSpan.Zero);
-        if (daily <= now) daily = daily.AddDays(1);
         var pending = await db.Set<AzureCostOperation>().Where(x => !x.Completed).ToListAsync(token);
-        var backoff = daily;
+        // Show what needs an administrator before what passes by itself.
+        var issue = pending.Where(x => x.Problem != null).OrderBy(x => x.Problem is "permission" or "signin" ? 0 : 1).FirstOrDefault()?.Problem;
         if (issue != null)
         {
-            status.Problem = issue.Code;
-            status.UserErrorReason = issue.Code switch
+            status.Problem = issue;
+            status.UserErrorReason = issue switch
             {
                 "permission" => "Microsoft refused access to partner billing. Check the integration app permission.",
                 "signin" => "The integration app could not sign in. Check its credentials.",
@@ -102,10 +103,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 "temporary" => "Microsoft billing is temporarily unavailable. The sync will retry.",
                 _ => "The usage export could not be verified. Stored estimates are unchanged for the affected period."
             };
-            status.FailureCount++;
-            if (issue.Code is not ("permission" or "signin"))
-                backoff = now.AddMinutes(Math.Min(240, 5 << Math.Min(status.FailureCount - 1, 6)));
-            if (status.FailureCount == 1)
+            if (status.FailureCount++ == 0)
                 await audit.WriteAsync(null, null, "billing.azure_sync.failed", "azure_sync", null, "failure", new { status.Problem }, token);
         }
         else if (pending.Count == 0)
@@ -117,14 +115,17 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 await audit.WriteAsync(null, null, "billing.azure_sync.recovered", "azure_sync", null, "success", new { }, token);
             status.FailureCount = 0;
         }
-        // Wake for the first period that may continue. A waiting time holds back only its own period.
-        status.NextAttemptAt = pending.Select(x =>
-        {
-            var next = failed.Contains(x.Period) ? backoff : now.AddMinutes(5);
-            return x.PollAt is { } poll && (poll > next || !failed.Contains(x.Period)) ? poll : next;
-        }).Append(daily).Min();
+        // Wake for the first period that may continue. A delay holds back only its own period.
+        status.NextAttemptAt = pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
+            .Append(Daily(now)).Min();
         await db.SaveChangesAsync(token);
         await finish.CommitAsync(token);
+    }
+
+    private static DateTimeOffset Daily(DateTimeOffset now)
+    {
+        var next = new DateTimeOffset(now.UtcDateTime.Date.AddHours(3), TimeSpan.Zero);
+        return next > now ? next : next.AddDays(1);
     }
 
     private async Task Period(AzureCostOperation op, string currency, int generation, DateTimeOffset deadline, CancellationToken token)
@@ -145,7 +146,9 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 finally { foreach (var part in parts) await part.DisposeAsync(); }
                 op.Completed = true;
                 op.OperationId = null;
-                op.PollAt = op.StartedAt = null;
+                op.PollAt = op.RetryAt = op.StartedAt = null;
+                op.FailureCount = 0;
+                op.Problem = null;
                 await Save(op, generation, token);
                 return;
             }

@@ -22,7 +22,10 @@ namespace Platform.Core.Migrations
                     operation_id = table.Column<string>(type: "text", nullable: true),
                     started_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     completed = table.Column<bool>(type: "boolean", nullable: false),
-                    poll_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
+                    poll_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                    retry_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                    failure_count = table.Column<int>(type: "integer", nullable: false),
+                    problem = table.Column<string>(type: "text", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -100,11 +103,11 @@ namespace Platform.Core.Migrations
 
             migrationBuilder.InsertData(
                 table: "azure_cost_operations",
-                columns: new[] { "period", "completed", "operation_id", "poll_at", "started_at" },
+                columns: new[] { "period", "completed", "failure_count", "operation_id", "poll_at", "problem", "retry_at", "started_at" },
                 values: new object[,]
                 {
-                    { "current", false, null, null, null },
-                    { "last", false, null, null, null }
+                    { "current", false, 0, null, null, null, null, null },
+                    { "last", false, 0, null, null, null, null, null }
                 });
 
             migrationBuilder.InsertData(

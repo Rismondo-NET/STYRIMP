@@ -39,8 +39,12 @@ public sealed class AzureCostOperation
     [Column("operation_id")] public string? OperationId { get; set; }
     [Column("started_at")] public DateTimeOffset? StartedAt { get; set; }
     [Column("completed")] public bool Completed { get; set; }
+    /// <summary>Waiting time set by Microsoft. A manual sync respects it.</summary>
     [Column("poll_at")] public DateTimeOffset? PollAt { get; set; }
-
+    /// <summary>Own delay after a failure. A manual sync or the next daily run ends it.</summary>
+    [Column("retry_at")] public DateTimeOffset? RetryAt { get; set; }
+    [Column("failure_count")] public int FailureCount { get; set; }
+    [Column("problem")] public string? Problem { get; set; }
 }
 
 [Table("azure_costs"), PrimaryKey(nameof(SnapshotId), nameof(CustomerId), nameof(AzureSubscriptionId), nameof(UsageDate), nameof(Service))]

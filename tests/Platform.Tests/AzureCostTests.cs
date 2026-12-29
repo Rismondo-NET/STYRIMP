@@ -73,12 +73,20 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         foreach (var enabled in new[] { false, true })
             (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
         await Due();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureCount, 0).SetProperty(x => x.Problem, (string?)null));
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureCount, 0)
+                .SetProperty(x => x.LastAttemptAt, (DateTimeOffset?)null)
+                .SetProperty(x => x.Problem, (string?)null).SetProperty(x => x.UserErrorReason, (string?)null));
+        });
         return admin;
     }
 
     private Task Due() => host.UseDatabaseAsync(async db =>
     {
-        await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, (DateTimeOffset?)null));
+        await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, (DateTimeOffset?)null)
+            .SetProperty(x => x.RetryAt, (DateTimeOffset?)null));
         return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
     });
 
@@ -222,6 +230,41 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
         await Run(fake);
         Assert.Equal(2, exports);
+    }
+
+    [Fact]
+    public async Task Refused_period_waits_for_the_day_while_an_outage_retries_soon()
+    {
+        var admin = await Start();
+        var requests = new List<string>();
+        using var fake = new Fake(async request =>
+        {
+            var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+            requests.Add(period);
+            return new(period == "current" ? HttpStatusCode.Forbidden : HttpStatusCode.ServiceUnavailable);
+        });
+        Task<int> Set(DateTimeOffset? last) => host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().Where(x => x.Period == "last")
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RetryAt, last)));
+        await Run(fake);
+        var next = await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().Select(x => x.NextAttemptAt).SingleAsync());
+        Assert.True(next < DateTimeOffset.UtcNow.AddMinutes(6));
+        await Set(null);
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        await Run(fake);
+        Assert.Equal(["current", "last", "last"], requests);
+        Assert.Equal("permission", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("problem").GetString());
+    }
+
+    [Fact]
+    public async Task Stalled_error_body_keeps_the_waiting_time()
+    {
+        using var fake = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            { Headers = { RetryAfter = new(TimeSpan.FromHours(5)) }, Content = new Stalled() }));
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache, TimeSpan.FromMilliseconds(50))
+            .Step("current", "EUR", null, Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+        Assert.Equal(TimeSpan.FromHours(5), error.Retry);
     }
 
     [Fact]

@@ -55,7 +55,8 @@ public static class AzureCostRoutes
                 state.NextAttemptAt = enabled ? DateTimeOffset.UtcNow : null;
                 // PollAt stays, so switching off and on cannot skip Microsoft's waiting time.
                 await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
-                    .SetProperty(x => x.OperationId, (string?)null).SetProperty(x => x.StartedAt, (DateTimeOffset?)null), token);
+                    .SetProperty(x => x.OperationId, (string?)null).SetProperty(x => x.StartedAt, (DateTimeOffset?)null)
+                    .SetProperty(x => x.RetryAt, (DateTimeOffset?)null), token);
                 await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
                     enabled ? "billing.azure_sync.enabled" : "billing.azure_sync.disabled", "azure_sync", null, "success", new { }, token);
                 await tx.CommitAsync(token);
