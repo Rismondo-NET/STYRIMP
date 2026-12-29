@@ -5,8 +5,9 @@ use STYRIMP with multifactor authentication (MFA), block other resources in
 that directory and block legacy sign-in even to STYRIMP.
 
 **STYRIMP does not check or change these settings today.** This guide follows
-Microsoft documentation. No live tenant was used. A first sign-in can already
-activate customer access. Use a test customer with no real data.
+Microsoft documentation. No live tenant was used. While **Settings > Customer sign-in > New guests**
+is on, a first sign-in can already activate customer access. Turn it on only
+while you add guests. Use a test customer with no real data.
 
 ## Before you start
 
@@ -175,7 +176,9 @@ Follow the [legacy authentication guide](https://learn.microsoft.com/en-us/entra
    consent for themselves, so check that an administrator granted the app's permissions.
    Remove other app assignments, including those through groups. Never give
    a guest a partner or directory administrator role.
-4. Send the test guest the [direct app link](https://learn.microsoft.com/en-us/entra/external-id/add-users-administrator) for redemption.
+4. Turn on **Settings > Customer sign-in > New guests** in STYRIMP, otherwise the first sign-in is refused.
+   Turn it off again once the guest has signed in. The guest keeps access.
+   Send the test guest the [direct app link](https://learn.microsoft.com/en-us/entra/external-id/add-users-administrator) for redemption.
    Wait until enforcement and the checks below succeed before repeating these
    steps for customers. For each customer, verify group membership and assignment
    before sharing the link.
@@ -227,7 +230,7 @@ access has ended. Check existing sessions as well as a fresh sign-in.
 
 To undo the pilot:
 
-1. Suspend the test customer in STYRIMP and disable the test guest. Verify that
+1. Turn off **New guests**, suspend the test customer in STYRIMP and disable the test guest. Verify that
    access has stopped.
 2. Check **every** member of the portal guest group. Continue only when the group
    has no enabled member. Otherwise turning off the block opens the partner

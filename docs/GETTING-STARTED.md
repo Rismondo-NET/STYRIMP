@@ -186,10 +186,13 @@ For existing guest access, customer staff sign in to the staff app as guests of 
 2. For each guest, work through [Prepare the guest before sending the invitation](GUEST-ISOLATION.md#prepare-the-guest-before-sending-the-invitation). It covers MFA, the invitation without a message, the group and the direct assignment of one customer role (`Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` or `Customer.Admin`), and the direct link.
 3. Run [Test, then enforce](GUEST-ISOLATION.md#test-then-enforce) before you repeat this for further customers.
 
+**Settings > Customer sign-in > New guests** must be on before a new guest signs in for the first time. It is off in a new installation. While it is off, a customer role in Entra alone gives no new guest access. Turn it off again once your guests have signed in. They keep their access.
+
 A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organisation, not from the e-mail domain. Then:
 
 | Situation | What happens |
 | --- | --- |
+| **New guests** is off and STYRIMP does not know the guest | The guest sees "Your account is not set up in this portal. Ask your partner for access." Nothing is created |
 | The tenant is not in STYRIMP and Partner Center confirms it | STYRIMP creates the customer with **Devices** only and records it in the activity log. Adding the customer first is optional. Do step 4 of section 7 for it |
 | Partner Center says it is not your customer | The guest sees "Your organisation is not registered. Please contact your partner." Nothing is created |
 | Partner Center could not be reached | The guest sees "Sign-in not finished". Nothing is created. Try again later |

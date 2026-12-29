@@ -12,7 +12,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
   const credentials = createClientSecretsFixtureRequest(initial)
   let configured = initial.credentials[2].configured
   const customers = autopilotCustomers.map((c, i) => ({
-    id: c.id, name: c.name, status: c.status, enabled: (configured || mode === "unreadable") && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready"),
+    id: c.id, name: c.name, status: c.status, enabled: (configured || mode === "unreadable") && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready" && mode !== "stale"),
   }))
   const states: State[] = ["Pending", "Pending", "Approved", "Suspended", "Rejected", "Revoked"]
   const people = Array.from({ length: mode === "empty" ? 0 : mode === "pages" ? 111 : states.length }, (_, i): Person => {
@@ -29,6 +29,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
     }
   })
   let stale = mode === "stale"
+  let newGuests = mode === "ready"
   return async (input, init) => {
     if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
     if (mode === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
@@ -62,10 +63,11 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       } else {
         const customer = customers.find(c => pathname === signInPath + "/" + c.id)
         if (customer) customer.enabled = body.enabled
+        else if (pathname.endsWith("/new-guests") && !conflict) newGuests = body.enabled
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
-    if (pathname === signInPath) return Response.json({ configured, pending: people.filter(p => p.status === "Pending").length,
+    if (pathname === signInPath) return Response.json({ configured, newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
         approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
     if (pathname.endsWith("/guests")) return Response.json([{ id: "guest", displayName: "Example Guest", email: "person1@example.test", entraOid: "guest-001" }])

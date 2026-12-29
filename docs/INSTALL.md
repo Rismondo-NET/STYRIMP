@@ -634,7 +634,8 @@ sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-2026010
 
 Customer sign-in, existing sessions and customer mail pause during the review. Staff can
 still sign in. STYRIMP keeps the stricter restrictions from the database and the access
-record. A missing customer returns suspended. Review the tenant IDs, guests, people,
+record. A missing customer returns suspended. **New guests** is off after a restore, because the
+backup can be older than your decision. Guests who first signed in after the backup need it on once more. Review the tenant IDs, guests, people,
 roles and modules before opening access.
 
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
@@ -667,7 +668,7 @@ takes more than six hours, customers are paused as after a restore. Check and op
 
 After restoring a **whole-machine snapshot**, keep the server isolated and run
 `sudo ./access.sh pause` before reconnecting it. A snapshot can roll back the database
-and the live record together. STYRIMP cannot detect this. Check later changes against
+and the live record together. STYRIMP cannot detect this. Check later changes, including **New guests**, against
 a newer copy or your own records. A database loss just after a change can also lose
 that decision if the record had not yet been written. The same applies as long as a full disk prevents
 writing, so free the space soon. Customers stay out until then. `restore.sh` always pauses access, a

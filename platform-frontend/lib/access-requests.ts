@@ -8,7 +8,7 @@ export type SignInCustomer = {
   id: string; name: string; status: string; enabled: boolean; paused: boolean
   pending: number; approved: number; oldestPendingAt: string | null
 }
-export type SignInSettings = { configured: boolean; pending: number; customers: SignInCustomer[] }
+export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
 export type Person = {
   id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
   displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean

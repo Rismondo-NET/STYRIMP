@@ -19,7 +19,9 @@ export async function checkFlytimp({ visit, resize, evaluate, wait }) {
     await resize(width)
     await visit("customer?customerId=cust-switcher-0")
     await wait(toggle + "?.disabled")
-    assert.equal(await evaluate('!!document.querySelector("#software")'), false)
+    for (const fact of ["Connection · Not set up", "Saved report · No saved report", "Customer portal · Hidden"]) {
+      assert.ok(await evaluate(`document.querySelector("#software").innerText.includes("${fact}")`))
+    }
     const href = await evaluate('document.querySelector("#portal-access a[href*=flytimp]").getAttribute("href")')
     assert.equal(href, "/preview/flytimp?customerId=cust-switcher-0&setup=1")
     await visit(href.slice("/preview/".length))
@@ -51,8 +53,12 @@ export async function checkFlytimp({ visit, resize, evaluate, wait }) {
     assert.equal(await evaluate(drawer + '.innerText.includes("Replace credential")'), false)
     await visit("customer?customerId=cust-switcher-1")
     await wait(toggle + "?.checked")
+    for (const fact of ["Connection · Needs attention", "ago", "Customer portal · Visible"]) {
+      assert.ok(await evaluate(`document.querySelector("#software").innerText.includes("${fact}")`))
+    }
     await evaluate(toggle + ".click()")
     await wait(toggle + "?.disabled && !" + toggle + ".checked")
+    assert.ok(await evaluate('document.querySelector("#software").innerText.includes("Customer portal · Hidden")'))
     assert.ok(await evaluate('!!document.querySelector("#software a[href*=flytimp]")'))
     assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"))
   }

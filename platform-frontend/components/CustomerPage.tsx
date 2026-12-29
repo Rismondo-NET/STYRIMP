@@ -1,5 +1,6 @@
 "use client"
 
+import { FlytimpStatus } from "./FlytimpStatus"
 import { SoftwareSummary, useSoftware } from "@/components/Software"
 import { useEffect, useState, useTransition, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
@@ -90,7 +91,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const software = useSoftware(customer.id, true, request)
   const status = software.isError ? null : software.data
   useEffect(() => {
-    if (status?.linked && window.location.hash === "#software") document.getElementById("software")?.scrollIntoView()
+    if (status?.linked !== undefined && window.location.hash === "#software") document.getElementById("software")?.scrollIntoView()
   }, [status?.linked, customer.id])
   const settings = links.flytimp + "&setup=1"
   const changeSoftware = (showToCustomer?: boolean) => run("software", async () => {
@@ -135,7 +136,9 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
 
   const apply = (summary: CustomerSummary) => setDetail((current) => ({ ...current, customer: { ...current.customer, ...summary } }))
   const change = (path: string, method: string, body: unknown, message: string) => run("save", async () => {
-    apply(await send<CustomerSummary>(path, method, body))
+    const saved = await send<CustomerSummary>(path, method, body)
+    apply(saved)
+    if (saved.status !== customer.status) await software.refetch()
     return message
   })
   const reload = async () => setDetail(await send<CustomerDetail>(base, "GET"))
@@ -199,7 +202,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
               <span><span className="customers-toggle-title">Software deployment</span>
                 <span className="table-secondary-text">{!status
                   ? software.isError ? "Could not load software access. Reload the page." : "Checking software access..."
-                  : status.readyReason || status.userErrorReason || "Show software deployment reports in the portal."}
+                  : "Allow software reports in the customer portal."}
                   {status && !status.ready && <> <a className="summary-link" href={settings}>Set up in Settings</a></>}
                 </span>
               </span>
@@ -210,8 +213,10 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             </div>
           </div>
         </Panel>
-        {status?.linked && <Panel id="software" title="Software deployment">
-          <SoftwareSummary data={status} settings={settings} disabled={busy || suspended} refresh={() => void changeSoftware()} />
+        {status && <Panel id="software" title="Software deployment">
+          <FlytimpStatus data={status} active={customer.status === "active"} />
+          {(status.readyReason || status.userErrorReason) && <p className="table-secondary-text">{status.readyReason || status.userErrorReason}</p>}
+          {status.linked && <SoftwareSummary data={status} settings={settings} disabled={busy || suspended} refresh={() => void changeSoftware()} />}
         </Panel>}
       </div>
       <div className="customer-column">

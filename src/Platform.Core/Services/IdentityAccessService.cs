@@ -55,6 +55,13 @@ namespace Platform.Core.Services
             if (!isPartnerTenantUser)
             {
                 if (await dbContext.Access.IsHeldAsync(cancellationToken)) throw new AccessRejectedException(AccessRecovery.Message);
+                // Before Partner Center is asked and before a customer could be created.
+                if (!isPartnerUser && await IsRefusedNewGuestAsync(input, cancellationToken))
+                {
+                    // Someone moved to customer sign-in is no new guest and needs the right hint.
+                    await CheckGuestAsync(input, cancellationToken);
+                    throw await RefuseNewGuestAsync();
+                }
                 customer = await FindOrVerifyCustomerAsync(input.TenantId, cancellationToken);
 
                 if (customer == null)
@@ -90,7 +97,7 @@ namespace Platform.Core.Services
             // While any customer is still under review, an unknown one may have been suspended after the backup.
             if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
             {
-                await dbContext.Access.Lock(cancellationToken);
+                await dbContext.Access.LockAsync(cancellationToken);
                 if (await dbContext.Customers.AnyAsync(c => c.AccessHold, cancellationToken))
                     throw new AccessRejectedException(AccessRecovery.Message);
             }
@@ -102,6 +109,18 @@ namespace Platform.Core.Services
             var user = await dbContext.Users.FirstOrDefaultAsync(
                 u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId,
                 cancellationToken);
+            // The final decision, under the lock that the switch takes: once it is off, no sign-in already on its way adds anyone.
+            if (!isPartnerUser && (customer == null || dbContext.Entry(customer).State == EntityState.Detached || user?.CustomerId != customer.Id))
+            {
+                await dbContext.Access.LockAsync(cancellationToken);
+                if (!await dbContext.AccessStates.AnyAsync(s => s.NewGuests, cancellationToken))
+                {
+                    // Nothing of the sign-in stays, only the record of the refusal.
+                    await transaction.RollbackAsync(cancellationToken);
+                    dbContext.ChangeTracker.Clear();
+                    throw await RefuseNewGuestAsync();
+                }
+            }
             var isProvisioned = user == null;
             var now = DateTime.UtcNow;
             user ??= new User { Id = Guid.NewGuid(), EntraOid = input.EntraOid, HomeTenantId = input.TenantId, CreatedAt = now };
@@ -163,6 +182,13 @@ namespace Platform.Core.Services
                 IsProvisioned = isProvisioned,
                 IsPartnerUser = isPartnerUser
             };
+
+            async Task<AccessRejectedException> RefuseNewGuestAsync()
+            {
+                logger.LogWarning("A new guest of tenant {TenantId} was refused because new guests are off", input.TenantId);
+                await RejectAsync(Guid.Empty, "new_guest");
+                return new AccessRejectedException("Your account is not set up in this portal. Ask your partner for access.");
+            }
 
             Task RejectAsync(Guid customerId, string reason) => auditService.WriteAsync(
                 customerId, Guid.Empty, "user.login.rejected", "User", Guid.Empty, "failure", new { reason, tid = input.TenantId }, cancellationToken);
@@ -294,6 +320,12 @@ namespace Platform.Core.Services
             var match = known.FirstOrDefault(c => CustomerVerification.IsSameTenant(c.TenantId, tenantId));
             return match == null ? null : await dbContext.Customers.FirstOrDefaultAsync(c => c.Id == match.Id, cancellationToken);
         }
+
+        /// <summary>A guest is known once a user record links them to an existing customer. Without one, the switch decides.</summary>
+        private async Task<bool> IsRefusedNewGuestAsync(AuthenticatedUserInput input, CancellationToken token) =>
+            !await dbContext.Users.AnyAsync(u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId &&
+                dbContext.Customers.Any(c => c.Id == u.CustomerId), token)
+            && !await dbContext.AccessStates.AnyAsync(s => s.NewGuests, token);
 
         private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
         {

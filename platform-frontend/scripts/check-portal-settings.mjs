@@ -44,6 +44,15 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await visit("customer-sign-in?mode=ready")
     await wait('document.querySelector("tbody input[role=switch]")')
     await noSelection()
+    const guests = 'document.querySelector("label input[role=switch]")'
+    for (const next of ["off", "on"]) {
+      assert.equal(await evaluate(guests + ".checked"), next === "off")
+      await evaluate(guests + ".click()")
+      await wait(`${button(`Turn ${next} new guests`)}`)
+      await evaluate(button(`Turn ${next} new guests`) + ".click()")
+      await wait(`!document.querySelector(".modal-card") && document.body.innerText.includes("New guests turned ${next}.")`)
+    }
+    assert.ok(await evaluate(guests + '.getAttribute("aria-label") === "New guests" && !!document.getElementById(' + guests + '.getAttribute("aria-describedby"))'))
     assert.ok(await evaluate(`[...document.querySelectorAll('tbody input[role=switch], th button, button[aria-pressed], input[type=search]')]
       .filter(e => e.offsetWidth).every(e => e.offsetWidth >= 44 && e.offsetHeight >= 44)`))
     await search("Contoso")
@@ -58,6 +67,17 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await wait('document.querySelector(".modal-card")')
     assert.ok(await evaluate('!document.querySelector("dialog[open] article")'))
   }
+  // A refused change is an alert, and the focus never gets lost behind the closed dialog.
+  await visit("customer-sign-in?mode=stale")
+  await wait('document.querySelector("label input[role=switch]")')
+  await evaluate('document.querySelector("label input[role=switch]").focus()')
+  await click("label input[role=switch]")
+  await wait(button("Turn on new guests"))
+  await evaluate(`{ const b = ${button("Turn on new guests")}; b.click(); b.click() }`)
+  await wait('!document.querySelector(".modal-card") && document.querySelector(".notice-banner-error[role=alert]")')
+  assert.ok(await evaluate('document.activeElement !== document.body && !document.querySelector("label input[role=switch]").checked'))
+  await visit("customer-sign-in?mode=paused")
+  await wait('document.querySelector("label input[role=switch]:disabled")')
   for (const page of ["general", "customer-modules"]) {
     await visit(page)
     const toggle = 'document.querySelector("input[role=switch]")'

@@ -32,12 +32,17 @@ Read this before changing controllers, DTOs, or frontend API calls.
 The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
 The common prefix is `/api/v1/admin/customer-sign-in`.
 
-- GET returns `configured`, total `pending` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
+- GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
+  customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
   `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
   `oldestPendingAt` per customer only to administrators (otherwise null).
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
   during a recovery pause return 409. Disabling preserves decisions and guest blocks.
+- POST `/new-guests` with `expectedEnabled` and the opposite `enabled` returns 204. It decides whether a guest
+  with a customer role in Entra, whom STYRIMP does not link to a customer yet, is set up at the first sign-in.
+  When off, `/api/auth/sync-login` answers 403 for such a guest and creates neither user nor customer. Known guests, staff and
+  customer sign-in requests are not affected. A stale value or turning it on during a recovery pause returns 409.
 - GET `/requests` accepts optional `customerId`, `id`, `search` (up to 256 characters) and `state`
   (an exact identity status or `Closed` for Rejected and Revoked). Returns `counts` by status before
   filtering by state (absent means zero), `more` and up to 50 `items` in descending request time
@@ -691,7 +696,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 |--------|-------|--------|
 | GET | `/api/me` | Legacy alias of `/api/v1/me` |
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
-| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), or when the organisation is unknown or suspended, 500 when it could not be checked |
+| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
 | GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |
@@ -1828,6 +1833,10 @@ without contacting FLYTIMP or starting a refresh. Each row has `customerId`, `na
 `status`, `linked`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`, `showToCustomer`,
 `summaryAt`, `lastAttemptAt`, `userErrorReason`, `state`, `ready` and `readyReason`.
 Unlinked customers have null connection details and visibility off.
+The list and partner status may also include `portalVisible`. This indicates whether the report
+is available to signed-in customer users. It requires `showToCustomer`, active customer status
+and no installation or customer access hold. Software has no separate portal module switch.
+A failed refresh does not withdraw access to a saved report.
 
 The list and partner status share the same readiness rules. A successful report is required.
 A rejected or unreadable credential, a customer mismatch or an expiry date before today in

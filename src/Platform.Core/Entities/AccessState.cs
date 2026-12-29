@@ -15,4 +15,6 @@ public sealed class AccessState
     [Column("pending_write")] public bool PendingWrite { get; set; }
     // Counter of the record when the pending write began. A full disk can delay several changes.
     [Column("written")] public long Written { get; set; }
+    // Off: an app role in Entra alone does not set up a guest whom STYRIMP does not know yet.
+    [Column("new_guests")] public bool NewGuests { get; set; }
 }

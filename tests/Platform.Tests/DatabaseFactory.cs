@@ -85,6 +85,8 @@ public sealed class DatabaseFactory : IAsyncLifetime
         {
             await database.Database.MigrateAsync();
             await database.Access.RunAsync("migrate");
+            // A new installation starts with new guests off. NewGuestTests covers that, the other tests use first sign-ins.
+            await database.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, true));
             await database.AuditEvents.Where(e => e.Action == "access.initialized").ExecuteDeleteAsync();
             return true;
         });

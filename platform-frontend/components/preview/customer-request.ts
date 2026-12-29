@@ -32,7 +32,10 @@ export function createCustomerFixtureRequest(
     const path = new URL(String(input), "http://preview.invalid").pathname
     const method = init?.method || "GET"
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {}
-    if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()])
+    const withVisibility = (link: ReturnType<typeof connection>) => ({
+      ...link, portalVisible: link.showToCustomer && customers.some(item => item.id === link.customerId && item.status === "active"),
+    })
+    if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()].map(withVisibility))
     if (path === "/api/v1/admin/customers/verify" && method === "POST") {
       const name = body.tenantId?.endsWith("000005") ? "Cedar Logistics" : body.tenantId?.endsWith("000004") ? "Fabrikam Services" : "Preview customer"
       return /^[\da-f-]{36}$/i.test(body.tenantId) ? Response.json({ name }) : error("Enter a valid Microsoft Entra tenant ID.")
@@ -68,7 +71,7 @@ export function createCustomerFixtureRequest(
       })
       else if (method === "POST") Object.assign(link, { ready: true, state: "ready", readyReason: null, userErrorReason: null })
       software.set(customer.id, link)
-      return method === "DELETE" ? Response.json({ message: "Revoke the credential in FLYTIMP too." }) : Response.json(link)
+      return method === "DELETE" ? Response.json({ message: "Revoke the credential in FLYTIMP too." }) : Response.json(withVisibility(link))
     }
     if (!suffix && method === "GET") return Response.json({ customer, users: users[customer.id] || [] })
     if (!suffix && method === "PATCH" && typeof body.enabled === "boolean") {
