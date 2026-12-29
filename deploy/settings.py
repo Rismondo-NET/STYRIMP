@@ -221,7 +221,7 @@ def main():
     require(len(sys.argv) == 1)
     with (settings.private / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        require(not any((settings.private / name).exists() for name in ("journal", "certificate-journal")))
+        require(not any((settings.private / name).exists() for name in ("journal", "certificate-journal", "restore-journal")))
         if not (settings.private / "backup-journal").exists():
             settings.run(lock.fileno())
 

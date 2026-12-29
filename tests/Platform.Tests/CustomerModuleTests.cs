@@ -140,6 +140,12 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path, new { original, enabledModules = new[] { "azure" } }, Token)).StatusCode);
         Assert.Single(await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.CustomerId == customer.Id && e.Action == "customer.disabled_modules.changed").ToListAsync(Token)));
     }
+}
+
+// Downgrading drops the installation counter. Keep this database separate from sign-in tests.
+public sealed class CustomerModuleMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task Azure_markup_round_trip_preserves_license_rates_and_portal_access()

@@ -45,7 +45,8 @@ public sealed partial class PartnerCenterAdapter(
             {
                 IsCustomer = false,
                 ProviderErrorRaw = ex.ProviderErrorRaw,
-                IsTransientError = true
+                IsTransientError = true,
+                IsCredentialRejected = true
             };
         }
         catch (PartnerCenterApiException ex)
@@ -269,7 +270,7 @@ public sealed partial class PartnerCenterAdapter(
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var signingIn = IsDeviceGroupPath(relativePath);
+            var signingIn = IsDeviceGroupPath(relativePath) || IsCustomerLookupPath(relativePath);
             try
             {
                 var token = await AcquireTokenAsync(cancellationToken);
@@ -924,6 +925,10 @@ public sealed partial class PartnerCenterAdapter(
 
         return (token, DateTime.UtcNow.AddSeconds(expiresIn));
     }
+
+    /// <summary>The single-customer lookup used to verify a tenant. Only its sign-in is read as a refusal of the app.</summary>
+    private static bool IsCustomerLookupPath(string relativePath) =>
+        relativePath.Split('/') is ["", "customers", { Length: > 0 }] && relativePath.IndexOfAny(['?', '#', '\\']) < 0;
 
     public static bool IsDeviceGroupPath(string relativePath)
     {

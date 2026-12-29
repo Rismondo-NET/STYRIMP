@@ -42,7 +42,7 @@ fi
 STYRIMP_ENV_FILE="$STYRIMP_INSTALL_ROOT/$STYRIMP_PROJECT.env"
 # An interrupted update may resume with the previous release's saved scripts.
 if [ "$STYRIMP_PROJECT" = skye ]; then export SKYE_INSTALL_ROOT="$STYRIMP_INSTALL_ROOT"; fi
-unset UPDATE_GITHUB_TOKEN UPDATE_REPOSITORY trial_file STYRIMP_CERT_STAGING
+unset UPDATE_GITHUB_TOKEN UPDATE_REPOSITORY trial_file restore_trial STYRIMP_CERT_STAGING
 
 require_root() {
   [ "$(id -u)" -eq 0 ] || die "Run this script as root (for example with sudo)."
@@ -106,6 +106,8 @@ compose_in() (
   if [ -n "${trial_file:-}" ]; then
     export STYRIMP_VERSION=update-trial
     set -- -f "$trial_file" "$@"
+  elif [ -n "${restore_trial:-}" ]; then
+    set -- -f "$restore_trial" "$@"
   fi
   docker compose --project-name "$STYRIMP_PROJECT" --env-file "$config" -f "$release_dir/deploy/docker-compose.yml" "$@"
 )
@@ -251,6 +253,7 @@ lock_maintenance() {
     [ ! -e "$STYRIMP_PRIVATE/journal" ] || die "An update needs recovery first. See docs/INSTALL.md."
     [ ! -e "$STYRIMP_PRIVATE/settings-journal" ] || die "Recover general settings first. See docs/INSTALL.md."
     [ ! -e "$STYRIMP_PRIVATE/certificate-journal" ] || die "Recover the certificate change first. See docs/INSTALL.md."
+    [ "${restoring:-}" = 1 ] || [ ! -e "$STYRIMP_PRIVATE/restore-journal" ] || die "A restore was interrupted. Run restore.sh --recover first."
   fi
 }
 
@@ -318,4 +321,47 @@ refresh_updater() {
     rm -f "$STYRIMP_INSTALL_ROOT/update/backup-result.json" "$STYRIMP_INSTALL_ROOT/update/checks.json" "$STYRIMP_INSTALL_ROOT/update/settings-result.json" "$STYRIMP_INSTALL_ROOT/update/status.json" "$STYRIMP_INSTALL_ROOT/update/certificate-host.json"
     warn "Console updates are unavailable. Check Python 3 and systemd. Manual updates still work."
   fi
+}
+
+# Writes one backup set into a folder (without the database if there is none, "$3" = missing), notes its checksums and reads every archive to the end.
+write_backup_set() {
+  local folder="$1" stamp="$2" name
+  local files=("styrimp-storage-$stamp.tar.gz")
+  # Capture credentials under the same flock used by .NET FileShare.None.
+  # Do this before pg_dump so the database snapshot includes their prepare audit.
+  if grep -q 'client_secrets:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.yml"; then
+    log "Backing up encrypted client credentials"
+    files+=("styrimp-client-secrets-$stamp.tar.gz")
+    compose run --rm --no-deps -T --entrypoint sh api -c \
+      'umask 077; exec flock -x -w 30 "${CLIENT_SECRETS_ROOT:?}"/client-secrets.lock tar --exclude=./client-secrets.lock -czf - -C "${CLIENT_SECRETS_ROOT:?}" .' \
+      > "$folder/styrimp-client-secrets-$stamp.tar.gz"
+  fi
+  if [ "${3:-}" != missing ]; then
+    log "Backing up database '$(env_value POSTGRES_DB)'"
+    files+=("styrimp-db-$stamp.dump")
+    compose exec -T postgres pg_dump -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Fc > "$folder/styrimp-db-$stamp.dump"
+    if grep -q 'access_record:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.yml"; then
+      name="styrimp-access-$stamp.json"
+      # Atomic replacement makes this one complete revision. A lost volume must not prevent a database backup.
+      # shellcheck disable=SC2016
+      compose run --rm --no-deps -T --entrypoint sh api -ec 'file="${ACCESS_RECORD_ROOT:?}/current.json"; if [ -f "$file" ]; then cat "$file"; fi' > "$folder/$name" || : > "$folder/$name"
+      if [ -s "$folder/$name" ]; then
+        files+=("$name")
+      else
+        rm -f "$folder/$name"
+        warn "No access record to copy. Run access.sh status before relying on this backup."
+      fi
+    fi
+  fi
+  log "Backing up uploaded files"
+  compose run --rm --no-deps -T --entrypoint sh api -c 'exec tar -czf - -C "${STORAGE_ROOT:?}" .' \
+    > "$folder/styrimp-storage-$stamp.tar.gz"
+  (cd "$folder" && sha256sum "${files[@]}") > "$folder/styrimp-checksums-$stamp.sha256"
+  for name in "${files[@]}"; do
+    case "$name" in
+      *.json) test -s "$folder/$name" ;;
+      *.dump) compose exec -T postgres pg_restore --file=/dev/null < "$folder/$name" ;;
+      *) tar -tzf "$folder/$name" > /dev/null ;;
+    esac
+  done
 }

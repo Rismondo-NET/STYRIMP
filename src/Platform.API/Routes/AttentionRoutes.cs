@@ -19,7 +19,7 @@ public static class AttentionRoutes
         }).RequireAuthorization().OpenToDeviceOperators();
 
         app.MapGet("/api/v1/customers/{customerId:guid}/attention", (Guid customerId, HttpContext context, UpdateExchange updates, PlatformDbContext db, CancellationToken token) =>
-            ReadAsync(db, customerId, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token)).RequireAuthorization().RequireCustomerScope().OpenToDeviceOperators();
+            ReadAsync(db, customerId, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token)).RequireAuthorization().RequireCustomerScope().OpenToCustomers().OpenToDeviceOperators();
 
         SilencedAlertRoutes.Map(app);
         return app;

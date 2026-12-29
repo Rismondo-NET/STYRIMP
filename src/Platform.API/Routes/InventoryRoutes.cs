@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
@@ -12,7 +13,7 @@ public static class InventoryRoutes
         {
             var devices = area == "devices";
             app.MapPost("/api/v1/customers/{customerId:guid}/" + area + "/refresh", RefreshAsync)
-                .RequireAuthorization().RequireCustomerScope().RequireModule(devices ? "autopilot" : "licenses");
+                .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(devices ? "autopilot" : "licenses");
             var partner = app.MapPost("/api/v1/admin/customers/{customerId:guid}/" + area + "/refresh",
                 (Guid customerId, HttpContext context, InventoryRefresh refresh) =>
                 {
@@ -47,6 +48,6 @@ public static class InventoryRoutes
                 await db.AuditEvents.Where(e => e.CustomerId == customerId && e.Action == "autopilot.partner_center_sync.completed")
                     .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
             return Results.Ok(new { items, totalCount = items.Count, syncedAt, automatic });
-        }).RequireAuthorization().RequireCustomerScope().RequireModule("autopilot");
+        }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
     }
 }

@@ -82,10 +82,18 @@ class Backups:
 
     def files(self, stamp, prefix="styrimp"):
         require(re.fullmatch(r"[0-9]{8}-[0-9]{6}", stamp))
-        return [self.folder / (prefix + "-" + name.format(stamp)) for name in FILES]
+        paths = [self.folder / (prefix + "-" + name.format(stamp)) for name in FILES]
+        record = self.folder / f"{prefix}-access-{stamp}.json"
+        if os.path.lexists(record):
+            paths.append(record)
+        return paths
+
+    def checksums(self, stamp):
+        # Releases up to 0.4.2 wrote none, so a missing file does not make a set incomplete.
+        return self.folder / f"styrimp-checksums-{stamp}.sha256"
 
     def collision(self, stamp):
-        return any(os.path.lexists(p) for prefix in PREFIXES for p in self.files(stamp, prefix))
+        return any(os.path.lexists(p) for prefix in PREFIXES for p in [*self.files(stamp, prefix), self.checksums(stamp)])
 
     def inventory(self):
         dumps = [(p.stem.split("-", 2)[2], prefix) for prefix in PREFIXES
@@ -105,7 +113,7 @@ class Backups:
     def finalize(self, stamp):
         # backup.sh has checked every archive. Only these exact inodes are ever eligible for removal.
         paths = self.files(stamp)
-        if not paths[-1].exists():  # First upgrade from a release without the credential volume.
+        if not paths[3].exists():  # First upgrade from a release without the credential volume.
             return
         parts = [identity(p) for p in paths]
         sync(self.folder)
@@ -121,6 +129,8 @@ class Backups:
                 continue
             for path in reversed(old):
                 path.unlink()
+            if prefix == "styrimp":
+                self.checksums(key).unlink(missing_ok=True)
             self.marker(key).unlink()
         sync(self.folder)
         sync(self.private)
@@ -260,7 +270,7 @@ def main():
         require(not args)
         with (root / ".updater/lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            require(not any((root / ".updater" / name).exists() for name in ("journal", "certificate-journal", "settings-journal")))
+            require(not any((root / ".updater" / name).exists() for name in ("journal", "certificate-journal", "settings-journal", "restore-journal")))
             Backups(root).run(lock.fileno())
 
 

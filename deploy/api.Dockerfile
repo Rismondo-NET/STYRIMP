@@ -14,9 +14,10 @@ RUN test "$APP_UID" = 1654 \
     && test "$(id -g app)" = 1654 \
     && groupadd -g 1400 styrimp-secrets \
     && usermod -aG styrimp-secrets app \
-    && mkdir -p /var/lib/styrimp/storage /var/lib/styrimp/client-secrets \
+    && mkdir -p /var/lib/styrimp/access-record /var/lib/styrimp/storage /var/lib/styrimp/client-secrets \
     && chown -R "$APP_UID" /var/lib/styrimp \
     && chown "$APP_UID":1400 /var/lib/styrimp/client-secrets \
+    && chmod 0700 /var/lib/styrimp/access-record \
     && chmod 2750 /var/lib/styrimp/client-secrets
 COPY --from=build /app ./
 COPY LICENSE THIRD-PARTY-NOTICES.md platform-frontend/public/third-party-licenses.txt ./

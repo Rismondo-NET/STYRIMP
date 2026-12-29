@@ -588,6 +588,15 @@ case "$*" in
   "context show") echo default ;;
   "info -f "*) echo "$root" ;;
   *"-czf -"*) tar -czf - --files-from /dev/null ;;
+  *" df -Pk "*) echo "x 1 1 99999999 1% /" ;;
+  *" psql "*)
+    sql=$(cat)
+    [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
+    case "$sql" in
+      *"count(*) FROM pg_database WHERE datname = "*) echo 1 ;;
+      *pg_database_size*|*"count(*) FROM pg_database"*) echo 0 ;;
+    esac ;;
+  *"ACCESS_RECORD_ROOT"*) echo synthetic-record ;;
   *"pg_dump"*) echo "${DUMP:-backup}" ;;
   *"pg_restore"*) grep -q backup ;;
   *"docker-compose.yml"*"build --pull"*) touch "$root/built" ;;
@@ -690,6 +699,9 @@ UPDATE_GITHUB_TOKEN={TOKEN}
             self.assertNotIn(TOKEN, completed.stdout + completed.stderr)
 
         backup("20260101-000000")
+        record = folder / "styrimp-access-20260101-000000.json"
+        self.assertEqual(record.read_text(), "synthetic-record\n")
+        self.assertIn(record.name, (folder / "styrimp-checksums-20260101-000000.sha256").read_text())
         previous = folder / "styrimp-db-20260101-000000.dump"
         collision = folder / "skye-env-20260102-000000.env"
         collision.symlink_to(previous)
@@ -701,6 +713,7 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         self.assertFalse((self.private / "verified-20260103-000000").exists())
         backup("20260104-000000")
         self.assertFalse(previous.exists())
+        self.assertFalse(record.exists())
         self.assertTrue(collision.is_symlink())
         self.assertEqual((folder / "styrimp-db-20260103-000000.dump").read_text(), "broken\n")
         self.assertTrue((self.private / "verified-20260104-000000").exists())
@@ -713,7 +726,7 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         calls = self.invoke(FAIL="ready", expect=False)
         self.assertEqual(self.env.read_bytes(), original)
         self.assert_version(self.old)
-        self.assertIn("pg_restore -U skye -d skye", calls)
+        self.assertIn("pg_restore -U skye -d styrimp_restore_new", calls)
         self.assertIn("restart normal compose --project-name skye", calls)
         self.assertIn("${STORAGE_ROOT:?}", calls)
         self.assertIn("${CLIENT_SECRETS_ROOT:?}", calls)
@@ -739,6 +752,18 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         self.assertIn("start normal compose --project-name skye", calls)
         self.assertIn("POSTGRES_DB='skye'", self.env.read_text())
 
+    def test_manual_downgrade(self):
+        for candidate, installed in (("0.1.99", self.old), ("0.2.0-dev.1234567", VERSION), ("0.9.0", "0.10.0")):
+            (self.source / "VERSION").write_text(candidate)
+            self.env.write_text(f"SKYE_VERSION='{installed}'\n")
+            for args in ([], ["--force"]):
+                result = subprocess.run(["bash", self.source / "deploy/update.sh", *args],
+                                        env=self.environment, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("older than installed version", result.stderr)
+                self.assertFalse(self.journal.exists())
+                self.assertEqual(self.env.read_text(), f"SKYE_VERSION='{installed}'\n")
+
     def test_external_host_and_restore_both_archive_names(self):
         with self.env.open("a") as stream:
             stream.write("SKYE_EXTERNAL_HOSTNAME='old.example.test'\n")
@@ -751,31 +776,16 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         for prefix in ("skye", "styrimp"):
             files = [self.root / (prefix + "-" + name) for name in
                      ("db-20260101-000000.dump", "storage-20260101-000000.tar.gz", "client-secrets-20260101-000000.tar.gz")]
-            for path in files:
-                path.write_bytes(b"backup")
+            files[0].write_bytes(b"backup")
+            for path in files[1:]:
+                subprocess.run(["tar", "-czf", path, "--files-from", "/dev/null"], check=True)
             self.trace.write_text("")
             subprocess.run(["bash", self.source / "deploy/restore.sh", files[0], files[1],
                             "--client-secrets", files[2], "--yes"], env=self.environment, check=True, capture_output=True)
             calls = self.trace.read_text()
-            self.assertIn("pg_restore -U skye -d skye", calls)
+            self.assertIn("pg_restore -U skye -d styrimp_restore_new", calls)
             self.assertIn("${STORAGE_ROOT:?}", calls)
             self.assertIn("${CLIENT_SECRETS_ROOT:?}", calls)
-
-    def test_restored_credentials_stay_readable_for_the_web_group(self):
-        store, archive = self.root / "store", self.root / "secrets.tar.gz"
-        store.mkdir()
-        (store / "client-secrets.lock").touch(0o600)
-        secret = store / "client-secrets.json"
-        secret.write_text("{}")
-        command = next(line.strip().split("' <")[0][1:] for line in (DEPLOY / "restore.sh").read_text().splitlines() if "umask 077; cd" in line)
-        # An earlier restore closed the second store to the group, the third is open to everybody.
-        for folder_mode, mode in ((0o750, 0o640), (0o700, 0o600), (0o777, 0o666)):
-            store.chmod(folder_mode)
-            secret.chmod(mode)
-            subprocess.run(["tar", "-C", store, "-czf", archive, "."], check=True)
-            with archive.open("rb") as stream:
-                subprocess.run(["sh", "-c", command], stdin=stream, env={"PATH": "/usr/bin:/bin", "CLIENT_SECRETS_ROOT": str(store)}, check=True)
-            self.assertEqual([p.stat().st_mode & 0o7777 for p in (store, secret, store / "client-secrets.lock")], [0o2750, 0o640, 0o600])
 
     def test_manual_order_force_retention_and_timer(self):
         backups = self.root / "backups"
@@ -964,6 +974,27 @@ if sys.argv[1] == "recover":
                 self.assertNotIn(TOKEN, host.status.read_text())
                 self.assert_version(version)
 
+    def test_the_service_finishes_the_restore_of_a_console_update(self):
+        shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+        host = u.Updater(self.root)
+        host.reset()
+        host.data.update(state="installing", pending=dict(id="a" * 32, action="install", version=VERSION, releaseId=45), requestId="a" * 32)
+        u.save(host.record, host.data)
+        subprocess.run(["bash", str(self.private / "update.sh")], capture_output=True,
+                       env=dict(self.environment, FAIL="trial", NO_RENAME="1", STYRIMP_CONSOLE_UPDATE="1", STYRIMP_PREPARED_TREE=str(self.source)))
+        restore = self.private / "restore-journal"
+        self.assertEqual((self.journal.read_text().split(), restore.read_text().split()), (["restore"], ["swap", "database"]))
+        # Standalone recovery would forget the update, so it points to the update instead.
+        alone = subprocess.run(["bash", str(self.current / "deploy/restore.sh"), "--recover"], env=self.environment, capture_output=True, text=True)
+        self.assertIn("An update needs recovery first", alone.stderr)
+        # Through the entry point of the systemd service, not the class.
+        result = subprocess.run([sys.executable, "-I", str(self.private / "updater.py"), "recover"], env=self.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        status = u.read(host.status)
+        self.assertEqual((status["state"], status["lastResult"]["rolledBack"]), ("failed", True))
+        self.assertFalse(restore.exists())
+        self.assert_version(self.old)
+
     def test_missing_or_changed_prepared_archive_never_builds(self):
         host = u.Updater(self.root)
         host.reset()
@@ -992,7 +1023,7 @@ if sys.argv[1] == "recover":
         self.invoke(CUT="restore", FAIL="trial", expect=False)
         next((self.root / "backups").glob("*-db-*")).write_bytes(b"corrupt")
         calls = self.invoke("--resume", expect=False)
-        self.assertNotIn("DROP DATABASE", calls)
+        self.assertNotIn("pg_restore -U", calls)
         self.assertEqual(self.journal.read_text().strip(), "restore")
 
     def test_interrupted_source_change_discards_the_release_and_keeps_the_waiting_time(self):

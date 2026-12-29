@@ -280,7 +280,9 @@ def install(args):
         pending = JOURNAL / ENV.name
         if not pending.exists() and not ENV.exists():
             raise Problem(f"Missing {ENV}. Restore it from backup or run {UNINSTALL}.")
-        answers = config(pending if pending.exists() else ENV)
+        saved_path = pending if pending.exists() else ENV
+        answers = config(saved_path)
+        saved = answers.copy()
         if args.config:
             print(f"attention  Ignoring {args.config.resolve()}. Using saved answers.")
         old = answers.get("STYRIMP_VERSION")
@@ -331,6 +333,11 @@ def install(args):
         if not args.non_interactive and input("Install Docker as shown? Type yes [no]: ") != "yes":
             print("Cancelled. The unfinished installation remains unchanged.")
             return
+    if resume:
+        if not q.check_credentials(answers, args.non_interactive, resume=True,
+                                   retained=retained or (JOURNAL / "retained").exists()):
+            print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
+            return
     STEP = "configuration"
     if not ROOT.exists():
         ROOT.mkdir(parents=True, mode=0o755)
@@ -341,6 +348,15 @@ def install(args):
         cleanup()
         if resume != (JOURNAL.is_dir() or REMOVED.exists()) or (not resume and ENV.exists()) or set(journals()) - {"install-journal"}:
             raise Problem("Installation state changed. Check status and retry.")
+        if resume and saved != answers:
+            if config(saved_path) != saved:
+                raise Problem("Saved answers changed. Restart setup to check the latest values.")
+            lines = saved_path.read_text().splitlines()
+            for i, line in enumerate(lines):
+                key = line.partition("=")[0]
+                if key in answers and answers[key] != saved[key]:
+                    lines[i] = f"{key}='{answers[key]}'"
+            certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)
         if retained:
@@ -423,6 +439,12 @@ def install(args):
         certificate.sync(PRIVATE)
     print("Installed. Local API and web ready. Waiting for Entra setup or verification.")
     print("Console", a["STYRIMP_PUBLIC_URL"])
+    print(f"Save a protected copy of {ENV} off this machine now.")
+    print("If setup generated the encryption key, this file holds its only copy.")
+    if not (PRIVATE / "installed/retained").exists():
+        print("Daily backups are off. Turn them on in Settings > Backups.")
+    else:
+        print("Check the daily backup schedule in Settings > Backups.")
     if a["STYRIMP_TLS"] == "internal":
         print("Lab TLS. Compare the CA SHA-256 fingerprint before trusting its public root.")
         fingerprint = guest.output(*shell("compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt | "
@@ -432,12 +454,12 @@ def install(args):
     q.redirects(a)
     print("""Entra > App registrations > Authentication > Web. Add the URI above.
 Expose access_as_user. Have an admin review permissions and grant admin consent.
-Enterprise applications > Users and groups. Assign Partner.Admin to the admin.
+Enterprise applications > Users and groups. Assign Partner Admin (Partner.Admin) to the admin.
 Other roles: Partner.DeviceOperator, Customer.Admin, Customer.Viewer,
 Customer.DeviceOperator, Customer.LicenseManager and Customer.BillingReader.
 Sign in as Partner.Admin. Open Customers and view an approved test customer.
 If empty, add an approved test tenant with device changes off, then view it.
-Entra and Partner Center have not been tested. See docs/INSTALL.md.""")
+Interactive sign-in and Partner Center access have not been tested. See docs/INSTALL.md.""")
 
 
 def service_state(service):
@@ -851,5 +873,9 @@ if __name__ == "__main__":
         else:
             if STEP in ("preflight", "review"):
                 print("No installation changes made.", file=sys.stderr)
-        print("Retry", guest.command(ROOT, sys.argv[1], *sys.argv[2:]), file=sys.stderr)
+        if isinstance(exc, q.ResumeCorrection):
+            options = [arg for arg in sys.argv[2:] if arg != "--non-interactive"]
+            print("Retry without --non-interactive:", guest.command(ROOT, "install", *options), file=sys.stderr)
+        else:
+            print("Retry", guest.command(ROOT, sys.argv[1], *sys.argv[2:]), file=sys.stderr)
         sys.exit(130 if interrupted else 1)

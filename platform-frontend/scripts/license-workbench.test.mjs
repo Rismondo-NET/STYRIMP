@@ -22,6 +22,7 @@ test("drafts are private to the user, tenant and audience, and unowned drafts ar
 
 test("subscription changes follow the current status in both editors", () => {
   assert.deepEqual(subscriptionChanges(" Active "), ["change_quantity", "suspend", "cancel"])
+  assert.deepEqual(subscriptionChanges(" Active ", true), ["suspend", "cancel"])
   assert.deepEqual(subscriptionChanges("SUSPENDED"), ["reactivate"])
   for (const status of [null, "unknown", "ended", "not_returned", "deleted"]) assert.deepEqual(subscriptionChanges(status), [])
 })

@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +18,7 @@ internal static class SilencedAlertRoutes
 
     internal static void Map(IEndpointRouteBuilder app)
     {
-        var routes = app.MapGroup("/api/v1/attention").RequireAuthorization().OpenToDeviceOperators();
+        var routes = app.MapGroup("/api/v1/attention").RequireAuthorization().OpenToCustomers().OpenToDeviceOperators();
         routes.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;

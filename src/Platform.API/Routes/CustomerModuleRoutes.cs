@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -14,7 +15,7 @@ public static class CustomerModuleRoutes
     public static void MapCustomerModuleRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> jsonMessage)
     {
         var modules = app.MapGroup("/api/v1/customers/{customerId:guid}")
-            .RequireAuthorization().RequireCustomerScope();
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers();
         modules.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;

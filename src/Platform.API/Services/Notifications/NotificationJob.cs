@@ -27,9 +27,13 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             await using (var tx = await db.Database.BeginTransactionAsync(token))
             {
                 var now = DateTimeOffset.UtcNow;
+                var held = await db.Access.IsHeldAsync(token);
                 var due = await db.NotificationOutbox.FromSql($"""
                     SELECT * FROM notification_outbox
                     WHERE due_at <= {now} AND status IN ('waiting', 'sending')
+                    AND (decision IS NULL OR (NOT {held} AND EXISTS (
+                        SELECT FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id
+                        WHERE a.id = notification_outbox.request_id AND NOT c.access_hold)))
                     ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                     """).ToListAsync(token);
                 if (due.Count == 0) return;

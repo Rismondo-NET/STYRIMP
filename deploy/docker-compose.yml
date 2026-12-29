@@ -19,6 +19,7 @@ x-api-environment: &api-environment
   # false stops the daily device sync and the validation of uploaded files.
   Hangfire__ServerEnabled: ${BACKGROUND_JOBS_ENABLED:-true}
   STORAGE_ROOT: /var/lib/styrimp/storage
+  ACCESS_RECORD_ROOT: /var/lib/styrimp/access-record
   CLIENT_SECRETS_ROOT: /var/lib/styrimp/client-secrets
   CLIENT_SECRETS_ENCRYPTION_KEY: ${CLIENT_SECRETS_ENCRYPTION_KEY:?Set CLIENT_SECRETS_ENCRYPTION_KEY in the installation environment}
 
@@ -48,6 +49,7 @@ services:
     pull_policy: never
     command: ["--migrate"]
     volumes:
+      - access_record:/var/lib/styrimp/access-record
       - client_secrets:/var/lib/styrimp/client-secrets
     environment: *api-environment
     restart: "no"
@@ -80,6 +82,7 @@ services:
       - ${STYRIMP_INSTALL_ROOT:-${SKYE_INSTALL_ROOT:-/opt/styrimp}}/update:/var/lib/styrimp/update:ro,z
       - ${STYRIMP_INSTALL_ROOT:-${SKYE_INSTALL_ROOT:-/opt/styrimp}}/update/inbox:/var/lib/styrimp/update/inbox:rw,z
       - storage:/var/lib/styrimp/storage
+      - access_record:/var/lib/styrimp/access-record
       - client_secrets:/var/lib/styrimp/client-secrets
     depends_on:
       migrate:
@@ -141,6 +144,7 @@ services:
       - web
 
 volumes:
+  access_record:
   client_secrets:
   pgdata:
   storage:

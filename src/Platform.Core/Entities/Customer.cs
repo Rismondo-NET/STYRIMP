@@ -22,6 +22,12 @@ public class Customer
     [Column("status")]
     public string Status { get; set; } = "active";
 
+    [System.Text.Json.Serialization.JsonIgnore, Column("access_hold")]
+    public bool AccessHold { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore, Column("portal_sign_in_enabled")]
+    public bool PortalSignInEnabled { get; set; }
+
     [Column("allowed_modules")]
     public string[] AllowedModules { get; set; } = ["autopilot"];
 

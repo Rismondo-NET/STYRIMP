@@ -94,6 +94,7 @@ export type LicenseSubscriptionSummaryItem = {
   noEndDate?: boolean
   cancellationAllowedUntilDate?: string | null
   isAzurePlan: boolean
+  isUsageBased?: boolean
   lastSeenAt: string
 }
 
