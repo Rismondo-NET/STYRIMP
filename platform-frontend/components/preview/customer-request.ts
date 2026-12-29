@@ -8,6 +8,7 @@ export function createCustomerFixtureRequest(
   initialUsers: Record<string, CustomerProvisionedUser[]>,
 ): typeof fetch {
   const customers = structuredClone(initialCustomers)
+  for (const customer of customers) Object.assign(customer, { disabledModules: ["licenses"] })
   function connection(item: CustomerListItem, state: string) {
     const linked = state !== "not_configured"
     const problem = state === "needs_attention" ? "The FLYTIMP credential has expired or was revoked. Replace it." : null
@@ -33,7 +34,8 @@ export function createCustomerFixtureRequest(
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {}
     if (path === "/api/v1/admin/flytimp") return Response.json([...software.values()])
     if (path === "/api/v1/admin/customers/verify" && method === "POST") {
-      return /^[\da-f-]{36}$/i.test(body.tenantId) ? Response.json({ name: "Preview customer" }) : error("Enter a valid Microsoft Entra tenant ID.")
+      const name = body.tenantId?.endsWith("000005") ? "Cedar Logistics" : body.tenantId?.endsWith("000004") ? "Fabrikam Services" : "Preview customer"
+      return /^[\da-f-]{36}$/i.test(body.tenantId) ? Response.json({ name }) : error("Enter a valid Microsoft Entra tenant ID.")
     }
     if (path === "/api/admin/customers") {
       if (method === "GET") return Response.json(customers)
@@ -78,6 +80,8 @@ export function createCustomerFixtureRequest(
       return Response.json(customer)
     }
     if (suffix === "/modules" && method === "PATCH" && Array.isArray(body.allowedModules)) {
+      if (body.originalAllowedModules && JSON.stringify([...body.originalAllowedModules].sort()) !== JSON.stringify([...customer.allowedModules].sort()))
+        return error("Permissions changed. Refresh this customer.", 409)
       customer.allowedModules = body.allowedModules
       return Response.json(customer)
     }

@@ -66,15 +66,15 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
   </button>
 }
 
-export function Drawer({ title, children, footer, close }: { title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
+export function Drawer({ title, children, footer, close, busy }: { busy?: boolean; title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={close}>
-    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" onClick={close}><X size={20} /></Button></header>
+  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <article>{children}</article>
     <footer>{footer}</footer>
   </dialog>

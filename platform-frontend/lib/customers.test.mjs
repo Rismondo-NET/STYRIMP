@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { deviceSyncFailed, licenseSyncFailed, matchesCustomer, switchModule, visibleModules } from "./customers.ts"
+import { portalAvailability, deviceSyncFailed, licenseSyncFailed, matchesCustomer, switchModule, visibleModules } from "./customers.ts"
 
 test("a sync counts as failed only until a later one succeeds", () => {
   assert.equal(deviceSyncFailed({}), false)
@@ -28,4 +28,12 @@ test("customer filters combine tenant or name with ordering, either sync and sav
   assert.ok(!matchesCustomer(row, "", "self_service", "", ""))
   assert.ok(!matchesCustomer(row, "", "", "", "azure-costs"))
   assert.ok(!matchesCustomer({ ...row, licensesLastSyncStatus: "success" }, "", "", "failed", ""))
+})
+
+test("partner permissions, customer opt-outs and suspension all affect portal availability", () => {
+  const active = { status: "active", allowedModules: ["licenses", "costs"], disabledModules: ["COSTS"] }
+  assert.equal(portalAvailability(active, "licenses"), "Available in customer portal")
+  assert.match(portalAvailability(active, "costs"), /^Permitted · Customer turned this off$/)
+  assert.match(portalAvailability(active, "azure"), /^Not permitted by you$/)
+  assert.match(portalAvailability({ ...active, status: "suspended" }, "licenses"), /Closed until the customer is active/)
 })

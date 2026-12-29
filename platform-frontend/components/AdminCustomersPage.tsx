@@ -1,21 +1,15 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { useRouter } from "next/navigation"
+import { AddCustomer } from "./PartnerCenterCustomers"
 import CustomerInventory from "./CustomerInventory"
 import type { Customer as Pricing } from "@/lib/billing"
-import { moduleLabels, switchModule } from "@/lib/customers"
+import { switchModule } from "@/lib/customers"
 import { buildLinks } from "@/lib/navigation"
-import { Plus, X } from "lucide-react"
+import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { CustomerListItem } from "@/types/customers"
-
-type CreateFormState = {
-  name: string
-  tenantId: string
-  licenseBilling?: boolean
-  azureBilling?: boolean
-}
 
 type Props = {
   userId: string
@@ -26,6 +20,7 @@ type Props = {
   customersUnavailable?: boolean
   request?: typeof fetch
   preview?: boolean
+  onAdded?: (customer: CustomerListItem) => void
 }
 
 async function readJson<T>(response: Response): Promise<T | null> {
@@ -33,17 +28,11 @@ async function readJson<T>(response: Response): Promise<T | null> {
 }
 
 /** Every customer at a glance. Everything about one of them is on its own page. */
-export default function AdminCustomersPage({ userId, customerId, customers, pricing, customersUnavailable, request = fetch, preview }: Props) {
+export default function AdminCustomersPage({ userId, customerId, customers, pricing, customersUnavailable, request = fetch, preview, onAdded }: Props) {
   const router = useRouter()
   const [access, setAccess] = useState<Record<string, string[]>>({})
-  const [changing, setChanging] = useState(false)
-  const [problem, setProblem] = useState("")
-  const [verified, setVerified] = useState(false)
-  const [form, setForm] = useState<CreateFormState>({ name: "", tenantId: "" })
-  const [isSaving, setIsSaving] = useState(false)
+  const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
   const [isCreateOpen, setIsCreateOpen] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
-  const createDialogRef = useRef<HTMLDialogElement>(null)
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
 
   async function sendRequest(input: string, init?: RequestInit) {
@@ -54,62 +43,18 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
     }
   }
 
-  useEffect(() => {
-    const dialog = createDialogRef.current
-    if (isCreateOpen) dialog?.showModal()
-    else dialog?.close()
-  }, [isCreateOpen])
-
-  async function handleCreateCustomer(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setIsSaving(true)
-    setCreateError(null)
-
-    if (!verified) {
-      const response = await sendRequest("/api/v1/admin/customers/verify", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tenantId: form.tenantId }),
-      })
-      const result = await readJson<{ name?: string | null; message?: string }>(response)
-      if (!response.ok || !result) setCreateError(result?.message || "Could not verify the tenant. Check the ID and try again.")
-      else {
-        setForm({ ...form, name: result.name?.trim() || "" })
-        setVerified(true)
-      }
-      setIsSaving(false)
-      return
-    }
-
-    const response = await sendRequest("/api/admin/customers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    })
-
-    const payload = await readJson<CustomerListItem | { message?: string }>(response)
-
-    if (!response.ok || !payload || !("id" in payload)) {
-      setCreateError((payload as { message?: string } | null)?.message || "Could not create customer. Check the tenant details and try again.")
-      setIsSaving(false)
-      return
-    }
-
-    const customer = payload as CustomerListItem
-    // The new customer opens at once, because access and prices still have to be set.
-    window.location.assign(address(customer.id))
-  }
-
   async function toggleBilling(customer: CustomerListItem, key: "costs" | "azure-costs", on: boolean) {
-    setChanging(true)
-    setProblem("")
+    setChanges(previous => ({ ...previous, [customer.id]: "saving" }))
     const originalAllowedModules = access[customer.id] ?? customer.allowedModules
     const allowedModules = switchModule(originalAllowedModules, key, on)
     const result = await sendRequest(`/api/admin/customers/${customer.id}/modules`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowedModules, originalAllowedModules }),
     })
     const saved = await readJson<CustomerListItem>(result)
-    if (result.ok && saved?.allowedModules) setAccess({ ...access, [customer.id]: saved.allowedModules })
-    else setProblem(`Could not confirm portal access for ${customer.name}. Reload the page before trying again.`)
-    setChanging(false)
+    if (result.ok && saved?.id === customer.id && saved.allowedModules) {
+      setAccess(previous => ({ ...previous, [customer.id]: saved.allowedModules }))
+      setChanges(previous => ({ ...previous, [customer.id]: "saved" }))
+    } else setChanges(previous => ({ ...previous, [customer.id]: result.status === 409 ? "stale" : "failed" }))
   }
 
   return <div className="portal-page-stack customers-page">
@@ -119,7 +64,7 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
       </div>
       <div className="autopilot-page-actions">
         <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], preview }).accessRequests}>Access requests</a>
-        <Button type="button" onClick={() => { setCreateError(null); setIsCreateOpen(true) }}><Plus className="ui-inline-icon" aria-hidden="true" />Add customer</Button>
+        <Button type="button" onClick={() => setIsCreateOpen(true)}><Plus className="ui-inline-icon" aria-hidden="true" />Add customer</Button>
       </div>
     </header>
 
@@ -128,43 +73,10 @@ export default function AdminCustomersPage({ userId, customerId, customers, pric
       <Button variant="outline" onClick={() => router.refresh()}>Retry loading</Button>
     </div> : null}
 
-    {problem && <p className="notice-banner notice-banner-error" role="alert">{problem}</p>}
     {customers.length ? <CustomerInventory key={JSON.stringify([userId, customerId])} userId={userId} customers={customers}
-      pricing={pricing} access={access} address={address} changing={changing} problem={problem} toggleBilling={toggleBilling} />
+      pricing={pricing} access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
       : customersUnavailable ? null : <div className="empty-panel" role="status">No customers yet. Add a customer tenant to manage portal access, prices and devices.</div>}
 
-    <dialog ref={createDialogRef} className="modal-card customer-create-dialog" aria-labelledby="customer-create-title" aria-describedby="customer-create-description"
-      onKeyDown={(event) => {
-        if (event.key !== "Tab") return
-        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)"))
-        const first = controls[0]
-        const last = controls[controls.length - 1]
-        if (!first) { event.preventDefault(); event.currentTarget.focus(); return }
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
-      }}
-      onCancel={(event) => { event.preventDefault(); if (!isSaving) setIsCreateOpen(false) }}>
-      <div className="modal-header"><div><h2 id="customer-create-title" className="customers-section-title">Add customer</h2>
-        <p id="customer-create-description" className="modal-description">Register a tenant to manage customer access and devices.</p></div>
-        <button type="button" className="modal-close" aria-label="Close" disabled={isSaving} onClick={() => setIsCreateOpen(false)}><X aria-hidden="true" /></button></div>
-      <form onSubmit={handleCreateCustomer}>
-        <fieldset className="modal-content customers-create-fields" disabled={isSaving}>
-          <div><label className="field-label" htmlFor="customer-tenant-id">Tenant ID</label><input id="customer-tenant-id" className="ui-input detail-mono" autoFocus required value={form.tenantId}
-            onChange={(event) => { setVerified(false); setCreateError(null); setForm({ tenantId: event.target.value, name: "" }) }} placeholder="Tenant ID" aria-describedby="customer-tenant-helper" />
-            <p id="customer-tenant-helper" className="field-helper-text">Use the Microsoft Entra tenant ID. STYRIMP verifies it through Partner Center.</p></div>
-          {verified && <div><label className="field-label" htmlFor="customer-name">Customer name</label><input id="customer-name" className="ui-input" required value={form.name}
-            onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Customer name" aria-describedby="customer-name-helper" />
-            <p id="customer-name-helper" className="field-helper-text">You can edit this name. A later sign-in check replaces it if Partner Center returns a name.</p></div>}
-          {verified && (["licenseBilling", "azureBilling"] as const).map(key => <label key={key} className="customers-toggle-row">
-            {moduleLabels[key === "licenseBilling" ? "costs" : "azure-costs"]}
-            <input className="customers-switch" type="checkbox" role="switch" checked={!!form[key]}
-              onChange={event => setForm({ ...form, [key]: event.target.checked })} />
-          </label>)}
-          {createError ? <p className="field-error-text" role="alert">{createError}</p> : null}
-        </fieldset>
-        <div className="modal-footer"><Button type="button" variant="outline" disabled={isSaving} onClick={() => setIsCreateOpen(false)}>Cancel</Button>
-          <Button type="submit" disabled={isSaving}>{verified ? isSaving ? "Creating customer..." : "Create customer" : isSaving ? "Verifying tenant..." : "Verify tenant"}</Button></div>
-      </form>
-    </dialog>
+    {isCreateOpen && <AddCustomer userId={userId} preview={preview} request={request} close={() => setIsCreateOpen(false)} onAdded={onAdded} />}
   </div>
 }

@@ -121,7 +121,9 @@ Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goe
 
 ## 6. Add the first customer
 
-Open **Customers** and choose **Add customer**. Enter the customer's tenant ID and choose **Verify tenant**. STYRIMP checks it with Partner Center. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Create customer**. Nothing changes at Microsoft. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
+Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer, where you review the permissions and start the first sync.
+
+If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
 
 ### Find a customer's tenant ID
 

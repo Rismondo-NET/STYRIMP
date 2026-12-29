@@ -9,7 +9,6 @@ import { encode } from "next-auth/jwt"
 import { visibleAreas } from "../lib/activity.ts"
 import { buildCommands, buildLinks, buildNavigation } from "../lib/navigation.ts"
 import { buildAttention } from "../lib/overview-attention.ts"
-import { partnerCenterPageOpen } from "../lib/partner-center-page.ts"
 import { sourceLink } from "../lib/source.ts"
 
 let webPort, apiPort, web
@@ -128,7 +127,7 @@ for (const path of pages) test(`a suspended customer that opens ${path} reads wh
   assert.match(`${page.status} ${page.location}`, /^307 \/signed-in/, `${path}: HTTP ${page.status}`)
 })
 
-const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
+const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
 for (const path of adminPages) test(`a partner whose role was removed opens /msp/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
   const page = await get(`/msp/${path}`)
@@ -307,8 +306,6 @@ test("no route parameter can change the path that reaches the API", async () => 
   }
 })
 
-test("the Partner Center customers page stays closed until its design is approved", () => assert.equal(partnerCenterPageOpen, false))
-
 test("only partner administrators see discovery and its list is never cached", async () => {
   const path = "/api/v1/admin/customers/partner-center"
   state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
@@ -318,7 +315,7 @@ test("only partner administrators see discovery and its list is never cached", a
   state.roles = ["Partner.Admin"]
   const reply = await get(path)
   assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
-  assert.doesNotMatch((await get("/msp/customers")).body, /Partner Center customers/)
+  assert.match((await get("/msp/customers/partner-center")).body, /Partner Center customers/)
   calls.length = 0
   assert.ok((await get(path, { method: "POST", headers: { origin: web, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}" })).status >= 400)
   assert.deepEqual(calls, [])
@@ -414,10 +411,8 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
   for (const path of adminPages) {
     const url = "/msp/" + path
     const reply = await get(url)
-    const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
-    const closed = path === "customers/partner-center" && !partnerCenterPageOpen
-    assert.equal(reply.status, allowed && !closed ? 200 : 307, url)
-    if (allowed && closed) assert.equal(reply.location, "/msp/customers")
+    const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path.startsWith("customers/") || path.startsWith("settings/")))
+    assert.equal(reply.status, allowed ? 200 : 307, url)
   }
 })
 

@@ -1,6 +1,5 @@
 import { checkFlytimp } from "./check-flytimp.mjs"
 import assert from "node:assert/strict"
-import { partnerCenterPageOpen } from "../lib/partner-center-page.ts"
 
 export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   const page = "admin-licenses?tab=subscriptions&state=inventory"
@@ -207,8 +206,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await visit("customers")
   await count(2)
   await checkWidths("customers")
-  const href = await evaluate(first + '.querySelector("a").href')
-  assert.ok(href.endsWith("/preview/customer?customerId=cust-1"))
+  const href = new URL("/preview/customer?customerId=cust-1", await evaluate("location.href")).href
   await click("details:has(select) summary")
   await change("details label:last-child select", "costs")
   await count(1)
@@ -223,29 +221,20 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await click("dialog[open] header button")
   await wait(first + '.innerText.includes("License billing")')
 
-  if (partnerCenterPageOpen) {
-    await visit("customers/partner-center")
-    await count(4)
-    await checkWidths("Partner Center customers")
-    assert.equal(await evaluate('document.querySelectorAll("table input[type=checkbox]").length'), 0)
-    await button("Possible duplicates")
-    await count(2)
-    await button("Not in STYRIMP")
-    await count(2)
-    await change("input[type=search]", "cedar.example")
-    await count(1)
-    await click("tbody button[aria-haspopup=dialog]")
-    await wait('document.querySelector("dialog[open]")?.innerText.includes("To add a customer")')
-    assert.equal(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length'), 2)
-    await click("dialog[open] header button")
-  } else {
-    assert.equal(await evaluate('fetch("/preview/customers/partner-center").then(response => new URL(response.url).pathname)'), "/preview/customers")
-    for (const path of ["customers", "customer"]) {
-      await visit(path + "?discovery=1")
-      await wait('document.querySelector("h1")')
-      assert.notEqual(await evaluate('document.querySelector("h1").innerText'), "Partner Center customers")
-    }
-  }
+  await visit("customers/partner-center")
+  await count(4)
+  await checkWidths("Partner Center customers")
+  assert.equal(await evaluate('document.querySelectorAll("table input[type=checkbox]").length'), 0)
+  await button("Possible duplicates")
+  await count(2)
+  await button("Not in STYRIMP")
+  await count(2)
+  await change("input[type=search]", "cedar.example")
+  await count(1)
+  await click("tbody button[aria-haspopup=dialog]")
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("Adding a customer")')
+  assert.equal(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length'), 2)
+  await click("dialog[open] header button")
 
   await visit("customers?state=unconfirmed")
   await count(2)
@@ -254,6 +243,59 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await click("dialog[open] [role=switch]")
   await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("Reload the page")')
   assert.equal(await evaluate('document.querySelectorAll("dialog[open] [role=switch]:disabled").length'), 2)
+
+  await click("dialog[open] header button")
+  await click("tbody tr:last-child button[aria-haspopup=dialog]")
+  await wait('document.querySelector("dialog[open] [role=switch]:enabled")')
+  assert.equal(await evaluate('document.querySelector("dialog[open] [role=alert]")'), null)
+
+  await visit("customers")
+  await count(2)
+  for (const exit of ["cancel", "close"]) {
+    await button("Add customer")
+    await wait('document.querySelectorAll("dialog[open] a").length === 2')
+    assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("Possible duplicate")'))
+    await change("dialog input[type=search]", "cedar")
+    await button("Select", "dialog ")
+    await wait('document.querySelector("#verify-customer input")?.value.endsWith("000005")')
+    await button("Verify tenant")
+    await wait('document.querySelector("#verify-customer [role=switch]")')
+    await click("#verify-customer [role=switch]")
+    await change("#verify-customer input:not(.detail-mono)", "Draft")
+    if (exit === "cancel") await button("Cancel", "dialog ")
+    else await click("dialog header button")
+    await wait('!document.querySelector("dialog[open]")')
+    await button("Add customer")
+    await wait('document.querySelector("dialog input[type=search]")?.value === ""')
+    await button("Enter tenant ID manually")
+    await wait('document.querySelector("#verify-customer input")?.value === ""')
+    assert.equal(await evaluate('document.querySelectorAll("#verify-customer input").length'), 1)
+    await button("Cancel", "dialog ")
+  }
+  await visit("customers?state=down")
+  await count(2)
+  await button("Add customer")
+  await wait('document.querySelector("dialog [role=alert]")')
+  await button("Enter tenant ID manually")
+  await change("#verify-customer input", "00000000-0000-0000-0000-000000000005")
+  await button("Verify tenant")
+  await wait('document.querySelector("#verify-customer [role=switch]")')
+  await button("Add customer", "dialog ")
+  await wait('document.querySelector("h1")?.innerText === "Cedar Logistics"')
+  assert.ok(await evaluate('!document.querySelector("#verify-customer") && !!document.querySelector("a[href$=sync]")'))
+
+  for (const state of ["unconfirmed", "stale"]) {
+    await visit("customer?customerId=cust-1&state=" + state)
+    const field = ".customer-prices input[inputmode=decimal]"
+    await wait('document.querySelector("#portal-access [role=switch]")?.checked')
+    await change(field, "0")
+    await click("#portal-access [role=switch]")
+    await wait('document.querySelector(".notice-banner[role=alert]")')
+    assert.ok(await evaluate('document.querySelector("#portal-access [role=switch]").checked'))
+    assert.equal(await evaluate('document.querySelector(".customer-prices input[inputmode=decimal]").value'), "0")
+    await button("Cancel", ".customer-prices ")
+    await wait('document.querySelector(".customer-prices input[inputmode=decimal]").value === ""')
+  }
 
   await visit("admin-azure?customers=many&state=inventory")
   const azure = 'table[aria-label="Azure subscriptions"]'
