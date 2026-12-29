@@ -85,7 +85,7 @@ public static class FlytimpRoutes
             }
             var refreshing = !storedOnly && !manual && status == "active" && refresh.Due(link);
             if (refreshing) _ = refresh.Run(id, false);
-            var summary = link.Summary == null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(link.Summary);
+            var summary = FlytimpClient.Current(link.Summary, link.SummaryAt);
             if (portal) return Results.Ok(new { summary, link.SummaryAt, refreshing, unavailable = link.UserErrorReason != null });
             return Results.Ok(new { linked = true, health.State, health.Ready, health.ReadyReason, link.BaseUrl, link.FlytimpCustomerName, link.CredentialExpiresAt,
                 link.ShowToCustomer, summary, link.SummaryAt, link.LastAttemptAt, link.UserErrorReason, refreshing,

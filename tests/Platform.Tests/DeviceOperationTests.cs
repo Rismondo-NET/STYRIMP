@@ -333,9 +333,89 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_throttled_registration_is_not_repeated_while_the_list_may_lag(bool applied)
+    {
+        provider.Failure = applied ? "add-limit-applied" : "add-limit";
+        await StartAsync();
+        DateTimeOffset? sent = null;
+        for (var i = 0; i < 30; i++)
+        {
+            var next = await AdvanceAsync();
+            var adds = provider.Writes.Count(w => w == "add");
+            if (adds == 1) sent ??= clock.Now;
+            if (adds == 2) { Assert.True(clock.Now - sent >= TimeSpan.FromMinutes(2)); break; }
+            if (next == null) break;
+            if (next > clock.Now) await clock.DelayAsync(next.Value - clock.Now, Token);
+        }
+        await RunAsync();
+        await AssertOutcomes(applied ? "unconfirmed" : "moved");
+        Assert.Equal(applied ? 1 : 2, provider.Writes.Count(w => w == "add"));
+        Assert.Single(provider.Devices.Values, d => d.SerialNumber == "Serial1");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_throttled_registration_waits_for_a_list_read_after_the_deadline(bool older)
+    {
+        provider.Failure = "add-limit";
+        await StartAsync();
+        DateTimeOffset? next = null;
+        while (!provider.Writes.Contains("add")) next = await AdvanceAsync();
+        var deadline = clock.Now.AddMinutes(2);
+        await clock.DelayAsync(next!.Value - clock.Now, Token);
+        if (older)
+            await host.UseDatabaseAsync(async db =>
+            {
+                // A checkpoint of a version that did not know the wait.
+                var device = await db.AutopilotDevices.SingleAsync(d => d.BatchId == Operation, Token);
+                var state = MoveState.Read(device.GraphImportId!);
+                state.SettleUntil = null;
+                device.GraphImportId = state.Encode();
+                return await db.SaveChangesAsync(Token);
+            });
+        else
+            // The read starts before the deadline and ends after it.
+            provider.BeforeInventory = _ => clock.DelayAsync(TimeSpan.FromMinutes(3), Token);
+        next = await AdvanceAsync();
+        provider.BeforeInventory = null;
+        Assert.Equal(!older, clock.Now > deadline);
+        Assert.True(next > clock.Now);
+        Assert.Single(provider.Writes, "add");
+        await RunAsync();
+        await AssertOutcomes("moved");
+        Assert.Equal(2, provider.Writes.Count(w => w == "add"));
+    }
+
+    [Fact]
+    public async Task Stopping_a_throttled_move_of_an_older_version_does_not_ask_for_another_registration()
+    {
+        provider.Failure = "add-limit";
+        await StartAsync();
+        while (!provider.Writes.Contains("add")) await AdvanceAsync();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var device = await db.AutopilotDevices.SingleAsync(d => d.BatchId == Operation, Token);
+            var state = MoveState.Read(device.GraphImportId!);
+            state.SettleUntil = null;
+            device.GraphImportId = state.Encode();
+            var batch = await db.AutopilotBatches.SingleAsync(b => b.Id == Operation, Token);
+            (await db.Customers.SingleAsync(c => c.Id == batch.CustomerId, Token)).AllowedModules = [];
+            return await db.SaveChangesAsync(Token);
+        });
+        await RunAsync();
+        Assert.Single(provider.Writes, "add");
+        var message = await host.UseDatabaseAsync(db => db.AutopilotDevices.Where(d => d.BatchId == Operation)
+            .Select(d => d.UserErrorReason).SingleAsync(Token));
+        Assert.Contains("Wait for any pending request", message);
+    }
+
+    [Theory]
     [InlineData("delete", "pending", "failed", "device is unchanged")]
-    [InlineData("add", "removed", "unconfirmed", "not registered in any Device Group")]
-    [InlineData("restore", "restoring", "unconfirmed", "not registered in any Device Group")]
+    [InlineData("add", "removed", "unconfirmed", "Wait for any pending request")]
+    [InlineData("restore", "restoring", "unconfirmed", "Wait for any pending request")]
     [InlineData("profile", "checking_registration", "unconfirmed", "profile is unconfirmed")]
     public async Task Each_unsent_write_has_its_own_durable_limit(string action, string check, string outcome, string message)
     {
@@ -703,6 +783,7 @@ public class MoveProvider : DispatchProxy
     private string? newId;
     private string? code;
     private bool inventoryFailed;
+    private int hiddenUntil;
     private static PartnerCenterBatchDeviceResult Device(string id, string serial, string? profile) =>
         new() { Id = id, SerialNumber = serial, OemManufacturerName = "OEM", ModelName = "Model", ProfileReadable = true, ProfileId = profile };
 
@@ -716,7 +797,7 @@ public class MoveProvider : DispatchProxy
         {
             nameof(IPartnerCenterAdapter.GetDeviceBatchesAsync) => Inventory(),
             nameof(IPartnerCenterAdapter.GetBatchDevicesAsync) => Task.FromResult<IReadOnlyCollection<PartnerCenterBatchDeviceResult>>(
-                Devices.Values.Where(d => groups[d.Id] == (string)args[1]!).ToList()),
+                Devices.Values.Where(d => groups[d.Id] == (string)args[1]! && !(d.Id == newId && InventoryReads <= hiddenUntil)).ToList()),
             nameof(IPartnerCenterAdapter.DeleteDeviceAsync) => DeleteAsync((string)args[2]!),
             nameof(IPartnerCenterAdapter.CreateDeviceBatchAsync) or nameof(IPartnerCenterAdapter.UploadDevicesToExistingBatchAsync) =>
                 Task.FromResult(Add((string)args[1]!, (IReadOnlyList<PartnerCenterDeviceRegistrationRequest>)args[2]!)),
@@ -790,6 +871,17 @@ public class MoveProvider : DispatchProxy
         var action = group == "A" ? "restore" : "add";
         FailAt("before-" + action);
         if (Attempt(action) is { } unsent) return unsent;
+        if (Failure.StartsWith("add-limit") && Writes.Count(w => w == "add") == 1)
+        {
+            if (Failure == "add-limit-applied")
+            {
+                newId = "new-" + serial;
+                Devices.Add(newId, Device(newId, serial!, null));
+                groups.Add(newId, group);
+                hiddenUntil = InventoryReads + 3;
+            }
+            return new() { StatusCode = HttpStatusCode.TooManyRequests, RetryAfter = "1" };
+        }
         if (Failure == "add-408") return new() { StatusCode = HttpStatusCode.RequestTimeout };
         if (Failure == "add-timeout") throw new HttpRequestException();
         if (Failure == "add-server-error") return new() { StatusCode = HttpStatusCode.ServiceUnavailable };

@@ -702,7 +702,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
 
             item.ImportStatus = "failed";
             item.UserErrorReason = conflict.IsTargetGroupMatch
-                ? "This device is already present in this Partner Center Device Group."
+                ? "This device is already present in this Partner Center Device Group. Remove its row and upload the others."
                 : "This device already exists in another Partner Center Device Group. Review the device before moving it.";
             item.FailureCode = conflict.IsTargetGroupMatch
                 ? "ALREADY_PRESENT"
@@ -754,7 +754,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 Validation = normalizedValidation,
                 StatusCode = StatusCodes.Status409Conflict,
                 ErrorCode = "CONFLICT",
-                Message = "One or more devices already exist in Partner Center.",
+                Message = "One or more devices already exist in Partner Center. Check the marked rows, remove them and try again.",
                 Details = details
             };
         }

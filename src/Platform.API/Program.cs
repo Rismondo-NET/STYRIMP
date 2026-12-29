@@ -1534,7 +1534,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     var requestContext = context.GetRequiredResolvedRequestContext();
     if (!HasCustomerDeviceWriteRole(requestContext.Roles))
     {
-        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices.");
+        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     }
 
     // Refused before the body is read, so nothing is parsed or buffered.
@@ -1612,7 +1612,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     var requestContext = context.GetRequiredResolvedRequestContext();
     if (!HasCustomerDeviceWriteRole(requestContext.Roles))
     {
-        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices.");
+        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     }
 
     // Refused before the body is read, so nothing is parsed or buffered.
@@ -1752,7 +1752,7 @@ app.MapDelete("/api/v1/customers/{customerId:guid}/devices/autopilot/device-grou
     var requestContext = context.GetRequiredResolvedRequestContext();
     if (!HasCustomerDeviceWriteRole(requestContext.Roles))
     {
-        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices.");
+        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     }
 
     // Refused before the body is read, so nothing is parsed or buffered.
@@ -1824,7 +1824,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/devices/move"
     var requestContext = context.GetRequiredResolvedRequestContext();
     if (!CustomerRoles.CanChangeDevices(requestContext.Roles))
     {
-        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices.");
+        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     }
 
     try
@@ -1896,7 +1896,7 @@ app.MapPost("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups
     var requestContext = context.GetRequiredResolvedRequestContext();
     if (!CustomerRoles.CanChangeDevices(requestContext.Roles))
     {
-        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices.");
+        return JsonMessage(StatusCodes.Status403Forbidden, "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     }
 
     try

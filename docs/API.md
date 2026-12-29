@@ -628,8 +628,11 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   and profile. Unclear writes are reconciled by reading Partner Center. No competing registration
   is sent. Only `moved` allows the next device to start. Even after a successful restoration,
   all remaining devices are skipped and unchanged. Start a new move without the refused device.
-- A 429 or a failure to obtain a token before dispatch leaves the device write unsent.
-  The worker waits for `Retry-After` (default 30 seconds), checks inventory again and retries.
+- After a 429 or a failure to obtain a token, the worker waits for `Retry-After` (default 30 seconds),
+  checks inventory again and retries. Partner Center can accept a registration that it answered with
+  429. So the worker sends another registration only after an inventory read that began at least
+  two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
+  is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
   and profile assignment. The counters and deadlines survive a restart. Connection failures,
   timeouts and 5xx responses after dispatch only trigger read checks.
@@ -1872,7 +1875,8 @@ Concurrent refreshes share one read. Suspended customers are skipped. The nullab
 `apps` with `name`, `state` and a locally generated `issue`. Missing counts are null.
 A failed deployment, missing installation or open update issue needs attention. Healthy requires
 a fresh, complete report with confirmed installations, no outstanding outcomes and no stale,
-undated or unidentified device results. Names that contain a directory or app ID become `Unknown`.
+undated or unidentified device results. At the time of the read, the
+app must have been collected in the last two days. When STYRIMP saved the summary more than a day ago, healthy apps are returned as `unknown`. Names that contain a directory or app ID become `Unknown`.
 Apps removed from Intune are left out once FLYTIMP confirms the removal.
 
 ## Webhooks

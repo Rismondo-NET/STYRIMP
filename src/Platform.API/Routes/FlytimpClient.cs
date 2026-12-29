@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Platform.API.Routes;
@@ -126,6 +127,25 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
     private sealed record Health(Issue[]? Issues);
     private sealed record Issue(string? AppId, string? Status);
 
+    // FLYTIMP calls a collection stale after a day. An older date contradicts "fresh", so do not trust it.
+    private static bool Recent(DateTimeOffset? at) =>
+        at > DateTimeOffset.UtcNow.AddDays(-2) && at < DateTimeOffset.UtcNow.AddHours(1);
+
+    // Overview shows the saved summary without a new read. After a day it no longer proves that an app is healthy.
+    internal static JsonNode? Current(string? saved, DateTimeOffset? at)
+    {
+        var summary = saved == null ? null : JsonNode.Parse(saved);
+        if (summary == null || at > DateTimeOffset.UtcNow.AddDays(-1)) return summary;
+        if ((int?)summary["healthy"] is { } healthy)
+        {
+            summary["healthy"] = 0;
+            summary["unknown"] = ((int?)summary["unknown"] ?? 0) + healthy;
+        }
+        foreach (var app in summary["apps"] as JsonArray ?? [])
+            if ((string?)app?["state"] == "healthy") app!["state"] = "unknown";
+        return summary;
+    }
+
     private static string Reduce(Reporting reporting, Health health, string credential)
     {
         var issues = health.Issues;
@@ -140,7 +160,7 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
                 : counts?.GetValueOrDefault("failed") > 0 || counts?.GetValueOrDefault("uninstallFailed") > 0 ? "Deployment failed"
                 : counts?.GetValueOrDefault("notInstalled") > 0 ? "Not installed" : null;
             // A new collection can still hold old device results or miss a part. Only complete and current evidence is healthy.
-            var healthy = !app.MaybeRemoved && !string.IsNullOrWhiteSpace(app.AppId) && app.CollectedAt != null && app.CollectionFreshness == "fresh" && openIssues != null &&
+            var healthy = !app.MaybeRemoved && !string.IsNullOrWhiteSpace(app.AppId) && Recent(app.CollectedAt) && app.CollectionFreshness == "fresh" && openIssues != null &&
                 app is { Complete: true, AppStatus: "available" } &&
                 app.Summary is { Available: true, Complete: true, StaleOrUndatedDevices: 0, UnidentifiedObservations: 0 } && counts != null &&
                 counts.GetValueOrDefault("installed") > 0 &&

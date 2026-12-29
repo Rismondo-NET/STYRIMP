@@ -21,6 +21,7 @@ internal sealed record MoveState(int Row, string Provider, string DeviceId, stri
     public string? Path { get; set; }
     public string? RegisteredId { get; set; }
     public DateTimeOffset? Next { get; set; }
+    public DateTimeOffset? SettleUntil { get; set; }
     public int Checks { get; set; }
     public Dictionary<string, int> WriteAttempts { get; init; } = [];
     public bool LastInventoryEmpty { get; set; }

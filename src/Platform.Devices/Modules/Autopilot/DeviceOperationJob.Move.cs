@@ -13,6 +13,8 @@ public sealed partial class DeviceOperationJob
     private const string CheckMissing = "At the last complete check this device was not registered in any Device Group. Check Partner Center now. Wait for any pending request to finish, then register the device again if it is still missing and restore its profile.";
     private const string Stopped = "The move stopped at an earlier device. This device was left unchanged.";
 
+    private static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(2);
+
     private async Task<DateTimeOffset?> MoveAsync(AutopilotBatch batch, Customer customer, AutopilotDevice[] rows, CancellationToken token)
     {
         var remaining = rows.Where(d => d.ImportStatus is "pending" or "submitted")
@@ -31,6 +33,7 @@ public sealed partial class DeviceOperationJob
             return await PollAsync();
 
         MoveInventory inventory;
+        var started = clock.Now;
         try
         {
             inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token);
@@ -67,6 +70,15 @@ public sealed partial class DeviceOperationJob
             case "removed":
             case "restoring":
                 if (possible.Length != 0) return await FinishAsync("unconfirmed", CheckRegistration);
+                // Without a time, an older version saved this retry.
+                if (state.WriteAttempts.GetValueOrDefault(state.Step) > 0) state.SettleUntil ??= started + SettleTime;
+                // Only a list read that began after the wait counts. A slow read can miss a late device.
+                if (state.SettleUntil > started)
+                {
+                    var read = DeviceOperations.NextRead(clock.Now, null);
+                    state.Next = read < state.SettleUntil || state.SettleUntil <= clock.Now ? read : state.SettleUntil;
+                    return await CheckpointAsync(state.Step);
+                }
                 var existing = inventory.Groups.Contains(destination);
                 if (!state.Restoring && ((!existing && !state.CreateTarget) ||
                     (existing && state.CreateTarget && batch.Succeeded == 0)))
@@ -126,6 +138,9 @@ public sealed partial class DeviceOperationJob
         async Task<DateTimeOffset?> UnsentAsync(string? retryAfter)
         {
             var check = CheckBeforeWrite(state.Step);
+            // A throttled registration can still have been processed, and the list can lag behind.
+            // Watch it for a while before sending another. Repeating a removal or a profile changes nothing.
+            if (state.Step == "registration_sent") state.SettleUntil = clock.Now + SettleTime;
             if (state.WriteAttempts[check] >= DeviceOperations.Limit)
             {
                 state.Step = check;
@@ -232,7 +247,7 @@ public sealed partial class DeviceOperationJob
         async Task<DateTimeOffset?> RestoreAsync(string reason)
         {
             if (state.Restoring)
-                return await FinishAsync("restore_failed", "Microsoft refused to restore the device. " + RegisterNow);
+                return await FinishAsync("restore_failed", "Microsoft refused to restore the device. " + (state.SettleUntil == null ? RegisterNow : CheckMissing));
             state.Restoring = true;
             state.Refusal = reason;
             state.RegisteredId = null;
@@ -275,7 +290,8 @@ public sealed partial class DeviceOperationJob
         async Task<DateTimeOffset?> FinishAsync(string outcome, string? message)
         {
             if (state.LastInventoryEmpty && outcome is "unconfirmed" or "failed")
-                message = state.Step is "removed" or "restoring" ? RegisterNow : CheckMissing;
+                message = (state.Step is "removed" or "restoring") && state.SettleUntil == null &&
+                    state.WriteAttempts.GetValueOrDefault(state.Step) == 0 ? RegisterNow : CheckMissing;
             var skipped = outcome == "restored"
                 ? $"The move for the device in row {state.Row} was refused. The device was restored. No later devices were changed. Start a new move without that device."
                 : Stopped;

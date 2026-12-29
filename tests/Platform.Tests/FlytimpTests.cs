@@ -122,6 +122,9 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
 
     [Theory]
     [InlineData("complete", false)]
+    [InlineData("collectedAt", "2020-01-01T00:00:00Z")]
+    [InlineData("collectedAt", "2100-01-01T00:00:00Z")]
+    [InlineData("collectedAt", null)]
     [InlineData("appStatus", "unavailable")]
     [InlineData("staleOrUndatedDevices", 1)]
     [InlineData("unidentifiedObservations", 1)]
@@ -133,6 +136,23 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
         var summary = (await admin.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("summary");
         Assert.Equal(0, summary.GetProperty("healthy").GetInt32());
         Assert.Equal(21, summary.GetProperty("unknown").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_saved_report_is_not_healthy_after_a_day()
+    {
+        await Setup();
+        var stored = path + "?storedOnly=true";
+        var summary = (await admin.GetFromJsonAsync<JsonElement>(stored, Token)).GetProperty("summary");
+        var healthy = summary.GetProperty("healthy").GetInt32();
+        var unknown = summary.GetProperty("unknown").GetInt32();
+        Assert.True(healthy > 0);
+        await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(l => l.SummaryAt, DateTimeOffset.UtcNow.AddHours(-25)), Token));
+        summary = (await admin.GetFromJsonAsync<JsonElement>(stored, Token)).GetProperty("summary");
+        Assert.Equal(0, summary.GetProperty("healthy").GetInt32());
+        Assert.Equal(healthy + unknown, summary.GetProperty("unknown").GetInt32());
+        Assert.DoesNotContain(summary.GetProperty("apps").EnumerateArray(), app => app.GetProperty("state").GetString() == "healthy");
     }
 
     [Fact]
@@ -493,7 +513,7 @@ public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseF
                         _ => new() { Content = JsonContent.Create(new { apps = Enumerable.Range(0, 22).Select(n => new
                         {
                             appId = n == 0 ? "abc" : n.ToString(), name = n == 0 ? $"Editor ({Directory})" : "Editor", device = "private-device",
-                            collectedAt = DateTimeOffset.UtcNow, collectionFreshness = "fresh", complete = Value("complete", true), appStatus = Value("appStatus", "available"),
+                            collectedAt = Value("collectedAt", DateTimeOffset.UtcNow), collectionFreshness = "fresh", complete = Value("complete", true), appStatus = Value("appStatus", "available"),
                             removedFromIntune = n == 1 ? Value("removedFromIntune", false) : false,
                             reportCollectionPaused = n == 1 ? Value("reportCollectionPaused", null) : null,
                             assignmentDisposition = n == 1 && Change?.Field == "reportCollectionPaused" ? "removed-from-intune" : null,

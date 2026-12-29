@@ -81,7 +81,7 @@ public static class DeviceOperationRoutes
         }
     }
 
-    private static IResult Forbidden() => JsonError(403, "FORBIDDEN", "You do not have permission to manage Autopilot devices.");
+    private static IResult Forbidden() => JsonError(403, "FORBIDDEN", "You do not have permission to manage Autopilot devices. Ask your administrator for a role that can change devices.");
     private static IResult InvalidRequest() => JsonError(400, "VALIDATION_FAILED", "Check the selected devices and target Device Group.");
     private static IResult JsonError(int status, string code, string message) =>
         Results.Json(new { error = new { code, message, details = Array.Empty<object>() } }, statusCode: status);
