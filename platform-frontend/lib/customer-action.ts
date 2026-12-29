@@ -3,7 +3,7 @@ import { useState } from "react"
 // Use the customer instance without changing next-auth/react's global base path.
 export function useCustomerAction() {
   const [problem, setProblem] = useState("")
-  async function submit(action: "signin/customer" | "signout") {
+  async function submit(action: "signin/customer" | "signout", target?: string) {
     setProblem("")
     try {
       const response = await fetch("/api/customer-auth/csrf", { cache: "no-store" })
@@ -12,7 +12,7 @@ export function useCustomerAction() {
       const form = document.createElement("form")
       form.method = "post"
       form.action = "/api/customer-auth/" + action
-      for (const [name, value] of Object.entries({ csrfToken, callbackUrl: action === "signout" ? "/login" : "/dashboard" })) {
+      for (const [name, value] of Object.entries({ csrfToken, callbackUrl: action === "signout" ? "/login" : target ?? "/dashboard" })) {
         const field = document.createElement("input")
         field.type = "hidden"
         field.name = name

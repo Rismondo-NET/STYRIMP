@@ -122,6 +122,8 @@ test("bad issuer, identity, audience, tenant key and missing checks cannot reque
     const result = await login(options)
     assert.equal(result.posts, 0)
     assert.ok(!result.token)
+    // Only a personal account gets its own explanation. Everything else stays unspecific.
+    assert.equal(result.problem, options.tid ? "account" : undefined)
     assert.ok(result.jar.has("__Secure-authjs.session-token.0"))
   }
 })
@@ -213,8 +215,8 @@ test("customer redirects stay on this portal even for a console URL on the same 
 
 test("MFA and other token refusals differ from service failures and issue no session", async () => {
   for (const [status, expected] of [[Response.json({ code: "mfa_required" }, { status: 401 }), "mfa"],
-    [new Response(null, { status: 401 }), "denied"], [new Response(null, { status: 429 }), undefined],
-    [new Response(null, { status: 502 }), undefined]]) {
+    [new Response(null, { status: 401 }), "denied"], [new Response(null, { status: 429 }), "failed"],
+    [new Response(null, { status: 502 }), "failed"]]) {
     const result = await login({ status })
     assert.equal(result.posts, 1)
     assert.equal(result.problem, expected)

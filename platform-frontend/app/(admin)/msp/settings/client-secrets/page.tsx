@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import SettingsNav from "@/components/SettingsNav"
 import PortalShell from "@/components/PortalShell"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { fetchInternalJson } from "@/lib/internal-api"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
@@ -11,8 +11,7 @@ import type { ClientSecretsResponse } from "@/types/client-secrets"
 export const dynamic = "force-dynamic"
 
 export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
 
   const shell = await loadPartnerShell(props)

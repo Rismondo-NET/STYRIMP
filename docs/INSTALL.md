@@ -469,6 +469,19 @@ sudo systemctl start styrimp-certificate.service styrimp-certificate.path
 
 The console signs users in itself (OpenID Connect), so every URL users reach it by must be known to the console and registered as a redirect URI. Sign-in URLs are built from the host name of each request; Caddy serves only the configured host names.
 
+If customers use their own organisations’ accounts on the same host as staff,
+see [the two proxy apps](APP-REGISTRATION.md#with-entra-application-proxy).
+The proxy prompt covers pages under `/msp`, including the staff sign-in page
+at `/msp/login`. The sign-in return addresses and everything under `/api`
+stay reachable through `/` with passthrough. STYRIMP protects data and
+actions there with its own sign-in and role checks.
+
+To put the prompt in front of the whole administration, publish the entire
+console host with pre-authentication and a [separate customer host](#optional-customer-host-name)
+with passthrough. In one browser you can sign in to only one account per host
+name. Signing in as someone else on that name replaces the account in other
+tabs too.
+
 ### Different internal and external URLs
 
 Internal users keep the console host name (for example `https://styrimp.corp.contoso.com`); remote users come in through the application proxy external URL (for example `https://styrimp-contoso.msappproxy.net`).

@@ -1,6 +1,6 @@
 import PortalShell from "@/components/PortalShell"
 import AdminLicensesPage from "@/components/AdminLicensesPage"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import { legacyOrdersHref } from "@/lib/navigation"
 import { loadOptionalJson } from "@/lib/overview-loader"
@@ -36,11 +36,7 @@ export default async function AdminLicensesRoute({ searchParams }: PageProps) {
   const orders = legacyOrdersHref("admin", resolvedSearchParams)
   if (orders) redirect(orders)
 
-  const session = await safeAuth()
-
-  if (!session) {
-    redirect("/login")
-  }
+  const session = await requirePageSession("admin")
 
   if (!session.user?.roles?.includes("Partner.Admin")) {
     redirect("/dashboard")

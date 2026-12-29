@@ -4,14 +4,13 @@ import CustomerSignIn from "@/components/access/CustomerSignIn"
 import { fetchInternalJson } from "@/lib/internal-api"
 import { customerRedirects, generalPath, type GeneralStatus } from "@/lib/general-settings"
 import type { ClientSecretsResponse } from "@/types/client-secrets"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
 
 export default async function Page(props: PartnerPageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
   const [shell, secrets, general] = await Promise.all([
     loadPartnerShell(props),

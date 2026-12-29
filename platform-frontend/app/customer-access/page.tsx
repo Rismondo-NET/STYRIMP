@@ -9,7 +9,7 @@ export default async function CustomerAccess({ searchParams }: { searchParams: P
   if (!await customerApp()) notFound()
   const { error } = await searchParams
   if (error && error !== "check") {
-    const state = error === "denied" ? "refused" : error === "mfa" || error === "consent" ? error : "failed"
+    const state = error === "denied" ? "refused" : error === "mfa" || error === "consent" || error === "account" ? error : "failed"
     return <CustomerAccessView state={state} />
   }
   const session = await safeAuth()

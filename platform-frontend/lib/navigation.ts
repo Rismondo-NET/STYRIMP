@@ -69,6 +69,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     priceLists: preview ? "/preview/price-lists" : `${ADMIN_PREFIX}/settings/price-lists`,
     markup: preview ? "/preview/pricing" : `${ADMIN_PREFIX}/settings/pricing`,
     customers: paths.customers,
+    partnerCenter: paths.customers + "/partner-center",
     accessRequests: withQuery(preview ? "/preview/access-requests" : `${paths.customers}/access-requests`, { customerId: customerId ?? "all" }),
     customerSignIn: preview ? "/preview/customer-sign-in" : `${paths.settings}/customer-sign-in`,
     recovery: preview ? "/preview/access-recovery" : `${paths.settings}/customer-sign-in/recovery`,

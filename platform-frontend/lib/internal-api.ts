@@ -1,5 +1,6 @@
+import { endedMessage, signInEnded } from "./session-ended"
 import { hasOnlyKnownRoles } from "./roles"
-import { safeAuth } from "./auth"
+import { requirePageSession } from "./page-session"
 import { redirect } from "next/navigation"
 import type { MeResponse } from "@/types/modules"
 import { headers } from "next/headers"
@@ -32,8 +33,10 @@ export async function fetchInternalJson<T>(path: string): Promise<T> {
       "x-forwarded-proto": protocol,
     },
     cache: "no-store",
+    redirect: "manual",
   })
 
+  if (signInEnded(response)) throw new InternalApiError(401, endedMessage)
   if (!response.ok) {
     let message = `Request to ${path} failed with ${response.status}.`
 
@@ -72,8 +75,7 @@ export async function loadMe() {
 // Existing guests and staff still need valid token roles. Organisation accounts
 // get their rights only from the same API record used to render the page.
 export async function portalAccess() {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("customer")
   if (session.kind !== "customer") {
     const roles = session.user?.roles ?? []
     if (!hasOnlyKnownRoles(roles)) redirect("/role-required")

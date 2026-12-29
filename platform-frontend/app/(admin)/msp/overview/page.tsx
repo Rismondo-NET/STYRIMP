@@ -9,7 +9,7 @@ import { everyCustomer } from "@/lib/customer-selection"
 import type { Setup, StoredOverview } from "@/lib/partner-overview"
 import OverviewView from "@/components/OverviewView"
 import PortalShell from "@/components/PortalShell"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { announcedVersion, type UpdateStatus } from "@/lib/updates"
 import { loadOptionalJson, loadOverview } from "@/lib/overview-loader"
 import { loadPartnerScope } from "@/lib/partner-scope"
@@ -19,8 +19,7 @@ export const dynamic = "force-dynamic"
 type PageProps = { searchParams: Promise<{ customerId?: string | string[] }> }
 
 export default async function PartnerOverviewPage({ searchParams }: PageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   const roles = session.user?.roles ?? []
   if (!roles.includes("Partner.Admin") && !roles.includes("Partner.DeviceOperator")) redirect("/dashboard")
 

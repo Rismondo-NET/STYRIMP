@@ -169,6 +169,44 @@ for (const [claims, expected] of [[{ roles: ["Customer.Viewer"] }, ["Customer.Vi
     assert.deepEqual(session.user.roles, expected)
   })
 
+test("signed-out bookmarks use the right entry point and return only after access checks", async () => {
+  const anonymous = path => get(path, { headers: { cookie: "", "x-styrimp-page": "/orders?requestId=wrong" } })
+  state = { partner: true, roles: ["Partner.Admin"], modules: [], syncReady: true }
+  const bookmark = "/msp/settings/general?customerId=a%26b"
+  const legacy = await anonymous("/admin/settings/general?customerId=a%26b")
+  assert.equal(legacy.location, bookmark)
+  for (const path of [bookmark, ...adminPages.map(name => "/msp/" + name), "/msp/settings/customer-sign-in/recovery"]) {
+    const entry = await anonymous(path)
+    assert.equal(entry.location, "/msp/login?" + new URLSearchParams({ returnTo: path }), path)
+  }
+  assert.equal((await anonymous("/msp/settings?code=private")).location, "/msp/login")
+  assert.match((await anonymous("/msp/login")).body, /Partner staff sign-in/)
+  const staff = "/signed-in?" + new URLSearchParams({ staff: "1", returnTo: bookmark })
+  const guest = "/signed-in?" + new URLSearchParams({ returnTo: "/orders?requestId=one" })
+  assert.equal((await get(staff)).location, bookmark)
+  assert.equal((await get(guest)).location, "/dashboard")
+  state = { roles: ["Customer.Viewer"], modules: [], syncReady: true }
+  assert.equal((await anonymous("/orders?requestId=one")).location, "/login?returnTo=%2Forders%3FrequestId%3Done")
+  assert.equal((await get(guest)).location, "/orders?requestId=one")
+  assert.equal((await get(staff)).location, "/dashboard")
+  state.syncReady = false
+  state.refusal = "Your organisation is suspended."
+  assert.match((await get(guest)).body, /Your organisation is suspended/)
+})
+
+test("failed Microsoft callbacks return to the initiating login page", async () => {
+  state = { roles: [], modules: [] }
+  for (const [callback, login] of [["/signed-in?staff=1", "/msp/login"], ["/signed-in", "/login"]]) {
+    const response = await get("/api/auth/callback/azure-ad?error=access_denied", { headers: {
+      cookie: "authjs.callback-url=" + encodeURIComponent("http://console.example.test" + callback), "x-forwarded-host": "console.example.test",
+    } })
+    const target = new URL(response.location)
+    assert.equal(target.pathname, login)
+    assert.ok(target.searchParams.has("error"))
+    assert.match((await get(target.pathname + target.search, { headers: { cookie: "" } })).body, /login-error/)
+  }
+})
+
 test("old /admin page addresses forward to /msp for GET and HEAD only", async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [] }
   for (const method of ["GET", "HEAD"]) {
@@ -539,6 +577,8 @@ test("optional organisation login, portal access withdrawal and console separati
   const portal = (path, cookie = "") => fetch(web + path, { redirect: "manual", headers: {
     cookie, "x-forwarded-host": "portal.example.test", "x-forwarded-proto": "https", "x-styrimp-portal": "customer",
   } })
+  assert.match(login, /href="\/msp\/login"/)
+  for (const path of ["/msp", "/msp/login", "/msp/settings"]) assert.equal((await portal(path)).status, 404)
   const guest = await (await portal("/login")).text()
   assert.match(guest, /Guest account/)
   assert.match(guest, /Sign in with your organisation/)
@@ -563,9 +603,12 @@ test("optional organisation login, portal access withdrawal and console separati
   } })
   assert.equal((await portal("/signed-in", guestCookie)).headers.get("location"), "/dashboard")
   assert.equal((await portal("/dashboard", guestCookie)).status, 200)
+  const cancelled = await page("/api/customer-auth/callback/customer?error=access_denied")
+  assert.equal(new URL(cancelled.headers.get("location")).pathname, "/customer-access")
   const consent = await page("/api/customer-auth/callback/customer?error=consent_required")
   assert.equal(new URL(consent.headers.get("location")).search, "?error=consent")
   assert.match(await (await page("/customer-access?error=consent")).text(), /Microsoft administrator/)
+  assert.match(await (await page("/customer-access?error=account")).text(), /personal Microsoft account/)
   // An administrator who approved the app for an organisation returns without a sign-in.
   const approved = await page("/api/customer-auth/callback/customer?admin_consent=True&tenant=" + crypto.randomUUID())
   assert.equal(new URL(approved.headers.get("location")).pathname, "/login")
@@ -583,7 +626,7 @@ test("optional organisation login, portal access withdrawal and console separati
     return response
   }
   const { csrfToken } = await (await action("csrf")).json()
-  const start = await action("signin/customer", { csrfToken, callbackUrl: "https://other.example.test/msp" })
+  const start = await action("signin/customer", { csrfToken, callbackUrl: "/orders?requestId=one" })
   const params = new URL(start.headers.get("location")).searchParams
   assert.equal(params.get("redirect_uri"), "http://portal.example.test/api/customer-auth/callback/customer")
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -601,10 +644,20 @@ test("optional organisation login, portal access withdrawal and console separati
   calls.length = 0
   const before = new Map(jar)
   const callback = await action("callback/customer?code=local&state=" + params.get("state"))
-  assert.equal(callback.headers.get("location"), "http://portal.example.test/dashboard")
+  assert.equal(callback.headers.get("location"), "http://portal.example.test/orders?requestId=one")
   assert.equal(calls.filter(path => path === "POST /api/v1/customer-sign-in").length, 1)
   assert.ok(!jar.has("authjs.session-token.0"))
   const cookie = cookies()
+  const signedOut = await action("signout", { csrfToken, callbackUrl: "/login" })
+  assert.equal(signedOut.headers.get("location"), "http://portal.example.test/login")
+  assert.ok(![...jar.keys()].some(name => name.startsWith("customer.session")))
+  assert.equal(decodeURIComponent(jar.get("customer.callback")), "http://portal.example.test/login")
+  state.partner = true
+  state.roles = ["Partner.Admin"]
+  state.syncReady = true
+  assert.equal((await get("/signed-in?staff=1")).location, "/dashboard")
+  state.partner = false
+  state.roles = ["Customer.Viewer"]
   assert.ok(cookie.length > 8192 && cookie.length < 12288)
   assert.equal((await page("/dashboard", cookie)).status, 200)
   for (const [status, code, error, text] of [[401, "mfa_required", "mfa", "multifactor authentication"],

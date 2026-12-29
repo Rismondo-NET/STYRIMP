@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import AutopilotDevicesPage from "@/components/AutopilotDevicesPage"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import PortalShell from "@/components/PortalShell"
-import { safeAuth } from "@/lib/auth"
+import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerScope } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
@@ -10,8 +10,7 @@ export const dynamic = "force-dynamic"
 type PageProps = { searchParams: Promise<{ customerId?: string | string[] }> }
 
 export default async function AdminAutopilotDevicesPage({ searchParams }: PageProps) {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
+  const session = await requirePageSession("admin")
   const roles = session.user?.roles ?? []
   if (!roles.includes("Partner.Admin") && !roles.includes("Partner.DeviceOperator")) redirect("/dashboard")
 

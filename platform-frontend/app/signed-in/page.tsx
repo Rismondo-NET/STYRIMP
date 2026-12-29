@@ -5,20 +5,30 @@ import { getPlatformApiUrl } from "@/lib/api"
 import { safeAuth } from "@/lib/auth"
 import { readMe } from "@/lib/internal-api"
 import { finishSignIn } from "@/lib/finish-sign-in"
+import { completionAddress, returnAddress, staffLogin } from "@/lib/sign-in-return"
 import { hasOnlyKnownRoles } from "@/lib/roles"
 
 export const dynamic = "force-dynamic"
 
 /** Every sign-in ends here: the user record must exist before any other page can load. */
-export default async function SignedInPage() {
+export default async function SignedInPage({ searchParams }: { searchParams: Promise<{ staff?: string; returnTo?: string }> }) {
+  const { staff, returnTo } = await searchParams
   const session = await safeAuth()
-  if (!session) redirect("/login")
+  const login = staff === "1" ? staffLogin : "/login"
+  if (!session) redirect(login)
   if (session.kind === "customer") redirect("/dashboard")
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
 
   const result = await finishSignIn(getPlatformApiUrl(), (session as { accessToken?: string }).accessToken)
-  if (result.state === "ready" && await readMe().catch(() => null)) redirect("/dashboard")
-  if (result.state === "refused") return <><RoleRejectedSignOut /><SignInProblemView title="No access" message={`${result.message} You were signed out.`} /></>
+  if (result.state === "ready") {
+    const me = await readMe().catch(() => null)
+    if (me) {
+      const partner = !me.customerId && me.roles.some(role => role.startsWith("Partner."))
+      const target = partner === (staff === "1") ? returnAddress(returnTo, partner ? "admin" : "customer") : undefined
+      redirect(target ?? "/dashboard")
+    }
+  }
+  if (result.state === "refused") return <><RoleRejectedSignOut /><SignInProblemView login={login} title="No access" message={`${result.message} You were signed out.`} /></>
 
-  return <SignInProblemView title="Sign-in not finished" message="STYRIMP could not check your access right now. Try again in a moment." canRetry />
+  return <SignInProblemView title="Sign-in not finished" message="STYRIMP could not check your access right now. Try again in a moment." retry={completionAddress(staff === "1" ? "admin" : "customer", returnTo)} />
 }

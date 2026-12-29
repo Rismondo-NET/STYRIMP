@@ -2,6 +2,13 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## Unreleased
+
+- Staff can start sign-in at `/msp/login` so the application proxy can prompt first.
+- After sign-in, bookmarks and email links take you back to the requested page.
+- A personal Microsoft account is told to use a work or school account. It used to say that access could not be checked.
+- When a background request finds that sign-in has ended, the page keeps your input until you reload it.
+
 ## 0.4.6 · 29.12.2026
 
 Coming from 0.4.4 or earlier? First read "Before you update" [in the notes of 0.4.5](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.6/CHANGELOG.md#045--29122026). Coming from 0.4.2 or earlier? Read [the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.6/CHANGELOG.md#043--29122026) as well.

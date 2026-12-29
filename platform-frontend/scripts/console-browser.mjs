@@ -88,7 +88,7 @@ async function stop(child) {
 }
 
 export async function withPreview(run) {
-  const origin = await previewOrigin()
+  const origin = process.env.PORT ? "http://127.0.0.1:" + Number(process.env.PORT) : await previewOrigin()
   const profile = mkdtempSync(join(tmpdir(), "console-"))
   const server = spawn(process.execPath, ["scripts/demo.mjs"], { env: { ...process.env, PORT: new URL(origin).port }, stdio: ["ignore", "pipe", "inherit"] })
   const chrome = spawn("google-chrome", ["--headless", "--no-first-run", "--disable-background-networking", "--disable-component-update",
