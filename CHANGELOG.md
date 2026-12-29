@@ -8,6 +8,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Subscriptions open faster.** The list under **Licenses** loads 50 rows at a time while you scroll. Search, filters, counts and order cover all subscriptions. Saved requests are checked even if their subscription is not on the screen yet.
 
+### Fixed
+
+- **Closing the search no longer takes the keyboard focus back** when you have already opened the menu.
+
 ## 0.4.9 · 29.12.2026
 
 ### New
