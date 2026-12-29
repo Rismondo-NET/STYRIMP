@@ -18,7 +18,7 @@ flowchart LR
 | --- | --- |
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
 | A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: the sign-in app needs the redirect address built from it |
-| A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own |
+| A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
@@ -32,7 +32,9 @@ Have these values ready before you start the installer. Part 2 shows where each 
 | Sign-in secret | Sign-in app, **Certificates & secrets** | Sign-in secret |
 | Partner client ID | Partner Center **App management** | Partner client ID |
 | Partner secret | Partner Center **App management** | Partner secret |
-| Partner tenant ID | Partner Center app, **Overview** | Partner tenant ID |
+| Partner tenant ID | The tenant ID of your partner directory, normally the same as the sign-in tenant ID. Press Enter to keep the proposed value | Partner tenant ID |
+
+Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
 
 ## 2. Register two apps
 
@@ -49,7 +51,7 @@ Follow [Register the two apps](APP-REGISTRATION.md). It goes screen by screen, w
    ```
 
    Stop if the first command does not say `OK`.
-2. Check the VM. This changes nothing. Fix everything marked **Blocked**.
+2. Check the VM. This changes nothing. Fix every line that starts with `blocked`. If only Docker is missing, go on: step 3 can install it. Do not install the Docker package of the distribution.
 
    ```bash
    sudo ./deploy/install.sh --check
@@ -61,7 +63,7 @@ Follow [Register the two apps](APP-REGISTRATION.md). It goes screen by screen, w
    sudo ./deploy/install.sh
    ```
 
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
+   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
 4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now. It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 5. Set a reminder for the expiry of both secrets. The installer does not ask for the dates. STYRIMP warns 30 days before expiry only for replacements you save with an expiry date under **Settings > Client secrets**.
 
@@ -86,16 +88,41 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 
 ## 5. Turn on backups
 
-Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Copy the files to another computer, together with your copy of `styrimp.env`. They contain secrets, so protect them. Then [test a restore](INSTALL.md#backups).
+Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Then copy the backup to another computer and test a restore, as shown below.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
   <img alt="Backups page with the daily schedule and the list of backups" src="images/backups-light.png">
 </picture>
 
+### Copy backups to another computer
+
+Only root can read the backups. This packs all of them together with `styrimp.env` into one file that only you can read:
+
+```bash
+umask 077
+sudo tar -C /opt/styrimp -czf - styrimp.env backups > ~/styrimp-copy.tgz
+```
+
+Copy the file to a protected place, for example with `scp`, and then delete it on the VM. It holds secrets in clear text and the key for all stored secrets.
+
+### Test a restore
+
+Do this before you add real customers. STYRIMP is unavailable for a few minutes, and everything entered after the backup is lost.
+
+```bash
+sudo ls /opt/styrimp/backups          # note the date and time in the newest file names
+stamp=20260101-030000                 # replace with that date and time
+sudo /opt/styrimp/current/deploy/restore.sh "/opt/styrimp/backups/styrimp-db-$stamp.dump" \
+  "/opt/styrimp/backups/styrimp-storage-$stamp.tar.gz" \
+  --client-secrets "/opt/styrimp/backups/styrimp-client-secrets-$stamp.tar.gz"
+```
+
+Type `restore` when asked. Then sign in again. If the restore fails, STYRIMP goes back to the current data. [Restore safely](INSTALL.md#restore-safely) explains every step.
+
 ## 6. Add the first customer
 
-Open **Customers** and choose **Add customer**. Enter the customer's tenant ID and choose **Verify tenant**. STYRIMP checks it with Partner Center. Check the customer name, switch on any billing reports you want and choose **Create customer**. Nothing changes at Microsoft. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
+Open **Customers** and choose **Add customer**. Enter the customer's tenant ID and choose **Verify tenant**. STYRIMP checks it with Partner Center. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Create customer**. Nothing changes at Microsoft. If Partner Center rejects the integration app, the page says so. See [Register the two apps](APP-REGISTRATION.md#errors-in-part-2).
 
 ### Find a customer's tenant ID
 
@@ -106,7 +133,7 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with a list of fictional customers and their services" src="images/customers-light.png">
 </picture>
 
-Open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats, renewal dates and until when a subscription can be cancelled.
+Choose the new customer at the top of the page, open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats, renewal dates and until when a subscription can be cancelled.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
@@ -118,9 +145,9 @@ Open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats,
 A new customer starts with **Devices** and the billing reports you chose. The store shows prices after all of these:
 
 1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
-2. Export the license price list from Partner Center and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
+2. Download the license price list for the customer's country from Partner Center (**Pricing**, new commerce, license-based) and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
 3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup.
-4. In **Customers**, select the customer's row. Under **Portal access** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
+4. In **Customers**, choose **Open customer** for the customer. Under **Portal access** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">
@@ -163,13 +190,14 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 | --- | --- |
 | Update | **Settings > Platform updates**. STYRIMP backs up the database, tries the new version and goes back by itself if it does not start. [Details and updates without internet](INSTALL.md#platform-updates) |
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
+| Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
 | Replace a client secret | **Settings > Client secrets**. The console warns 30 days before one expires, but only for secrets saved there with an expiry date |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
 
 ## If something does not work
 
-1. Run `sudo ./deploy/status.sh` in the unpacked release folder. It names the part that is not ready and prints no secrets.
+1. Run `sudo /opt/styrimp/current/deploy/status.sh`. If setup never finished, run `sudo ./deploy/status.sh` in the unpacked release folder. It names the part that is not ready and prints no secrets.
 2. An update was interrupted: `sudo ./deploy/update.sh --resume`.
 3. Sign-in fails after a secret expired: [replace it on the server](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 4. Still stuck: [open an issue](https://github.com/Rismondo-NET/STYRIMP/issues/new/choose) without private data.
