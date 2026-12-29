@@ -6,6 +6,7 @@ namespace Platform.Core.Infrastructure;
 public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
 {
     public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
     public DbSet<User> Users => Set<User>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
@@ -28,6 +29,12 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<FlytimpLink>(entity =>
+        {
+            entity.HasOne<Customer>().WithOne().HasForeignKey<FlytimpLink>(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.ShowToCustomer).HasDefaultValue(false);
+        });
 
         modelBuilder.Entity<CertificateCredential>(entity =>
         {

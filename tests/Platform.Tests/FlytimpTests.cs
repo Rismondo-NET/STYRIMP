@@ -1,0 +1,281 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Routes;
+using Platform.Core.Services;
+
+namespace Platform.Tests;
+
+public sealed class FlytimpTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>, IDisposable
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private const string Credential = "synthetic-flytimp-secret";
+    private const string Address = "https://software.example.test:8443";
+
+    [Fact]
+    public async Task Only_https_origins_with_allowed_destination_addresses_are_used()
+    {
+        // Partners run FLYTIMP inside their own network, so a private address is allowed.
+        var inside = "https://10" + ".2.3.4:8443";
+        Assert.Equal(inside, FlytimpClient.Address(inside + "/"));
+        foreach (var value in new[] { "http://example.test", "https://user@example.test", Address + "/path",
+            Address + "?q", Address + "#f", "https://127.1", "https://[::ffff:127.0.0.1]", "https://[fe80::1]",
+            "https://0.0.0.0", "https://[::]", "https://169.254.169.254" })
+            Assert.Null(FlytimpClient.Address(value));
+        await Assert.ThrowsAsync<HttpRequestException>(() => FlytimpClient.Resolve("localhost", Token));
+        using var handler = FlytimpClient.Handler();
+        Assert.False(handler.AllowAutoRedirect || handler.UseProxy || handler.UseCookies);
+        Assert.NotNull(handler.ConnectCallback);
+    }
+
+    private readonly Reports fake = new();
+    private readonly object input = new { baseUrl = Address, credential = Credential };
+    private Guid id;
+    private string path => $"/api/v1/admin/customers/{id}/flytimp";
+    private string portal => $"/api/v1/customers/{id}/software";
+    private HttpClient admin = null!, reader = null!, viewer = null!;
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory = null!;
+
+    public void Dispose() => factory?.Dispose();
+
+    private async Task Setup(bool link = true, string role = "Customer.Viewer")
+    {
+        var customer = await host.AddCustomerAsync(role);
+        id = customer.Customer.Id;
+        fake.Directory = customer.Customer.TenantId;
+        factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton(new FlytimpCredentialStore(Convert.ToBase64String(new byte[32])));
+            services.AddHttpClient("Flytimp").ConfigurePrimaryHttpMessageHandler(() => fake);
+        }));
+        HttpClient As(HttpClient user)
+        {
+            var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = user.DefaultRequestHeaders.Authorization;
+            return client;
+        }
+        admin = As(await host.AddPartnerAsync());
+        reader = As(await host.AddPartnerAsync("Partner.DeviceOperator"));
+        viewer = As(customer.Client);
+        if (link) (await admin.PutAsJsonAsync(path, input, Token)).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task A_different_directory_cannot_be_linked()
+    {
+        await Setup(false);
+        fake.Directory = Guid.NewGuid().ToString();
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path, input, Token)).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.FlytimpLinks.AnyAsync(l => l.CustomerId == id, Token)));
+    }
+
+    [Fact]
+    public async Task Only_admins_control_visibility_and_unlinking_never_exposes_the_credential()
+    {
+        await Setup(false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(path, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.PutAsJsonAsync(path, input, Token)).StatusCode);
+        var response = await admin.PutAsJsonAsync(path, input, Token);
+        Assert.DoesNotContain(Credential, await response.Content.ReadAsStringAsync(Token));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var hidden = await viewer.GetAsync(portal, Token);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.True(hidden.Headers.CacheControl?.NoStore);
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.DeleteAsync(path, Token)).StatusCode);
+        (await admin.PutAsJsonAsync(path + "/visibility", new { showToCustomer = true }, Token)).EnsureSuccessStatusCode();
+        var visible = await viewer.GetStringAsync(portal, Token);
+        Assert.DoesNotContain(Address, visible);
+        Assert.DoesNotContain(Credential, visible);
+        Assert.DoesNotContain("private", visible);
+        Assert.DoesNotContain(fake.Directory, visible);
+        var saved = await host.UseDatabaseAsync(db => db.FlytimpLinks.SingleAsync(l => l.CustomerId == id, Token));
+        Assert.DoesNotContain(Credential, saved.CredentialEncrypted);
+        Assert.DoesNotContain("private", saved.Summary!);
+        Assert.DoesNotContain(fake.Directory, saved.Summary!, StringComparison.OrdinalIgnoreCase);
+        var status = await reader.GetStringAsync(path, Token);
+        Assert.DoesNotContain(Credential, status);
+        var summary = JsonDocument.Parse(status).RootElement.GetProperty("summary");
+        Assert.Equal(20, summary.GetProperty("apps").GetArrayLength());
+        Assert.Equal(1, summary.GetProperty("healthy").GetInt32());
+        Assert.Equal(20, summary.GetProperty("unknown").GetInt32());
+        Assert.Equal(1, summary.GetProperty("attention").GetInt32());
+        Assert.Equal(1, summary.GetProperty("openIssues").GetInt32());
+
+        (await admin.DeleteAsync(path, Token)).EnsureSuccessStatusCode();
+        Assert.False(await host.UseDatabaseAsync(db => db.FlytimpLinks.AnyAsync(l => l.CustomerId == id, Token)));
+        var events = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.CustomerId == id && e.Action.StartsWith("flytimp.")).ToListAsync(Token));
+        Assert.Equal(3, events.Count);
+        Assert.DoesNotContain(events, e => e.Detail?.Contains(Credential) == true);
+        Assert.DoesNotContain(host.Logs, line => line.Contains(Credential));
+    }
+
+    [Fact]
+    public async Task A_role_unknown_here_reads_no_report()
+    {
+        await Setup(role: "Customer.Retired");
+        (await admin.PutAsJsonAsync(path + "/visibility", new { showToCustomer = true }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(portal, Token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("complete", false)]
+    [InlineData("appStatus", "unavailable")]
+    [InlineData("staleOrUndatedDevices", 1)]
+    [InlineData("unidentifiedObservations", 1)]
+    [InlineData("unidentifiedObservations", null)]
+    public async Task Incomplete_or_old_evidence_is_never_healthy(string field, object? value)
+    {
+        fake.Change = (field, value);
+        await Setup();
+        var summary = (await admin.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("summary");
+        Assert.Equal(0, summary.GetProperty("healthy").GetInt32());
+        Assert.Equal(21, summary.GetProperty("unknown").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_refresh_during_a_replacement_reports_that_nothing_was_read()
+    {
+        await Setup();
+        using (factory.Services.GetRequiredService<FlytimpRefresh>().Reserve(id))
+            Assert.Equal(HttpStatusCode.Conflict, (await reader.PostAsync(path + "/refresh", null, Token)).StatusCode);
+        Assert.Equal(1, fake.ReportingCalls);
+    }
+
+    [Fact]
+    public async Task A_read_that_cannot_be_saved_is_reported()
+    {
+        await Setup();
+        await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync("""
+            CREATE FUNCTION refuse_flytimp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+            CREATE TRIGGER refuse_flytimp BEFORE UPDATE ON flytimp_links FOR EACH ROW EXECUTE FUNCTION refuse_flytimp();
+            """, Token));
+        try { Assert.Equal(HttpStatusCode.ServiceUnavailable, (await reader.PostAsync(path + "/refresh", null, Token)).StatusCode); }
+        finally { await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync("DROP FUNCTION refuse_flytimp CASCADE", Token)); }
+    }
+
+    [Theory]
+    [InlineData("removedFromIntune", true, true)]
+    [InlineData("reportCollectionPaused", true, true)]
+    [InlineData("reportCollectionPaused", false, false)]
+    public async Task A_removed_app_is_not_healthy_and_leaves_the_list_once_confirmed(string field, bool value, bool gone)
+    {
+        fake.Change = (field, value);
+        await Setup();
+        var summary = (await admin.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("summary");
+        Assert.Equal(0, summary.GetProperty("healthy").GetInt32());
+        Assert.Equal(gone ? 21 : 22, summary.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task Opening_a_stale_page_returns_the_snapshot_before_the_read_finishes()
+    {
+        await Setup();
+        var fresh = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        Assert.False(fresh.GetProperty("refreshing").GetBoolean());
+        await host.UseDatabaseAsync(db => db.FlytimpLinks.Where(l => l.CustomerId == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.LastAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-16)), Token));
+        fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stale = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        Assert.True(stale.GetProperty("refreshing").GetBoolean());
+        Assert.Equal(fresh.GetProperty("summaryAt").GetString(), stale.GetProperty("summaryAt").GetString());
+        await fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        var read = factory.Services.GetRequiredService<FlytimpRefresh>().Run(id, false);
+        fake.Pause.SetResult();
+        await read;
+        Assert.Equal(2, fake.ReportingCalls);
+    }
+
+    [Fact]
+    public async Task Parallel_refreshes_share_one_read_and_suspension_stops_reads()
+    {
+        await Setup();
+        var refresh = path + "/refresh";
+        fake.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = reader.PostAsync(refresh, null, Token);
+        await fake.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
+        var service = factory.Services.GetRequiredService<FlytimpRefresh>();
+        var parallel = service.Run(id, true);
+        fake.Pause.SetResult();
+        await parallel;
+        (await first).EnsureSuccessStatusCode();
+        Assert.Equal(2, fake.ReportingCalls);
+
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, "suspended"), Token));
+        Assert.Equal(HttpStatusCode.Conflict, (await reader.PostAsync(refresh, null, Token)).StatusCode);
+        Assert.Equal(2, fake.ReportingCalls);
+    }
+
+    [Fact]
+    public async Task Failed_reads_keep_the_last_report_and_throttling_defers_new_reads()
+    {
+        await Setup();
+        var refresh = path + "/refresh";
+        var before = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+        var summary = before.GetProperty("summary");
+        foreach (var error in new[] { "redirect", "malformed", "oversize", "401", "429" })
+        {
+            fake.Error = error;
+            var result = await admin.PostAsync(refresh, null, Token);
+            var body = await result.Content.ReadFromJsonAsync<JsonElement>(Token);
+            Assert.Equal(before.GetProperty("summaryAt").GetString(), body.GetProperty("summaryAt").GetString());
+            Assert.True(body.GetProperty("unavailable").GetBoolean(), error);
+            Assert.Equal(summary.GetRawText(), body.GetProperty("summary").GetRawText());
+            if (error == "401") Assert.Contains("revoked", body.GetProperty("userErrorReason").GetString());
+        }
+        var calls = fake.ReportingCalls;
+        (await admin.PostAsync(refresh, null, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(calls, fake.ReportingCalls);
+    }
+
+    private sealed class Reports : HttpMessageHandler
+    {
+        public string Directory = Guid.NewGuid().ToString();
+        public string? Error;
+        public (string Field, object? Value)? Change;
+        private object? Value(string field, object? value) => Change?.Field == field ? Change.Value.Value : value;
+        public int ReportingCalls;
+        public TaskCompletionSource? Pause;
+        public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Method != HttpMethod.Get || request.Headers.Authorization?.Parameter != Credential)
+                throw new InvalidOperationException();
+            const string root = "/api/automation/v1/customers";
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case root: return new() { Content = JsonContent.Create(new { items = new[] { new { id = "test", name = "Test", directoryId = Directory } } }) };
+                case root + "/test/update-health":
+                    return new() { Content = JsonContent.Create(new { issues = new[] { new { appId = "abc", status = "open", message = "private-user" } } }) };
+                case root + "/test/reporting":
+                    ReportingCalls++;
+                    if (Pause != null) { Started.TrySetResult(); await Pause.Task.WaitAsync(token); }
+                    return Error switch
+                    {
+                        "401" => new(HttpStatusCode.Unauthorized),
+                        "429" => new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromHours(1)) } },
+                        "redirect" => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(Address) } },
+                        "malformed" => new() { Content = new StringContent("{", null, "application/json") },
+                        "oversize" => new() { Content = JsonContent.Create(new { apps = Array.Empty<object>(), other = new string('x', 2100000) }) },
+                        _ => new() { Content = JsonContent.Create(new { apps = Enumerable.Range(0, 22).Select(n => new
+                        {
+                            appId = n == 0 ? "abc" : n.ToString(), name = n == 0 ? $"Editor ({Directory})" : "Editor", device = "private-device",
+                            collectedAt = DateTimeOffset.UtcNow, collectionFreshness = "fresh", complete = Value("complete", true), appStatus = Value("appStatus", "available"),
+                            removedFromIntune = n == 1 ? Value("removedFromIntune", false) : false,
+                            reportCollectionPaused = n == 1 ? Value("reportCollectionPaused", null) : null,
+                            assignmentDisposition = n == 1 && Change?.Field == "reportCollectionPaused" ? "removed-from-intune" : null,
+                            summary = n != 1 ? null : new { available = true, complete = true, staleOrUndatedDevices = Value("staleOrUndatedDevices", 0),
+                                unidentifiedObservations = Value("unidentifiedObservations", 0), counts = new
+                            {
+                                installed = 4, failed = 0, uninstallFailed = 0, notInstalled = 0, pendingInstall = 0, unknown = 0, notApplicable = 0
+                            } }
+                        }) }) }
+                    };
+                default: throw new InvalidOperationException();
+            }
+        }
+    }
+}

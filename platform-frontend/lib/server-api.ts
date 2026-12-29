@@ -1,7 +1,7 @@
 import { canManagePortalModules } from "@/lib/roles"
 import { NextRequest, NextResponse } from "next/server"
 import { canProxySettings, readSettingsBody, settingsLimit } from "@/lib/settings-access"
-import { isApiPath, isCustomerModulesPath } from "@/lib/proxy-path"
+import { isApiPath, isCustomerModulesPath, isFlytimpPath } from "@/lib/proxy-path"
 import { isSameOriginMutation } from "@/lib/client-secrets/access.mjs"
 import { safeAuth } from "@/lib/auth"
 import { getPlatformApiUrl } from "@/lib/api"
@@ -100,7 +100,8 @@ export async function proxyToPlatformApi(
   if (limit && !canProxySettings(request, method, session?.user?.roles))
     return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
-  const bodyLimit = limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
+  const software = isFlytimpPath(options?.path ?? path) || /\/(software|flytimp\/refresh)\/?$/i.test(new URL(url).pathname)
+  const bodyLimit = (software ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
   const body = bodyLimit && method !== "GET" ? await readSettingsBody(request, bodyLimit)
     : await readRequestBody(request, options?.body)
   if (bodyLimit && body === null)

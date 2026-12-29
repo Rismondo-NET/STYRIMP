@@ -1549,3 +1549,37 @@ are `certificate.credential.created` (including actions and customer scope), `ce
 `certificate.requested`, `certificate.refused` and `certificate.outcome`.
 Machine deployment details identify the credential by UUID. Console uploads have no credential ID. The audit never contains
 the token, PFX, password or key.
+
+## Software deployment
+
+All responses use `Cache-Control: no-store`. Partner routes start at
+`/api/v1/admin/customers/{customerId}/flytimp`. Partner administrators and partner
+device operators can read and refresh. Only exact `Partner.Admin` can change the connection.
+The console checks the origin of writes.
+
+- `GET` returns `{linked:false, baseUrl}` with the most recently linked address or null.
+  A linked response has `linked:true`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`,
+  `showToCustomer`, `lastAttemptAt`, `userErrorReason` and the software status below.
+- `PUT` takes `{baseUrl, credential, credentialExpiresAt}`. Use an HTTPS origin and a new
+  bearer credential scoped to one customer with only `reporting:read` and `update-health:read`.
+  The expiry is an optional calendar date. STYRIMP reads the scoped customer list and requires
+  exactly one matching directory, then reads reporting and update health before saving.
+  An invalid connection returns 400 and leaves the previous link unchanged. New links start hidden.
+- `PUT /visibility` takes `{showToCustomer:true|false}`. `DELETE` removes the link, report and
+  encrypted credential. Revoke the credential in FLYTIMP too. These changes and linking return
+  `{message}` and record partner-only Activity with the address and customer name.
+- `POST /refresh` waits for a read and returns the current linked response. A failed read
+  keeps the last successful summary and its time. Rate limits defer retries. It returns 409
+  while the connection is being replaced and 503 when the result could not be saved.
+- `GET /api/v1/customers/{customerId}/software` requires customer scope and no module.
+  It returns 404 unless linked and visible. It returns only `summary`, `summaryAt` (last successful
+  read), `unavailable` (last read failed) and `refreshing`. No connection settings are exposed.
+
+Opening either view starts a background read if the last attempt was over 15 minutes ago.
+Concurrent refreshes share one read. Suspended customers are skipped. The nullable summary contains
+`total`, `healthy`, `attention`, `unknown`, `openIssues`, `newestReportAt` and at most 20
+`apps` with `name`, `state` and a locally generated `issue`. Missing counts are null.
+A failed deployment, missing installation or open update issue needs attention. Healthy requires
+a fresh, complete report with confirmed installations, no outstanding outcomes and no stale,
+undated or unidentified device results. Names that contain a directory or app ID become `Unknown`.
+Apps removed from Intune are left out once FLYTIMP confirms the removal.

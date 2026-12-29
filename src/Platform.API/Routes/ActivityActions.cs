@@ -13,6 +13,10 @@ internal static class ActivityActions
 
     internal static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
     {
+        ["flytimp.linked"] = new("customers", ActivityAudience.Partner, "Linked FLYTIMP."),
+        ["flytimp.credential.replaced"] = new("customers", ActivityAudience.Partner, "Replaced the FLYTIMP credential."),
+        ["flytimp.visibility"] = new("customers", ActivityAudience.Partner, "Changed software reporting visibility."),
+        ["flytimp.unlinked"] = new("customers", ActivityAudience.Partner, "Unlinked FLYTIMP."),
         ["customer.created"] = new("customers", ActivityAudience.Partner, "Added the customer account.", "overview"),
         ["customer.verified"] = new("customers", ActivityAudience.Partner, "Verified the customer relationship.", "overview"),
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),

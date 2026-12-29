@@ -1,3 +1,4 @@
+import { SoftwareTopic, type SoftwareStatus } from "@/components/Software"
 import InventoryUpdate from "@/components/InventoryUpdate"
 import { ChevronRight, CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { OverviewAttention } from "@/components/AttentionList"
@@ -19,6 +20,7 @@ type Props = Omit<OverviewInput, "audience" | "links" | "canRequest" | "canOrder
   customers?: readonly (SwitcherCustomer & { licensesCommerceMode?: string | null })[]
   readAt?: string
   preview?: boolean
+  softwareFixture?: SoftwareStatus
 }
 
 const stateIcons = { ok: CircleCheck, attention: CircleAlert, error: CircleX, neutral: CircleMinus }
@@ -29,7 +31,7 @@ function StateIcon({ state }: { state: State }) {
   return <Icon className={cn("state-icon", state === "ok" && "is-ok", state === "attention" && "is-attention", state === "error" && "is-error")} role="img" aria-label={stateNames[state]} />
 }
 
-export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, ...data }: Props) {
+export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, softwareFixture, ...data }: Props) {
   const links = buildLinks({ variant, roles: me.roles, customerId, preview })
   if (variant !== "admin" || !me.roles.includes("Partner.Admin")) links.customer = links.overview
   const canRequest = canChangeDevices(me.roles)
@@ -62,6 +64,8 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
             </>}
           </span>
         </li>)}
+        {scopeId && (!preview || softwareFixture) ? <SoftwareTopic id={scopeId} partner={variant === "admin"} fixture={softwareFixture}
+          href={variant === "admin" && me.roles.includes("Partner.Admin") ? links.customer + "#software" : undefined} /> : null}
       </ul>
       <OverviewAttention items={attention} />
       {overview.show.services || overview.show.activity ? <div className="overview-columns">

@@ -600,6 +600,72 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.FlytimpLink", b =>
+                {
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("BaseUrl")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("base_url");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CredentialEncrypted")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("credential_encrypted");
+
+                    b.Property<DateOnly?>("CredentialExpiresAt")
+                        .HasColumnType("date")
+                        .HasColumnName("credential_expires_at");
+
+                    b.Property<string>("FlytimpCustomerId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("flytimp_customer_id");
+
+                    b.Property<string>("FlytimpCustomerName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("flytimp_customer_name");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_attempt_at");
+
+                    b.Property<bool>("ShowToCustomer")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("show_to_customer");
+
+                    b.Property<string>("Summary")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("summary");
+
+                    b.Property<DateTimeOffset?>("SummaryAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("summary_at");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UserErrorReason")
+                        .HasColumnType("text")
+                        .HasColumnName("user_error_reason");
+
+                    b.HasKey("CustomerId");
+
+                    b.ToTable("flytimp_links");
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.LicenseCommerceAction", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1260,6 +1326,15 @@ namespace Platform.Core.Migrations
                         .WithMany()
                         .HasForeignKey("CredentialId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.FlytimpLink", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithOne()
+                        .HasForeignKey("Platform.Core.Entities.FlytimpLink", "CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.LicenseCommerceAction", b =>
