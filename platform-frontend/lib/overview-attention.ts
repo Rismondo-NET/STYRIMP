@@ -105,7 +105,17 @@ export function updateAttention(version: string, links: Pick<Links, "updates">):
 
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function storedAttention(data: { readAt: string; updateVersion?: string | null; customers: (Facts & { id: string; name: string })[] }, scope: NavigationInput): AttentionSnapshot {
+export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null }, scope: NavigationInput, readAt?: string): AttentionItem[] {
+  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin") || !customer.oldestPendingAt) return []
+  const time = Date.parse(customer.oldestPendingAt)
+  const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
+  const age = minutes < 1 ? "less than a minute" : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`
+  return [{ id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
+    text: `${customer.name} · Oldest access request received ${age} ago.`,
+    href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
+}
+
+export function storedAttention(data: { readAt: string; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
@@ -116,7 +126,8 @@ export function storedAttention(data: { readAt: string; updateVersion?: string |
       throw new Error("Incomplete alert data.")
     if (customer.devices && !customer.devices.syncedAt) missingInventory = true
     const links = buildLinks({ ...scope, customerId: customer.id })
-    return buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
+    const items = buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
+    return [...items, ...accessAttention(customer, scope, data.readAt)]
   })
   if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }
