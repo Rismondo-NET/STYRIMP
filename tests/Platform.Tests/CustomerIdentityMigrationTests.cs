@@ -26,6 +26,8 @@ public sealed class CustomerIdentityMigrationTests(DatabaseFactory host) : IClas
     {
         await host.UseDatabaseAsync(async db =>
         {
+            // A downgrade refuses linked guests, and the other test leaves one in this database.
+            await db.CustomerIdentities.ExecuteDeleteAsync(Token);
             var migrator = db.GetService<IMigrator>();
             await migrator.MigrateAsync(Previous, Token);
             var first = Guid.NewGuid();

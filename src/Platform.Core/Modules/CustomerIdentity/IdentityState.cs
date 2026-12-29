@@ -6,7 +6,14 @@ public enum IdentityState { Pending, Approved, Suspended, Revoked, Rejected }
 public enum IdentityChange { Approve, Reject, ChangeRole, Suspend, Reactivate, Revoke, AllowRequest, ReturnToGuest }
 
 /// <summary>What the database says at the time of one request.</summary>
-public sealed record AccessFacts(IdentityState State, string? Role, bool HasUser, bool SameTenant, bool CustomerActive, bool SignInEnabled, bool Hold);
+public sealed record AccessFacts(IdentityState State, string? Role, bool HasUser, bool SameTenant, bool CustomerActive, bool SignInEnabled, bool Hold)
+{
+    public Guid CustomerId { get; init; }
+    public Guid? UserId { get; init; }
+    public string DisplayName { get; init; } = "";
+    public string Email { get; init; } = "";
+    public string[] Modules { get; init; } = [];
+}
 
 public static class IdentityStates
 {

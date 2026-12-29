@@ -23,12 +23,19 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
                          select new
                          {
                              i.Status, i.Role, i.CustomerId, c.TenantId, c.AccessHold, c.PortalSignInEnabled, Active = c.Status == "active",
-                             HasUser = db.Users.Any(u => u.Id == i.UserId && u.CustomerId == c.Id &&
+                             c.AllowedModules, c.DisabledModules,
+                             User = db.Users.Where(u => u.Id == i.UserId && u.CustomerId == c.Id &&
                                  u.HomeTenantId == person.TenantId.ToString() && u.EntraOid == person.ObjectId.ToString())
+                                 .Select(u => new { u.Id, u.DisplayName, u.Email }).SingleOrDefault()
                          }).SingleOrDefaultAsync(token);
         if (row == null) return null;
-        return new(row.Status, row.Role, row.HasUser, row.CustomerId == customerId && SameTenant(row.TenantId, person.TenantId),
-            row.Active, row.PortalSignInEnabled, row.AccessHold || await hold.IsHeldAsync(token));
+        return new(row.Status, row.Role, row.User != null, row.CustomerId == customerId && SameTenant(row.TenantId, person.TenantId),
+            row.Active, row.PortalSignInEnabled, row.AccessHold || await hold.IsHeldAsync(token))
+        {
+            CustomerId = row.CustomerId, UserId = row.User?.Id, DisplayName = row.User?.DisplayName ?? "",
+            Email = row.User?.Email ?? "",
+            Modules = row.AllowedModules.Except(row.DisabledModules, StringComparer.OrdinalIgnoreCase).ToArray()
+        };
     }
 
     // Only the explicit sign-in command creates a request or advances the sign-in timestamp.

@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using System.Globalization;
 using Hangfire;
 using Platform.Core.Entities;
@@ -85,7 +86,7 @@ public static class AzureCostRoutes
             AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, true, token));
         app.MapGet("/api/v1/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
             AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, false, token))
-            .RequireAuthorization().RequireCustomerScope().RequireModule("azure-costs")
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure-costs")
             .AddEndpointFilter(BillingRoutes.HandleAsync);
     }
 

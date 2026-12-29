@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Contracts.Admin;
 using Platform.Core.Infrastructure;
@@ -34,12 +35,12 @@ public static class RequestRoutes
                 ChangeAsync(context, customerId, actionId, null, true)).RequireAuthorization();
 
             app.MapGet(customer, (Guid customerId, HttpContext context) => ListAsync(context, customerId, false))
-                .RequireAuthorization().RequireCustomerScope().RequireModule(module);
+                .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(module);
             app.MapPost(customer, (Guid customerId, CreateLicenseCommerceActionInput input, HttpContext context) =>
-                CreateAsync(context, customerId, input, false)).RequireAuthorization().RequireCustomerScope().RequireModule(module);
+                CreateAsync(context, customerId, input, false)).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(module);
             app.MapPost(customer + "/{actionId:guid}/cancel", (Guid customerId, Guid actionId, HttpContext context) =>
                 ChangeAsync(context, customerId, actionId, new("cancel", null), false))
-                .RequireAuthorization().RequireCustomerScope().RequireModule(module);
+                .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule(module);
 
             async Task<IResult> ListAsync(HttpContext context, Guid customerId, bool partner)
             {

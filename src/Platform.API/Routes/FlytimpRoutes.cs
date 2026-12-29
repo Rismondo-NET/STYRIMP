@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
@@ -41,7 +42,7 @@ public static class FlytimpRoutes
             return hasPartnerRole(roles) || CustomerRoles.IsKnown(roles) ? Status(customerId, db, refresh, true, false, token)
                 : Task.FromResult(jsonMessage(403, "You do not have access to this customer."));
         })
-            .RequireAuthorization().RequireCustomerScope().WithMetadata(new NoStore());
+            .RequireAuthorization().RequireCustomerScope().OpenToCustomers().WithMetadata(new NoStore());
 
         async Task<IResult> Status(Guid id, PlatformDbContext db, FlytimpRefresh refresh, bool portal, bool manual, CancellationToken token)
         {

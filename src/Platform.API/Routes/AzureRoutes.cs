@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
 
@@ -27,7 +28,7 @@ public static class AzureRoutes
                     return Task.FromResult(jsonMessage(403, "You do not have access to Azure subscriptions."));
 
                 return ReadAsync(customerId, context, inventory);
-            }).RequireAuthorization().RequireCustomerScope().RequireModule("azure");
+            }).RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure");
 
         return app;
 

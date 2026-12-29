@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using System.Text.Json;
 using Platform.Core.Modules.Customers;
 using Platform.Devices.Modules.Autopilot;
@@ -16,7 +17,7 @@ public static class DeviceOperationRoutes
         {
             var group = app.MapGroup(prefix).RequireAuthorization();
             if (admin) group.OpenToDeviceOperators();
-            else group.RequireCustomerScope().RequireModule("autopilot");
+            else group.RequireCustomerScope().OpenToCustomers().RequireModule("autopilot");
 
             bool Allowed(HttpContext context)
             {

@@ -129,6 +129,10 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             })
             .ToDictionaryAsync(item => item.UserId, item => item.Role, cancellationToken);
 
+        foreach (var identity in await dbContext.CustomerIdentities.Where(i => i.CustomerId == customerId &&
+            i.UserId != null && (i.GuestKey == null || i.GuestBlocked)).Select(i => new { i.UserId, i.Role }).ToListAsync(cancellationToken))
+            roleLookup[identity.UserId!.Value] = identity.Role ?? string.Empty;
+
         var updatesEnabled = await dbContext.NotificationSettings.Select(s => s.CustomerEnabled).SingleAsync(cancellationToken);
         var users = await dbContext.Users
             .Where(user => user.CustomerId == customerId)
