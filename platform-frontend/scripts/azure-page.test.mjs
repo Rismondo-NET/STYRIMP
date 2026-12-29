@@ -202,6 +202,11 @@ test("a decision counts only while the request is unchanged and the right remain
 
 test("unknown filters in the address fall back to the open requests", async () => {
   for (const value of ["__proto__", "constructor", "nothing"]) {
+    const done = { id: "done", customerId: "a", actionType: "buy", status: "executed", confirmationNote: "Delivered", updatedAt: "2026-12-19T08:13:00Z" }
+    const linked = await renderToReadableStream(createElement(table.default, {
+      audience: "admin", actions: [done], requestId: "done", view: { status: value, type: value, keep() {} },
+    }))
+    assert.match(await new Response(linked).text(), /Delivered/)
     const stream = await renderToReadableStream(createElement(table.default, { audience: "admin", actions: [], view: { status: value, type: value, keep() {} } }))
     assert.match((await new Response(stream).text()).replaceAll("<!-- -->", ""), /data-current="true">Open \(0\)/)
   }

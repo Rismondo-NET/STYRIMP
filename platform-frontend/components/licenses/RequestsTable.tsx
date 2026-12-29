@@ -101,7 +101,7 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
     search: view?.search ?? "", type: view?.type && Object.hasOwn(types, view.type) ? view.type : "",
   })
   // A linked request shows whatever the filter is, until somebody filters.
-  const [filtered, setFiltered] = useState(Boolean(view?.status || view?.search || view?.type))
+  const [filtered, setFiltered] = useState(chosen.status !== initial.status || Boolean(chosen.search || chosen.type))
   function show(change: Partial<View>) {
     const next = { ...chosen, ...change }
     setChosen(next)
