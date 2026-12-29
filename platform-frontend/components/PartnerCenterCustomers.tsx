@@ -65,7 +65,7 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   if (data && data !== last) setLast(data)
   const relationships = Object.fromEntries((last?.relationships ?? []).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
-    ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer}>Open customer</a>
+    ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer} aria-label={`Open customer ${row.name || row.tenantId}`}>Open customer</a>
     : <Button onClick={() => setSelected(row)}>Select</Button>
   const columns: Column<DiscoveredCustomer>[] = [
     { key: "customer", label: "Customer", width: 280, min: 180, max: 600, text: row => row.name || row.tenantId },

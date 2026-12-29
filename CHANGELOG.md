@@ -8,6 +8,11 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Long lists open faster.** **Customers**, **Partner Center customers**, **FLYTIMP**, the **Orders** of a customer and the requests under **Azure subscriptions** load 50 rows at a time while you scroll. Search, filters, counts and order cover the full list. Partner Center is read once, not again for every search. If a page fails, your rows, search and filters stay.
 - **Partner pages load only the customer you work on.** The customer menu and the search with Ctrl K look up customers when you open them.
+- **You see how many guests are left.** **Settings > Customer sign-in** shows how many people of each customer still sign in through your directory. STYRIMP says plainly that it has not checked what else they can open there.
+
+### Fixed
+
+- **Better with a screen reader.** Every page has its own title in the browser tab, column headers are read without their width, and links to a customer name the customer. The categories above lists have more contrast in the light theme.
 
 ## 0.4.8 · 29.12.2026
 

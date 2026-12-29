@@ -142,7 +142,7 @@ export function CustomerPricing({ settings, customers, preview }: { settings: Se
           { key: "store", label: "Prices in store", width: 170, min: 115, max: 300, text: c => c.showPrices ? "Shown" : "Hidden" },
         ]}
         details={(c, close) => <>
-          <a className="summary-link" href={page(c.id)}>Open customer</a>
+          <a className="summary-link" href={page(c.id)} aria-label={`Open customer ${c.name}`}>Open customer</a>
           <p>{country(c)} · {c.effectiveCurrency}</p>
           <p>License billing · {c.enabled ? "Permitted" : "Hidden"}</p>
           <p>Azure billing · {c.azureEnabled ? "Permitted" : "Hidden"}</p>
