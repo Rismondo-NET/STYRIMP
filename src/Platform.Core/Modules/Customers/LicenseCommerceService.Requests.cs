@@ -142,10 +142,15 @@ public sealed partial class LicenseCommerceService
         dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
             .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).SingleOrDefaultAsync(token);
 
-    public async Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId,
+    public Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId,
         AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken)
+        => ReadActionsAsync(customerId, actor, azure, null, cancellationToken);
+
+    private async Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ReadActionsAsync(Guid customerId,
+        AuthenticatedUserContext actor, bool azure, Guid[]? ids, CancellationToken cancellationToken)
     {
         var requests = dbContext.LicenseCommerceActions.AsNoTracking().Where(a => a.CustomerId == customerId);
+        if (ids != null) requests = requests.Where(a => ids.Contains(a.Id));
         requests = LicenseRequestPolicy.VisibleRequests(requests, actor.CanOpenAzure, azure);
         var subscriptions = LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure);
         var rows = await requests.OrderByDescending(a => a.UpdatedAt).ThenBy(a => a.Id)

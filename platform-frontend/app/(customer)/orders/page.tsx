@@ -6,7 +6,7 @@ import { portalAccess } from "@/lib/internal-api"
 import { buildLinks, canOrderLicenses } from "@/lib/navigation"
 import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
 import { customerCanView, outsideRole } from "@/lib/roles"
-import type { CustomerLicenseCapabilities, LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import type { CustomerLicenseCapabilities } from "@/types/customers"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
@@ -22,10 +22,8 @@ export default async function CustomerOrdersRoute({ searchParams }: {
     billingEnabled: access.billingEnabled, autopilotEnabled: access.autopilotEnabled }
   const { requestId } = await searchParams
   if (customerCanView(me.roles, "licenses") && !access.licensesEnabled && access.azureEnabled) {
-    const requests = await loadOptionalJson<LicenseCommerceActionSummary[]>(
-      `/api/v1/customers/${encodeURIComponent(me.customerId)}/azure/actions`)
     return <PortalShell variant="customer" active="orders" {...shell}>
-      <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data} requestId={requestId} azure />
+      <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" customerId={me.customerId} requestId={requestId} azure />
     </PortalShell>
   }
   if (!customerCanView(me.roles, "licenses") || !access.licensesEnabled) {
@@ -40,17 +38,13 @@ export default async function CustomerOrdersRoute({ searchParams }: {
   }
 
   const base = `/api/v1/customers/${encodeURIComponent(me.customerId)}/licenses`
-  const [requests, capabilities, subscriptions] = await Promise.all([
-    loadOptionalJson<LicenseCommerceActionSummary[]>(`${base}/actions`),
-    loadOptionalJson<CustomerLicenseCapabilities>(`${base}/capabilities`),
-    loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`${base}/subscriptions`),
-  ])
+  const capabilities = await loadOptionalJson<CustomerLicenseCapabilities>(`${base}/capabilities`)
   const canOrder = capabilities.data?.canManageActions && canOrderLicenses({
     roles: me.roles, licensesEnabled: access.licensesEnabled, commerceMode: capabilities.data.commerceMode,
   })
   return <PortalShell variant="customer" active="orders" {...shell}>
-    <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data}
-      subscriptions={subscriptions.data ?? []} requestId={requestId}
+    <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" customerId={me.customerId}
+      requestId={requestId}
       newOrderHref={canOrder ? buildLinks({ variant: "customer", roles: me.roles }).licenses : undefined} />
   </PortalShell>
 }
