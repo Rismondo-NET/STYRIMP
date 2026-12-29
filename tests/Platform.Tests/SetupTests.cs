@@ -1,0 +1,107 @@
+using System.Data.Common;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Services;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Modules.CustomerIdentity;
+
+namespace Platform.Tests;
+
+public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+{
+    private const string Route = "/api/v1/admin/setup";
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private sealed class Fault : DbCommandInterceptor
+    {
+        public bool Enabled;
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("Partner setup")) throw new IOException("Unavailable");
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task Setup_uses_only_stored_evidence_and_requires_an_exact_administrator()
+    {
+        using var admin = await host.AddPartnerAsync();
+        var fault = new Fault();
+        using var app = host.Factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("CustomerPortal:ClientId", Guid.NewGuid().ToString());
+            builder.ConfigureTestServices(s =>
+            {
+                s.AddSingleton(new GeneralSettingsExchange(host.AccessDirectory));
+                s.ConfigureDbContext<PlatformDbContext>(o => o.AddInterceptors(fault));
+            });
+        });
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+        async Task<Dictionary<string, bool?>> Read()
+        {
+            using var response = await client.GetAsync(Route, Token);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return (await response.Content.ReadFromJsonAsync<Dictionary<string, bool?>>(Token))!;
+        }
+
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>(Route, Token)).GetProperty("configured").GetBoolean());
+        var first = await Read();
+        Assert.True(first["configured"]);
+        Assert.Null(first["backup"]);
+        Assert.Equal(8, first.Count);
+        Assert.All(first.Where(x => x.Key is not ("configured" or "backup")), x => Assert.False(x.Value));
+
+        var customer = await host.AddCustomerAsync(configure: c => c.PcLastVerifiedAt = null);
+        foreach (var other in new[] { customer.Client, await host.AddPartnerAsync("Partner.DeviceOperator"), await host.AddPartnerAsync("partner.admin") })
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(Route, Token)).StatusCode);
+
+        void Backup(DateTimeOffset at, bool verified) => File.WriteAllText(Path.Combine(host.AccessDirectory, "backup-result.json"),
+            JsonSerializer.Serialize(new { revision = Guid.NewGuid(), values = new { enabled = true, time = "03:00", keep = 5 },
+                lastResult = (object?)null, lastRun = (object?)null, scheduled = Array.Empty<object>(), freeBytes = 100,
+                lowSpace = false, backups = new[] { new { at, sizeBytes = 1, verified } }, total = 1 }));
+        var now = DateTimeOffset.UtcNow;
+        Backup(now, false);
+        var added = await Read();
+        Assert.True(added["customer"]);
+        Assert.False(added["connected"]);
+        Assert.False(added["backup"]);
+        Backup(now.AddHours(1), true);
+        var id = customer.Customer.Id;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var c = await db.Customers.SingleAsync(x => x.Id == id, Token);
+            c.LicensesLastSyncSuccessAt = now;
+            c.PortalSignInEnabled = true;
+            db.PriceListUploads.Add(new PriceListUpload { Active = true, Status = "completed", RowCount = 1, Market = "AT", FileName = "prices.csv", Sha256 = new string('a', 64) });
+            var user = await db.Users.SingleAsync(u => u.CustomerId == id, Token);
+            db.CustomerIdentities.Add(new CustomerIdentity { CustomerId = id, TenantId = Guid.Parse(c.TenantId), ObjectId = Guid.NewGuid(),
+                UserId = user.Id, Status = IdentityState.Approved, Role = "Customer.Viewer", CreatedAt = now, UpdatedAt = now, RequestedAt = now });
+            return await db.SaveChangesAsync(Token);
+        });
+        var partial = await Read();
+        Assert.True(partial["connected"]);
+        Assert.False(partial["synced"]);
+        Assert.False(partial["backup"]);
+        Backup(now.AddDays(-30), true);
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(new AuditEvent { CustomerId = id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = now });
+            return db.SaveChangesAsync(Token);
+        });
+        Assert.All((await Read()).Values, x => Assert.True(x));
+        await host.AddCustomerAsync(configure: c => c.CreatedAt = now.AddYears(-1));
+        Assert.All((await Read()).Values, x => Assert.True(x));
+        fault.Enabled = true;
+        Assert.All((await Read()).Where(x => x.Key is not ("configured" or "backup")), x => Assert.Null(x.Value));
+        Assert.Empty(host.PartnerCenter.Calls);
+    }
+}

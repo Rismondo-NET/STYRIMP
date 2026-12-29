@@ -864,6 +864,7 @@ app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
+app.MapSetupRoutes(!string.IsNullOrWhiteSpace(portalApp));
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
 app.MapIntegrationRoutes();
