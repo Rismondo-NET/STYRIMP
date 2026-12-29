@@ -1,23 +1,18 @@
 import { redirect } from "next/navigation"
 import ActivityPage from "@/components/ActivityPage"
 import PortalShell from "@/components/PortalShell"
-import { safeAuth } from "@/lib/auth"
-import { loadMe } from "@/lib/internal-api"
+import { portalAccess } from "@/lib/internal-api"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { visibleAreas } from "@/lib/activity"
-import { hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
+import { outsideRole } from "@/lib/roles"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
 export default async function CustomerActivityRoute() {
-  const session = await safeAuth()
-  if (!session) redirect("/login")
-  const roles = session.user?.roles ?? []
-  if (!hasOnlyKnownRoles(roles)) redirect("/role-required")
+  const { me, roles } = await portalAccess()
   if (roles.some((role) => role.startsWith("Partner."))) redirect(`${ADMIN_PREFIX}/activity`)
-
-  const [me, access] = await Promise.all([loadMe(), loadModuleAccess()])
+  const access = await loadModuleAccess()
   if (!me.customerId) redirect("/dashboard")
 
   const open = visibleAreas({ variant: "customer", roles: me.roles, ...access }).length > 0

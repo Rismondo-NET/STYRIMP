@@ -1841,3 +1841,13 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .estimate-fields .ui-input { width: 100%; min-width: 0; }
 .estimate-search, .estimate-line { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: var(--space-3); align-items: end; }
 .estimate-line { align-items: center; border-top: 1px solid var(--border); padding-top: var(--space-2); }
+
+.login-choices { display: grid; width: 100%; gap: var(--space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.login-choices .ui-button { min-height: 44px; height: auto; white-space: normal; }
+.login-choices .ui-button:first-child { grid-column: 1 / -1; }
+.customer-access.ui-card { width: min(100%, 480px); min-width: 0; overflow-wrap: anywhere; }
+.customer-access p { margin: 0 0 var(--space-2); }
+@media (max-width: 700px) {
+  .customer-access .auth-card-header, .customer-access .auth-card-content { padding-inline: var(--space-3); }
+  .customer-access .ui-button { padding-inline: var(--space-2); white-space: normal; }
+}

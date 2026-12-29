@@ -1,3 +1,4 @@
+import { customerApp } from "@/lib/customer-auth"
 import LoginView from "@/components/LoginView"
 import { safeAuth } from "@/lib/auth"
 import { loginErrorMessage } from "@/lib/login-errors"
@@ -19,5 +20,5 @@ export default async function LoginPage({ searchParams }: PageProps) {
   const errorCode = resolvedSearchParams?.error || ""
   const errorMessage = loginErrorMessage(errorCode)
 
-  return <LoginView errorMessage={errorMessage} />
+  return <LoginView organisation={!!customerApp()} errorMessage={errorMessage} />
 }

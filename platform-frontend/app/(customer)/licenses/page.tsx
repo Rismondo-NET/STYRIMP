@@ -1,9 +1,8 @@
 import ModuleAccessHint from "@/components/ModuleAccessHint"
 import PortalShell from "@/components/PortalShell"
 import CustomerLicensesPage from "@/components/CustomerLicensesPage"
-import { safeAuth } from "@/lib/auth"
-import { fetchInternalJson, InternalApiError, loadMe } from "@/lib/internal-api"
-import { customerCanView, hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
+import { fetchInternalJson, InternalApiError, portalAccess } from "@/lib/internal-api"
+import { customerCanView, outsideRole } from "@/lib/roles"
 import type {
   CustomerLicenseCapabilities,
   LicenseSubscriptionSummaryItem,
@@ -53,18 +52,7 @@ export default async function CustomerLicensesRoute({ searchParams }: PageProps)
   const orders = legacyOrdersHref("customer", resolvedSearchParams)
   if (orders) redirect(orders)
 
-  const session = await safeAuth()
-
-  if (!session) {
-    redirect("/login")
-  }
-
-  const sessionRoles = session.user?.roles || []
-  if (!hasOnlyKnownRoles(sessionRoles)) {
-    redirect("/role-required")
-  }
-
-  const me = await loadMe()
+  const { me, roles: sessionRoles } = await portalAccess()
 
   if (!me.customerId) {
     if (sessionRoles.some((role) => role.startsWith("Partner."))) {

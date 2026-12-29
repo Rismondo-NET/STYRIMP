@@ -1,3 +1,5 @@
+import { headers } from "next/headers"
+import { customerApp, customerConfig } from "./customer-auth"
 import NextAuth from "next-auth"
 import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
 
@@ -126,7 +128,19 @@ function isRecoverableSessionError(error: unknown) {
 
 export async function safeAuth() {
   try {
-    return await auth()
+    const app = customerApp()
+    if (app) {
+      const incoming = await headers()
+      const secure = incoming.get("x-forwarded-proto")?.split(",")[0].trim() === "https"
+      const cookies = incoming.get("cookie") ?? ""
+      // A single, deterministic choice across the page, loopback and API.
+      // Never combine claims from one session with the token from another.
+      if (!/(?:^|;\s*)(?:__Secure-)?authjs\.session-token(?:\.\d+)?=/.test(cookies) &&
+          /(?:^|;\s*)(?:__Host-)?customer\.session(?:\.\d+)?=/.test(cookies))
+        return await NextAuth(customerConfig(app, secure)).auth()
+    }
+    const staff = await auth()
+    return staff ? { ...staff, kind: "partner" as const } : null
   } catch (error) {
     if (isRecoverableSessionError(error)) {
       console.warn("[auth] Recoverable session decode failure; treating request as signed out.")

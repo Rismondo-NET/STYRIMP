@@ -84,6 +84,16 @@ class ComposeEnvironmentTests(unittest.TestCase):
             self.assertEqual(services["postgres"]["environment"]["POSTGRES_DB"], project)
             self.assertIn("/fixture/update", [v["source"] for v in services["api"]["volumes"]])
 
+        for app, secret in (("", ""), ("customer", ""), ("", "private"), ("customer", "private")):
+            values.update(CUSTOMER_PORTAL_CLIENT_ID=app, CUSTOMER_PORTAL_CLIENT_SECRET=secret)
+            result = subprocess.check_output([*cli, "-p", project, "-f", LIB.parent / "docker-compose.yml",
+                                              "config", "--format", "json"], env=values)
+            services = json.loads(result)["services"]
+            self.assertEqual(services["api"]["environment"]["CustomerPortal__ClientId"], app if secret else "")
+            self.assertEqual(services["web"]["environment"]["CUSTOMER_PORTAL_CLIENT_SECRET"], secret)
+            for service in services.keys() - {"web"}:
+                self.assertNotIn("CUSTOMER_PORTAL_CLIENT_SECRET", services[service].get("environment", {}))
+
     def test_exported_settings_do_not_reach_compose(self):
         with tempfile.TemporaryDirectory() as folder:
             docker = Path(folder) / "docker"

@@ -73,7 +73,11 @@ export async function proxyToPlatformApi(
     return NextResponse.json({ message: "Use the original console link and try again." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
   const session = await safeAuth()
-  const bearerToken = (session as any)?.accessToken as string | undefined
+  const bearerToken = session?.accessToken
+  const pathname = (options?.path ?? path).split("?", 1)[0]
+  if (/^\/api\/v1\/customer-sign-in\/?$/i.test(pathname)) return new NextResponse(null, { status: 404 })
+  if (session?.kind === "customer" && /^\/api\/(?:v1\/)?admin(?:\/|$)/i.test(pathname))
+    return new NextResponse(null, { status: 403 })
   const url = `${getPlatformApiUrl()}${options?.path ?? path}`
   const discovery = /^\/api\/v1\/admin\/customers\/partner-center\/?$/i.test(new URL(url).pathname)
   const notifications = notificationLimit(url)
@@ -88,7 +92,14 @@ export async function proxyToPlatformApi(
   if (method !== "GET" && method !== "HEAD" && !isSameOriginMutation(request))
     return NextResponse.json({ message: "The request origin could not be verified. Reload the console and try again." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
-  if (modules && (!canManagePortalModules(session?.user?.roles) || !["GET", "PUT"].includes(method)))
+  let moduleRoles = session?.user?.roles
+  if (modules && session?.kind === "customer") {
+    const me = await fetch(getPlatformApiUrl() + "/api/me", { headers: { Authorization: "Bearer " + bearerToken },
+      cache: "no-store", redirect: "error" }).catch(() => null)
+    if (!me?.ok) return new NextResponse(null, { status: me?.status === 403 ? 403 : 503 })
+    moduleRoles = (await me.json()).roles
+  }
+  if (modules && (!canManagePortalModules(moduleRoles) || !["GET", "PUT"].includes(method)))
     return NextResponse.json({ message: "Sign in as a customer administrator to manage portal modules." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
   if (discovery && (method !== "GET" || !session?.user?.roles?.includes("Partner.Admin")))

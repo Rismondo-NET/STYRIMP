@@ -12,6 +12,7 @@ let configure
 vm.runInNewContext(outputText, {
   Buffer, exports: {}, process: { env: { AZURE_AD_TENANT_ID: "test", AZURE_AD_CLIENT_ID: "test" } },
   require(name) {
+    if (name === "next/headers" || name === "./customer-auth") return {}
     if (name === "next-auth") return { __esModule: true, default: factory => { configure = factory; return {} } }
     if (name === "@/lib/client-secrets/store.mjs") return { readCurrentClientSecret: async () => ({ value: "placeholder" }) }
     throw new Error(name)

@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic"
 export default async function SignedInPage() {
   const session = await safeAuth()
   if (!session) redirect("/login")
+  if (session.kind === "customer") redirect("/dashboard")
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
 
   const result = await finishSignIn(getPlatformApiUrl(), (session as { accessToken?: string }).accessToken)

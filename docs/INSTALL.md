@@ -57,6 +57,23 @@ during an update so the old release can restart after a failed trial.
 
 Follow [Register the two apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
+### Optional customer organisation sign-in
+
+Leave `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` empty to keep
+only staff and guest sign-in. Both values are required to enable the additional
+option. The installer stores them in the protected environment file. Only the web
+service receives the customer secret. The API receives the ID as
+`CustomerPortal__ClientId` when both values are present. Recreate the web and API
+containers after changing these settings. The console cannot replace this secret.
+
+Use a separate web app for accounts in any organisational directory. Register
+`https://<host>/api/customer-auth/callback/customer` for each console host, including
+an external proxy host. Keep the existing staff and guest callback. Expose the
+delegated scope `api://<customer-client-id>/access_as_user` and allow this app to
+request it. Configure classic v2 access tokens with membership (`acct`) and MFA
+(`amr`) evidence. Ask the customer's Microsoft administrator to grant consent.
+Each customer also needs sign-in enabled and each user needs partner approval.
+
 ### Permissions by feature
 
 | Feature | Access to configure |

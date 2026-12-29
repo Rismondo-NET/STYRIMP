@@ -35,6 +35,10 @@ app, called by this same app, with `access_as_user`, tenant membership and MFA e
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
 Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
 
+The web service enables its internal `/api/customer-auth` routes only with a customer client ID and secret.
+They serve CSRF, sign-in, sign-out and the `/api/customer-auth/callback/customer` callback.
+The web server calls the status routes below directly. Its general browser proxy does not expose them.
+
 - `GET /api/v1/customer-sign-in` checks access without saving anything.
 - `POST /api/v1/customer-sign-in` takes no body. It requests access or refreshes the last sign-in time.
   The API allows 10 attempts per person and 300 per tenant each UTC minute and process. A 429 means to try
