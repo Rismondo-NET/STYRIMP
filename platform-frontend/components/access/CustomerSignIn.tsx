@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import CustomerAppDialog from "@/components/client-secrets/CustomerAppDialog"
 import appStyles from "@/components/client-secrets/CustomerAppDialog.module.css"
@@ -44,27 +44,39 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
   const [selected, select] = useState<SignInCustomer>()
   const [guests, setGuests] = useState<boolean>()
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState("")
+  const saving = useRef(false)
+  const [notice, setNotice] = useState<{ text: string; failed?: boolean }>()
+  const noticeRef = useRef<HTMLParagraphElement>(null)
+  // A switch that can no longer be used cannot take the focus back from the dialog.
+  useEffect(() => {
+    if (notice && !busy && document.activeElement === document.body) noticeRef.current?.focus()
+  }, [notice, busy])
   function save(customer: SignInCustomer) {
     return change("/" + customer.id, { expectedEnabled: customer.enabled, enabled: !customer.enabled, expectedApproved: customer.approved },
       `Customer sign-in turned ${customer.enabled ? "off" : "on"} for ${customer.name}.`)
   }
   async function change(path: string, body: object, done: string) {
-    if (busy) return
+    if (saving.current) return
+    saving.current = true
     setBusy(true)
-    setNotice("")
+    setNotice(undefined)
+    const fail = (text: string) => setNotice({ text, failed: true })
     try {
       const response = await post(request, signInPath + path, body)
-      if (response.status === 403) setNotice("Access denied. Sign in as a partner administrator.")
-      else if (response.status === 409) setNotice("The setting, approvals or availability changed. Check the latest details before trying again.")
-      else if (response.ok) setNotice(done)
+      if (response.status === 403) fail("Access denied. Sign in as a partner administrator.")
+      else if (response.status === 409) {
+        const reason = path === "/new-guests" ? await response.json().catch(() => null) : null
+        fail(reason?.message ?? "The setting, approvals or availability changed. Check the latest details before trying again.")
+      }
+      else if (response.ok) setNotice({ text: done })
       else throw new Error()
     } catch {
-      setNotice("Could not confirm the change. Check the latest setting before trying again.")
+      fail("Could not confirm the change. Check the latest setting before trying again.")
     } finally {
       await refetch()
       select(undefined)
       setGuests(undefined)
+      saving.current = false
       setBusy(false)
     }
   }
@@ -75,9 +87,10 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
     <header className="portal-page-title"><h1 className="page-heading">Customer sign-in</h1></header>
     <SettingsNav active="customerSignIn" preview={preview} />
     <p>Customers can use their own Microsoft Entra accounts to request portal access. A partner administrator must approve each person and assign one role.</p>
-    {notice && <p className="notice-banner notice-banner-info" role="status">{notice}</p>}
+    {notice && <p ref={noticeRef} tabIndex={-1} className={`notice-banner notice-banner-${notice.failed ? "error" : "info"}`}
+      role={notice.failed ? "alert" : "status"}>{notice.text}</p>}
     {error ? <ReadProblem error={error} retry={refetch} /> : !data ? <p role="status">Checking customer sign-in…</p> : <>
-      {data.customers.some(c => c.paused) && <p className="notice-banner notice-banner-warning">Customer access is paused after a restore. <a className="summary-link" href={links.recovery}>Open access recovery</a></p>}
+      {data.paused && <p className="notice-banner notice-banner-warning">Customer access is paused after a restore. <a className="summary-link" href={links.recovery}>Open access recovery</a></p>}
       <section className={styles.panel}>
         <h2>{configured ? "Customer app configured" : "Set up customer sign-in"}</h2>
         <div className={styles.section}>
@@ -101,11 +114,11 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       <section className={styles.panel}>
         <h2>Guest access</h2>
         <label className={styles.toggle}>
-          <span>New guests<small>{data.newGuests
+          <span>New guests<small id="new-guests-hint">{data.newGuests
             ? "A guest of your directory with a customer role in Entra gets access at the first sign-in, without approval here."
-            : "Only guests who already have access can sign in. Everyone else uses customer sign-in and your approval."}</small></span>
-          <input type="checkbox" role="switch" className="customers-switch" checked={data.newGuests}
-            disabled={busy || (!data.newGuests && data.customers.some(c => c.paused))} onChange={() => setGuests(!data.newGuests)} />
+            : "Guests who have not signed in yet are refused, even with a customer role in Entra. Guests who already have access keep it."}</small></span>
+          <input type="checkbox" role="switch" className="customers-switch" aria-label="New guests" aria-describedby="new-guests-hint" checked={data.newGuests}
+            disabled={busy || (!data.newGuests && data.paused)} onChange={() => setGuests(!data.newGuests)} />
         </label>
       </section>
       <section className={styles.panel}>
@@ -145,12 +158,12 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       saved={status => {
         setSecrets(status)
         edit(false)
-        setNotice("Customer sign-in app saved.")
+        setNotice({ text: "Customer sign-in app saved." })
         void refetch()
       }} />}
     {guests !== undefined && <Modal title={`Turn ${guests ? "on" : "off"} new guests?`}
       description={guests ? "Anyone you invite to your directory with a customer role gets access at the first sign-in. If Partner Center knows the organisation, this can also add the customer."
-        : "Guests without access are refused, even with a customer role in Entra."}
+        : "Guests who have not signed in to STYRIMP yet are refused, even with a customer role in Entra. Staff are not affected."}
       onClose={() => setGuests(undefined)} isBusy={busy} footer={<>
         <Button variant="outline" disabled={busy} onClick={() => setGuests(undefined)}>Cancel</Button>
         <Button disabled={busy} onClick={() => change("/new-guests", { expectedEnabled: !guests, enabled: guests }, `New guests turned ${guests ? "on" : "off"}.`)}>

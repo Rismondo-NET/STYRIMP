@@ -58,9 +58,9 @@ namespace Platform.Core.Services
                 // Before Partner Center is asked and before a customer could be created.
                 if (!isPartnerUser && await IsRefusedNewGuestAsync(input, cancellationToken))
                 {
-                    logger.LogWarning("A new guest of tenant {TenantId} was refused because new guests are off", input.TenantId);
-                    await RejectAsync(Guid.Empty, "new_guest");
-                    throw new AccessRejectedException(NewGuestMessage);
+                    // Someone moved to customer sign-in is no new guest and needs the right hint.
+                    await CheckGuestAsync(input, cancellationToken);
+                    throw await RefuseNewGuestAsync();
                 }
                 customer = await FindOrVerifyCustomerAsync(input.TenantId, cancellationToken);
 
@@ -114,7 +114,12 @@ namespace Platform.Core.Services
             {
                 await dbContext.Access.LockAsync(cancellationToken);
                 if (!await dbContext.AccessStates.AnyAsync(s => s.NewGuests, cancellationToken))
-                    throw new AccessRejectedException(NewGuestMessage);
+                {
+                    // Nothing of the sign-in stays, only the record of the refusal.
+                    await transaction.RollbackAsync(cancellationToken);
+                    dbContext.ChangeTracker.Clear();
+                    throw await RefuseNewGuestAsync();
+                }
             }
             var isProvisioned = user == null;
             var now = DateTime.UtcNow;
@@ -177,6 +182,13 @@ namespace Platform.Core.Services
                 IsProvisioned = isProvisioned,
                 IsPartnerUser = isPartnerUser
             };
+
+            async Task<AccessRejectedException> RefuseNewGuestAsync()
+            {
+                logger.LogWarning("A new guest of tenant {TenantId} was refused because new guests are off", input.TenantId);
+                await RejectAsync(Guid.Empty, "new_guest");
+                return new AccessRejectedException("Your account is not set up in this portal. Ask your partner for access.");
+            }
 
             Task RejectAsync(Guid customerId, string reason) => auditService.WriteAsync(
                 customerId, Guid.Empty, "user.login.rejected", "User", Guid.Empty, "failure", new { reason, tid = input.TenantId }, cancellationToken);
@@ -308,8 +320,6 @@ namespace Platform.Core.Services
             var match = known.FirstOrDefault(c => CustomerVerification.IsSameTenant(c.TenantId, tenantId));
             return match == null ? null : await dbContext.Customers.FirstOrDefaultAsync(c => c.Id == match.Id, cancellationToken);
         }
-
-        private const string NewGuestMessage = "Your account is not set up in this portal. Ask your partner for access.";
 
         /// <summary>A guest is known once a user record links them to an existing customer. Without one, the switch decides.</summary>
         private async Task<bool> IsRefusedNewGuestAsync(AuthenticatedUserInput input, CancellationToken token) =>

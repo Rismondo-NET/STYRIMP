@@ -44,6 +44,7 @@ internal static class CustomerSignInAdminRoutes
             return Results.Ok(new
             {
                 configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending),
+                paused = paused || customers.Any(c => c.paused),
                 newGuests = await db.AccessStates.AnyAsync(s => s.NewGuests, token)
             });
         });
@@ -60,7 +61,7 @@ internal static class CustomerSignInAdminRoutes
             // Every access change takes this lock before it touches the state row.
             await db.Access.LockAsync(token);
             if (enabled && (await hold.IsHeldAsync(token) || await db.Customers.AnyAsync(c => c.AccessHold, token)))
-                return message(409, "Customer access is paused after a restore. Finish the review first, then turn on new guests.");
+                return message(409, "Customer access is paused. Finish the review first, then turn on new guests.");
             var state = await db.AccessStates.SingleOrDefaultAsync(token);
             if (state == null || state.NewGuests != input.ExpectedEnabled)
                 return message(409, "The setting changed. Check the latest setting and try again.");

@@ -84,6 +84,26 @@ public sealed class NewGuestTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_guest_moved_to_customer_sign_in_is_sent_there_and_not_called_new()
+    {
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var oid = Guid.NewGuid().ToString("D");
+        await Set(false);
+        await host.UseDatabaseAsync(async db =>
+        {
+            db.CustomerIdentities.Add(new CustomerIdentity
+            {
+                CustomerId = customer.Id, UserId = await db.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token), TenantId = Guid.Parse(customer.TenantId), ObjectId = Guid.NewGuid(),
+                GuestKey = oid, GuestHomeTenant = customer.TenantId, GuestBlocked = true, Status = IdentityState.Revoked
+            });
+            return await db.SaveChangesAsync(Token);
+        });
+        var answer = await host.CreateClient(oid, customer.TenantId, "Customer.Viewer").PostAsync(SignIn, null, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, answer.StatusCode);
+        Assert.Contains("Sign in through your organisation", await answer.Content.ReadAsStringAsync(Token));
+    }
+
+    [Fact]
     public async Task Only_an_administrator_changes_the_switch_and_every_change_is_counted_and_recorded()
     {
         var admin = await host.AddPartnerAsync();
@@ -107,6 +127,10 @@ public sealed class NewGuestTests : IAsyncLifetime
         Assert.True(await Run("pause"));
         Assert.True(await Run("pause"));
         Assert.True((await State()).NewGuests);
+        // Without any customer the page still has to know about the pause.
+        await host.UseDatabaseAsync(db => db.Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.CustomerId, (Guid?)null), Token));
+        await host.UseDatabaseAsync(db => db.Customers.ExecuteDeleteAsync(Token));
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("paused").GetBoolean());
         Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
     }
@@ -153,6 +177,8 @@ public sealed class NewGuestTests : IAsyncLifetime
         });
         Assert.Equal(HttpStatusCode.Forbidden, (await waiting).StatusCode);
         Assert.False(await host.UseDatabaseAsync(db => db.Users.AnyAsync(u => u.EntraOid == oid, Token)));
+        var refusal = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(e => e.Action == "user.login.rejected", Token));
+        Assert.Contains("new_guest", JsonSerializer.Serialize(refusal));
         Assert.Equal(!newCustomer, await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == tenant, Token)));
     }
 

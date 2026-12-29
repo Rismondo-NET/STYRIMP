@@ -32,7 +32,8 @@ Read this before changing controllers, DTOs, or frontend API calls.
 The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
 The common prefix is `/api/v1/admin/customer-sign-in`.
 
-- GET returns `configured`, total `pending`, `newGuests` and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
+- GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
+  customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
   `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
   `oldestPendingAt` per customer only to administrators (otherwise null).
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
@@ -695,7 +696,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 |--------|-------|--------|
 | GET | `/api/me` | Legacy alias of `/api/v1/me` |
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
-| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), or when the organisation is unknown or suspended, 500 when it could not be checked |
+| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
 | GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |

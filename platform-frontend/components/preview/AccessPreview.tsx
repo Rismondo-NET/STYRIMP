@@ -67,7 +67,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
-    if (pathname === signInPath) return Response.json({ configured, newGuests, pending: people.filter(p => p.status === "Pending").length,
+    if (pathname === signInPath) return Response.json({ configured, newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
         approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
     if (pathname.endsWith("/guests")) return Response.json([{ id: "guest", displayName: "Example Guest", email: "person1@example.test", entraOid: "guest-001" }])
