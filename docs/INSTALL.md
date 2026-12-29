@@ -264,7 +264,7 @@ and its image store, 4 GiB in `/var/tmp` for verification, and room for backups.
 On an internet-connected machine signed into GitHub CLI with read access to
 your private fork, replace `X.Y.Z` with the release version and set `repo` to that fork. Use an empty
 directory. Download the two installation files from each tag, keeping their original names.
-The companion tag also provides `styrimp-sources-X.Y.Z-amd64.tar` and its checksum for the matching
+From 0.4.2 on, the companion tag also provides `styrimp-sources-X.Y.Z-amd64.tar` and its checksum for the matching
 source packages, recipes, image digests and license texts. Installation does not require these two files.
 
 ```bash

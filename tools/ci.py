@@ -26,7 +26,9 @@ PATHS = {
 
 
 NO_BUILD = ("docs/*.md", "docs/images/*", ".github/ISSUE_TEMPLATE/*", ".github/pull_request_template.md",
-            "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docker-compose.yml")
+            "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docker-compose.yml",
+            # The repository job tests them, and only a release uses them.
+            "tools/image_sources.py", "tools/image-sources.lock")
 
 
 def selected(changed):

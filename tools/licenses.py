@@ -116,7 +116,7 @@ def nuget():
 
 def hangfire_sources():
     lines = ["The Hangfire libraries are unmodified, separate DLL files in the API image, so you can replace them.",
-             "The matching sources are available at"]
+             "The matching sources are available at:"]
     for key, pin in PINS.items():
         name, version = key.split("@", 1)
         if not name.startswith("Hangfire"):

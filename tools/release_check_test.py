@@ -166,6 +166,7 @@ class ReleaseCheck(unittest.TestCase):
             self.assertEqual({"frontend", "images"}, ci.selected([name]))
         self.assertEqual(set(ci.PATHS), ci.selected(["docs/INSTALL.md", "unknown/input"]))
         self.assertEqual(set(), ci.selected(["docs/INSTALL.md", ".github/ISSUE_TEMPLATE/bug.yml"]))
+        self.assertEqual(set(), ci.selected(["tools/image_sources.py", "tools/image-sources.lock"]))
         for name in (".gitattributes", "nested/.gitattributes", "tools/release_check.py"):
             self.assertIn("images", ci.selected([name]))
 
@@ -321,6 +322,52 @@ class ImageSources(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing source"):
                 sources.bundle(self.cache, self.archive)
             del self.row[field]
+
+
+class ImagePackages(unittest.TestCase):
+    def packages(self, status, image="web"):
+        files = {"var/lib/dpkg/status": status.encode(), "usr/share/doc/a/copyright": b"License: MIT\n"}
+        found = []
+        try:
+            for row in sources.packages(image, files, {}, {}):
+                found.append(row)
+        except (ValueError, KeyError) as error:
+            if "third-party-licenses" not in str(error):
+                raise
+        return found
+
+    def test_only_removed_packages_are_skipped(self):
+        for state in ("install ok installed", "hold ok installed"):
+            self.assertEqual(["a"], [p["name"] for p in self.packages(f"Package: a\nStatus: {state}\nVersion: 1\n")])
+        for state in ("deinstall ok config-files", "purge ok not-installed"):
+            self.assertEqual([], self.packages(f"Package: a\nStatus: {state}\n"))
+        for state in ("install ok half-configured", "install ok unpacked", "install reinstreq installed", ""):
+            with self.assertRaisesRegex(ValueError, "not completely installed"):
+                self.packages(f"Package: a\nStatus: {state}\nVersion: 1\n")
+
+    def test_built_using_uses_the_archive_of_the_package(self):
+        entry = "Package: a\nStatus: install ok installed\nVersion: 1\nStatic-Built-Using: {} (= 2)\n"
+        for image, kind in (("api", "ubuntu"), ("web", "debian")):
+            self.assertEqual([[kind, "rust-x", "2"]], self.packages(entry.format("rust-x"), image)[0]["Static-Built-Using"])
+        with self.assertRaisesRegex(ValueError, "need review"):
+            self.packages(entry.format("golang-x"))
+
+    def test_locked_images_have_pinned_sources(self):
+        lock = json.loads((sources.ROOT / "deploy/images.lock").read_text())
+        for image, digest in lock["platforms"]["linux/amd64"].items():
+            sources.pinned({"postgres": "postgres", "caddy": "caddy-docker"}[image.split(":")[0]], digest)
+        with self.assertRaisesRegex(ValueError, "Pin sources for node 99.0.0"):
+            sources.pinned("node", "99.0.0")
+
+    def test_backslash_in_image_path(self):
+        def tar(name):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as archive:
+                archive.addfile(tarfile.TarInfo(name))
+            return raw.getvalue()
+        sources.layer({}, tar("etc/system-a\\x2db.slice"))
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            sources.layer({}, tar("etc/..\\/../../x"))
 
 
 class Publication(unittest.TestCase):

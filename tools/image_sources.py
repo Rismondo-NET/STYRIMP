@@ -27,7 +27,7 @@ from urllib.parse import quote, urlsplit
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LIMIT = 15_000_000_000
+LIMIT = 6_000_000_000
 LOCK = threading.Lock()
 
 
@@ -82,7 +82,7 @@ class Cache:
             try:
                 while data := response.read(1 << 20):
                     with LOCK:
-                        require(self.used + len(data) <= LIMIT, "Source cache would exceed 15 GB")
+                        require(self.used + len(data) <= LIMIT, "Source cache would exceed 6 GB")
                         self.used += len(data)
                     out.write(data)
                 require(out.tell() and int(response.headers.get("Content-Length", out.tell())) == out.tell(),
@@ -115,9 +115,14 @@ def debian(cache, kind, name, version):
         path = get(component(file))
         require(path.stat().st_size == int(size) and digest(path) == checksum, f"Checksum mismatch for {file}")
         files[file] = path
-        if (name.startswith("rust-") or name == "rustc") and ".debian.tar." in file:
+        if rust(name) and ".debian.tar." in file:
             files.update(texts(path))
     return files
+
+
+def rust(name):
+    # Statically linked libraries have no notice in the image. Their texts come from the source package.
+    return name.startswith("rust-") or name == "rustc"
 
 
 def dsc_files(text, name, version):
@@ -157,7 +162,9 @@ def layer(files, raw):
     changes = {}
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for member in archive:
-            name = safe(member.name.removeprefix("./"))
+            name = member.name.removeprefix("./")
+            # Nothing is written to disk, and systemd unit names contain backslashes.
+            safe(name.replace("\\", ""))
             path = Path(name)
             if path.name.startswith(".wh."):
                 target = str(path.parent / path.name[4:])
@@ -210,9 +217,11 @@ def packages(image, files, env, notices):
     else:
         for block in files["var/lib/dpkg/status"].decode().strip().split("\n\n"):
             d = dict(re.findall(r"^([\w-]+): (.*)$", re.sub(r"\n[ \t]+", " ", block), re.M))
-            if d.get("Status") != "install ok installed":
+            state = d.get("Status", "").split()
+            if state[1:] in (["ok", "not-installed"], ["ok", "config-files"]):
                 continue
-            name, version = d["Package"], d["Version"]
+            name, version = d["Package"], d.get("Version")
+            require(state[1:] == ["ok", "installed"] and version, f"Package {name} is not completely installed")
             src, _, v = d.get("Source", name).partition(" (")
             kind = "ubuntu" if image == "api" else "pgdg" if "pgdg" in version else "debian"
             text = notice("usr/share/doc/" + component(name) + "/copyright")
@@ -225,7 +234,8 @@ def packages(image, files, env, notices):
                     for item in d[field].split(","):
                         match = re.fullmatch(r"([\w+.-]+) \(= ([^ )]+)\)", item.strip())
                         require(match, f"Unknown {field} entry for {name}")
-                        row[field].append(["debian", *match.groups()])
+                        require(rust(match[1]), f"License texts of {match[1]} in {name} need review")
+                        row[field].append(["ubuntu" if kind == "ubuntu" else "debian", *match.groups()])
             yield row
 
     if image in ("postgres", "caddy"):
@@ -441,6 +451,11 @@ PINS = json.loads((ROOT / "tools/image-sources.lock").read_text())
 STANDARD = ["github", "license-list-data", "v3.26.0"]
 
 
+def pinned(name, version):
+    require(name + "@" + version in PINS, f"Pin sources for {name} {version} in tools/image-sources.lock")
+    return PINS[name + "@" + version]
+
+
 def source_files(cache, source):
     kind, name, version, *extra = source
     component(version)
@@ -452,7 +467,7 @@ def source_files(cache, source):
     if kind in ("debian", "ubuntu", "pgdg"):
         return debian(cache, kind, name, version)
     require(kind == "github", "Unknown source type")
-    pin = PINS[name + "@" + version]
+    pin = pinned(name, version)
     url = f"https://codeload.github.com/{pin['repository']}/tar.gz/{pin['revision']}"
     path = cache.get(url, pin["sha256"])
     if name == "license-list-data":
@@ -496,7 +511,7 @@ def store(cache, files):
             path = cache.path / key
             if not path.exists():
                 with LOCK:
-                    require(cache.used + len(value) <= LIMIT, "Source cache would exceed 15 GB")
+                    require(cache.used + len(value) <= LIMIT, "Source cache would exceed 6 GB")
                     cache.used += len(value)
                     path.write_bytes(value)
         else:
@@ -546,10 +561,10 @@ def check(images, sources, hashes, archive=None):
         kind, name = source[:2]
         suffix = {"github": ".tar.gz", "go": "/module.zip", "alpine": "/APKBUILD"}.get(kind, ".dsc")
         require(any(p.endswith(suffix) for p in entries), f"Missing source {prefix}")
-        if kind == "debian" and (name.startswith("rust-") or name == "rustc"):
+        if kind in ("debian", "ubuntu") and rust(name):
             require(any(p.endswith("/copyright") for p in entries), f"Missing license text for {name}")
         if kind == "github":
-            pin = PINS[name + "@" + source[2]]
+            pin = pinned(name, source[2])
             require(entries.get(prefix + "/" + name + "-" + pin["revision"] + suffix) == pin["sha256"],
                     f"Wrong source archive for {name}")
         if kind in ("go", "github", "alpine") and not (kind == "alpine" and name in ALPINE_TERMS):
@@ -615,8 +630,9 @@ def bundle(cache, target):
                 member.size = stream.seek(0, 2)
                 stream.seek(0)
                 archive.addfile(member, stream)
-    print(target.name, target.stat().st_size, "bytes")
-    require(target.stat().st_size < 2 << 30, "Source bundle exceeds the release asset limit")
+    size = target.stat().st_size
+    print(target.name, size, "bytes,", (2 << 30) - size, "below the release asset limit")
+    require(size < 2 << 30, "Source bundle exceeds the release asset limit")
     Path(str(target) + ".sha256").write_text(f"{digest(target)}  {target.name}\n")
 
 

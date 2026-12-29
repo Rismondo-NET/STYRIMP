@@ -84,10 +84,14 @@ jobs:
           python3 -I tools/image_sources.py inventory "$images" "$cache"
           python3 -I tools/image_sources.py fetch "$cache"
           python3 -I tools/image_sources.py bundle "$cache" "$sources"
+          rm -rf "$cache"
           python3 -I tools/image_sources.py verify "$sources" "$images"
       - name: Withhold images if corresponding sources are incomplete
         if: steps.sources.outcome == 'failure'
-        run: echo "::warning::Image sources failed verification. Publishing the application archive only."
+        run: |
+          message="Image sources failed verification. Publishing the application archive only."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
       - id: upload
         if: steps.sources.outcome == 'success'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
