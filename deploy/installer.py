@@ -454,7 +454,7 @@ def install(args):
     q.redirects(a)
     print("""Entra > App registrations > Authentication > Web. Add the URI above.
 Expose access_as_user. Have an admin review permissions and grant admin consent.
-Enterprise applications > Users and groups. Assign Partner.Admin to the admin.
+Enterprise applications > Users and groups. Assign Partner Admin (Partner.Admin) to the admin.
 Other roles: Partner.DeviceOperator, Customer.Admin, Customer.Viewer,
 Customer.DeviceOperator, Customer.LicenseManager and Customer.BillingReader.
 Sign in as Partner.Admin. Open Customers and view an approved test customer.

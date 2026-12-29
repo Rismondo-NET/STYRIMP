@@ -119,6 +119,8 @@ public class LicenseSubscriptionSummaryItem
     public string? BillingCycle { get; init; }
     public bool? AutoRenewEnabled { get; init; }
     public bool IsAzurePlan { get; init; }
+    /// <summary>Billed by use, so it has no seats and no quantity change can be requested.</summary>
+    public bool IsUsageBased { get; init; }
     public DateTimeOffset LastSeenAt { get; init; }
 }
 

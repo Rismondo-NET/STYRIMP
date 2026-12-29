@@ -824,6 +824,7 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 
 Notes:
 - Both license subscription lists include nullable UTC ISO 8601 `termEnd` and `cancellationAllowedUntilDate`, plus `noEndDate`. The latter is true for a year-9999 term end, returned as null. Otherwise a null date means unknown. Year 1 also means unknown. STYRIMP uses the UTC day of `commitmentEndDate`, then of `commitmentEndDateTime`, then of the previously stored term end, and returns it as UTC midnight. The cancellation deadline comes only from the latest stored subscription payload. It is never inferred from a purchase or a term end. It does not determine eligibility for mid-term seat reductions or block local requests.
+- Both license subscription lists carry the optional boolean `isUsageBased`. It is true for items billed by use (Azure plans, the legacy Azure offer, usage billing in the stored Microsoft record). Such an item has no seats, so a `change_quantity` request for it is refused with 400 and a message that points to suspension or cancellation. The consoles then leave the seat change out.
 - Both UI pages are auth-protected and currently proven to redirect unauthenticated requests to `/login`.
 - Commerce action forms are safe-mode only. They save local records and explicitly warn that no Microsoft purchase or subscription change is made.
 - Action tables now include the human-readable `requested by` fields from the backend summary.

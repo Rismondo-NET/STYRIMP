@@ -178,7 +178,7 @@ generated the encryption key, this file holds its only copy.
    ```
 
 3. In Entra **Enterprise applications > sign-in app > Users and groups**,
-   assign your administrator **Partner.Admin**. Confirm consent and open the
+   assign your administrator the role **Partner Admin** (`Partner.Admin`). Confirm consent and open the
    printed console URL. For a redirect mismatch, compare the scheme, DNS name,
    port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
    For a role-required screen, check the assignment in the partner directory

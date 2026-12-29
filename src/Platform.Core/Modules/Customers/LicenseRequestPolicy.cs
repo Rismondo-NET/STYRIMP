@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Models;
@@ -224,6 +225,9 @@ public static class LicenseRequestPolicy
         EnsureStatus(input.ActionType, subscription.Status);
         if (input.ActionType == "change_quantity")
         {
+            if (IsUsageBased(subscription))
+                throw new LicenseRequestRejectedException(
+                    "This item is billed by use and has no seats, so its quantity cannot be changed. To stop it, request a suspension or cancellation.");
             EnsureQuantityChange(input, subscription);
         }
     }
@@ -251,6 +255,38 @@ public static class LicenseRequestPolicy
 
         EnsureStatus(input.ActionType, target.Status);
         return target;
+    }
+
+    private const string LegacyAzureOffer = "MS-AZR-0145P";
+
+    /// <summary>
+    /// True for items billed by use, which have no seats: Azure plans, legacy Azure offers and anything Microsoft marks as usage billing.
+    /// Judged from the stored Partner Center snapshot, never from the editable name. The single place that decides this.
+    /// </summary>
+    public static bool IsUsageBased(LicenseSubscription subscription)
+    {
+        if (subscription.IsAzurePlan || string.Equals(subscription.OfferId?.Trim(), LegacyAzureOffer, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.IsNullOrWhiteSpace(subscription.RawPayload)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(subscription.RawPayload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            bool Text(JsonElement element, string name, string expected) =>
+                element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.String && string.Equals(value.GetString()?.Trim(), expected, StringComparison.OrdinalIgnoreCase);
+            return Text(root, "billingType", "usage")
+                || Text(root, "offerId", LegacyAzureOffer)
+                || Text(root, "unitType", "Usage-based")
+                // The type alone is not enough: reservations and savings plans are Azure items with another subtype.
+                || (root.TryGetProperty("productType", out var type) && Text(type, "id", "Azure")
+                    && type.TryGetProperty("subType", out var subtype) && Text(subtype, "id", "Azure"));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static void EnsureStatus(string action, string? status)

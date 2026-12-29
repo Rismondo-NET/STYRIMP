@@ -42,9 +42,9 @@ FIELDS = {
     TENANT: ("Sign-in tenant ID", "Overview > Directory (tenant) ID identifies the sign-in directory."),
     CLIENT: ("Sign-in client ID", "Overview > Application (client) ID identifies the web app."),
     "AZURE_AD_CLIENT_SECRET": ("Sign-in secret", "Certificates & secrets > Client secrets. Copy Value, never Secret ID."),
-    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Integration app > Overview > Directory (tenant) ID. Check the default.", None),
-    PARTNER: ("Partner client ID", "Integration app > Overview > Application (client) ID for app-only access."),
-    "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "Integration app > Certificates & secrets. Copy the client secret Value."),
+    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Your partner directory, the same as the sign-in tenant. Keep the default.", None),
+    PARTNER: ("Partner client ID", "The App ID shown in App management."),
+    "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "The Key from App management. Partner Center shows it once."),
     "DEVICES_PROVIDER_WRITES_ENABLED": ("Device changes", "true permits real registrations, removals and moves. Leave false.", "false"),
     "BACKGROUND_JOBS_ENABLED": ("Background jobs", "true runs sync, file validation and mail delivery. false pauses them.", "true"),
     "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for releases. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
@@ -53,7 +53,7 @@ FIELDS = {
 }
 SECTIONS = {HOST: "Console and network",
             TENANT: "1. Sign-in app | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
-            "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Entra > App registrations > integration app\nAsk your CSP admin for this separate app. Example client ID format\n22222222-2222-2222-2222-222222222222",
+            "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Partner Center > Settings > Account settings > App management\nA separate app, not the sign-in app. Example client ID format\n22222222-2222-2222-2222-222222222222",
             "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
 SECRET = {KEY, PASS, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
 
