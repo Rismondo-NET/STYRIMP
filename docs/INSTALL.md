@@ -96,7 +96,7 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 
 ## Install
 
-1. Download **styrimp-X.Y.Z.tar.gz** and its **.sha256** asset from the private
+1. Download **styrimp-X.Y.Z.tar.gz** and its **.sha256** asset from the
    [GitHub releases](https://github.com/Rismondo-NET/STYRIMP/releases). Skip
    GitHub’s automatic source archives. Replace X.Y.Z with the release version.
    Verify the digest before extracting. Stop on any mismatch and obtain a fresh

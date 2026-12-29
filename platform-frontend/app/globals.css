@@ -331,9 +331,6 @@ a {
 :where(.license-pill).info {
   background: var(--importing-soft); color: var(--importing-foreground); border-color: var(--border);
 }
-:where(.license-pill).muted {
-  background: var(--muted-surface); color: var(--muted-foreground); border-color: var(--border);
-}
 :where(.license-pill).success {
   background: var(--success-soft); color: var(--success-foreground); border-color: var(--success-foreground);
 }
@@ -613,9 +610,6 @@ button, input, select, textarea {
   justify-content: center; gap: 4px; min-height: 0; padding: 16px 0; border: 0;
   border-radius: 0; background: transparent; box-shadow: none; text-align: left;
 }
-.license-console-chip-row {
-  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-}
 :where(.license-console-editor-card h4) {
   color: var(--foreground); line-height: 1.26; letter-spacing: -0.01em; margin: 8px 0 0; font-size: var(--font-size-body);
   font-weight: var(--weight-semibold);
@@ -641,10 +635,6 @@ button, input, select, textarea {
 .license-console-toolbar-compact {
   width: 12rem; display: grid; gap: 0.25rem; flex: 0 0 180px;
 }
-.license-renewal-filter { flex: 0 1 250px; min-width: 0; max-width: 100%; }
-.license-renewal-filter select { width: 100%; min-width: 0; }
-.license-renewal { display: grid; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
-.license-renewal .license-console-muted-copy { font-size: var(--font-size-label); }
 .license-console-quantity-control {
   display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0; gap: 8px;
   border: 0; border-radius: 0; background: transparent;
@@ -790,18 +780,8 @@ h2, h3 {
   font-weight: var(--weight-semibold); display: block; max-width: none; margin: 0; white-space: normal;
   word-break: normal; overflow-wrap: break-word; font-size: var(--font-size-body); line-height: 1.4;
 }
-:where(.license-console-table-facts strong) {
-  font-size: var(--font-size-body); font-weight: var(--weight-semibold);
-}
 :where(.license-console-table-product p) {
   display: block; margin: 4px 0 0; font-size: var(--font-size-caption); color: var(--muted-foreground);
-}
-:where(.license-console-table-facts span) {
-  display: block; color: var(--muted-foreground); margin: 0; white-space: normal; font-size: var(--font-size-caption);
-  line-height: 1.4;
-}
-.license-console-table-facts {
-  display: flex; flex-direction: column; font-size: var(--font-size-caption); gap: 3px;
 }
 .license-console-product-details {
   color: var(--muted-foreground); margin-top: 4px; font-size: var(--font-size-caption); line-height: 1.4;
@@ -845,23 +825,8 @@ b {
   max-width: 100%; min-height: 32px; height: auto; padding: 6px 10px; white-space: normal;
   line-height: 1.35;
 }
-:where(.license-console-data-table:where([aria-label="License catalogue"]) th:nth-child(1)), :where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(1)) {
+:where(.license-console-data-table:where([aria-label="License catalogue"]) th:nth-child(1)) {
   width: auto;
-}
-:where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(2)) {
-  width: 110px;
-}
-:where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(3)) {
-  width: 105px;
-}
-:where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(4)) {
-  width: 115px;
-}
-:where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(5)) {
-  width: 145px;
-}
-:where(.license-console-data-table:where([aria-label="Customer subscriptions"]) th:nth-child(6)) {
-  width: 160px;
 }
 :where(.license-console-table-product) .license-console-muted-copy {
   display: block; max-width: none; margin: 0; white-space: normal; word-break: normal;
@@ -1093,7 +1058,6 @@ button, input, select, textarea { font-family: inherit; }
 }
 @media (max-width: 700px) {
   .license-exports > div { left: 0; right: auto; }
-  .license-renewal-filter { flex: 1 1 100%; }
   .license-console-page .license-console-toolbar-compact { flex: 1 1 100%; }
 }
 .license-requests-stack { display: grid; gap: 24px; }
@@ -1178,7 +1142,6 @@ button, input, select, textarea { font-family: inherit; }
 :where(.license-workspace-with-cart) .autopilot-table-wrap { overflow-x: auto; }
 :where(.license-workspace-with-cart) .license-console-data-table { min-width: 0; }
 :where(.license-workspace-with-cart) .license-console-table-product { min-width: 200px; }
-:where(.license-workspace-with-cart) .license-console-table-facts { min-width: 90px; }
 :where(.license-workspace-with-cart) .license-console-data-table td, :where(.license-workspace-with-cart) .license-console-data-table th { padding: 10px 12px; }
 :where(.license-workspace-with-cart .license-console-data-table) th { width: auto; }
 :where(.license-workspace-with-cart .license-console-data-table) .detail-mono { overflow-wrap: anywhere; }
@@ -1659,7 +1622,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
   :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody td[data-label]::before { content: attr(data-label) / ""; color: var(--muted-foreground); font-size: var(--font-size-label); }
   .ui-table .license-console-table-product { min-width: 0; }
   .ui-table .license-console-table-product strong { font-weight: var(--weight-semibold); }
-  .ui-table .license-console-table-facts { flex-flow: row wrap; gap: 4px 12px; }
   .ui-table .client-secrets-id .detail-mono { white-space: normal; }
   .ui-table .client-secrets-id button { flex: none; }
   .customers-table thead .table-sort-button { justify-content: space-between; }
@@ -1894,11 +1856,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 @media (min-width: 701px) and (max-width: 1150px) {
   .license-console-page .table-wrap .license-console-data-table tbody tr { padding: 8px; }
   .license-console-page .table-wrap .license-console-data-table tbody td { padding: 2px 6px; }
-  .license-console-page .table-wrap .license-console-data-table[aria-label="Customer subscriptions"] tbody tr {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(0, 1.3fr);
-  }
-  .license-console-page .table-wrap .license-console-data-table[aria-label="Customer subscriptions"] tbody td:first-child:not([colspan]) { grid-column: 1 / 4; }
-  .license-console-page .table-wrap .license-console-data-table[aria-label="Customer subscriptions"] tbody td:last-child:not([colspan]) { grid-area: 1 / 4; justify-self: end; }
   .license-console-page .table-wrap .license-catalog-table tbody tr { padding-block: 6px 8px; }
   .license-console-page .table-wrap .license-catalog-table tbody td { padding-block: 0; }
   .license-catalog-table .license-console-table-product > div {
