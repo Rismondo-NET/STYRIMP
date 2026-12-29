@@ -4,9 +4,9 @@ import { hasPartnerAdminRole, isSameOriginMutation } from "./client-secrets/acce
 export function isNotificationPath(url: string) {
   const path = new URL(url).pathname
   try {
-    return /^\/api\/v1\/admin\/notifications(?:\/|$)/i.test(decodeURIComponent(path))
+    return /^\/api\/v1\/admin\/(?:notifications|webhooks)(?:\/|$)/i.test(decodeURIComponent(path))
   } catch {
-    return /^\/api\/v1\/admin\/notifications/i.test(path)
+    return /^\/api\/v1\/admin\/(?:notifications|webhooks)/i.test(path)
   }
 }
 
