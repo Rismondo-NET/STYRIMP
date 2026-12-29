@@ -126,7 +126,8 @@ export default function Webhooks({ preview, jobsEnabled }: { preview: boolean; j
         : "STYRIMP did not confirm the change. Check the list before you try again."
       setError(advice)
       // An old list would hide a saved change, so nothing can be added or changed until it is read again.
-      await refresh().catch(() => { setList(null); setError(advice + " The list could not be loaded. Reload the page first.") })
+      setList(null)
+      await refresh().catch(() => { setError(advice + " The list could not be loaded. Reload the page first.") })
     } finally { setBusy(false) }
   }
 
