@@ -47,6 +47,30 @@ public sealed class PartnerCenterAdapterTests
     }
 
     [Fact]
+    public async Task A_rejected_integration_app_is_not_reported_as_a_passing_problem()
+    {
+        using var adapter = Create(() => new HttpResponseMessage(HttpStatusCode.Forbidden));
+
+        var result = await adapter.GetCustomerByTenantAsync("tenant", Token);
+
+        Assert.True(result.IsCredentialRejected);
+        var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
+        Assert.Contains("rejected the integration app", error.Message);
+        Assert.DoesNotContain("few minutes", error.Message);
+    }
+
+    [Fact]
+    public void A_busy_Partner_Center_still_asks_the_administrator_to_wait()
+    {
+        var result = new PartnerCenterCustomerResult { ProviderErrorRaw = "private", IsTransientError = true };
+
+        var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
+
+        Assert.Contains("few minutes", error.Message);
+        Assert.DoesNotContain("private", error.Message);
+    }
+
+    [Fact]
     public async Task Device_inventory_identifies_a_failed_token_read()
     {
         using var adapter = Create(() => Json("""{"items":[]}"""), """{"access_token":"synthetic-token"}""");

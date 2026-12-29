@@ -31,6 +31,11 @@ public static class CustomerVerification
             return result.PartnerCenterId;
         }
 
+        if (result.IsCredentialRejected)
+        {
+            throw new CustomerVerificationUnavailableException("Partner Center rejected the integration app. Check the app, its secret and its access under Settings > Account settings > App management in Partner Center, then try again. The customer was not created.");
+        }
+
         if (result.IsCustomer || result.IsTransientError || result.ProviderErrorRaw is not null)
         {
             throw new CustomerVerificationUnavailableException("Partner Center could not confirm this tenant right now. The customer was not created. Try again in a few minutes.");

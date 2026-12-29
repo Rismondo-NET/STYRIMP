@@ -45,7 +45,8 @@ public sealed partial class PartnerCenterAdapter(
             {
                 IsCustomer = false,
                 ProviderErrorRaw = ex.ProviderErrorRaw,
-                IsTransientError = true
+                IsTransientError = true,
+                IsCredentialRejected = true
             };
         }
         catch (PartnerCenterApiException ex)
