@@ -64,3 +64,14 @@ export function sortRows<T>(rows: T[], value: (row: T) => SortValue, descending:
     return descending ? -difference : difference
   }).map(entry => entry.row)
 }
+
+// Keep every status in the inventory visible while other filters narrow its count.
+export function statusCategories<T>(all: T[], matching: T[], status: (row: T) => string, selected: string) {
+  const values = new Set(all.map(status))
+  const options = { "": "All", ...Object.fromEntries(Array.from(values, value => [value, value])) }
+  const counts: Record<string, number> = Object.fromEntries(Array.from(values, value => [value, 0]))
+  for (const row of matching) counts[status(row)]++
+  counts[""] = matching.length
+  const value = values.has(selected) ? selected : ""
+  return { options, counts, value, initial: "", rows: value ? matching.filter(row => status(row) === value) : matching }
+}

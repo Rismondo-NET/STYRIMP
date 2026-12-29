@@ -21,28 +21,34 @@ const examples: Omit<ActivityItem, "id" | "createdAt">[] = [
 ]
 
 // Keep all preview requests local, including filters, retries and later pages.
-const previewRequest = (visible: string[]): typeof fetch => async (input) => {
-  const { pathname, searchParams } = new URL(String(input), "http://preview.invalid")
-  const admin = pathname === "/api/v1/admin/activity"
-  const cursor = Number(searchParams.get("cursor"))
-  const from = searchParams.get("from")
-  const to = searchParams.get("to")
-  if (from && to && from >= to) return Response.json({}, { status: 400 })
-  const shown = examples.filter((row) => visible.includes(row.area))
-  const items = Array.from({ length: shown.length ? 28 : 0 }, (_, i) => {
-    const row = shown[i % shown.length]
-    const customer = autopilotCustomers[i % 3 === 2 ? 1 : 0]
-    return {
-      ...row, id: String(i), createdAt: new Date(Date.UTC(2026, 11, 27, 16 - i * 5, (53 - i) % 60, i * 2)).toISOString(),
-      actor: !admin && row.actor === "Robin Admin" ? "Your partner" : row.actor,
-      customerId: admin ? customer.id : undefined, customerName: admin ? customer.name : undefined,
+function previewRequest(visible: string[], failNext: boolean): typeof fetch {
+  return async input => {
+    const { pathname, searchParams } = new URL(String(input), "http://preview.invalid")
+    const admin = pathname === "/api/v1/admin/activity"
+    const cursor = Number(searchParams.get("cursor"))
+    if (cursor && failNext) {
+      failNext = false
+      return Response.json({}, { status: 503 })
     }
-  }).filter((row) =>
-    (["customerId", "area", "result"] as const).every((key) => !searchParams.get(key) || row[key] === searchParams.get(key)) &&
-    row.actor.toLowerCase().includes(searchParams.get("actor")?.toLowerCase() ?? "") &&
-    [row.actor, row.target].some(text => text?.toLowerCase().includes(searchParams.get("search")?.toLowerCase() ?? "")) &&
-    (!from || row.createdAt >= from) && (!to || row.createdAt < to))
-  return Response.json({ items: items.slice(cursor, cursor + 10), nextCursor: items.length > cursor + 10 ? String(cursor + 10) : null })
+    const from = searchParams.get("from")
+    const to = searchParams.get("to")
+    if (from && to && from >= to) return Response.json({}, { status: 400 })
+    const shown = examples.filter((row) => visible.includes(row.area))
+    const items = Array.from({ length: shown.length ? 28 : 0 }, (_, i) => {
+      const row = shown[i % shown.length]
+      const customer = autopilotCustomers[i % 3 === 2 ? 1 : 0]
+      return {
+        ...row, id: String(i), createdAt: new Date(Date.UTC(2026, 11, 27, 16 - i * 5, (53 - i) % 60, i * 2)).toISOString(),
+        actor: !admin && row.actor === "Robin Admin" ? "Your partner" : row.actor,
+        customerId: admin ? customer.id : undefined, customerName: admin ? customer.name : undefined,
+      }
+    }).filter((row) =>
+      (["customerId", "area", "result"] as const).every((key) => !searchParams.get(key) || row[key] === searchParams.get(key)) &&
+      row.actor.toLowerCase().includes(searchParams.get("actor")?.toLowerCase() ?? "") &&
+      [row.actor, row.target].some(text => text?.toLowerCase().includes(searchParams.get("search")?.toLowerCase() ?? "")) &&
+      (!from || row.createdAt >= from) && (!to || row.createdAt < to))
+    return Response.json({ items: items.slice(cursor, cursor + 10), nextCursor: items.length > cursor + 10 ? String(cursor + 10) : null })
+  }
 }
 
 const failedRequest: typeof fetch = async () => Response.json({}, { status: 503 })
@@ -60,8 +66,8 @@ export default function ActivityPreview() {
   const { access, request } = useMemo(() => {
     const list = roles.split(",")
     const access = { licensesEnabled: customerCanView(list, "licenses"), azureEnabled: customerCanView(list, "licenses"), autopilotEnabled: customerCanView(list, "devices") }
-    return { access, request: previewRequest(visibleAreas({ variant, roles: list, ...access }).map(([key]) => key)) }
-  }, [variant, roles])
+    return { access, request: previewRequest(visibleAreas({ variant, roles: list, ...access }).map(([key]) => key), state === "retry") }
+  }, [variant, roles, state])
   return <PortalShell preview variant={variant} active="activity" allCustomers me={me} customerId={customerId} customers={autopilotCustomers} {...access}>
     <ActivityPage preview variant={variant} roles={me.roles} customerId={customerId}
       {...access} request={state === "empty" ? emptyRequest : state === "error" ? failedRequest : request} />

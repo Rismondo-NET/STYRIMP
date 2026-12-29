@@ -38,3 +38,12 @@ export function deviceSyncFailed({ autopilotPartnerCenterLastFailedAt: failed, a
 
 export const licenseSyncFailed = ({ licensesLastSyncStatus }: CustomerSummary) =>
   ["failed", "error"].includes(licensesLastSyncStatus?.trim().toLowerCase() ?? "")
+
+export function matchesCustomer(customer: CustomerSummary, search: string, ordering: string, sync: string, module: string) {
+  const needle = search.trim().toLowerCase()
+  return (!needle || [customer.name, customer.tenantId].some(text => text?.toLowerCase().includes(needle))) &&
+    (!ordering || customer.licensesCommerceMode === ordering) &&
+    (!module || visibleModules(customer.allowedModules).some(key => key === module)) &&
+    (!sync || (sync === "failed" ? deviceSyncFailed(customer) || licenseSyncFailed(customer)
+      : !customer.autopilotPartnerCenterSyncEnabled || !customer.licensesSyncEnabled))
+}

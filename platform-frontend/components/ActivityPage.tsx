@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Table, TableWrap } from "@/components/ui/table"
+import { Table } from "@/components/ui/table"
 import { formatDateTime, formatTime, parseDate } from "@/lib/datetime"
 import { activityByDay, activityDate, activityHref, activityPath, areaLabel, results, visibleAreas, type ActivityItem, type ActivityPageData } from "@/lib/activity"
 import { everyCustomer } from "@/lib/customer-selection"
@@ -129,9 +129,11 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
   const every = variant === "admin" && !customerId
   const [items, setItems] = useState<ActivityItem[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [pending, setPending] = useState<{ cursor: string | null } | null>({ cursor: null })
+  const [pending, setPending] = useState<{ cursor: string | null; manual?: boolean } | null>({ cursor: null })
   const [error, setError] = useState("")
   const focusRow = useRef<string | null>(null)
+  const end = useRef<HTMLDivElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     if (!pending) return
@@ -154,8 +156,10 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
         }
         const data: ActivityPageData = await response.json()
         if (controller.signal.aborted) return
-        if (cursor) focusRow.current = data.items[0]?.id ?? null
+        if (pending?.manual) focusRow.current = data.items[0]?.id ?? null
         setItems((current) => cursor ? current.concat(data.items) : data.items)
+        // The button disappears with the last page. Keep the keyboard position next to it.
+        if (!data.nextCursor && !pending?.manual && document.activeElement?.matches(".table-pagination-row button")) status.current?.focus()
         setNextCursor(data.nextCursor)
       } catch (problem) {
         if (!controller.signal.aborted) setError(problem instanceof RangeError
@@ -169,14 +173,26 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
     return () => controller.abort()
   }, [customerId, filters, pending, request, variant])
 
+  useEffect(() => {
+    if (pending || error || !nextCursor || !("IntersectionObserver" in window)) return
+    let active = true
+    const observer = new IntersectionObserver(entries => {
+      if (!active || !entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      setPending(current => current ?? { cursor: nextCursor })
+    }, { rootMargin: "0px 0px 320px" })
+    observer.observe(end.current!)
+    return () => { active = false; observer.disconnect() }
+  }, [pending, error, nextCursor])
+
   function load() {
     setError("")
-    setPending({ cursor: nextCursor })
+    setPending(current => current ?? { cursor: nextCursor, manual: true })
   }
 
   const count = `${items.length} ${items.length === 1 ? "event" : "events"} loaded`
   return <div className="autopilot-table-region">
-    {items.length > 0 && <TableWrap className="autopilot-table-wrap">
+    {items.length > 0 && <div className="activity-surface">
       <Table className="activity-table" aria-label="Activity, newest first" aria-busy={Boolean(pending)}>
         <thead><tr>
           <th scope="col">Vienna time</th>
@@ -190,7 +206,7 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
           <tr><th scope="rowgroup" colSpan={every ? 6 : 5}>{day}</th></tr>
           {rows.map((row) => {
             const href = activityHref(input, row)
-            return <tr key={row.id} className="activity-event" tabIndex={-1} ref={(node) => {
+            return <tr key={row.id} className="activity-event" tabIndex={-1} ref={node => {
               if (node && focusRow.current === row.id) {
                 focusRow.current = null
                 node.focus()
@@ -215,15 +231,16 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
           })}
         </tbody>)}
       </Table>
-    </TableWrap>}
+    </div>}
     {error && <div className="notice-banner notice-banner-error" role="alert">{error}</div>}
     {!pending && !error && !items.length && <div className="empty-panel" role="status">
       <p className="empty-panel-title">{filters ? "No activity matches these filters" : "No activity yet"}</p>
       <p className="empty-panel-copy">{filters ? "Try a wider date range or clear the filters." : "Check back after someone makes a change."}</p>
     </div>}
-    <div className="table-pagination-row">
-      <span role="status">{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count : ""}</span>
-      {(nextCursor || error) && <Button variant="outline" disabled={Boolean(pending)} onClick={load}>{error ? "Try again" : "Load more"}</Button>}
+    <div className="table-pagination-row" ref={end}>
+      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count : ""}</span>
+      {error ? <Button variant="outline" onClick={load}>Try again</Button>
+        : nextCursor && <Button className={"IntersectionObserver" in window ? "activity-older" : undefined} variant="outline" aria-disabled={!!pending} onClick={load}>Load older events</Button>}
     </div>
   </div>
 }

@@ -11,6 +11,8 @@ export type Column<T> = ColumnSize & {
   label: string
   text: (row: T) => string | null | undefined
   sort?: (row: T) => SortValue
+  /** False for a column with actions. */
+  sortable?: false
   cell?: (row: T) => ReactNode
 }
 
@@ -31,6 +33,7 @@ type Props<T> = {
   onSearch: (value: string) => void
   clear: () => void
   empty: ReactNode
+  detailRows?: T[]
   details: (row: T) => ReactNode
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
@@ -133,7 +136,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
       </div>
       <div className={styles.controls}>
         <SearchField className={styles.search} label={`Search ${noun}`} placeholder={placeholder} value={search} onChange={onSearch} />
-        <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
+        {filters.length > 0 && <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
           onKeyDown={event => {
             if (event.key === "Escape") {
               event.currentTarget.open = false
@@ -151,7 +154,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
               {Object.entries(filter.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>)}</div>
-        </details>
+        </details>}
         <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
       </div>
     </div>
@@ -191,7 +194,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const inView = rows.filter(row => selected.has(row.id))
   const selectedRows = selection?.rows ?? inView
   const outside = selectedRows.length - inView.length
-  const item = (only ? selectedRows : rows).find(row => row.id === active)
+  const item = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
   if (query !== previous) {
     setPrevious(query)
     setLimit(pageSize)
@@ -274,13 +277,13 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
           return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - 82px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
-            <button type="button" onClick={event => {
+            {column.sortable === false ? label : <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
               setSort({ key, descending: current && !sort.descending })
             }}>
               {label}{current && (sort.descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />)}
-            </button>
+            </button>}
             {visible.length > 1 && <span role="separator" aria-label={`Resize ${label}`} aria-orientation="vertical" tabIndex={0}
               aria-valuenow={layout.widths[key] ?? Math.max(min, Math.min(max, width))} aria-valuemin={min} aria-valuemax={max}
               onDoubleClick={() => {
