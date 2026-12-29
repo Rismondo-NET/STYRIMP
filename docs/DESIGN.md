@@ -212,6 +212,7 @@ Alerts can be silenced per user across devices until they change, for 1 day or f
 The sidebar can be collapsed to icons with short labels; the choice is kept per browser.
 
 Devices and Device Groups use underline tabs with arrow/Home/End navigation.
+Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded surface.
 All, Assigned, Hash / key and OEM tuple count the devices matching the search and other filters.
 Add filter offers Device Group, Manufacturer and Model. Show serials in mono with the model and
 manufacturer below. Keep Device Groups as small neutral tags with a muted surface, secondary text

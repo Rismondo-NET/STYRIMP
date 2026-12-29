@@ -88,6 +88,7 @@ export const inventoryRequest: typeof fetch = async (input, init) => {
   if (!init?.method || init.method === "GET") {
     if (path.endsWith("/devices")) return Response.json({ items: inventoryDevices, totalCount: inventoryDevices.length,
       deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })
+    if (path.endsWith("/capabilities")) return Response.json({ ...capabilities, canMoveDevicesBetweenGroups: true })
     if (path.endsWith("/device-groups")) return Response.json({ items: groups.map(group => ({ ...group, deviceCount: 60 })), totalCount: groups.length })
   }
   return fixtureRequest(input, init)

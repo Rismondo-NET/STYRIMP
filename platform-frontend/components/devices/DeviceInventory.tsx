@@ -115,8 +115,9 @@ export function DeviceInventory({ inventory, userId, groups, notice, selected, o
 }) {
   const { devices, rows, selectedRows, view, setView, counts, filters, setFilters, clear, order } = inventory
   const { search } = filters
+  // A refresh can drop the last device with the chosen value. The filter keeps its name.
   const filter = (key: keyof typeof filters, label: string, all: string, options: Record<string, string>) => ({
-    label, value: filters[key], options: { "": all, ...options },
+    label, value: filters[key], options: { "": all, ...options, ...(filters[key] && !options[filters[key]] && { [filters[key]]: filters[key] }) },
     change: (value: string) => setFilters(current => ({ ...current, [key]: value })),
   })
   const groupOptions = Object.fromEntries(groups.map(group => [group.deviceGroupId, group.deviceGroupName]))

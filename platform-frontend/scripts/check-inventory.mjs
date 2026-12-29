@@ -126,6 +126,11 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await click(".device-exports summary")
   await button("Selected devices (1)")
   assert.equal((await evaluate("window.csv")).split("\n")[1].split(",")[0], '"DEMO-120"')
+  // The move acts on the selected device, although the filter hides it.
+  await button("Move selected")
+  await wait('document.querySelector(".autopilot-modal-card")?.innerText.includes("1 selected · Field devices")')
+  await button("Cancel")
+  await wait('!document.querySelector(".autopilot-modal-card")')
   for (const width of [360, 690]) {
     await resize(width)
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
@@ -134,7 +139,9 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   }
   await visit("customer-devices?state=inventory")
   await count(50)
+  await evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").focus()')
   await click("tbody button[aria-haspopup=dialog]")
   await wait('document.querySelector("dialog[open] h2")?.innerText === "DEMO-120"')
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await wait(`!document.querySelector("dialog[open]") && document.activeElement === ${first}.querySelector("[aria-haspopup=dialog]")`)
 }

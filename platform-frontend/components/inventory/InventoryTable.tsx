@@ -309,7 +309,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
           setActive(row.id)
         }}>
-          <td><label><input type="checkbox" aria-label={`Select ${name}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
+          <td><label><input type="checkbox" aria-label={`Select ${identity.copy ? name : row.id}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
           <td>
             <div className={styles.identity}>
               {identity.icon}
