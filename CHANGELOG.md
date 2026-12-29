@@ -2,6 +2,27 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.5 · 29.12.2026
+
+Coming from 0.4.2 or earlier? First read "Before you update" [in the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.5/CHANGELOG.md#043--29122026).
+
+### Before you update
+
+- **The partner console moves to `/msp`.** The customer portal stays at `/`. Old bookmarks and links in mails are forwarded. After the update you choose the customer in the top bar once again.
+- **After a restore, customer access is now paused** until an administrator has checked it in **Settings > Customer sign-in > Access recovery**. A backup can be older than a suspension or a removed role. Your own staff can sign in at any time. [What to check](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.5/docs/INSTALL.md#restore-safely)
+- If the backup inside this update takes more than six hours, customer access is paused in the same way. Open it there.
+
+### New
+
+- **Overview shows all customers** and, on a new installation, what is left to set up. Problems come first, then approvals, then dates.
+- **Add customers from the Partner Center list** instead of typing a tenant ID. Each customer has one page with services, sync, prices and access.
+- **FLYTIMP is connected in Settings > Integrations.** A customer sees its report only after you turn it on.
+- **Customers can sign in with their own organization**, without a guest account. This is off until you [register the app for it](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.5/docs/APP-REGISTRATION.md#part-3-customer-portal-app-optional). Signing in opens nothing: a partner administrator approves every person and chooses the role. Existing guests keep their sign-in. It was tested with local copies of the Microsoft answers, not yet with a real customer tenant.
+
+### Changed
+
+- Long lists stay fast. Only the rows near the screen are drawn.
+
 ## 0.4.4 · 29.12.2026
 
 Coming from 0.4.2 or earlier? First read "Before you update" [in the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.4/CHANGELOG.md#043--29122026).
