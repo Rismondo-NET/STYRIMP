@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
-- In the partner console, Licenses > Subscriptions has a new table with counted categories, removable filters, and columns and row height that the browser remembers. Select a row to see its details and request a change.
+- Devices in both portals and Licenses > Subscriptions in the partner console have counted categories, removable filters and saved column layouts. Open a row for details. Device selections survive filtering and can be exported separately.
 
 ## 0.4.1 · 29.12.2026
 

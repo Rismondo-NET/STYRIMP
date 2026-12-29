@@ -76,3 +76,20 @@ export const fixtureRequest: typeof fetch = async (input, init) => {
   if (path.endsWith("/devices")) return Response.json({ items: devices, totalCount: devices.length, deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })
   return Response.json({ message: "No fixture is available for this preview action." }, { status: 404 })
 }
+
+const inventoryDevices = Array.from({ length: 120 }, (_, index) => ({
+  ...devices[index % devices.length],
+  id: `device-${index + 1}`,
+  serialNumber: `DEMO-${String(index + 1).padStart(3, "0")}`,
+}))
+
+export const inventoryRequest: typeof fetch = async (input, init) => {
+  const path = new URL(String(input), "http://preview.invalid").pathname
+  if (!init?.method || init.method === "GET") {
+    if (path.endsWith("/devices")) return Response.json({ items: inventoryDevices, totalCount: inventoryDevices.length,
+      deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })
+    if (path.endsWith("/capabilities")) return Response.json({ ...capabilities, canMoveDevicesBetweenGroups: true })
+    if (path.endsWith("/device-groups")) return Response.json({ items: groups.map(group => ({ ...group, deviceCount: 60 })), totalCount: groups.length })
+  }
+  return fixtureRequest(input, init)
+}

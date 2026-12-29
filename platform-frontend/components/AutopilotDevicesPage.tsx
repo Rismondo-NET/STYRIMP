@@ -6,11 +6,11 @@ import { AutopilotOperations, MoveDevicesDialog } from "@/components/AutopilotOp
 import Modal from "@/components/ui/modal"
 import { usePathname, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { Match, SearchField } from "@/components/ui/search"
+import { DeviceExport, DeviceInventory, useDeviceInventory } from "@/components/devices/DeviceInventory"
 import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, MoreHorizontal, PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, CheckCircle2, ClipboardList, FileSpreadsheet, Filter, Layers, Trash2, Upload, type LucideIcon } from "lucide-react"
+import { PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, CheckCircle2, ClipboardList, FileSpreadsheet, Layers, Trash2, Upload, type LucideIcon } from "lucide-react"
 import type {
   ApiErrorResponse,
   AutopilotCapabilitiesResponse,
@@ -25,7 +25,6 @@ import type {
 import { formatDateTime } from "@/lib/datetime"
 import { notConfirmed, removeDevices, unknownRemoval, unknownWrite, uploadFailures } from "@/lib/autopilot-operations"
 import { canChangeDevices } from "@/lib/navigation"
-import { buildAutopilotExportCsv } from "@/lib/csv-export"
 import { buildSingleDeviceCsv, SINGLE_DEVICE_CSV_HEADER, type SingleDeviceForm as SingleDeviceFormState, type SingleDeviceIdentityMode } from "@/lib/single-device"
 import { AutopilotDataRequests, collectAutopilotDevicePages } from "@/lib/autopilot-data"
 import type { CustomerListItem } from "@/types/customers"
@@ -47,22 +46,10 @@ type ActionNotice = {
   details?: string[]
 }
 
-type DeviceSortKey = "serialNumber" | "manufacturer" | "model" | "productKeyPresent" | "deviceGroupName" | "uploadedDate" | "registration"
-type SortDirection = "asc" | "desc"
-
 type AddDeviceEntryMode = "single" | "csv"
 
 // Never sent as an ID: it selects the name field in the upload dialog.
 const NEW_GROUP = "//new"
-
-type DeviceFilters = {
-  search: string
-  deviceGroupId: string
-  manufacturer: string
-  model: string
-}
-
-type DeviceViewTab = "all" | "assigned" | "identity" | "oem"
 
 function buildRenameNotice(result: AutopilotDeviceGroupTransitionResponse): ActionNotice {
   const tone = result.failedCount === 0 ? "success" : result.succeededCount > 0 || result.skippedCount > 0 ? "info" : "error"
@@ -97,17 +84,8 @@ function buildRenameNotice(result: AutopilotDeviceGroupTransitionResponse): Acti
 }
 
 const CSV_HELP_TEXT = "Each row must use a supported Partner Center identity mode. For serial/manufacturer/model registration, manufacturer and model must match OEM or Partner Center values exactly. Friendly marketing names may fail."
-const EMPTY_MESSAGE = "No Partner Center-registered Autopilot devices were found."
 const AUTOPILOT_TEMPLATE_URL = "/api/v1/devices/autopilot/template"
 const MAX_UPLOAD_FILE_SIZE_BYTES = 10 * 1024 * 1024
-const PAGE_SIZE_OPTIONS = [10, 25, 50, 100]
-const EMPTY_FILTERS: DeviceFilters = {
-  search: "",
-  deviceGroupId: "",
-  manufacturer: "",
-  model: "",
-}
-
 function normalizeText(value: string | null | undefined) {
   return (value || "").trim().toLowerCase()
 }
@@ -140,43 +118,6 @@ function validateCsvFile(file: File | null) {
   }
 
   return null
-}
-
-function matchesDeviceViewTab(device: AutopilotDevice, tab: DeviceViewTab) {
-  switch (tab) {
-    case "assigned":
-      return Boolean(device.profileId || device.policyId)
-    case "identity":
-      return Boolean(device.hardwareHashPresent || device.productKeyPresent)
-    case "oem":
-      return Boolean(!device.hardwareHashPresent && !device.productKeyPresent && device.serialNumber && device.manufacturer && device.model)
-    case "all":
-      return true
-  }
-}
-
-function getRegistrationIdentity(device: AutopilotDevice) {
-  const hasHardwareHash = Boolean(device.hardwareHashPresent)
-  const hasProductKey = Boolean(device.productKeyPresent)
-  const hasOemTuple = Boolean(device.serialNumber && device.manufacturer && device.model)
-
-  if (hasHardwareHash && hasProductKey) {
-    return { label: "Hash + product ID", tone: "good" as const }
-  }
-
-  if (hasHardwareHash) {
-    return { label: "Hardware hash", tone: "good" as const }
-  }
-
-  if (hasProductKey) {
-    return { label: "Windows product ID", tone: "good" as const }
-  }
-
-  if (hasOemTuple) {
-    return { label: "OEM tuple", tone: "neutral" as const }
-  }
-
-  return { label: "Identity not returned", tone: "muted" as const }
 }
 
 function createEmptySingleDeviceForm(): SingleDeviceFormState {
@@ -271,109 +212,6 @@ function buildBasePath(mode: "customer" | "admin", customerId: string) {
     : `/api/v1/customers/${customerId}/devices/autopilot`
 }
 
-function buildFilteredDevices(devices: AutopilotDevice[], filters: DeviceFilters) {
-  const search = normalizeText(filters.search)
-
-  return devices.filter((device) => {
-    if (filters.deviceGroupId && device.deviceGroupId !== filters.deviceGroupId) {
-      return false
-    }
-
-    if (filters.manufacturer && !normalizeText(device.manufacturer).includes(normalizeText(filters.manufacturer))) {
-      return false
-    }
-
-    if (filters.model && !normalizeText(device.model).includes(normalizeText(filters.model))) {
-      return false
-    }
-
-    if (search) {
-      const haystack = [
-        device.serialNumber,
-        device.manufacturer,
-        device.model,
-        device.deviceGroupName,
-        device.deviceGroupId,
-      ]
-        .map((value) => normalizeText(value))
-        .join(" ")
-
-      if (!haystack.includes(search)) {
-        return false
-      }
-    }
-
-    return true
-  })
-}
-
-function compareText(left: string | null | undefined, right: string | null | undefined) {
-  return (left || "").localeCompare(right || "", undefined, { sensitivity: "base" })
-}
-
-function sortDevices(devices: AutopilotDevice[], sortKey: DeviceSortKey, direction: SortDirection) {
-  const multiplier = direction === "asc" ? 1 : -1
-
-  return [...devices].sort((left, right) => {
-    let comparison = 0
-
-    switch (sortKey) {
-      case "serialNumber":
-        comparison = compareText(left.serialNumber, right.serialNumber)
-        break
-      case "manufacturer":
-        comparison = compareText(left.manufacturer, right.manufacturer) || compareText(left.model, right.model)
-        break
-      case "model":
-        comparison = compareText(left.model, right.model)
-        break
-      case "productKeyPresent":
-        comparison = Number(left.productKeyPresent) - Number(right.productKeyPresent)
-        break
-      case "deviceGroupName":
-        comparison = compareText(left.deviceGroupName || left.deviceGroupId, right.deviceGroupName || right.deviceGroupId)
-        break
-      case "registration":
-        comparison = compareText(getRegistrationIdentity(left).label, getRegistrationIdentity(right).label)
-        break
-      case "uploadedDate": {
-        const leftTime = left.uploadedDate ? new Date(left.uploadedDate).getTime() : 0
-        const rightTime = right.uploadedDate ? new Date(right.uploadedDate).getTime() : 0
-        comparison = leftTime - rightTime
-        break
-      }
-    }
-
-    if (comparison === 0) {
-      comparison = compareText(left.serialNumber, right.serialNumber)
-    }
-
-    return comparison * multiplier
-  })
-}
-
-function downloadVisibleRows(rows: AutopilotDevice[]) {
-  const blob = new Blob([buildAutopilotExportCsv(rows)], { type: "text/csv;charset=utf-8" })
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = "autopilot-devices.csv"
-  link.hidden = true
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)
-}
-
-
-function describeDeviceSource(device: AutopilotDevice) {
-  if (device.snapshotSyncedAt) {
-    return `From last sync, ${formatDateTime(device.snapshotSyncedAt)}`
-  }
-
-  return device.source === "partner_center" ? "Partner Center-visible" : device.source
-}
-
 function TableSkeleton() {
   return (
     <div className="table-skeleton">
@@ -407,7 +245,6 @@ const MoveIcon = createInlineIcon(ArrowLeftRight)
 const TrashIcon = createInlineIcon(Trash2)
 const FormIcon = createInlineIcon(ClipboardList)
 const CsvIcon = createInlineIcon(FileSpreadsheet)
-const FilterIcon = createInlineIcon(Filter)
 
 export default function AutopilotDevicesPage({ mode, me, customers = [], customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
   const searchParams = useSearchParams()
@@ -424,15 +261,10 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
   const [devicesNotice, setDevicesNotice] = useState<string | null>(null)
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
-  const [filters, setFilters] = useState<DeviceFilters>(EMPTY_FILTERS)
   const [workspaceView, setWorkspaceView] = useState<"devices" | "groups" | "operations">(() => {
     const tab = searchParams.get("tab")
     return tab === "groups" || (tab === "operations" && canChangeDevices(me.roles)) ? tab : "devices"
   })
-  const [showFilters, setShowFilters] = useState(false)
-  const [activeDeviceView, setActiveDeviceView] = useState<DeviceViewTab>("all")
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
@@ -455,31 +287,11 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
   const [isSubmittingAdd, setIsSubmittingAdd] = useState(false)
   const [isSubmittingRemove, setIsSubmittingRemove] = useState(false)
   const [isSubmittingRename, setIsSubmittingRename] = useState(false)
-  const [sortKey, setSortKey] = useState<DeviceSortKey>("uploadedDate")
-  const [sortDirection, setSortDirection] = useState<SortDirection>("desc")
-
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
 
   const sortedDeviceGroups = useMemo(
     () => [...deviceGroups].sort((left, right) => left.deviceGroupName.localeCompare(right.deviceGroupName)),
     [deviceGroups],
-  )
-
-  const filteredDevices = useMemo(() => buildFilteredDevices(devices, filters), [devices, filters])
-  const visibleDevices = useMemo(
-    () => filteredDevices.filter((device) => matchesDeviceViewTab(device, activeDeviceView)),
-    [activeDeviceView, filteredDevices],
-  )
-  const sortedVisibleDevices = useMemo(() => sortDevices(visibleDevices, sortKey, sortDirection), [sortDirection, sortKey, visibleDevices])
-
-  const deviceViewTabs = useMemo(
-    () => [
-      { key: "all" as const, label: "All devices", count: filteredDevices.length },
-      { key: "assigned" as const, label: "Assigned", count: filteredDevices.filter((device) => matchesDeviceViewTab(device, "assigned")).length },
-      { key: "identity" as const, label: "Hash / key", count: filteredDevices.filter((device) => matchesDeviceViewTab(device, "identity")).length },
-      { key: "oem" as const, label: "OEM tuple", count: filteredDevices.filter((device) => matchesDeviceViewTab(device, "oem")).length },
-    ],
-    [filteredDevices],
   )
 
   const createDeviceGroupNameTrimmed = createDeviceGroupName.trim()
@@ -499,22 +311,12 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
 
   const singleDeviceModeReady = isSingleDeviceModeReady(singleDeviceIdentityMode, singleDeviceForm)
 
-  const pageCount = Math.max(1, Math.ceil(sortedVisibleDevices.length / pageSize))
-  const safePage = Math.min(page, pageCount)
-  const pageStart = (safePage - 1) * pageSize
-  const pageDevices = sortedVisibleDevices.slice(pageStart, pageStart + pageSize)
-
-  const hiddenSelectedCount = useMemo(
-    () => selectedIds.filter((deviceId) => !visibleDevices.some((device) => device.id === deviceId)).length,
-    [selectedIds, visibleDevices],
-  )
-
   const selectedDevices = useMemo(
     () => devices.filter((device) => selectedIdSet.has(device.id)),
     [devices, selectedIdSet],
   )
 
-  const allCurrentPageSelected = pageDevices.length > 0 && pageDevices.every((device) => selectedIdSet.has(device.id))
+  const inventory = useDeviceInventory(devices, selectedIdSet)
 
   const fetchAllDevices = useCallback((basePath: string, signal: AbortSignal) =>
     collectAutopilotDevicePages(async (cursor) => {
@@ -534,6 +336,10 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
   const showDevices = useCallback((id: string, list: Awaited<ReturnType<typeof collectAutopilotDevicePages>>) => {
     const groups = list.unavailableDeviceGroups
     setDevices(list.items)
+    if (!groups.length) {
+      const loaded = new Set(list.items.map(device => device.id))
+      setSelectedIds(current => current.filter(id => loaded.has(id)))
+    }
     setDevicesNotice(groups.length ? list.message : null)
     setSavedCopy(groups.length ? { id, at: groups.flatMap(group => group.snapshotSyncedAt ? [group.snapshotSyncedAt] : []).sort()[0] ?? null } : null)
   }, [])
@@ -589,8 +395,6 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
           setRefreshRequired(false)
           setActionNotice(current => current?.message === unknownWrite || current?.message === unknownRemoval
             ? { ...current, message: `Device list refreshed. Check ${current.message === unknownRemoval ? "Activity" : "Operations"} before trying again.` } : current)
-          const loaded = new Set(deviceList.items.map(device => device.id))
-          setSelectedIds(current => current.filter(id => loaded.has(id)))
         }
       } else {
         setDevices([])
@@ -618,10 +422,6 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
     void loadData(selectedCustomerId)
     return () => dataRequests.cancel()
   }, [dataRequests, loadData, selectedCustomerId])
-
-  useEffect(() => {
-    setPage(1)
-  }, [activeDeviceView, filters, pageSize, selectedCustomerId])
 
   async function reloadSavedDevices() {
     // A background check must not cancel an operator's refresh or clear a selection on failure.
@@ -681,47 +481,6 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
     setRenamePreflight(null)
     setIsRenameModalOpen(true)
     void loadRenamePreflight(deviceGroup)
-  }
-
-  function toggleSort(nextSortKey: DeviceSortKey) {
-    if (sortKey === nextSortKey) {
-      setSortDirection((current) => (current === "asc" ? "desc" : "asc"))
-      return
-    }
-
-    setSortKey(nextSortKey)
-    setSortDirection(nextSortKey === "uploadedDate" ? "desc" : "asc")
-  }
-
-  function getSortIndicator(key: DeviceSortKey) {
-    if (sortKey !== key) return <ArrowUpDown aria-hidden="true" />
-    return sortDirection === "asc" ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />
-  }
-
-  function toggleDevice(deviceId: string, checked: boolean) {
-    setSelectedIds((current) => {
-      const next = new Set(current)
-      if (checked) {
-        next.add(deviceId)
-      } else {
-        next.delete(deviceId)
-      }
-      return Array.from(next)
-    })
-  }
-
-  function toggleCurrentPage(checked: boolean) {
-    setSelectedIds((current) => {
-      const next = new Set(current)
-      for (const device of pageDevices) {
-        if (checked) {
-          next.add(device.id)
-        } else {
-          next.delete(device.id)
-        }
-      }
-      return Array.from(next)
-    })
   }
 
   function resetAddDevicesModal() {
@@ -918,14 +677,11 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
 
   const assignedCount = devices.filter((device) => device.profileId || device.policyId).length
 
-  const filtersApplied = Boolean(filters.search || filters.deviceGroupId || filters.manufacturer || filters.model || activeDeviceView !== "all")
   // While the next customer loads, this page still belongs to the previous one.
   useBusy(isSubmittingAdd || isSubmittingRemove || isSubmittingRename)
   const canUseOperations = canChangeDevices(me.roles)
   const canWriteDevices = canUseOperations && !refreshRequired && !isRefreshing
   const canStartUpload = canWriteDevices && (sortedDeviceGroups.length > 0 || Boolean(capabilities?.canCreateDeviceGroup && !error && !isLoading))
-  const paginationPages = [...new Set([1, safePage - 1, safePage, safePage + 1, pageCount])].filter((value) => value >= 1 && value <= pageCount)
-
   const tabs = (["devices", "groups", "operations"] as const).filter((tab) => tab !== "operations" || canUseOperations)
   function changeView(view: typeof workspaceView) {
     if (workspaceView === "operations" && view !== "operations") void refreshCurrentCustomer()
@@ -975,6 +731,7 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
           </div>
         </div>
         <div className="autopilot-page-actions">
+          {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
           <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>
           {capabilities?.canUploadToExistingDeviceGroup ? <><Button variant="outline" onClick={() => openUpload("single")} disabled={!canStartUpload}><PlusCircle aria-hidden="true" />Register device</Button>
           <Button onClick={() => openUpload("csv")} disabled={!canStartUpload}><UploadIcon />Upload CSV</Button></> : null}
@@ -1003,66 +760,21 @@ export default function AutopilotDevicesPage({ mode, me, customers = [], custome
         <AutopilotOperations key={selectedCustomerId + operationId} basePath={buildBasePath(mode, selectedCustomerId)}
           request={requestData} initialId={operationId} /> :
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
-        <div className="autopilot-table-actions">
-          <SearchField className="autopilot-search-shell" label="Search devices" placeholder="Search serial, model or Device Group" value={filters.search} onChange={(search) => setFilters((current) => ({ ...current, search }))} />
-          <select id="device-group-filter" className="ui-input autopilot-group-filter" aria-label="Device group" value={filters.deviceGroupId} onChange={(event) => setFilters((current) => ({ ...current, deviceGroupId: event.target.value }))}><option value="">All groups</option>{sortedDeviceGroups.map((group) => <option key={group.deviceGroupId} value={group.deviceGroupId}>{group.deviceGroupName}</option>)}</select>
-          <select className="ui-input" aria-label="Registration" value={activeDeviceView} onChange={(event) => setActiveDeviceView(event.target.value as DeviceViewTab)}>{deviceViewTabs.map((tab) => <option key={tab.key} value={tab.key}>{tab.key === "all" ? "Registration" : tab.label} {tab.key === "all" ? "" : "(" + tab.count + ")"}</option>)}</select>
-          <Button variant="outline" onClick={() => setShowFilters((current) => !current)} aria-expanded={showFilters} aria-controls="autopilot-advanced-filters"><FilterIcon />Filters</Button>
-          <Button variant="outline" onClick={() => downloadVisibleRows(sortedVisibleDevices)} disabled={sortedVisibleDevices.length === 0}><Download aria-hidden="true" />Export devices</Button>
-        </div>
-        {showFilters ? <div id="autopilot-advanced-filters" className="autopilot-advanced-filters">
-          <label><span className="field-label">Manufacturer</span><input id="manufacturer-filter" className="ui-input" value={filters.manufacturer} onChange={(event) => setFilters((current) => ({ ...current, manufacturer: event.target.value }))} placeholder="Filter by manufacturer" /></label>
-          <label><span className="field-label">Model</span><input id="model-filter" className="ui-input" value={filters.model} onChange={(event) => setFilters((current) => ({ ...current, model: event.target.value }))} placeholder="Filter by model" /></label>
-          <Button variant="ghost" onClick={() => { setFilters(EMPTY_FILTERS); setActiveDeviceView("all") }} disabled={!filtersApplied}>Clear filters</Button>
-        </div> : null}
-        {selectedDevices.length > 0 ? <div className="autopilot-selection-bar" role="status"><span>{selectedDevices.length} selected{hiddenSelectedCount > 0 ? " (" + hiddenSelectedCount + " outside this view)" : ""}</span><div className="autopilot-selection-actions">
-          {capabilities?.canRemoveDevices ? <Button variant="outline" size="sm" onClick={() => setIsRemoveModalOpen(true)} disabled={!canWriteDevices}><TrashIcon />Remove selected</Button> : null}
-          {capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? <>
-            <Button variant="outline" size="sm" onClick={() => setIsMoveModalOpen(true)}
-              disabled={selectedDevices.length > 100 || selectedDevices.some((device) => device.snapshotSyncedAt)}>
-              <MoveIcon />Move selected
-            </Button>
-            {selectedDevices.length > 100 ? <span>Select up to 100 devices to move.</span> :
-              selectedDevices.some((device) => device.snapshotSyncedAt) ? <span>Refresh devices to replace saved copies before moving.</span> : null}
-          </> : null}
-          <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>Clear selection</Button>
-        </div></div> : null}
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
         {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry devices</Button></div> :
-          isLoading ? <TableSkeleton /> : visibleDevices.length === 0 ? <div className="empty-panel">
-            <p className="empty-panel-title">{devices.length > 0 ? "No devices match this view" : devicesNotice ? "No device data available" : "No Autopilot devices"}</p>
-            <p className="empty-panel-copy">{devices.length > 0 ? "Clear the filters or choose All devices to see the available devices." : devicesNotice ? "Partner Center did not return current devices, and no synced copy is available. Refresh devices later to try again." : EMPTY_MESSAGE}</p>
-            {devices.length > 0 ? <Button variant="outline" onClick={() => { setFilters(EMPTY_FILTERS); setActiveDeviceView("all") }}>Clear filters</Button> : null}
-          </div> : <>
-            <div className="table-wrap autopilot-table-wrap"><table className="ui-table autopilot-table autopilot-device-table"><thead><tr>
-              <th className="checkbox-column"><input type="checkbox" checked={allCurrentPageSelected} onChange={(event) => toggleCurrentPage(event.target.checked)} aria-label="Select current page" /></th>
-              <th scope="col" aria-sort={sortKey === "serialNumber" ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" className="table-sort-button" onClick={() => toggleSort("serialNumber")}>Serial<span className="table-sort-indicator">{getSortIndicator("serialNumber")}</span></button></th>
-              <th scope="col" aria-sort={sortKey === "manufacturer" ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" className="table-sort-button" onClick={() => toggleSort("manufacturer")}>Device<span className="table-sort-indicator">{getSortIndicator("manufacturer")}</span></button></th>
-              <th scope="col" aria-sort={sortKey === "deviceGroupName" ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" className="table-sort-button" onClick={() => toggleSort("deviceGroupName")}>Device Group<span className="table-sort-indicator">{getSortIndicator("deviceGroupName")}</span></button></th>
-              <th scope="col" aria-sort={sortKey === "registration" ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" className="table-sort-button" onClick={() => toggleSort("registration")}>Registration<span className="table-sort-indicator">{getSortIndicator("registration")}</span></button></th>
-              <th scope="col" aria-sort={sortKey === "uploadedDate" ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" className="table-sort-button" onClick={() => toggleSort("uploadedDate")}>Uploaded<span className="table-sort-indicator">{getSortIndicator("uploadedDate")}</span></button></th>
-            </tr></thead><tbody>
-              {pageDevices.map((device) => {
-                const identity = getRegistrationIdentity(device)
-                const selected = selectedIdSet.has(device.id)
-                return <tr key={device.id} className={selected ? "is-selected" : undefined}>
-                  <td className="checkbox-column"><input type="checkbox" checked={selected} onChange={(event) => toggleDevice(device.id, event.target.checked)} aria-label={"Select " + (device.serialNumber || device.id)} /></td>
-                  <td><div className="autopilot-serial">{device.serialNumber ? <Match text={device.serialNumber} query={filters.search} /> : "Not available"}</div></td>
-                  <td data-label="Device"><div><div className="table-primary-text">{device.model ? <Match text={device.model} query={filters.search} /> : "Model not returned"}</div><div className="table-secondary-text">{device.manufacturer || "Manufacturer not returned"}</div></div></td>
-                  <td data-label="Device Group"><span className="autopilot-group-tag" title={device.deviceGroupId}><Match text={device.deviceGroupName || device.deviceGroupId} query={filters.search} /></span></td>
-                  <td data-label="Registration"><span className={"autopilot-registration-status is-" + identity.tone}><span className="autopilot-status-dot" aria-hidden="true" />{identity.label}</span></td>
-                  <td data-label="Uploaded"><div><div>{formatDateTime(device.uploadedDate)}</div>{device.snapshotSyncedAt ? <div className="table-secondary-text" title={describeDeviceSource(device)}>Saved copy</div> : null}</div></td>
-                </tr>
-              })}
-            </tbody></table></div>
-            <div className="table-pagination-row">
-              <div className="autopilot-pagination-summary"><label htmlFor="page-size">Rows per page</label><select id="page-size" className="ui-input" value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>{PAGE_SIZE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}</select><span>{pageStart + 1}-{Math.min(pageStart + pageDevices.length, sortedVisibleDevices.length)} of {sortedVisibleDevices.length} devices</span></div>
-              <div className="table-pagination-actions"><Button variant="outline" size="sm" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={safePage === 1} aria-label="Previous page"><ChevronLeft aria-hidden="true" /></Button>
-                {paginationPages.map((pageNumber, index) => <span key={pageNumber} className="autopilot-page-number-wrap">{index > 0 && pageNumber > paginationPages[index - 1] + 1 ? <MoreHorizontal aria-hidden="true" /> : null}<Button variant={pageNumber === safePage ? "outline" : "ghost"} size="sm" className={pageNumber === safePage ? "autopilot-page-current" : ""} onClick={() => setPage(pageNumber)} aria-label={"Page " + pageNumber} aria-current={pageNumber === safePage ? "page" : undefined}>{pageNumber}</Button></span>)}
-                <Button variant="outline" size="sm" onClick={() => setPage((current) => Math.min(pageCount, current + 1))} disabled={safePage >= pageCount} aria-label="Next page"><ChevronRight aria-hidden="true" /></Button>
-              </div>
-            </div>
-          </>}
+          isLoading ? <TableSkeleton /> :
+          <DeviceInventory userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
+            selected={selectedIdSet} onSelection={setSelectedIds} actions={<>
+              {capabilities?.canRemoveDevices ? <Button variant="outline" size="sm" onClick={() => setIsRemoveModalOpen(true)} disabled={!canWriteDevices}><TrashIcon />Remove selected</Button> : null}
+              {capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? <>
+                <Button variant="outline" size="sm" onClick={() => setIsMoveModalOpen(true)}
+                  disabled={selectedDevices.length > 100 || selectedDevices.some((device) => device.snapshotSyncedAt)}>
+                  <MoveIcon />Move selected
+                </Button>
+                {selectedDevices.length > 100 ? <span>Select up to 100 devices to move.</span> :
+                  selectedDevices.some((device) => device.snapshotSyncedAt) ? <span>Refresh devices to replace saved copies before moving.</span> : null}
+              </> : null}
+            </>} />}
       </div> : <div id="autopilot-panel-groups" className="autopilot-groups-region" role="tabpanel" aria-labelledby="autopilot-tab-groups">
         <div className="autopilot-groups-heading">{capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => openUpload("csv", NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create Device Group</Button> : null}</div>
         {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry Device Groups</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :

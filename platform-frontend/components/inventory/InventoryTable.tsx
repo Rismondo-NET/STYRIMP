@@ -14,6 +14,7 @@ export type Column<T> = ColumnSize & {
   cell?: (row: T) => ReactNode
 }
 
+export type InventorySort = { key: string; descending: boolean }
 type Choice = { label: string; value: string; change: (value: string) => void; options: Record<string, string> }
 type Props<T> = {
   noun: string
@@ -31,8 +32,10 @@ type Props<T> = {
   clear: () => void
   empty: ReactNode
   details: (row: T) => ReactNode
-  actions: (row: T, close: () => void) => ReactNode
-  onSelectedView: (enabled: boolean) => void
+  selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
+  order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
+  actions?: (row: T, close: () => void) => ReactNode
+  onSelectedView?: (enabled: boolean) => void
 }
 
 export function CopyValue({ value, label }: { value: string; label: string }) {
@@ -162,7 +165,7 @@ function subscribe(listener: () => void) {
 }
 
 export function InventoryTable<T extends { id: string }>(props: Props<T>) {
-  const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView } = props
+  const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order } = props
   const saved = useSyncExternalStore(subscribe, () => {
     try { return localStorage.getItem(storageKey) } catch { return null }
   }, () => null)
@@ -170,30 +173,35 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const layout = localLayout ?? parseLayout(saved, columns, defaults)
   const [editing, setEditing] = useState(false)
   const [active, setActive] = useState<string>()
-  const [sort, setSort] = useState<{ key: string; descending: boolean }>()
+  const [localSort, setLocalSort] = useState<InventorySort>()
+  const sort = order?.sort ?? localSort
+  const setSort = order?.change ?? setLocalSort
   const [limit, setLimit] = useState(pageSize)
-  const [selected, setSelected] = useState(new Set<string>())
+  const [localIds, setSelected] = useState(new Set<string>())
+  const selected = selection?.ids ?? localIds
   const [only, setOnly] = useState(false)
   const [space, setSpace] = useState(0)
   const surface = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
   const query = JSON.stringify([category.value, filters.map(f => f.value), search, sort])
   const [previous, setPrevious] = useState(query)
-  const item = rows.find(row => row.id === active)
-  const selectedRows = rows.filter(row => selected.has(row.id))
+  const inView = rows.filter(row => selected.has(row.id))
+  const selectedRows = selection?.rows ?? inView
+  const outside = selectedRows.length - inView.length
+  const item = (only ? selectedRows : rows).find(row => row.id === active)
   if (query !== previous) {
     setPrevious(query)
     setLimit(pageSize)
   }
-  if (selectedRows.length !== selected.size) {
+  if (!selection && selectedRows.length !== selected.size) {
     setSelected(new Set(selectedRows.map(row => row.id)))
-    if (!selectedRows.length) setOnly(false)
   }
+  if (only && !selectedRows.length) setOnly(false)
   if (active && !item) setActive(undefined)
 
   useEffect(() => {
-    onSelectedView(only)
-    return () => onSelectedView(false)
+    onSelectedView?.(only)
+    return () => onSelectedView?.(false)
   }, [only, onSelectedView])
   useLayoutEffect(() => {
     const node = surface.current!
@@ -209,10 +217,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   }
 
   const ordered = useMemo(() => {
+    if (order) return rows
     const column = columns.find(c => c.key === sort?.key)
     return sort && column ? sortRows(rows, column.sort ?? column.text, sort.descending) : rows
-  }, [columns, rows, sort])
-  const results = only ? ordered.filter(row => selected.has(row.id)) : ordered
+  }, [columns, rows, sort, order])
+  const results = only ? selection?.rows ?? ordered.filter(row => selected.has(row.id)) : ordered
   const shown = results.slice(0, limit)
   const all = shown.length > 0 && shown.every(row => selected.has(row.id))
   function select(targets: T[], checked: boolean) {
@@ -221,7 +230,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       if (checked) next.add(row.id)
       else next.delete(row.id)
     }
-    setSelected(next)
+    if (selection) selection.change([...next])
+    else setSelected(next)
     if (!next.size) setOnly(false)
   }
   useEffect(() => {
@@ -236,17 +246,19 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     return () => observer.disconnect()
   }, [limit, results.length, query, space])
 
-  const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, space - 82)
+  const available = space - 82
+  const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, available)
   // A column may grow only as far as the others keep their place in the table.
-  const spare = space - 82 - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
+  const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
   const close = () => setActive(undefined)
   return <div className={styles.root} ref={surface}>
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
-    {selected.size > 0 && <div className={styles.bar}>
-      {selected.size} selected
+    {selectedRows.length > 0 && <div className={styles.bar}>
+      <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
+      {selection?.actions}
       <Button variant="outline" onClick={() => setOnly(!only)}>{only ? "Show all results" : "Show selected"}</Button>
-      <Button variant="ghost" onClick={() => select(selectedRows, false)}>Clear selection</Button>
+      <Button variant="ghost" onClick={() => selection ? selection.change([]) : select(selectedRows, false)}>Clear selection</Button>
     </div>}
     {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} data-height={layout.height}>
       <thead><tr>
@@ -258,7 +270,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
-          return <th scope="col" key={key} style={{ width: width || undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+          return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - 82px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
             <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
@@ -266,7 +278,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
             }}>
               {label}{current && (sort.descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />)}
             </button>
-            {layout.keys.length > 1 && <span role="separator" aria-label={`Resize ${label}`} aria-orientation="vertical" tabIndex={0}
+            {visible.length > 1 && <span role="separator" aria-label={`Resize ${label}`} aria-orientation="vertical" tabIndex={0}
               aria-valuenow={layout.widths[key] ?? Math.max(min, Math.min(max, width))} aria-valuemin={min} aria-valuemax={max}
               onDoubleClick={() => {
                 const widths = { ...layout.widths }
@@ -297,14 +309,14 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
           setActive(row.id)
         }}>
-          <td><label><input type="checkbox" aria-label={`Select ${name}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
+          <td><label><input type="checkbox" aria-label={`Select ${identity.copy ? name : row.id}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
           <td>
             <div className={styles.identity}>
               {identity.icon}
               <button type="button" aria-haspopup="dialog" onClick={event => { if (!event.detail || !window.getSelection()?.toString()) setActive(row.id) }}>
                 <Match text={name} query={search} /><small>{identity.secondary}</small>
               </button>
-              <CopyValue label={identity.copy} value={identity.copy} />
+              {identity.copy && <CopyValue label={identity.copy} value={identity.copy} />}
             </div>
             {folded.map(column => <div className={styles.folded} key={column.key}><span>{column.label} · </span>{cell(column, row)}</div>)}
           </td>
@@ -313,11 +325,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
         </tr>
       })}</tbody>
     </table>}
-    {!shown.length && props.empty}
+    {space > 0 && !shown.length && props.empty}
     <div ref={end} role="status" hidden={!space}>{shown.length} of {results.length} {noun}</div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" onClick={close}>Close</Button>{props.actions(item, close)}
+      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, close)}
     </>}>{props.details(item)}</Drawer>}
   </div>
 }

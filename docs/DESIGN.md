@@ -199,10 +199,10 @@ attention”; Your services and Recent activity; Quick actions. It shows only wh
 and in order. Failed data says “Unavailable” and an incomplete inventory says how many devices were loaded, never a total.
 Orders are “recorded”, never placed or delivered, while provider writes are off.
 
-Autopilot: header → customer context → tabs → toolbar → table → pagination.
+Autopilot: header → customer context → tabs → toolbar → inventory table.
 The header contains one title, inline device/Device Group/assigned counts and last refresh,
 with actions on the right. No eyebrow, metric tiles or repeated description.
-The counts describe the loaded inventory; filters affect the table and pagination.
+The counts describe the loaded inventory; filters affect the table and category counts.
 
 The customer is chosen in one place on every partner page: the switcher in the top bar. It keeps the open page and tab.
 Activity and Orders also offer “All customers”. No page adds a second customer select.
@@ -212,12 +212,11 @@ Alerts can be silenced per user across devices until they change, for 1 day or f
 The sidebar can be collapsed to icons with short labels; the choice is kept per browser.
 
 Devices and Device Groups use underline tabs with arrow/Home/End navigation.
-Search, Device Group and registration filters sit above the table; additional manufacturer
-and model filters expand in place. Export includes every matching row in its current sort
-order, with source/snapshot information and spreadsheet formula protection.
-
-Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded
-surface. Show the model above its manufacturer, serials in mono and Device Groups as small neutral tags with a muted surface, secondary text and a hairline border.
+Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded surface.
+All, Assigned, Hash / key and OEM tuple count the devices matching the search and other filters.
+Add filter offers Device Group, Manufacturer and Model. Show serials in mono with the model and
+manufacturer below. Keep Device Groups as small neutral tags with a muted surface, secondary text
+and a hairline border. Keep Saved copy visible even when the user removes the Source column.
 Registration is one dot and one label: green for hardware hash or Windows product ID,
 amber for OEM tuple alone, muted when identity was not returned. Assignment is counted in the header.
 Do not repeat provider group IDs under every device row; expose them through the tag title.
@@ -256,7 +255,8 @@ All enabled switches use the blue primary fill and white thumb in both themes.
 
 ## Inventory lists
 
-Partner Licenses > Subscriptions uses the shared inventory table. Active is the default.
+Devices in both portals and partner Licenses > Subscriptions use the shared inventory table.
+The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
 Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
 
@@ -267,8 +267,13 @@ Headers stay in view as the document scrolls. A row opens its details on the rig
 to the name. Seats / units shows the purchased quantity only.
 
 The table displays 50 more rows at a time from the filtered inventory. The header checkbox selects
-loaded rows. Show selected narrows the view. Export CSV covers all matching rows for this customer
-or all customers, regardless of selection or how far the user has scrolled.
+loaded rows. For subscriptions, Export CSV covers all matching rows for this customer or all
+customers, regardless of selection or how far the user has scrolled.
+
+Device selection survives filters and sorting. The selection bar counts devices outside the view.
+Show selected includes them. Move selected and Remove selected apply to the entire selection.
+Export CSV offers all filtered devices or all selected devices in the current sort order, with
+source and snapshot information and spreadsheet formula protection.
 
 ## Components
 
@@ -280,10 +285,10 @@ or all customers, regardless of selection or how far the user has scrolled.
 | `.autopilot-page-header`, `.autopilot-stats` | Title, inline stats and actions |
 | `.autopilot-control-strip`, `.autopilot-context-avatar`, `.detail-mono` | Customer context and identifiers |
 | `.autopilot-workspace-tabs`, `.is-active` | Page sections and selection |
-| `.autopilot-table-actions`, `.autopilot-advanced-filters` | Search, filters and export |
+| `InventoryTable` | Search, filters, columns, selection and details |
 | `.table-wrap`, `.autopilot-table-wrap`, `.ui-table` | Scrollable data surface |
 | `.autopilot-serial`, `.autopilot-group-tag`, `.autopilot-registration-status`, `.autopilot-status-dot` | Device row presentation |
-| `.table-pagination-row`, `.autopilot-selection-bar` | Paging and bulk actions |
+| `.table-pagination-row` | Paging for lists with numbered pages |
 | `.notice-banner` with `-info/success/error/warning` | One page-level message |
 | `.empty-panel`, `.ui-skeleton` | Empty/error and loading states |
 | `.modal-backdrop`, `.modal-card`, `.autopilot-modal-card` | Dialogs with focus containment, Escape and focus return |
