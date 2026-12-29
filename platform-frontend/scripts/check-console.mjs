@@ -21,6 +21,11 @@ function measure() {
     marker: marker.content !== "none" && marker.display !== "none" && marker.visibility === "visible" && Number(marker.opacity) === 1
       && parseFloat(marker.width) >= 2 && parseFloat(marker.height) >= 16,
     gaps: gap(".portal-nav, .portal-nav-group"),
+    iconGaps: rows.map(row => {
+      const icon = row.querySelector("svg").getBoundingClientRect()
+      const label = row.querySelector("span").getBoundingClientRect()
+      return Math.round(Math.max(label.left - icon.right, label.top - icon.bottom))
+    }),
     sidebar: find(".portal-sidebar").offsetWidth, viewport: document.documentElement.clientWidth,
     toggle: visible(".portal-menu-toggle"), menu: visible(".portal-menu"), collapse: visible(".portal-collapse"),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -58,6 +63,7 @@ async function checkLayout(tab, width, theme, touch = false, collapsed = false) 
   if (!drawer) {
     assert.ok(m.marker, label + " active marker")
     assert.ok(m.gaps.every(gap => gap === reference.spacingPx[0]), label + " navigation spacing " + m.gaps)
+    assert.ok(m.iconGaps.every(gap => gap === reference.spacingPx[rail ? 0 : 1]), label + " icon spacing " + m.iconGaps)
   }
   assert.ok(m.radius.every(radius => radius === controlRadiusPx), label + " control radius " + m.radius)
   assert.deepEqual(m.stack, type.stack)

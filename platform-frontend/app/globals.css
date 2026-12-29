@@ -1431,7 +1431,7 @@ button, input, select, textarea { font-family: inherit; }
 .portal-nav-link-active { background: var(--console-sidebar-active); color: var(--sidebar-heading); }
 /* The current place is marked on the edge of the sidebar. */
 .portal-nav-link-active::before { content: ""; position: absolute; inset: 7px auto 7px -12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--brand-accent); }
-.portal-nav-link-disabled { padding-right: 6px; gap: 7px; }
+.portal-nav-link-disabled { padding-right: 6px; }
 .portal-nav-link-disabled, .portal-nav-link-disabled:hover { background: transparent; color: var(--console-sidebar-muted); cursor: default; }
 .portal-collapse { width: 100%; margin-top: auto; border: 0; background: transparent; font: inherit; line-height: 1.4; text-align: left; cursor: pointer; }
 .portal-version { display: grid; justify-items: start; gap: 6px; margin: 0; padding: 8px 12px 4px; color: var(--console-sidebar-muted); font-size: var(--font-size-caption); }
