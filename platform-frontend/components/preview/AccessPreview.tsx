@@ -1,0 +1,75 @@
+"use client"
+
+import { useState } from "react"
+import { autopilotCustomers } from "./fixtures"
+import AccessRequests from "@/components/access/AccessRequests"
+import CustomerSignIn from "@/components/access/CustomerSignIn"
+import { signInPath, type Action, type Person, type State } from "@/lib/access-requests"
+
+function fixture(mode: string): typeof fetch {
+  const customers = autopilotCustomers.map((c, i) => ({
+    id: c.id, name: c.name, status: c.status, enabled: i === 0, paused: mode === "paused" || (i === 1 && mode !== "ready"),
+  }))
+  const states: State[] = ["Pending", "Pending", "Approved", "Suspended", "Rejected", "Revoked"]
+  const people = Array.from({ length: mode === "empty" ? 0 : mode === "pages" ? 111 : states.length }, (_, i): Person => {
+    const customer = autopilotCustomers[0]
+    const status = states[i] ?? "Pending"
+    const linked = ["Approved", "Suspended"].includes(status)
+    return {
+      id: String(i + 1), customerId: customer.id, customer: customer.name, tenantId: customer.tenantId,
+      displayName: ["Example Analyst", "Example Operator", "Example Manager", "Example Reader", "Example Viewer", "Example User"][i] ?? `Test account ${i + 1}`,
+      email: `person${i + 1}@example.test`, objectId: "00000000-0000-0000-0000-" + String(i + 1).padStart(12, "0"),
+      status, role: linked ? "Customer.Viewer" : null, guestBlocked: linked, wasGuest: linked,
+      userId: linked ? "user-" + i : null, revision: "initial", decidedAt: null,
+      requestedAt: new Date(Date.UTC(2026, 11, 24, 10, -i)).toISOString(), lastSignInAt: "2026-12-24T11:16:00Z",
+    }
+  })
+  let stale = mode === "stale"
+  return async (input, init) => {
+    if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
+    if (mode === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
+    const { pathname, searchParams: params } = new URL(String(input), "https://example.test")
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body))
+      const conflict = stale
+      stale = false
+      const [, id, change] = pathname.match(/identities\/([^/]+)\/([^/]+)/) ?? []
+      const person = people.find(p => p.id === id)
+      if (person) {
+        const next: Record<Action, State> = { approve: "Approved", reject: "Rejected", "change-role": "Approved",
+          suspend: "Suspended", reactivate: "Approved", revoke: "Revoked", "return-to-guest": "Revoked", "allow-request": "Pending" }
+        person.status = conflict ? "Rejected" : next[change as Action]
+        person.revision += "1"
+        person.role = ["Approved", "Suspended"].includes(person.status) ? body.role ?? person.role : null
+        if (person.status === "Approved") {
+          person.userId ??= body.guestId || "new"
+          person.wasGuest = person.guestBlocked = Boolean(body.guestId || person.wasGuest)
+        }
+        if (change === "return-to-guest") person.guestBlocked = false
+      } else {
+        const customer = customers.find(c => pathname === signInPath + "/" + c.id)
+        if (customer) customer.enabled = body.enabled
+      }
+      return new Response(null, { status: conflict ? 409 : 204 })
+    }
+    if (pathname === signInPath) return Response.json({ configured: mode !== "missing", pending: people.filter(p => p.status === "Pending").length,
+      customers: customers.map(c => ({ ...c, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
+        approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
+    if (pathname.endsWith("/guests")) return Response.json([{ id: "guest", displayName: "Example Guest", email: "person1@example.test", entraOid: "guest-001" }])
+    const matches = people.filter(p => (!params.has("customerId") || p.customerId === params.get("customerId")) &&
+      (!params.has("id") || p.id === params.get("id")) &&
+      [p.displayName, p.email, p.customer, p.objectId].join(" ").toLowerCase().includes(params.get("search")?.toLowerCase() ?? ""))
+    const counts: Record<string, number> = {}
+    for (const p of matches) counts[p.status] = (counts[p.status] ?? 0) + 1
+    const state = params.get("state")
+    const filtered = matches.filter(p => !state || p.status === state || (state === "Closed" && ["Rejected", "Revoked"].includes(p.status)))
+    const offset = filtered.findIndex(p => p.id === params.get("beforeId")) + 1
+    return Response.json({ items: filtered.slice(offset, offset + 50), more: filtered.length > offset + 50, counts })
+  }
+}
+
+export default function AccessPreview({ settings, mode, customerId }: { settings: boolean; mode: string; customerId?: string }) {
+  const [request] = useState(() => fixture(mode))
+  return settings ? <CustomerSignIn request={request} preview /> :
+    <AccessRequests userId="preview" customerId={customerId} request={request} preview />
+}

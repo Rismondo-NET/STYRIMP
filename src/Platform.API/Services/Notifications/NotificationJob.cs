@@ -12,6 +12,8 @@ namespace Platform.API.Services.Notifications;
 internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit, NotificationMail mail,
     INotificationSender sender, GeneralSettingsExchange general, CertificateExchange certificates, IConfiguration configuration)
 {
+    /// <summary>Where the partner console pages live. Mails sent earlier link to /admin, which still forwards here.</summary>
+    private const string ConsolePrefix = "/msp";
     private const string Unconfirmed = "The mail server did not confirm delivery. Check the recipient’s inbox before sending again.";
 
     [AutomaticRetry(Attempts = 0)]
@@ -180,14 +182,14 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             ? $"{kind} from {customer} — {OneLine(product)}" : $"{kind} from {customer}";
         return new NotificationMessage(subject, new NotificationContent(kind, action,
             $"{customer} sent a request. Open it to see its status and the next step.", facts, "Open request",
-            new Uri(ConsoleAddress(), $"/admin/orders?customerId={request.CustomerId}&requestId={id}"),
+            new Uri(ConsoleAddress(), $"{ConsolePrefix}/orders?customerId={request.CustomerId}&requestId={id}"),
             "Sent by STYRIMP because this address is on the list in Settings > Notifications."));
     }
 
     internal static NotificationMessage TestMessage(Uri console) => new("STYRIMP notification test", new NotificationContent(
         "Notification test", "Email notifications work",
         "This is a test of email notifications for customer license and Azure requests. No request was created.",
-        [], "Open notification settings", new Uri(console, "/admin/settings/notifications"),
+        [], "Open notification settings", new Uri(console, $"{ConsolePrefix}/settings/notifications"),
         "Sent by STYRIMP because a partner administrator sent a test email."));
 
     private Uri ConsoleAddress()

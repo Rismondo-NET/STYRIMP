@@ -3,6 +3,7 @@ using Platform.API.Services;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.API.Routes;
 
@@ -63,6 +64,8 @@ public static class AttentionRoutes
                 .Select(c => new
                 {
                     c.Id, c.Name, c.Status,
+                    OldestPendingAt = admin && c.Status == "active" ? db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                        .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new
                     {
                         c.LicensesSyncEnabled, c.LicensesLastSyncStatus, c.LicensesLastSyncSuccessAt,
@@ -119,7 +122,7 @@ public static class AttentionRoutes
                     .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
-                    row.Id, row.Name, row.Status, row.AzureRequests, row.Devices,
+                    row.Id, row.Name, row.Status, row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt,

@@ -13,6 +13,7 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
 import { labels, PlanSubscriptions, Status, type Draft, type Plan } from "./AzureControls"
 import styles from "./Azure.module.css"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export type Inventory = { inventoryReadAt: string | null; inventoryStale: boolean; plans: Plan[] | null }
 
@@ -99,7 +100,7 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
   const [notice, setNotice] = useState("")
   const requestId = useSearchParams()?.get("requestId")
   const admin = Boolean(customers)
-  const href = admin ? `/admin/azure?customerId=${encodeURIComponent(customerId)}` : "/azure"
+  const href = admin ? `${ADMIN_PREFIX}/azure?customerId=${encodeURIComponent(customerId)}` : "/azure"
   const disabled = access === "disabled" || (!admin && status === 403)
   const [actions, setActions, loaded] = useRequestList(initialRequests, disabled || access === "unavailable" ? null :
     `/api/v1/${admin ? "admin/" : ""}customers/${encodeURIComponent(customerId)}/azure/actions`)

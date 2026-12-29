@@ -8,6 +8,7 @@ import { buildLinks, canOrderLicenses } from "@/lib/navigation"
 import { loadModuleAccess, loadOptionalJson } from "@/lib/overview-loader"
 import { customerCanView, hasOnlyKnownRoles, outsideRole } from "@/lib/roles"
 import type { CustomerLicenseCapabilities, LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -20,7 +21,7 @@ export default async function CustomerOrdersRoute({ searchParams }: {
   if (!hasOnlyKnownRoles(roles)) redirect("/role-required")
 
   const me = await loadMe()
-  if (!me.customerId) redirect(roles.includes("Partner.Admin") ? "/admin/orders" : "/dashboard")
+  if (!me.customerId) redirect(roles.includes("Partner.Admin") ? `${ADMIN_PREFIX}/orders` : "/dashboard")
 
   const access = await loadModuleAccess()
   const shell = { me, licensesEnabled: access.licensesEnabled, azureEnabled: access.azureEnabled,

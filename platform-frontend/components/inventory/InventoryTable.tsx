@@ -23,6 +23,8 @@ type Props<T> = {
   label: string
   storageKey: string
   rows: T[]
+  /** Server count when only a page of matching rows has loaded. */
+  total?: number
   columns: Column<T>[]
   defaults: Layout
   identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
@@ -260,7 +262,12 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   // A column may grow only as far as the others keep their place in the table.
   const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
-  const close = () => setActive(undefined)
+  const close = () => {
+    setActive(undefined)
+    // A decision may have removed the launching row from the current category.
+    if (!shown.some(row => row.id === active))
+      requestAnimationFrame(() => surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true }))
+  }
   return <div className={styles.root} ref={surface}>
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
@@ -335,10 +342,10 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       })}</tbody>
     </table>}
     {space > 0 && !shown.length && props.empty}
-    <div ref={end} role="status" hidden={!space}>{shown.length} of {results.length} {noun}</div>
+    <div ref={end} role="status" hidden={!space}>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
-      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, close)}
+      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}
     </>}>{props.details(item)}</Drawer>}
   </div>
 }

@@ -116,7 +116,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
   const close = () => { setSelected(null); setVerified(false) }
   return <div className={styles.page}>
     <header>
-      <a href={links.settings}>Settings</a> / Customer sign-in
+      <a href={links.settings}>Settings</a> / <a href={links.customerSignIn}>Customer sign-in</a>
       <div className="portal-page-title"><h1 ref={heading} tabIndex={-1}>Access recovery</h1>
         <Button variant="outline" disabled={busy} onClick={() => {
           if (preview) { window.location.reload(); return }

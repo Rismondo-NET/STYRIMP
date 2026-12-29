@@ -11,6 +11,7 @@ import type {
 import { legacyOrdersHref } from "@/lib/navigation"
 import { loadModuleAccess } from "@/lib/overview-loader"
 import { notFound, redirect } from "next/navigation"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
 
@@ -67,7 +68,7 @@ export default async function CustomerLicensesRoute({ searchParams }: PageProps)
 
   if (!me.customerId) {
     if (sessionRoles.some((role) => role.startsWith("Partner."))) {
-      redirect("/admin/licenses")
+      redirect(`${ADMIN_PREFIX}/licenses`)
     }
 
     redirect("/dashboard")

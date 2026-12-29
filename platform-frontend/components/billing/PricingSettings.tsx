@@ -14,6 +14,7 @@ import { count, missingLists, month, type Upload, parseMarkup, percent, request,
 import PriceChanges from "./PriceChanges"
 import type { Change } from "@/lib/price-list-changes"
 import { Country, marketCode } from "./RegionSettings"
+import { ADMIN_PREFIX } from "@/lib/navigation"
 
 type Review = { activeId: string; activeFile: string; activeRows: number; warning: string | null }
 const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -169,7 +170,7 @@ export function PriceLists({ settings, lists, preview, changes }: { settings: Se
   return <section className="billing-page">
     <h1 className="page-heading">Price lists</h1>
     <SettingsNav active="priceLists" preview={preview} />
-    <a className="summary-link" href={preview ? "/preview/admin-billing?tab=usage" : "/admin/billing?tab=usage"}>Manage Azure sync in Billing</a>
+    <a className="summary-link" href={preview ? "/preview/admin-billing?tab=usage" : `${ADMIN_PREFIX}/billing?tab=usage`}>Manage Azure sync in Billing</a>
     {notice}
     {missing && <p className="notice-banner notice-banner-warning">Upload the {month(lists.month)} list for {missing}. Prices are on request until these currencies are available.</p>}
     <h2>Lists by country · {month(lists.month)}</h2>

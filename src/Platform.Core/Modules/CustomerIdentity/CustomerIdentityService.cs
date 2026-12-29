@@ -79,14 +79,17 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         return identity;
     }
 
+    public static string DecisionRevision(DateTimeOffset? at) => at?.ToString("O") ?? "initial";
+
     public async Task<bool> ChangeAsync(Guid customerId, Guid identityId, Guid actorId, IdentityState expected,
-        IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default)
+        IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default, string? expectedRevision = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var customer = await LockAsync(customerId, token);
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i => i.Id == identityId), token);
         var identity = await db.CustomerIdentities.SingleOrDefaultAsync(i => i.Id == identityId && i.CustomerId == customerId, token);
         if (customer == null || identity == null || identity.Status != expected ||
+            expectedRevision != null && DecisionRevision(identity.DecidedAt) != expectedRevision ||
             IdentityStates.After(expected, change) is not { } next)
             return false;
 

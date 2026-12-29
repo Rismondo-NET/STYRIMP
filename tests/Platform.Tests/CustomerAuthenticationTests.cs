@@ -34,6 +34,128 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
     private const string Partner = "00000000-0000-0000-0000-000000000001";
     private const string SignIn = "/api/v1/customer-sign-in";
     private const string Me = "/api/v1/me";
+    private const string Settings = "/api/v1/admin/customer-sign-in";
+
+    [Fact]
+    public async Task Admin_can_turn_off_without_an_app_but_cannot_enable_it()
+    {
+        var customer = await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true);
+        using var admin = await db.AddPartnerAsync();
+        using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
+        var path = $"{Settings}/{customer.Customer.Id}";
+        var off = new { expectedEnabled = true, enabled = false, expectedApproved = 0 };
+        foreach (var client in new[] { customer.Client, devices })
+        {
+            foreach (var url in new[] { Settings, Settings + "/requests", path + "/guests" })
+                Assert.Equal(Forbidden, (await client.GetAsync(url, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await client.PostAsJsonAsync(path, off, Token)).StatusCode);
+        }
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("configured").GetBoolean());
+        Assert.Equal(NoContent, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
+        Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
+        Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, new { expectedEnabled = false, enabled = true }, Token)).StatusCode);
+        Assert.True(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e =>
+            e.CustomerId == customer.Customer.Id && e.Action == "customer_sign_in.changed", Token)));
+    }
+
+    [Fact]
+    public async Task Switch_checks_holds_suspension_and_approvals_and_preserves_a_guest_transfer()
+    {
+        var customer = (await db.AddCustomerAsync()).Customer;
+        var connection = await db.UseDatabaseAsync(async database =>
+        {
+            database.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
+            await database.SaveChangesAsync(Token);
+            return database.Database.GetConnectionString();
+        });
+        using var factory = new ApiFactory();
+        using var app = Create(factory, connection);
+        using var staff = Client(app, Jwt(Partner, c => c["azp"] = c["aud"] = Staff));
+        using var client = Client(app, Jwt(customer.TenantId));
+        var path = $"{Settings}/{customer.Id}";
+        async Task<HttpStatusCode> Set(bool enabled, int expectedApproved = 0) =>
+            (await staff.PostAsJsonAsync(path, new { enabled, expectedEnabled = !enabled, expectedApproved }, Token)).StatusCode;
+        hold.Held = true;
+        Assert.Equal(Conflict, await Set(true));
+        hold.Held = false;
+        async Task Status(string status) => await db.UseDatabaseAsync(d => d.Customers.Where(c => c.Id == customer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, status), Token));
+        await Status("suspended");
+        Assert.Equal(Conflict, await Set(true));
+        await Status("active");
+        Assert.Equal(NoContent, await Set(true));
+        Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
+        var guest = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(path + "/guests", Token))!).GetProperty("id").GetGuid();
+        var admin = $"/api/v1/admin/customers/{customer.Id}/identities";
+        var id = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(admin, Token))!).GetProperty("id").GetGuid();
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{admin}/{id}/approve",
+            new { expectedState = "Pending", role = "Customer.Viewer", guestId = guest }, Token)).StatusCode);
+        Assert.Equal(Conflict, (await staff.PostAsJsonAsync($"{admin}/{id}/suspend",
+            new { expectedState = "Approved", expectedRevision = "initial" }, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Me, Token)).StatusCode);
+        // The console sends the revision of the list back with every decision.
+        async Task<HttpStatusCode> Decide(string action, string state)
+        {
+            var list = await staff.GetFromJsonAsync<JsonElement>($"{Settings}/requests?id={id}", Token);
+            var expectedRevision = Assert.Single(list.GetProperty("items").EnumerateArray()).GetProperty("revision").GetString();
+            return (await staff.PostAsJsonAsync($"{admin}/{id}/{action}", new { expectedState = state, expectedRevision }, Token)).StatusCode;
+        }
+        Assert.Equal(NoContent, await Decide("suspend", "Approved"));
+        Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(NoContent, await Decide("reactivate", "Suspended"));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await staff.PostAsJsonAsync(path, new { enabled = false, expectedEnabled = true }, Token)).StatusCode);
+        Assert.Equal(Conflict, await Set(false));
+        hold.Held = true;
+        Assert.Equal(NoContent, await Set(false, 1));
+        hold.Held = false;
+        Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        var saved = await db.UseDatabaseAsync(d => d.CustomerIdentities.SingleAsync(i => i.Id == id, Token));
+        Assert.True(saved.GuestBlocked);
+        Assert.Equal(IdentityState.Approved, saved.Status);
+        Assert.Equal(guest, saved.UserId);
+    }
+
+    [Fact]
+    public async Task Paging_survives_tied_times_and_new_arrivals_and_only_admin_sees_pending_attention()
+    {
+        var customer = await db.AddCustomerAsync();
+        using var admin = await db.AddPartnerAsync();
+        using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
+        var now = DateTimeOffset.UtcNow;
+        Task<Guid[]> Add(int count, DateTimeOffset time) => db.UseDatabaseAsync(async d =>
+        {
+            var rows = Enumerable.Range(0, count).Select(_ => new CustomerIdentity
+            {
+                Id = Guid.NewGuid(), TenantId = Guid.Parse(customer.Customer.TenantId), CustomerId = customer.Customer.Id,
+                ObjectId = Guid.NewGuid(), Status = IdentityState.Pending, RequestedAt = time, UpdatedAt = time, CreatedAt = time
+            }).ToArray();
+            d.CustomerIdentities.AddRange(rows);
+            await d.SaveChangesAsync(Token);
+            return rows.Select(i => i.Id).ToArray();
+        });
+        var ids = await Add(101, now);
+        var url = $"{Settings}/requests?customerId={customer.Customer.Id}&state=Pending";
+        var cursor = "";
+        var seen = new List<Guid>();
+        for (var n = 0; n < 3; n++)
+        {
+            var page = await admin.GetFromJsonAsync<JsonElement>(url + cursor, Token);
+            var items = page.GetProperty("items").EnumerateArray().ToArray();
+            Assert.Equal(n < 2 ? 50 : 1, items.Length);
+            seen.AddRange(items.Select(i => i.GetProperty("id").GetGuid()));
+            cursor = $"&before={Uri.EscapeDataString(items.Last().GetProperty("requestedAt").GetString()!)}&beforeId={seen.Last()}";
+            if (n == 0) await Add(1, now.AddMinutes(1));
+        }
+        Assert.Equal(ids.Order(), seen.Order());
+        foreach (var client in new[] { admin, devices, customer.Client })
+        {
+            var result = await client.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{customer.Customer.Id}/attention", Token);
+            var row = result.GetProperty("customers")[0];
+            Assert.Equal(client == admin, row.TryGetProperty("oldestPendingAt", out var date) && date.ValueKind == JsonValueKind.String);
+        }
+    }
+
     private readonly string portal = Guid.NewGuid().ToString();
     private readonly string oid = Guid.NewGuid().ToString();
     private readonly RSA rsa = RSA.Create(2048);

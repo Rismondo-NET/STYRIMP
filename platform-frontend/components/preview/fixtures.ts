@@ -23,6 +23,8 @@ export const switcherPreviewCustomers = [...autopilotCustomers, ...[
   tenantId: `00000000-0000-0000-0000-${String(index + 10).padStart(12, "0")}`,
 }))]
 
+export const softwareCustomers = switcherPreviewCustomers.slice(0, 5)
+
 export const customerUsers: Record<string, CustomerProvisionedUser[]> = {
   "cust-1": [
     { userId: "preview-user", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000002", displayName: "Ava Richter", email: "ava@contoso.example", role: "Customer.DeviceOperator" },

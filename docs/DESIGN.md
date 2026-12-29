@@ -194,7 +194,7 @@ Role-required is one centered 400px card with the logo, “No role assigned”, 
 “Back to sign in” link. Both keep the existing authentication behavior.
 
 Overview (`OverviewView`, data in `lib/overview.ts`) is the same page for customers (`/dashboard`) and, per customer, for
-partners (`/admin/overview`): title and “New order...”; one strip with Licenses, Azure, Autopilot and Orders; “Needs your
+partners (`/msp/overview`): title and “New order...”; one strip with Licenses, Azure, Autopilot and Orders; “Needs your
 attention”; Your services and Recent activity; Quick actions. It shows only what was loaded. Green means loaded completely
 and in order. Failed data says “Unavailable” and an incomplete inventory says how many devices were loaded, never a total.
 Orders are “recorded”, never placed or delivered, while provider writes are off.
@@ -206,7 +206,7 @@ The counts describe the loaded inventory; filters affect the table and category 
 
 The customer is chosen in one place on every partner page: the switcher in the top bar. It keeps the open page and tab.
 Activity and Orders also offer “All customers”. No page adds a second customer select.
-The customer page (`/admin/customer`) holds everything set for one customer: portal access, request mode, country and
+The customer page (`/msp/customer`) holds everything set for one customer: portal access, request mode, country and
 markup, both syncs, users and suspension. Customers and Settings > Markup compare customers and link to it.
 Alerts can be silenced per user across devices until they change, for 1 day or for 7 days, and shown again.
 The sidebar can be collapsed to icons with short labels; the choice is kept per browser.
@@ -233,7 +233,7 @@ a helper explains any disabled action. The form scrolls inside the dialog at 390
 footer visible. The two header actions open the matching mode. Role and capability restrictions
 remain in force; controls for false capabilities, including move and rename, are absent.
 
-Orders (`/admin/orders`, `/orders`): one list of license and Azure requests, open ones first. Partners see one customer
+Orders (`/msp/orders`, `/orders`): one list of license and Azure requests, open ones first. Partners see one customer
 or all customers. The row offers the next step only: approve or reject, mark completed, or withdraw. The details drawer
 offers every permitted action. Older Licenses links with a requests or history tab lead here.
 
@@ -253,6 +253,13 @@ Adding an item updates the cart without a toast. The subscription status filter 
 and All. Deleted rows appear only for Deleted or All; other ended records appear only for All.
 Clear filters restores Active. Header counts exclude deleted records and include suspended records.
 All enabled switches use the blue primary fill and white thumb in both themes.
+
+Settings > Integrations > FLYTIMP lists all customers by connection status. The inventory
+drawer tests the credential and shows the matching customer and tenant before saving.
+Changing the inputs clears the match. Suspended customers allow inspection and unlinking only.
+The customer page has one Software deployment switch in Portal access. It shares status with
+the linked report panel at `#software`. Unknown access shows “Unknown”. A blocked switch links
+to setup, and an enabled switch always allows turning access off.
 
 ## Inventory lists
 
@@ -341,7 +348,7 @@ customer context and dense tables, Linear for hierarchy, and Vercel dashboard fo
 In `platform-frontend`, set `STYRIMP_PREVIEW_FIXTURES=1` and placeholder values for
 `AZURE_AD_TENANT_ID`, `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET`, then run `npm run dev`.
 Open `/preview/admin-devices` or `/preview/customer-devices` and use the tabs/upload controls.
-Other routes: `/preview/dashboard` and `/preview/admin-overview` (with `?state=calm|empty|partial|error`), `/preview/customers`, `/preview/admin-licenses`,
+Other routes: `/preview/flytimp`, `/preview/dashboard` and `/preview/admin-overview` (with `?state=calm|empty|partial|error`), `/preview/customers`, `/preview/admin-licenses`,
 `/preview/customer-licenses`, `/preview/login`, `/preview/role-required`.
 License previews also accept `?mode=view_only|approval_required|self_service` and `?basket=mixed`.
 Fixtures are synthetic, all writes stay local and production disables preview routes.

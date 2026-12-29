@@ -104,7 +104,7 @@ export async function proxyToPlatformApi(
   if (limit && !canProxySettings(request, method, session?.user?.roles))
     return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
-  const software = isFlytimpPath(options?.path ?? path) || /\/(software|flytimp\/refresh)\/?$/i.test(new URL(url).pathname)
+  const software = isFlytimpPath(options?.path ?? path) || /\/(software|flytimp(?:\/(?:refresh|test))?)\/?$/i.test(new URL(url).pathname)
   const bodyLimit = (software ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
   const body = bodyLimit && method !== "GET" ? await readSettingsBody(request, bodyLimit)
     : await readRequestBody(request, options?.body)
@@ -132,7 +132,7 @@ export async function proxyToPlatformApi(
 
     const headers = buildResponseHeaders(response)
     if (discovery || bodyLimit || /\/(reducible-seats|refresh|devices\/overview|azure\/costs)$/.test(path.split("?", 1)[0])) headers.set("Cache-Control", "no-store")
-    return new NextResponse(await response.arrayBuffer(), {
+    return new NextResponse(response.status === 204 ? null : await response.arrayBuffer(), {
       status: response.status,
       headers,
     })
