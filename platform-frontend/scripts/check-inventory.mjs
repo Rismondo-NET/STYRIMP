@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { partnerCenterPageOpen } from "../lib/partner-center-page.ts"
 
 export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   const page = "admin-licenses?tab=subscriptions&state=inventory"
@@ -221,20 +222,22 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await click("dialog[open] header button")
   await wait(first + '.innerText.includes("License billing")')
 
-  await visit("customers/partner-center")
-  await count(4)
-  await checkWidths("Partner Center customers")
-  assert.equal(await evaluate('document.querySelectorAll("table input[type=checkbox]").length'), 0)
-  await button("Possible duplicates")
-  await count(2)
-  await button("Not in STYRIMP")
-  await count(2)
-  await change("input[type=search]", "cedar.example")
-  await count(1)
-  await click("tbody button[aria-haspopup=dialog]")
-  await wait('document.querySelector("dialog[open]")?.innerText.includes("To add a customer")')
-  assert.equal(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length'), 2)
-  await click("dialog[open] header button")
+  if (partnerCenterPageOpen) {
+    await visit("customers/partner-center")
+    await count(4)
+    await checkWidths("Partner Center customers")
+    assert.equal(await evaluate('document.querySelectorAll("table input[type=checkbox]").length'), 0)
+    await button("Possible duplicates")
+    await count(2)
+    await button("Not in STYRIMP")
+    await count(2)
+    await change("input[type=search]", "cedar.example")
+    await count(1)
+    await click("tbody button[aria-haspopup=dialog]")
+    await wait('document.querySelector("dialog[open]")?.innerText.includes("To add a customer")')
+    assert.equal(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length'), 2)
+    await click("dialog[open] header button")
+  } else assert.equal(await evaluate('fetch("/preview/customers/partner-center").then(response => response.status)'), 404)
 
   await visit("customers?state=unconfirmed")
   await count(2)

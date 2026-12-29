@@ -9,6 +9,7 @@ import { encode } from "next-auth/jwt"
 import { visibleAreas } from "../lib/activity.ts"
 import { buildCommands, buildLinks, buildNavigation } from "../lib/navigation.ts"
 import { buildAttention } from "../lib/overview-attention.ts"
+import { partnerCenterPageOpen } from "../lib/partner-center-page.ts"
 import { sourceLink } from "../lib/source.ts"
 
 let webPort, apiPort, web
@@ -392,7 +393,8 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
     const url = "/admin/" + path
     const reply = await get(url)
     const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
-    assert.equal(reply.status, allowed ? 200 : 307, url)
+    const closed = path === "customers/partner-center" && !partnerCenterPageOpen
+    assert.equal(reply.status, !allowed ? 307 : closed ? 404 : 200, url)
   }
 })
 
