@@ -5,6 +5,7 @@ export type UpdateStatus = {
   installedVersion: string | null
   repository?: string | null
   connected?: boolean
+  tokenStored?: boolean | null
   release?: Release | null
   automaticChecks?: boolean | null
   nextCheck?: string | null
@@ -72,7 +73,7 @@ const actionLabels = { check: "Update check", prepare: "Download and check", ins
   cancel: "Cancellation", schedule: "Changing the update schedule", source: "Changing GitHub access" }
 
 export function resultText({ action, version, state, message }: NonNullable<UpdateStatus["lastResult"]>) {
-  if (action === "source" && !message) return state === "unconfigured" ? "GitHub was disconnected." : "GitHub was connected."
+  if (action === "source" && !message) return state === "unconfigured" || state === "ready" ? "GitHub token removed." : "GitHub token saved."
   return `${actionLabels[action]}${version ? ` of ${version}` : ""} ${message ? "failed" : "completed"}.`
 }
 

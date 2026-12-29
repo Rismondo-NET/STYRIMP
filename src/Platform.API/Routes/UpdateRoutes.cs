@@ -59,7 +59,7 @@ public static class UpdateRoutes
                     var selection = action is "source" or "schedule" ? new Selection(null, null)
                         : JsonSerializer.Deserialize<Selection>(bytes.AsSpan(0, size), JsonOptions);
                     Array.Clear(bytes);
-                    // An empty token disconnects the source.
+                    // An empty token removes the stored credential.
                     if (action == "source" && !(source?.Token is { } value && Regex.IsMatch(value, @"\A[A-Za-z0-9_]{0,512}\z")))
                         return Error(400, "UPDATE_SOURCE_INVALID", "Paste the complete GitHub token.");
                     if (selection is null || action is not ("source" or "schedule") && (action == "check"

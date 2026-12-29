@@ -262,12 +262,12 @@ plugin. Prepare them before disconnecting. Allow at least 6 GiB free for Docker
 and its image store, 4 GiB in `/var/tmp` for verification, and room for backups.
 
 On an internet-connected machine signed into GitHub CLI with read access to
-the private repository, replace `X.Y.Z` with the release version. Use an empty
+your private fork, replace `X.Y.Z` with the release version and set `repo` to that fork. Use an empty
 directory. Download the two assets from each tag, keeping their original names.
 
 ```bash
 version=X.Y.Z
-repo=Rismondo-NET/STYRIMP
+repo=OWNER/REPOSITORY
 gh release download "v$version" --repo "$repo" --pattern "styrimp-$version.tar.gz*"
 gh release download "images-v$version" --repo "$repo" --pattern "styrimp-images-$version-amd64.tar.gz*"
 ```
@@ -537,36 +537,46 @@ units. Console updates require Python 3.9 or later and systemd on the Docker hos
 New installations check both prerequisites before making changes. No container needs the
 Docker socket, host privileges or GitHub credentials.
 
-The release repository is private, so updates need a token. Create a fine-grained GitHub personal access token for
-**only** the STYRIMP repository with **Contents: read** and no write permissions.
-Use an expiry date and replace it before expiry. Treat publishing access to this
-repository as root access to the installation. The checksums protect the download
-but do not establish an independent publisher identity.
+The default repository (`Rismondo-NET/STYRIMP`) is public. Keep the default
+`UPDATE_REPOSITORY` and leave `UPDATE_GITHUB_TOKEN` blank in the installer or
+restricted answers file. Checks and downloads work without a GitHub account.
+If an older helper asks you to connect GitHub, [update manually](#update-manually)
+once. The new helper enables anonymous access and keeps your daily check setting.
 
-The installer asks for `UPDATE_REPOSITORY` (default `Rismondo-NET/STYRIMP`) and
-`UPDATE_GITHUB_TOKEN` (hidden, optional). Unattended installs may set both in the
-restricted answers file. A blank token leaves the source unconfigured. Both values
-live only in the host's root-readable environment file and its restricted backups. Use the
-Compose wrapper shown above to exclude them from Compose interpolation. Never
-source the file, pass the token as an argument or include it in support logs.
-Keep answers files outside release directories and remove them after installation.
-
-To connect GitHub, replace the token or remove access later, open **Settings > Platform updates** as
-**Partner.Admin**. STYRIMP checks a new token with GitHub before it replaces the
-previous one. The token is stored only in the environment file on the host. The console refuses
-this while a downloaded release waits for installation.
-
-The console cannot change the repository, because its publishers gain root access to
-this host. Only a fork needs that, over SSH. The first command
-reads a hidden prompt or a single line from standard input. Omit the repository to
-keep the current one. Setting or removing access discards a prepared download.
+Treat publishing access to the release repository as root access to the installation.
+Checksums protect the download but do not establish an independent publisher identity.
+Only the host administrator can change the repository. To use a trusted fork,
+run the following over SSH with its owner and repository name. The first command
+reads a hidden prompt or a single line from standard input. Press Enter for a public
+repository. Omit the repository to keep the current one. Changing the repository
+or token over SSH discards a prepared download.
 
 ```bash
 cd "$ROOT/current/deploy"
-sudo ./update-source.sh set Rismondo-NET/STYRIMP
+sudo ./update-source.sh set OWNER/REPOSITORY
 sudo ./update-source.sh test
-# To remove access, run sudo ./update-source.sh remove
 ```
+
+To remove only the token later and return to anonymous access:
+
+```bash
+cd "$ROOT/current/deploy"
+sudo ./update-source.sh remove
+```
+
+For a private fork, create a fine-grained GitHub personal access token for **only**
+that repository with **Contents: read** and no write permissions. Set an expiry
+date and replace it before expiry. As **Partner.Admin**, open **Settings > Platform
+updates** and choose **Use a private repository** to add the token. You can also
+replace or remove a saved token here. STYRIMP checks a new token before saving it.
+Install or discard any prepared release first. Removing the token keeps the same
+repository, so a private fork will need a new token before checks can succeed.
+
+The repository and token live only in the host's root-readable environment file
+and its restricted backups. Use the Compose wrapper shown above to exclude them
+from Compose interpolation. Never source the file, pass the token as an argument
+or include it in support logs. Keep answers files outside release directories
+and remove them after installation.
 
 Allow outbound HTTPS to `api.github.com`, `release-assets.githubusercontent.com`
 and `objects.githubusercontent.com`. Only the API host receives authorization.
