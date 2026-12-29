@@ -74,15 +74,23 @@ namespace Platform.Core.Services
                 logger.LogInformation("Allowing partner-tenant login for tenant {TenantId}", input.TenantId);
             }
 
+            // The customer, the user and their audit events are stored together or not at all.
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+            // Serialize the lookup itself with linking, even when the profile needs no update.
+            if (customer != null && dbContext.Entry(customer).State != EntityState.Detached)
+            {
+                await dbContext.Database.ExecuteSqlAsync(
+                    $"SELECT 1 FROM customers WHERE id = {customer.Id} FOR NO KEY UPDATE", cancellationToken);
+            }
+            await CheckGuestAsync(input, cancellationToken);
+
             var user = await dbContext.Users.FirstOrDefaultAsync(
                 u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId,
                 cancellationToken);
             var isProvisioned = user == null;
             var now = DateTime.UtcNow;
             user ??= new User { Id = Guid.NewGuid(), EntraOid = input.EntraOid, HomeTenantId = input.TenantId, CreatedAt = now };
-
-            // The customer, the user and their audit events are stored together or not at all.
-            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
 
             if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
             {
@@ -152,6 +160,7 @@ namespace Platform.Core.Services
         {
             var isPartnerUser = IsPartnerUser(input.TokenRoles);
 
+            await CheckGuestAsync(input, cancellationToken);
             var user = await dbContext.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u =>
@@ -267,6 +276,13 @@ namespace Platform.Core.Services
             var known = await dbContext.Customers.Select(c => new { c.Id, c.TenantId }).ToListAsync(cancellationToken);
             var match = known.FirstOrDefault(c => CustomerVerification.IsSameTenant(c.TenantId, tenantId));
             return match == null ? null : await dbContext.Customers.FirstOrDefaultAsync(c => c.Id == match.Id, cancellationToken);
+        }
+
+        private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
+        {
+            if (await dbContext.CustomerIdentities.AnyAsync(i => i.GuestBlocked &&
+                i.GuestKey == input.EntraOid && i.GuestHomeTenant == input.TenantId, token))
+                throw new AccessRejectedException("Guest sign-in is disabled for this account. Sign in through your organisation.");
         }
 
         private static bool IsUniqueConstraintViolation(DbUpdateException exception, string constraintName)

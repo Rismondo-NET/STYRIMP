@@ -7,6 +7,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
 {
     public DbSet<Webhook> Webhooks => Set<Webhook>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
+    public DbSet<CustomerIdentity> CustomerIdentities => Set<CustomerIdentity>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
@@ -75,9 +76,34 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
                 "state IN ('installing', 'installed', 'restored', 'failed')"));
         });
 
+        modelBuilder.Entity<CustomerIdentity>(entity =>
+        {
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithOne().HasForeignKey<CustomerIdentity>(e => e.UserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.DecidedBy).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => new { e.TenantId, e.ObjectId }).IsUnique();
+            entity.HasIndex(e => new { e.GuestKey, e.GuestHomeTenant }).IsUnique();
+            entity.Property(e => e.Status).HasConversion(
+                state => state.ToString().ToLowerInvariant(),
+                value => Enum.Parse<Modules.CustomerIdentity.IdentityState>(value, true));
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_identity_status", "status IN ('pending','approved','suspended','revoked','rejected')");
+                tb.HasCheckConstraint("ck_identity_user", "user_id IS NOT NULL OR status IN ('pending','rejected')");
+                tb.HasCheckConstraint("ck_identity_role",
+                    "(role IS NOT NULL) = (status IN ('approved','suspended')) AND " +
+                    "role IN ('Customer.Viewer','Customer.DeviceOperator','Customer.LicenseManager','Customer.BillingReader','Customer.Admin')");
+                tb.HasCheckConstraint("ck_identity_guest",
+                    "(guest_key IS NULL AND guest_home_tenant IS NULL AND NOT guest_blocked) OR " +
+                    "(guest_key IS NOT NULL AND guest_home_tenant IS NOT NULL AND user_id IS NOT NULL " +
+                    "AND (guest_blocked OR status NOT IN ('approved','suspended')))");
+            });
+        });
+
         modelBuilder.Entity<Customer>(entity =>
         {
             entity.HasIndex(e => e.TenantId).IsUnique().HasDatabaseName("ix_customers_tenant_id");
+            entity.Property(e => e.PortalSignInEnabled).HasDefaultValue(false);
             entity.Property(e => e.AllowedModules).HasDefaultValue(new[] { "autopilot" });
             entity.Property(e => e.DisabledModules).HasDefaultValue(Array.Empty<string>());
             entity.Property(e => e.AutopilotPartnerCenterSyncEnabled).HasDefaultValue(true);

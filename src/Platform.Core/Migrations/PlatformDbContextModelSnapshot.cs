@@ -785,6 +785,12 @@ namespace Platform.Core.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("pc_last_verified_at");
 
+                    b.Property<bool>("PortalSignInEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("portal_sign_in_enabled");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text")
@@ -810,6 +816,109 @@ namespace Platform.Core.Migrations
                             t.HasCheckConstraint("ck_customers_licenses_commerce_mode", "\"licenses_commerce_mode\" IN ('view_only', 'self_service', 'approval_required')");
 
                             t.HasCheckConstraint("ck_customers_markup", "billing_markup_percent BETWEEN 0 AND 1000");
+                        });
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.CustomerIdentity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid?>("DecidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by");
+
+                    b.Property<string>("DisplayName")
+                        .HasColumnType("text")
+                        .HasColumnName("display_name");
+
+                    b.Property<string>("Email")
+                        .HasColumnType("text")
+                        .HasColumnName("email");
+
+                    b.Property<bool>("GuestBlocked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("guest_blocked");
+
+                    b.Property<string>("GuestHomeTenant")
+                        .HasColumnType("text")
+                        .HasColumnName("guest_home_tenant");
+
+                    b.Property<string>("GuestKey")
+                        .HasColumnType("text")
+                        .HasColumnName("guest_key");
+
+                    b.Property<DateTimeOffset?>("LastSignInAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_sign_in_at");
+
+                    b.Property<Guid>("ObjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("object_id");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<string>("Role")
+                        .HasColumnType("text")
+                        .HasColumnName("role");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("DecidedBy");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.HasIndex("GuestKey", "GuestHomeTenant")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "ObjectId")
+                        .IsUnique();
+
+                    b.ToTable("customer_identities", t =>
+                        {
+                            t.HasCheckConstraint("ck_identity_guest", "(guest_key IS NULL AND guest_home_tenant IS NULL AND NOT guest_blocked) OR (guest_key IS NOT NULL AND guest_home_tenant IS NOT NULL AND user_id IS NOT NULL AND (guest_blocked OR status NOT IN ('approved','suspended')))");
+
+                            t.HasCheckConstraint("ck_identity_role", "(role IS NOT NULL) = (status IN ('approved','suspended')) AND role IN ('Customer.Viewer','Customer.DeviceOperator','Customer.LicenseManager','Customer.BillingReader','Customer.Admin')");
+
+                            t.HasCheckConstraint("ck_identity_status", "status IN ('pending','approved','suspended','revoked','rejected')");
+
+                            t.HasCheckConstraint("ck_identity_user", "user_id IS NOT NULL OR status IN ('pending','rejected')");
                         });
                 });
 
@@ -1681,6 +1790,25 @@ namespace Platform.Core.Migrations
                     b.HasOne("Platform.Core.Entities.CertificateCredential", null)
                         .WithMany()
                         .HasForeignKey("CredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.CustomerIdentity", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("DecidedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("Platform.Core.Entities.CustomerIdentity", "UserId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
