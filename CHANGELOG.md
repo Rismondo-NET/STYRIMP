@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## Unreleased
+## 0.4.7 · 29.12.2026
 
 ### New
 
