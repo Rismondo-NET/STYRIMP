@@ -18,6 +18,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
 {
     private const string Root = "https://graph.microsoft.com/v1.0/reports/partners/billing/";
     private const string Operations = Root + "operations/";
+    internal const string NavigationLink = "@odata.navigationLink";
     internal Func<Task> CheckEnabled { get; set; } = () => Task.CompletedTask;
     private Guid Tenant => Guid.TryParse(config["PartnerCenter:TenantId"], out var id) ? id : throw new SyncProblem("signin");
 
@@ -96,7 +97,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         if (body.GetProperty("status").GetString() == "succeeded" && !body.TryGetProperty("resourceLocation", out _))
         {
             const string manifests = Root + "manifests/";
-            var link = body.GetProperty("resourceLocation@odata.navigationLink").GetString();
+            var link = body.GetProperty("resourceLocation" + NavigationLink).GetString();
             if (link == null || !link.StartsWith(manifests, StringComparison.Ordinal) ||
                 !Regex.IsMatch(link[manifests.Length..], @"\A[A-Za-z0-9_-]{1,200}\z")) throw new SyncProblem("invalid");
             using var get = new HttpRequestMessage(HttpMethod.Get, link);

@@ -107,7 +107,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             {
                 if (uri.AbsolutePath.Contains("/manifests/")) return Json(Manifest(name: uri.Segments.Last() + ".gz"));
                 return Json(new Dictionary<string, string> { ["status"] = "succeeded",
-                    ["resourceLocation@odata.navigationLink"] = Root + "manifests/" + uri.Segments.Last() });
+                    ["resourceLocation" + AzureBillingClient.NavigationLink] = Root + "manifests/" + uri.Segments.Last() });
             }
             leaked |= request.Headers.Authorization != null;
             var rows = uri.Segments.Last() switch
