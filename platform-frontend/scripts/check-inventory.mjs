@@ -237,7 +237,14 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
     await wait('document.querySelector("dialog[open]")?.innerText.includes("To add a customer")')
     assert.equal(await evaluate('document.querySelectorAll("dialog[open] button[aria-label^=Copy]").length'), 2)
     await click("dialog[open] header button")
-  } else assert.equal(await evaluate('fetch("/preview/customers/partner-center").then(response => response.status)'), 404)
+  } else {
+    assert.equal(await evaluate('fetch("/preview/customers/partner-center").then(response => new URL(response.url).pathname)'), "/preview/customers")
+    for (const path of ["customers", "customer"]) {
+      await visit(path + "?discovery=1")
+      await wait('document.querySelector("h1")')
+      assert.notEqual(await evaluate('document.querySelector("h1").innerText'), "Partner Center customers")
+    }
+  }
 
   await visit("customers?state=unconfirmed")
   await count(2)

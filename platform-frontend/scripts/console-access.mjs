@@ -287,6 +287,8 @@ test("no route parameter can change the path that reaches the API", async () => 
   }
 })
 
+test("the Partner Center customers page stays closed until its design is approved", () => assert.equal(partnerCenterPageOpen, false))
+
 test("only partner administrators see discovery and its list is never cached", async () => {
   const path = "/api/v1/admin/customers/partner-center"
   state = { partner: true, roles: ["Partner.DeviceOperator"], modules: [] }
@@ -394,7 +396,8 @@ for (const role of ["Partner.DeviceOperator", "Partner.Admin"]) test(`partner pa
     const reply = await get(url)
     const allowed = pages.includes(url) || (role === "Partner.Admin" && (path === "customer" || path === "customers/partner-center" || path.startsWith("settings/")))
     const closed = path === "customers/partner-center" && !partnerCenterPageOpen
-    assert.equal(reply.status, !allowed ? 307 : closed ? 404 : 200, url)
+    assert.equal(reply.status, allowed && !closed ? 200 : 307, url)
+    if (allowed && closed) assert.equal(reply.location, "/admin/customers")
   }
 })
 

@@ -1,4 +1,4 @@
-import { notFound, redirect } from "next/navigation"
+import { redirect } from "next/navigation"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import PortalShell from "@/components/PortalShell"
 import { safeAuth } from "@/lib/auth"
@@ -13,7 +13,7 @@ export default async function PartnerCenterCustomersPage(props: PartnerPageProps
   if (!session.user?.roles?.includes("Partner.Admin")) redirect("/dashboard")
 
   const shell = await loadPartnerShell(props)
-  if (!partnerCenterPageOpen) notFound()
+  if (!partnerCenterPageOpen) redirect("/admin/customers")
   return <PortalShell variant="admin" active="customers" {...shell}>
     <PartnerCenterCustomers key={shell.me.userId} userId={shell.me.userId} />
   </PortalShell>
