@@ -3,14 +3,12 @@ import PartnerOverview from "@/components/PartnerOverview"
 import ConsolePreview from "@/components/preview/ConsolePreview"
 import { switcherPreviewCustomers } from "@/components/preview/fixtures"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
-import LoadingOverview from "@/app/(admin)/msp/overview/loading"
 
 export const dynamic = "force-dynamic"
 
 export default async function Preview({ searchParams }: { searchParams: Promise<{ state?: string; customerId?: string; role?: string }> }) {
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   const { customerId, state, role } = await searchParams
-  if (state === "loading") return <LoadingOverview />
   if ((customerId && customerId !== "all") || role === "operator" || ["stale", "unsynced", "error"].includes(state ?? ""))
     return <ConsolePreview page="admin-overview" mixedBasket={false} />
   const readAt = "2026-04-20T18:00:00Z"
