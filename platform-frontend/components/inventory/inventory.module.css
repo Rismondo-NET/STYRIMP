@@ -1,0 +1,120 @@
+/* inventory contract 0.1.0 */
+.root {
+  --text: var(--font-size-body);
+  --secondary-text: var(--font-size-label);
+  --header: 48px;
+  --compact: 48px;
+  --regular: 56px;
+  --spacious: 64px;
+  --corner: var(--radius);
+  --meter: 6px;
+  min-width: 0;
+  container-type: inline-size;
+  font-size: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.root :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.root :is(button, summary) { white-space: normal; overflow-wrap: anywhere; height: auto; }
+.root :is(button, summary, select, label) { cursor: pointer; }
+.root button:disabled { cursor: not-allowed; }
+.toolbar, .categories, .controls, .bar, .identity, .drawer :is(header, footer, article > div) {
+  display: flex; align-items: center; gap: 8px;
+}
+.toolbar, .controls, .categories, .bar, .drawer footer { flex-wrap: wrap; }
+.toolbar, .bar { margin-bottom: 12px; }
+.categories { gap: 2px; padding: 3px; background: color-mix(in srgb, var(--foreground) 7%, transparent); border-radius: var(--corner); }
+.categories button, .root th button, .identity button, .root .copy {
+  border: 0; background: none; color: inherit; font: inherit; padding: 0; text-align: left;
+}
+.categories button { padding: 4px 9px; min-height: 30px; border-radius: var(--corner); color: var(--muted-foreground); }
+.categories button[aria-pressed=true] {
+  background: var(--card); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 3px var(--console-shadow-color);
+}
+.categories span, .root small, .root > [role=status], .folded > span:first-child {
+  font-size: var(--secondary-text); font-weight: 400; color: var(--muted-foreground);
+}
+.controls { margin-left: auto; flex: 1 1 460px; justify-content: flex-end; position: relative; }
+.search { flex: 1 1 185px; max-width: 350px; min-width: 0; }
+.controls summary, .controls > button { padding: 5px 10px; min-height: 36px; border-color: var(--border); gap: 6px; list-style: none; }
+.controls details { position: relative; }
+.controls details > div {
+  position: absolute; inset: calc(100% + 6px) 0 auto auto; z-index: 4;
+  border: 1px solid var(--border); border-radius: var(--corner); padding: 14px; background: var(--card); box-shadow: var(--console-shadow);
+}
+.controls select { display: block; min-width: 240px; margin-top: 6px; }
+.root table {
+  table-layout: fixed; width: 100%; border-spacing: 0; border-collapse: separate;
+  background: var(--table-row-background); border: 1px solid var(--border); border-radius: var(--corner);
+}
+.root :is(td, th) { text-align: left; overflow-wrap: anywhere; white-space: normal; padding: 5px 8px; border: 0; font: inherit; }
+.root :is(td, th):first-child { width: 44px; padding: 0; }
+.root :is(td, th):last-child { width: 36px; padding: 0; color: var(--muted-foreground); text-align: center; }
+.root th { position: sticky; top: 0; z-index: 2; height: var(--header); padding-block: 0; color: var(--table-header-foreground); background: var(--table-header-background); }
+.root th:first-child { border-top-left-radius: var(--corner); }
+.root th:last-child { border-top-right-radius: var(--corner); }
+.root th button { display: flex; align-items: center; gap: 3px; min-height: 36px; }
+.root [role=separator] { position: absolute; inset: 0 -4px 0 auto; width: 16px; cursor: col-resize; touch-action: none; display: grid; place-items: center; z-index: 1; }
+.root [role=separator]::after { content: ""; height: 16px; width: 1px; background: var(--border); }
+.root [role=separator]:hover::after { background: var(--primary); }
+.root td { height: var(--regular); border-top: 1px solid var(--table-row-border); cursor: pointer; }
+.root [data-height="48"] td { height: var(--compact); padding-block: 2px; }
+.root [data-height="64"] td { height: var(--spacious); }
+.root tbody tr:hover { background: var(--table-row-hover); }
+.root tr[data-selected=true] { background: var(--surface-selected); }
+.root table label { display: grid; place-items: center; height: 44px; }
+.root input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+.root small { display: block; line-height: 1.4; }
+.root small:empty { display: none; }
+.identity button:first-of-type { font-weight: 600; min-width: 0; flex: 1; user-select: text; }
+.identity button:first-of-type:hover { text-decoration: underline; }
+.root [data-active]::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted-foreground); }
+.root [data-active=true]::before { background: var(--success-foreground); }
+.folded { margin-top: 4px; }
+.root .copy { position: relative; min-width: 26px; min-height: 32px; display: grid; place-items: center; color: var(--muted-foreground); }
+.root .copy:hover { color: var(--primary-strong); }
+.copy [role=status]:not(:empty) {
+  position: absolute; right: 0; bottom: 100%; z-index: 3; width: max-content; max-width: min(205px, 55vw);
+  padding: 6px 8px; background: var(--foreground); color: var(--background); border-radius: var(--corner);
+}
+.root > [role=status]:last-of-type { padding-block: 8px; }
+.drawer {
+  position: fixed; margin: 0 0 0 auto; inset: 0; width: min(100%, 460px); height: 100%; max-width: 100%; max-height: 100%;
+  padding: 0; border: 0; background: var(--card); color: var(--foreground); box-shadow: var(--console-shadow);
+}
+.drawer[open] { display: flex; flex-direction: column; }
+.drawer::backdrop { background: var(--console-overlay); }
+.drawer header, .drawer footer { padding: 16px; border-block: 1px solid var(--border); justify-content: space-between; }
+.drawer h2 { font-size: var(--font-size-dialog); overflow-wrap: anywhere; flex: 1; margin: 0; font-weight: 600; }
+.drawer article { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 16px; }
+.drawer article > div { padding-block: 10px; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }
+.drawer article > div > span:first-of-type { margin-right: auto; min-width: 88px; color: var(--muted-foreground); }
+.drawer [draggable=true] { cursor: grab; }
+.drawer select { display: block; width: 100%; margin: 10px 0 16px; }
+.drawer button[aria-label] { padding: 0; min-width: 36px; }
+@container (max-width: 850px) {
+  .search { max-width: none; }
+}
+@container (max-width: 610px) {
+  .controls details { position: static; }
+  .controls details > div { left: 0; }
+  .controls select { min-width: 0; width: 100%; }
+  .identity { gap: 4px; }
+}
+@container (max-width: 465px) {
+  .categories { display: grid; grid-template-columns: auto auto; width: 100%; }
+  .categories button { text-align: center; }
+  .search { flex-basis: 100%; max-width: none; }
+  .controls { justify-content: space-between; }
+  .identity > :first-child { display: none; }
+  .drawer footer button { padding-inline: 8px; }
+}
+@media (pointer: coarse) {
+  .root :is(button, select, summary, a), .root .copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
+  .root td a { display: inline-flex; align-items: center; }
+  .root [role=separator] { width: 44px; right: 0; }
+  .root th button { min-height: 44px; max-width: calc(100% - 28px); }
+  .drawer article > div { gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .root :is(button, summary, input, select) { transition: none; }
+}

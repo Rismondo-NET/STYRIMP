@@ -5,6 +5,7 @@ import { reductionSize, seatNotice, type SeatReport } from "@/lib/reducible-seat
 import { useReducibleSeats } from "./useReducibleSeats"
 import { useLicenseCatalog } from "./liveCatalog"
 import { CatalogQuantityControl, countryName, LicenseShop } from "./LicenseShop"
+import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
 import { cancellationLabel, changeNotice, matchesRenewal, renewalFilters, renewalLabel, renewalSort, type RenewalFilter } from "@/lib/subscription-dates"
 import { formatDateTime } from "@/lib/datetime"
@@ -386,6 +387,7 @@ export default function LicenseWorkbench({
     return () => window.clearTimeout(timer)
   }, [subscriptions, now, preview])
 
+  const [selectedView, setSelectedView] = useState(false)
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
   const [isHydrated, setIsHydrated] = useState(false)
@@ -425,11 +427,10 @@ export default function LicenseWorkbench({
   const effectiveCanManageActions = canManageActions && !moduleDisabled && mode !== "view_only"
 
   const hasFilters = subscriptionSearch || renewal || subscriptionFilter !== DEFAULT_SUBSCRIPTION_FILTER
-  const filteredSubscriptions = useMemo(() => {
+  const matchingSubscriptions = useMemo(() => {
     const needle = normalize(subscriptionSearch)
     return [...subscriptions]
       .filter((item) => {
-        if (!matchesSubscriptionStatus(item.status, subscriptionFilter)) return false
         if (renewal && !matchesRenewal(item, renewal, now)) return false
         if (!needle) return true
         return normalize(`${item.friendlyName || ""} ${item.skuPartNumber || ""} ${item.offerId || ""}`).includes(needle)
@@ -439,7 +440,8 @@ export default function LicenseWorkbench({
         const rightBucket = isHistoricalStatus(right.status) ? 2 : isSuspendedStatus(right.status) ? 1 : 0
         return leftBucket - rightBucket || (right.quantity || 0) - (left.quantity || 0) || (left.friendlyName || "").localeCompare(right.friendlyName || "")
       })
-  }, [subscriptionFilter, subscriptionSearch, subscriptions, renewal, now])
+  }, [subscriptionSearch, subscriptions, renewal, now])
+  const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
 
   function setTab(nextTab: TabKey) {
     const next = new URLSearchParams(searchParams.toString())
@@ -546,7 +548,7 @@ export default function LicenseWorkbench({
   })()
 
   function renderActiveToolbar() {
-    if (activeTab !== "subscriptions") return null
+    if (activeTab !== "subscriptions" || audience === "admin") return null
     return <div className="license-console-toolbar-strip">
         <SearchField className="license-console-toolbar-search" label="Search subscriptions" placeholder="Name, SKU or offer ID" value={subscriptionSearch} onChange={setSubscriptionSearch} />
         <label className="license-console-toolbar-compact">
@@ -584,8 +586,26 @@ export default function LicenseWorkbench({
       disabled={!effectiveCanManageActions || Boolean(isSubmitting)} onAdd={addDraft} /></>
   }
 
+  function requestLabel(item: LicenseSubscriptionSummaryItem) {
+    if (item.isAzurePlan) return azureHref ? "Open Azure" : null
+    if (!subscriptionChanges(item.status).length) return null
+    return isSuspendedStatus(item.status) ? "Request reactivation" : "Request change"
+  }
+
+  function subscriptionAction(item: LicenseSubscriptionSummaryItem, close?: () => void) {
+    const label = requestLabel(item)
+    if (!label) return null
+    if (item.isAzurePlan) return <a className="summary-link" href={azureHref}>{label}</a>
+    return <Button type="button" variant="outline" size="sm" onClick={() => { close?.(); handleAddSubscription(item) }}
+      disabled={!effectiveCanManageActions || Boolean(isSubmitting)}>{label}</Button>
+  }
+
   function renderSubscriptionsTab() {
     if (error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
+    const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : subscriptions.length ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : subscriptions.length ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
+    if (audience === "admin") return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={filteredSubscriptions}
+      status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
+      onSelectedView={setSelectedView} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
     return (
       <div className="table-wrap autopilot-table-wrap">
         <table className="ui-table license-console-data-table" aria-label="Customer subscriptions">
@@ -598,7 +618,7 @@ export default function LicenseWorkbench({
               seats: item => item.quantity,
               renewal: renewalSort,
             }).map((item) => {
-              const changes = subscriptionChanges(item.status)
+              const action = subscriptionAction(item)
               return (
                 <tr key={item.id}>
                   <td>
@@ -621,16 +641,12 @@ export default function LicenseWorkbench({
                     {normalize(item.status) === "not_returned" && <span className="license-console-muted-copy">Last seen {formatDateTime(item.lastSeenAt)}</span>}
                   </div></td>
                   <td>
-                    {item.isAzurePlan ? (azureHref ? <a className="summary-link" href={azureHref}>Open Azure</a> : "—") : changes.length ? (
-                      <div className="license-console-chip-row">
-                        <Button type="button" variant="outline" size="sm" onClick={() => handleAddSubscription(item)} disabled={!effectiveCanManageActions || Boolean(isSubmitting)}>{isSuspendedStatus(item.status) ? "Request reactivation" : "Request change"}</Button>
-                      </div>
-                    ) : "—"}
+                    {action && !item.isAzurePlan ? <div className="license-console-chip-row">{action}</div> : action ?? "—"}
                   </td>
                 </tr>
               )
             })}
-            {filteredSubscriptions.length === 0 ? <tr><td colSpan={6}><EmptyCard title={hasFilters ? "No subscriptions match your filters" : subscriptions.length ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : subscriptions.length ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard></td></tr> : null}
+            {filteredSubscriptions.length === 0 ? <tr><td colSpan={6}>{empty}</td></tr> : null}
           </tbody>
         </table>
       </div>
@@ -663,8 +679,9 @@ export default function LicenseWorkbench({
             }}>
             <summary className="ui-button ui-button-outline ui-button-size-default">Export CSV <ChevronDown aria-hidden="true" /></summary>
             <div>
-              <a download href={previewExport ?? customerExport}>This customer</a>
+              <a download href={previewExport ? `${previewExport}#${customerExport}` : customerExport}>This customer{activeTab === "subscriptions" && ", current filters"}</a>
               <a download href={previewExport ?? "/api/v1/admin/licenses/export"}>All customers</a>
+              {selectedView && <small>Selection does not change the export.</small>}
             </div>
           </details>}
           {headerActions}

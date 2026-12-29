@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { checkInventory } from "./check-inventory.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -247,6 +248,9 @@ await withPreview(async newTab => {
     await resize(width)
     assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px dialog overflow")
   }
+  await other.send("Page.bringToFront")
+  await checkInventory(other)
+  await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)
   console.log("Console " + reference.version + " passed in Chrome")

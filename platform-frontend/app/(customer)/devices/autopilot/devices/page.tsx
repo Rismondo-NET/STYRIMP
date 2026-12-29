@@ -45,7 +45,7 @@ export default async function CustomerAutopilotDevicesPage() {
       autopilotEnabled={access.autopilotEnabled}
       title={open ? undefined : "Autopilot devices"}
     >
-      {open ? <AutopilotDevicesPage mode="customer" me={me} customerId={me.customerId} />
+      {open ? <AutopilotDevicesPage key={me.customerId} mode="customer" me={me} customerId={me.customerId} />
         : <div className="empty-panel"><p className="empty-panel-title">{inRole ? "Autopilot is not enabled" : "Devices are not available"}</p><p className="empty-panel-copy">{inRole ? <ModuleAccessHint roles={me.roles} /> : outsideRole}</p></div>}
     </PortalShell>
   )

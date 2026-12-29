@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.2 · not released yet
+
+### Changed
+
+- Devices in both portals and Licenses > Subscriptions in the partner console have counted categories, removable filters and saved column layouts. Open a row for details. Device selections survive filtering and can be exported separately.
+
 ## 0.4.1 · 29.12.2026
 
 ### New

@@ -1,0 +1,335 @@
+"use client"
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { ArrowDown, ArrowUp, ChevronRight, Columns3, Copy, Filter, GripVertical, Trash2, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Match, SearchField } from "@/components/ui/search"
+import { fitColumns, moveColumn, pageSize, parseLayout, rowHeights, sortRows, type ColumnSize, type Layout, type SortValue } from "@/lib/inventory-table"
+import styles from "./inventory.module.css"
+
+export type Column<T> = ColumnSize & {
+  label: string
+  text: (row: T) => string | null | undefined
+  sort?: (row: T) => SortValue
+  cell?: (row: T) => ReactNode
+}
+
+export type InventorySort = { key: string; descending: boolean }
+type Choice = { label: string; value: string; change: (value: string) => void; options: Record<string, string> }
+type Props<T> = {
+  noun: string
+  label: string
+  storageKey: string
+  rows: T[]
+  columns: Column<T>[]
+  defaults: Layout
+  identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy: string }
+  category: Choice & { counts: Record<string, number>; initial: string }
+  filters: Choice[]
+  search: string
+  placeholder: string
+  onSearch: (value: string) => void
+  clear: () => void
+  empty: ReactNode
+  details: (row: T) => ReactNode
+  selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
+  order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
+  actions?: (row: T, close: () => void) => ReactNode
+  onSelectedView?: (enabled: boolean) => void
+}
+
+export function CopyValue({ value, label }: { value: string; label: string }) {
+  const [message, setMessage] = useState("")
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(""), 3000)
+    return () => clearTimeout(timer)
+  }, [message])
+  return <button type="button" className={styles.copy} aria-label={`Copy ${label}`} onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage("Copied")
+    } catch {
+      setMessage("Could not copy. Select the text and copy it manually.")
+    }
+  }}>
+    <Copy size={15} /><span role="status">{message}</span>
+  </button>
+}
+
+function Drawer({ title, children, footer, close }: { title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={close}>
+    <header><h2>{title}</h2><Button variant="ghost" aria-label="Close" onClick={close}><X size={20} /></Button></header>
+    <article>{children}</article>
+    <footer>{footer}</footer>
+  </dialog>
+}
+
+function Editor({ columns, layout, defaults, apply, close }: {
+  columns: (ColumnSize & { label: string })[]; layout: Layout; defaults: Layout; apply: (layout: Layout) => void; close: () => void
+}) {
+  const [draft, setDraft] = useState(layout)
+  const drag = useRef<number | null>(null)
+  const update = (keys: string[]) => setDraft({ ...draft, keys })
+  const move = (from: number, to: number) => update(moveColumn(draft.keys, from, to))
+  return <Drawer title="Edit columns" close={close} footer={<>
+    <Button variant="ghost" onClick={() => setDraft(defaults)}>Restore defaults</Button>
+    <Button variant="outline" onClick={close}>Cancel</Button>
+    <Button onClick={() => { apply(draft); close() }}>Apply</Button>
+  </>}>
+    {draft.keys.map((key, index) => {
+      const label = columns.find(c => c.key === key)!.label
+      return <div key={key} draggable={index > 0} onDragStart={event => {
+        drag.current = index
+        event.dataTransfer.setData("text/plain", key)
+      }} onDragEnd={() => { drag.current = null }} onDragOver={event => event.preventDefault()} onDrop={event => {
+        event.preventDefault()
+        if (drag.current != null) move(drag.current, index)
+        drag.current = null
+      }}>
+        {index > 0 && <GripVertical size={16} />}<span>{label}</span>
+        {index === 0 ? "Pinned" : <>
+          <Button variant="ghost" aria-label={`Move up ${label}`} disabled={index === 1} onClick={() => move(index, index - 1)}><ArrowUp size={16} /></Button>
+          <Button variant="ghost" aria-label={`Move down ${label}`} disabled={index === draft.keys.length - 1} onClick={() => move(index, index + 1)}><ArrowDown size={16} /></Button>
+          <Button variant="ghost" aria-label={`Remove ${label}`} onClick={() => update(draft.keys.filter(k => k !== key))}><Trash2 size={16} /></Button>
+        </>}
+      </div>
+    })}
+    <select className="ui-input" aria-label="Add column" value="" disabled={draft.keys.length === columns.length}
+      onChange={event => update([...draft.keys, event.target.value])}>
+      <option value="" disabled>＋ Add column</option>
+      {columns.filter(c => !draft.keys.includes(c.key)).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+    </select>
+    <label>Row height
+      <select className="ui-input" value={draft.height} onChange={event => setDraft({ ...draft, height: Number(event.target.value) })}>
+        {rowHeights.map(height => <option key={height} value={height}>{height} px</option>)}
+      </select>
+    </label>
+  </Drawer>
+}
+
+function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void; count: number }) {
+  const { category, filters, search, noun, placeholder, onSearch, clear, columns } = props
+  const chips = [
+    ...(search ? [{ label: search, remove: () => onSearch("") }] : []),
+    ...[category, ...filters].filter(f => f.value !== (f === category ? category.initial : "")).map(f => ({
+      label: f.options[f.value], remove: () => f.change(f === category ? category.initial : ""),
+    })),
+  ]
+  return <>
+    <div className={styles.toolbar}>
+      <div className={styles.categories} role="group" aria-label={category.label}>
+        {Object.entries(category.options).map(([key, label]) => <button key={key} type="button" aria-pressed={key === category.value}
+          onClick={() => category.change(key)}>{label} <span>{category.counts[key]}</span></button>)}
+      </div>
+      <div className={styles.controls}>
+        <SearchField className={styles.search} label={`Search ${noun}`} placeholder={placeholder} value={search} onChange={onSearch} />
+        <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.currentTarget.open = false
+              event.currentTarget.querySelector("summary")?.focus()
+            }
+          }}>
+          <summary className="ui-button ui-button-outline"><Filter size={16} /> Add filter</summary>
+          <div>{filters.map(filter => <label key={filter.label}>{filter.label}
+            <select className="ui-input" value={filter.value} onChange={event => {
+              filter.change(event.target.value)
+              const menu = event.target.closest("details")!
+              menu.open = false
+              menu.querySelector("summary")?.focus()
+            }}>
+              {Object.entries(filter.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>)}</div>
+        </details>
+        <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
+      </div>
+    </div>
+    {chips.length > 0 && <div className={styles.bar}>
+      {chips.map(({ label, remove }, i) => <Button variant="outline" key={i} aria-label={`Remove filter ${label}`} onClick={remove}>{label}<X size={14} /></Button>)}
+      <Button variant="ghost" onClick={clear}>Clear filters</Button>
+    </div>}
+  </>
+}
+
+function subscribe(listener: () => void) {
+  window.addEventListener("storage", listener)
+  return () => window.removeEventListener("storage", listener)
+}
+
+export function InventoryTable<T extends { id: string }>(props: Props<T>) {
+  const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order } = props
+  const saved = useSyncExternalStore(subscribe, () => {
+    try { return localStorage.getItem(storageKey) } catch { return null }
+  }, () => null)
+  const [localLayout, setLayout] = useState<Layout>()
+  const layout = localLayout ?? parseLayout(saved, columns, defaults)
+  const [editing, setEditing] = useState(false)
+  const [active, setActive] = useState<string>()
+  const [localSort, setLocalSort] = useState<InventorySort>()
+  const sort = order?.sort ?? localSort
+  const setSort = order?.change ?? setLocalSort
+  const [limit, setLimit] = useState(pageSize)
+  const [localIds, setSelected] = useState(new Set<string>())
+  const selected = selection?.ids ?? localIds
+  const [only, setOnly] = useState(false)
+  const [space, setSpace] = useState(0)
+  const surface = useRef<HTMLDivElement>(null)
+  const end = useRef<HTMLDivElement>(null)
+  const query = JSON.stringify([category.value, filters.map(f => f.value), search, sort])
+  const [previous, setPrevious] = useState(query)
+  const inView = rows.filter(row => selected.has(row.id))
+  const selectedRows = selection?.rows ?? inView
+  const outside = selectedRows.length - inView.length
+  const item = (only ? selectedRows : rows).find(row => row.id === active)
+  if (query !== previous) {
+    setPrevious(query)
+    setLimit(pageSize)
+  }
+  if (!selection && selectedRows.length !== selected.size) {
+    setSelected(new Set(selectedRows.map(row => row.id)))
+  }
+  if (only && !selectedRows.length) setOnly(false)
+  if (active && !item) setActive(undefined)
+
+  useEffect(() => {
+    onSelectedView?.(only)
+    return () => onSelectedView?.(false)
+  }, [only, onSelectedView])
+  useLayoutEffect(() => {
+    const node = surface.current!
+    setSpace(node.clientWidth)
+    const observer = new ResizeObserver(() => setSpace(node.clientWidth))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  function apply(next: Layout) {
+    setLayout(next)
+    if (sort && !next.keys.includes(sort.key)) setSort(undefined)
+    try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch { /* Keep the in-memory layout. */ }
+  }
+
+  const ordered = useMemo(() => {
+    if (order) return rows
+    const column = columns.find(c => c.key === sort?.key)
+    return sort && column ? sortRows(rows, column.sort ?? column.text, sort.descending) : rows
+  }, [columns, rows, sort, order])
+  const results = only ? selection?.rows ?? ordered.filter(row => selected.has(row.id)) : ordered
+  const shown = results.slice(0, limit)
+  const all = shown.length > 0 && shown.every(row => selected.has(row.id))
+  function select(targets: T[], checked: boolean) {
+    const next = new Set(selected)
+    for (const row of targets) {
+      if (checked) next.add(row.id)
+      else next.delete(row.id)
+    }
+    if (selection) selection.change([...next])
+    else setSelected(next)
+    if (!next.size) setOnly(false)
+  }
+  useEffect(() => {
+    if (!space || limit >= results.length) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        setLimit(n => n + pageSize)
+      }
+    }, { rootMargin: "400px" })
+    observer.observe(end.current!)
+    return () => observer.disconnect()
+  }, [limit, results.length, query, space])
+
+  const available = space - 82
+  const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, available)
+  // A column may grow only as far as the others keep their place in the table.
+  const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
+  const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
+  const close = () => setActive(undefined)
+  return <div className={styles.root} ref={surface}>
+    <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
+    {selectedRows.length > 0 && <div className={styles.bar}>
+      <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
+      {selection?.actions}
+      <Button variant="outline" onClick={() => setOnly(!only)}>{only ? "Show all results" : "Show selected"}</Button>
+      <Button variant="ghost" onClick={() => selection ? selection.change([]) : select(selectedRows, false)}>Clear selection</Button>
+    </div>}
+    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} data-height={layout.height}>
+      <thead><tr>
+        <th><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
+          ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
+          onChange={() => select(shown, !all)} /></label></th>
+        {visible.map(({ column, width }) => {
+          const { key, label, min } = column
+          const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
+          const current = sort?.key === key
+          const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
+          return <th scope="col" key={key} style={{ width: width ? `calc((100cqi - 82px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+            <button type="button" onClick={event => {
+              const table = event.currentTarget.closest("table")!
+              if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
+              setSort({ key, descending: current && !sort.descending })
+            }}>
+              {label}{current && (sort.descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />)}
+            </button>
+            {visible.length > 1 && <span role="separator" aria-label={`Resize ${label}`} aria-orientation="vertical" tabIndex={0}
+              aria-valuenow={layout.widths[key] ?? Math.max(min, Math.min(max, width))} aria-valuemin={min} aria-valuemax={max}
+              onDoubleClick={() => {
+                const widths = { ...layout.widths }
+                delete widths[key]
+                apply({ ...layout, widths })
+              }}
+              onKeyDown={event => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+                event.preventDefault()
+                resize((layout.widths[key] ?? width) + (event.key === "ArrowLeft" ? -12 : 12))
+              }}
+              onPointerDown={event => {
+                const handle = event.currentTarget
+                const start = event.clientX
+                handle.setPointerCapture(event.pointerId)
+                handle.onpointermove = move => resize(width + move.clientX - start)
+                handle.onlostpointercapture = () => { handle.onpointermove = null }
+              }} />}
+          </th>
+        })}
+        <th aria-label="Details" />
+      </tr></thead>
+      <tbody>{shown.map(row => {
+        const name = columns[0].text(row) || "—"
+        const identity = props.identity(row)
+        return <tr key={row.id} data-selected={selected.has(row.id)} onClick={event => {
+          if ((event.target as Element).closest("a,button,input,label,select,textarea,td:first-child") || window.getSelection()?.toString()) return
+          event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
+          setActive(row.id)
+        }}>
+          <td><label><input type="checkbox" aria-label={`Select ${identity.copy ? name : row.id}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
+          <td>
+            <div className={styles.identity}>
+              {identity.icon}
+              <button type="button" aria-haspopup="dialog" onClick={event => { if (!event.detail || !window.getSelection()?.toString()) setActive(row.id) }}>
+                <Match text={name} query={search} /><small>{identity.secondary}</small>
+              </button>
+              {identity.copy && <CopyValue label={identity.copy} value={identity.copy} />}
+            </div>
+            {folded.map(column => <div className={styles.folded} key={column.key}><span>{column.label} · </span>{cell(column, row)}</div>)}
+          </td>
+          {visible.slice(1).map(({ column }) => <td key={column.key}>{cell(column, row)}</td>)}
+          <td><ChevronRight size={16} /></td>
+        </tr>
+      })}</tbody>
+    </table>}
+    {space > 0 && !shown.length && props.empty}
+    <div ref={end} role="status" hidden={!space}>{shown.length} of {results.length} {noun}</div>
+    {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
+    {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
+      <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, close)}
+    </>}>{props.details(item)}</Drawer>}
+  </div>
+}

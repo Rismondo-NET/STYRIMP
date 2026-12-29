@@ -20,8 +20,8 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, previewCatalog, previewPrices, previewSeats, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
-import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, groups } from "./fixtures"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, groups } from "./fixtures"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
 
@@ -137,7 +137,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   return <PortalShell preview attention={attention} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
     {isLicenses ?
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
-        subscriptions={state === "empty" ? [] : previewSubscriptions} canManageActions={canOrder}
+        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : previewSubscriptions} canManageActions={canOrder}
         preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
@@ -148,6 +148,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
         initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
-      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : fixtureRequest} />}
+      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customers={switcherCustomers} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
   </PortalShell>
 }
