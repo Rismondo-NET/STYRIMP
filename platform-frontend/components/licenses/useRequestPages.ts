@@ -106,7 +106,7 @@ export function useRequestPages(enabled: boolean, view: View, requestId?: string
       params.set("columns", keys.join(","))
       const response = await send(base + "export?" + params, { cache: "no-store" })
       if (response.status === 400) {
-        setExportError((await response.json()).message)
+        setExportError((await response.json()).message || "Requests could not be exported. Check your filters and try again.")
         return
       }
       if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error()

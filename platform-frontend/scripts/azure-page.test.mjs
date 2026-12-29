@@ -236,7 +236,7 @@ test("customer decisions distinguish approval from completion and show only reco
   }
 })
 
-function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false, paths }) {
+function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false, requestId = "r&2", paths }) {
   const me = { roles: [role], customerId: admin ? undefined : "own" }
   const route = component(`../app/${admin ? "(admin)/msp" : "(customer)"}/orders/page`, {
     "next/navigation": { redirect: path => { throw new Error("redirect " + path) } },
@@ -261,7 +261,7 @@ function ordersRoute({ admin, role, shell, enabled = true, azureEnabled = false,
       },
     },
   })
-  return route.default({ searchParams: Promise.resolve({ customerId: "other", requestId: "r&2" }) })
+  return route.default({ searchParams: Promise.resolve({ customerId: "other", requestId }) })
 }
 
 test("partner Orders refuses device operators and unavailable selections before reading any list", async () => {
@@ -279,7 +279,9 @@ test("partner Orders refuses device operators and unavailable selections before 
   assert.equal(all.props.active, "orders")
   assert.equal(all.props.allCustomers, true)
   assert.equal(all.props.children.props.newOrderHref, undefined)
-  assert.equal(all.props.children.props.requestId, "r&2")
+  assert.equal(all.props.children.props.requestId, undefined)
+  const requestId = "3f0b1a52-5c1d-4c7e-9a55-0d6a4f0c9b11"
+  assert.equal((await ordersRoute({ ...actor, requestId, shell: { customers } })).props.children.props.requestId, requestId)
   assert.equal(all.props.children.props.allCustomers, true)
   assert.deepEqual(paths, [])
   const one = await ordersRoute({ ...actor, shell: { customers, customerId: "c" } })
