@@ -113,6 +113,27 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.Contains("row 3", error, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("private", error);
         }
+        using (var hidden = new HttpRequestMessage(HttpMethod.Post, Uploads)
+        {
+            Content = new StringContent(Header.Replace("\n", ",ResourceName\n") + line.Replace("\n", ",\"open\n") + line.Replace("\n", ",\n"))
+        })
+        {
+            hidden.Headers.Add("X-File-Name", "hidden.csv");
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(hidden, Token)).StatusCode);
+        }
+        using var zipped = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(zipped, System.IO.Compression.ZipArchiveMode.Create, true))
+        {
+            await using var writer = new StreamWriter(zip.CreateEntry("rated.csv", System.IO.Compression.CompressionLevel.NoCompression).Open());
+            await writer.WriteAsync(Header + Row(tenant, 4, "1234"));
+        }
+        var bytes = zipped.ToArray();
+        bytes[bytes.AsSpan().IndexOf("1234"u8)] = (byte)'9';
+        using (var damaged = new HttpRequestMessage(HttpMethod.Post, Uploads) { Content = new ByteArrayContent(bytes) })
+        {
+            damaged.Headers.Add("X-File-Name", "damaged.zip");
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.SendAsync(damaged, Token)).StatusCode);
+        }
         Assert.Equal(HttpStatusCode.Conflict, (await Send(admin, line)).StatusCode);
         Assert.True(await host.UseDatabaseAsync(db => db.AzureCostUploads.AnyAsync(x => x.Id == id && x.Active)));
     }

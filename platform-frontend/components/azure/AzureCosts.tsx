@@ -2,9 +2,8 @@
 
 import { useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { dailyBars, type Amount, type Usage } from "@/lib/azure-costs"
+import { dailyBars, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { date, money, month, percent } from "@/lib/billing"
-import { escapeExportCsvCell } from "@/lib/csv-export"
 import styles from "./Costs.module.css"
 
 export function AzureTabs({ costs }: { costs: boolean }) {
@@ -20,16 +19,8 @@ export function AzureTabs({ costs }: { costs: boolean }) {
 }
 
 function download(data: Usage, admin: boolean) {
-  const rows = [["Month", "Data through", "State", "Currency", "Group", "Name", "Subscription ID",
-    ...(admin ? ["Microsoft cost", "Markup (%)"] : []), "Estimated price before tax"]]
-  for (const [group, items] of [["Month", [{ name: data.month!, total: data.total, cost: data.cost }]], ["Day", data.days],
-    ["Subscription", data.subscriptions], ["Service", data.services]] as [string, Amount[]][]) {
-    for (const item of items) rows.push([data.month!, data.dataThrough, data.billed ? "Billed" : "Open", data.currency,
-      group, item.name, item.id ?? "", ...(admin ? [String(item.cost), String(data.markupPercent ?? "")] : []), String(item.total ?? "")])
-  }
-  const csv = rows.map(row => row.map(escapeExportCsvCell).join(",")).join("\r\n")
   const link = document.createElement("a")
-  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
+  link.href = URL.createObjectURL(new Blob([usageCsv(data, admin)], { type: "text/csv;charset=utf-8" }))
   link.download = `azure-estimate-${data.month}.csv`
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)

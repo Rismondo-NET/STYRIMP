@@ -48,7 +48,7 @@ internal sealed class AzureCostImport(PlatformDbContext db, IAuditService audit)
             using var archive = upload.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? PriceListReader.OpenArchive(input) : null;
             var entry = archive?.Entries.Single();
             using var expanded = entry?.Open();
-            using var bounded = new PriceListReader.CsvStream(expanded ?? input, entry?.Length ?? input.Length);
+            using var bounded = new PriceListReader.CsvStream(expanded ?? input, entry?.Length ?? input.Length, entry?.Crc32);
             using var reader = new StreamReader(bounded, new UTF8Encoding(true, true), false, 32768);
             using var csv = new CsvReader(reader, new CsvConfiguration(CultureInfo.InvariantCulture)
             {
@@ -80,6 +80,8 @@ internal sealed class AzureCostImport(PlatformDbContext db, IAuditService audit)
                 row = csv.Parser.RawRow + 1;
                 if (!csv.Read()) break;
                 row = csv.Parser.RawRow;
+                // Reading every field finds broken quotes in unused columns. They could hide the lines that follow.
+                _ = csv.Parser.Record;
                 if (++upload.RowCount > PriceListReader.MaxRows) throw new BillingError($"Row {row} exceeds the 750,000 line limit.");
                 var start = Date("ChargeStartDate");
                 var month = new DateOnly(start.Year, start.Month, 1);
