@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck, Copy } from "lucide-react"
 import { CopyValue, Drawer } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
-import { recoveryActions, serviceTitle, roleTitle, statusTitle, type Recovery, type RecoveryCustomer } from "@/lib/access-recovery"
+import { concerns, recoveryActions, serviceTitle, roleTitle, statusTitle, type Recovery, type RecoveryCustomer } from "@/lib/access-recovery"
 import { formatDateTime } from "@/lib/datetime"
 import { buildLinks } from "@/lib/navigation"
 import styles from "./AccessRecovery.module.css"
@@ -26,7 +26,7 @@ function Difference({ entry }: { entry: string }) {
   return <dl className={styles.difference}>
     {field("Tenant ID", tenant)}
     {person ? <>{field("Person object ID", person[1])}{person[2] && field("Guest ID", person[2])}</>
-      : customer ? <>{field("Customer ID", customer[2])}<div><dt>Missing from</dt><dd>{customer[1] ? "Access record" : "Restored customers"}</dd></div></>
+      : customer ? <>{field("Customer ID", customer[2])}<div><dt>{customer[1] ? "Missing from" : "Conflict"}</dt><dd>{customer[1] ? "Access record" : "The customer ID and tenant ID do not belong together in the restored data."}</dd></div></>
       : <div><dt>Difference</dt><dd>{detail}</dd></div>}
   </dl>
 }
@@ -126,7 +126,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
   const actions = data && recoveryActions(data, reviewed)
   const count = data?.customers.length ?? 0
   const waiting = data?.state === "waiting"
-  const differences = (c: RecoveryCustomer) => data?.unmatched.filter(x => x.toLowerCase().startsWith(c.tenantId.toLowerCase() + " ")) ?? []
+  const differences = (c: RecoveryCustomer) => data?.unmatched.filter(x => concerns(x, c)) ?? []
   const close = () => { setSelected(null); setVerified(false) }
   return <div className={styles.page}>
     <header>

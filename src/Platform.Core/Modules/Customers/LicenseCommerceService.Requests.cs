@@ -270,8 +270,11 @@ public sealed partial class LicenseCommerceService
                 break;
             default: throw new InvalidOperationException();
         }
+        var title = await LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, actor.CanOpenAzure)
+            .Where(s => s.CustomerId == customerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId)
+            .Select(s => s.FriendlyName).FirstOrDefaultAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return ToSummary(action, actor, creator);
+        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, title);
     }
 
     // A request can advance before a delivery is claimed. Only read the matching partner entry.
@@ -290,8 +293,8 @@ public sealed partial class LicenseCommerceService
     {
         var metadata = RequestMetadata.Read(item.Metadata);
         var latest = metadata.Decisions.LastOrDefault();
-        var title = metadata.ProductTitle;
-        if (string.IsNullOrWhiteSpace(title) && !metadata.AzureSubscription &&
+        var title = string.IsNullOrWhiteSpace(metadata.ProductTitle) ? null : metadata.ProductTitle.Trim();
+        if (title is null && !metadata.AzureSubscription &&
             item.ActionType is "change_quantity" or "suspend" or "reactivate" or "cancel")
             title = string.IsNullOrWhiteSpace(subscriptionTitle) ? null : subscriptionTitle.Trim();
         var hideCreator = !actor.IsPartnerUser && creator is not null && creator.CustomerId != item.CustomerId;

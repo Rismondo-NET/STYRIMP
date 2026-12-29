@@ -160,7 +160,7 @@ function CatalogRows({ items, search, terms, setTerms, quantities, setQuantities
       <td data-label="Term and billing">
         <div className="license-catalog-term">
           {offer.terms.length > 1 ? <select className="ui-input" aria-label={`Term and billing for ${offer.title}`} value={termId(term)}
-            onChange={event => setTerms({ ...terms, [id]: event.target.value })}>
+            onChange={event => setTerms(current => ({ ...current, [id]: event.target.value }))}>
             {offer.terms.map(option => <option key={termId(option)} value={termId(option)}>{termLabel(option)}</option>)}
           </select> : <span>{termLabel(term)}</span>}
           {price && <span className="license-console-muted-copy">{price}</span>}

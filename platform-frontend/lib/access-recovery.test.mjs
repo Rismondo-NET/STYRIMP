@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { recoveryActions, roleTitle, serviceTitle, statusTitle } from "./access-recovery.ts"
+import { concerns, recoveryActions, roleTitle, serviceTitle, statusTitle } from "./access-recovery.ts"
 import { storedAttention } from "./overview-attention.ts"
 import { splitSilenced, preferenceId } from "./silenced-alerts.ts"
 import { settingsLimit } from "./settings-access.ts"
@@ -48,4 +48,13 @@ test("labels use existing names and retain unknown evidence", () => {
   assert.deepEqual(["autopilot", "licenses", "Other"].map(serviceTitle), ["Devices", "Licenses", "Other"])
   assert.deepEqual(["active", "suspended", "Other"].map(statusTitle), ["Active", "Suspended", "Other"])
   assert.deepEqual(["Customer.Viewer", "Customer.DeviceOperator", "Other"].map(roleTitle), ["Viewer", "Device operator", "Other"])
+})
+test("a customer shows entries for its tenant and conflicts for its ID", () => {
+  const customer = { id: "ID-A", tenantId: "tenant-1" }
+  assert.ok(concerns("TENANT-1 person p guest g", customer))
+  assert.ok(concerns("tenant-1 customer id-b", customer))
+  assert.ok(concerns("tenant-2 customer id-a", customer))
+  assert.ok(concerns("not-a-tenant customer id-a", customer))
+  assert.ok(!concerns("tenant-2 customer id-b", customer))
+  assert.ok(!concerns("tenant-2 person p guest id-a", customer))
 })

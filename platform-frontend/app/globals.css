@@ -1412,7 +1412,7 @@ svg:is([class~="lucide-layout-dashboard"], [class~="lucide-search"], [class~="lu
   :root[data-nav="rail"] .portal-nav-link-active::before { left: -6px; }
   :root[data-nav="rail"] .portal-nav-rest { display: none; }
 }
-html:has(.portal-drawer:modal) { overflow: hidden; }
+html:has(.portal-drawer:modal) { overflow: hidden; scrollbar-gutter: auto; }
 @media (max-width: 700px) {
   .portal-shell { display: block; }
   .portal-sidebar { position: relative; flex-flow: row wrap; align-items: center; height: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--console-sidebar-line); }

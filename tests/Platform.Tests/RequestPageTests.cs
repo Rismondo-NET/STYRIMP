@@ -55,6 +55,10 @@ public sealed class RequestPageTests(DatabaseFactory host) : IClassFixture<Datab
         var csv = await admin.GetStringAsync(Export + filter + "&columns=request", Token);
         Assert.Equal("request\nExample Alpha\nExample Bravo\nExample Bravo", csv.ReplaceLineEndings("\n").Trim());
         Assert.Equal("Example Bravo", (await owner.Client.GetFromJsonAsync<JsonElement>(path, Token))[0].GetProperty("productTitle").GetString());
+        var decided = await admin.PostAsJsonAsync($"/api/v1/admin/customers/{other.Customer.Id}/licenses/actions/{rows[0].GetProperty("id").GetGuid()}/decision",
+            new { decision = "approve" }, Token);
+        decided.EnsureSuccessStatusCode();
+        Assert.Equal("Example Alpha", (await decided.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("productTitle").GetString());
     }
 
     [Fact]

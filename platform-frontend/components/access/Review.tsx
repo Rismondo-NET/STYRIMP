@@ -36,6 +36,8 @@ export default function Review({ footer, person, request, settings, refresh, bus
   const [uncertain, setUncertain] = useState(false)
   const action = chosen ?? (actions.includes("approve") ? "approve" : undefined)
   const approving = action === "approve"
+  // Reject sits next to Approve in the footer.
+  const others = actions.filter(a => a !== "approve" && !(approving && a === "reject"))
   const assigning = approving || action === "change-role"
   const guests = useQuery({ queryKey: ["access-guests", person.customerId], retry: false,
     enabled: approving && !person.userId && kind === "guest",
@@ -102,7 +104,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
     {customer?.status !== "active" && <p>The customer is suspended.</p>}
     {!customer?.enabled && <p>Customer sign-in is off. Approved roles apply when it is turned on.</p>}
     {busy ? <p role="status">Saving decision…</p> : !uncertain && <>
-      {!chosen && <div className={styles.actions}>{actions.filter(a => a !== "approve" && !(approving && a === "reject")).map(a =>
+      {!chosen && others.length > 0 && <div className={styles.actions}>{others.map(a =>
         <Button key={a} variant="outline" onClick={() => { choose(a); setNotice("") }}>{decisions[a][0]}</Button>)}</div>}
       {action && actions.includes(action) && <>
         {assigning && <fieldset><legend>Choose one role for {person.customer}</legend>
