@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
-- Devices, Licenses > Subscriptions, Orders and Azure requests in both portals have counted categories, removable filters and saved column layouts. Open a row for details. In Orders the row shows the next step and the details show every action. Device selections survive filtering and can be exported separately.
+- Customers in the partner console and Devices, Licenses > Subscriptions, Orders, Azure subscriptions and Azure requests in both portals have counted categories, removable filters and saved column layouts. Open a row for details. In Orders and Azure subscriptions the row shows the next step and the details show every action. Device selections survive filtering and can be exported separately. Customer details include both billing switches. Activity loads older events automatically.
 
 ## 0.4.1 · 29.12.2026
 

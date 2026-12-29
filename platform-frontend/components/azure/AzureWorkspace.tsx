@@ -4,7 +4,6 @@ import ModuleAccessHint from "@/components/ModuleAccessHint"
 import { useRequestList } from "@/lib/use-request-list"
 import { useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import RequestsTable, { type RequestSender } from "@/components/licenses/RequestsTable"
 import RequestDialog from "@/components/licenses/RequestDialog"
@@ -12,18 +11,10 @@ import { formatDateTime } from "@/lib/datetime"
 import { customerCanView, outsideRole } from "@/lib/roles"
 import type { LicenseCommerceActionSummary } from "@/types/customers"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
-import { SubscriptionId } from "./AzureControls"
+import { labels, PlanSubscriptions, Status, type Draft, type Plan } from "./AzureControls"
 import styles from "./Azure.module.css"
 
-type Subscription = { id: string; friendlyName: string; status: string }
-type Plan = { id: string; friendlyName: string | null; status: string | null; readAt: string; subscriptions: Subscription[] }
 export type Inventory = { inventoryReadAt: string | null; inventoryStale: boolean; plans: Plan[] | null }
-
-function Status({ value }: { value: string | null }) {
-  const status = value?.trim().toLowerCase() || "unknown"
-  const variant = status === "active" ? "success" : ["suspended", "pending"].includes(status) ? "pending" : "neutral"
-  return <Badge variant={variant}>{status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ")}</Badge>
-}
 
 function Empty({ title, text }: { title: string; text: React.ReactNode }) {
   return <div className="empty-panel" role="status"><p className="empty-panel-title">{title}</p><p className="empty-panel-copy">{text}</p></div>
@@ -42,23 +33,7 @@ function LoadError({ href, status }: { href: string; status?: number }) {
   return <div className="notice-banner notice-banner-error" role="alert">{message} <a className="summary-link" href={href}>Reload page</a></div>
 }
 
-const labels = {
-  azure_plan_create: "Request Azure plan", azure_subscription_create: "Request subscription",
-  cancel: "Request cancellation", suspend: "Request suspension", reactivate: "Request reactivation",
-}
-type Draft = { type: keyof typeof labels; subscription?: Subscription }
-
-function SubscriptionActions({ subscription, request }: { subscription: Subscription; request: (draft: Draft) => void }) {
-  const state = subscription.status.trim().toLowerCase()
-  if (state !== "active" && state !== "suspended") return null
-  const change = state === "active" ? "suspend" : "reactivate"
-  return <div className={styles.actions}>
-    <Button variant="outline" size="sm" onClick={() => request({ type: change, subscription })}>{labels[change]}</Button>
-    {state === "active" && <Button variant="ghost" size="sm" onClick={() => request({ type: "cancel", subscription })}>{labels.cancel}</Button>}
-  </div>
-}
-
-function PlanSubscriptions({ plan, request }: { plan: Plan; request?: (draft: Draft) => void }) {
+function EmptyPlan({ plan }: { plan: Plan }) {
   const name = plan.friendlyName?.trim() || "Azure plan"
   return <section className="autopilot-table-region" aria-labelledby={`plan-${plan.id}`}>
     <div className="azure-plan-heading">
@@ -68,23 +43,11 @@ function PlanSubscriptions({ plan, request }: { plan: Plan; request?: (draft: Dr
       </div>
       <span className="field-helper-text">Subscriptions read <time dateTime={plan.readAt}>{formatDateTime(plan.readAt)}</time></span>
     </div>
-    {plan.subscriptions.length === 0
-      ? <Empty title="No subscriptions under this plan" text="If you expected a subscription, check the plan in Partner Center with your partner administrator." />
-      : <div className="table-wrap autopilot-table-wrap">
-        <table className="ui-table azure-table" aria-label={`Subscriptions under ${name}`}>
-          <thead><tr><th scope="col">Name</th><th scope="col">Subscription ID</th><th scope="col">Status</th>{request && <th scope="col">Actions</th>}</tr></thead>
-          <tbody>{plan.subscriptions.map((subscription) => <tr key={subscription.id}>
-            <td>{subscription.friendlyName}</td>
-            <td><SubscriptionId name={subscription.friendlyName} id={subscription.id} /></td>
-            <td><Status value={subscription.status} /></td>
-            {request && <td><SubscriptionActions subscription={subscription} request={request} /></td>}
-          </tr>)}</tbody>
-        </table>
-      </div>}
+    <Empty title="No subscriptions under this plan" text="If you expected a subscription, check the plan in Partner Center with your partner administrator." />
   </section>
 }
 
-function PlanInventory({ inventory, admin, request }: { inventory: Inventory; admin: boolean; request?: (draft: Draft) => void }) {
+function PlanInventory({ userId, inventory, admin, request }: { userId: string; inventory: Inventory; admin: boolean; request?: (draft: Draft) => void }) {
   const { plans, inventoryReadAt, inventoryStale } = inventory
   const syncHint = admin ? "Run a sync on the Licenses page." : "Ask your partner to sync the license inventory."
   if (!inventoryReadAt || !plans) return <Empty title="Azure plans have not been checked yet" text={syncHint} />
@@ -104,7 +67,8 @@ function PlanInventory({ inventory, admin, request }: { inventory: Inventory; ad
         ? <Button onClick={() => request({ type: "azure_subscription_create" })}>Request subscription</Button>
         : <Button onClick={() => request({ type: "azure_plan_create" })}>Request Azure plan</Button>)}
     </div>
-    {plans.length ? plans.map((plan) => <PlanSubscriptions key={plan.id} plan={plan} request={request} />)
+    {count > 0 && <PlanSubscriptions userId={userId} plans={plans} request={request} />}
+    {plans.length ? plans.filter(plan => !plan.subscriptions.length).map(plan => <EmptyPlan key={plan.id} plan={plan} />)
       : <Empty title="No Azure plan in the latest inventory" text={request ? "Request an Azure plan to get started." : syncHint} />}
   </>
 }
@@ -187,7 +151,7 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
     {tabs}
     {notice && <div className="notice-banner notice-banner-success" role="status">{notice} <a className="summary-link" href="#requests">View requests</a></div>}
     {disabled ? <Disabled roles={roles} /> : !inventory ? <LoadError href={href} status={status} />
-      : <PlanInventory inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}
+      : <PlanInventory key={JSON.stringify([userId, customerId])} userId={userId} inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}
     {!disabled && access !== "unavailable" && <>
       {!loaded && <div className="notice-banner notice-banner-error" role="alert">Request history could not be loaded. <a className="summary-link" href={href}>Reload page</a></div>}
       {(loaded || actions.length > 0) && <RequestsTable userId={userId} key={requestId} requestId={requestId} audience={admin ? "admin" : "customer"} azure actions={actions} updateRequests={update => { setNotice(""); setActions(update) }} send={send} />}

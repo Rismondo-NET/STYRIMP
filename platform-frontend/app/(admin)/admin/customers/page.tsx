@@ -15,6 +15,6 @@ export default async function CustomersAdminPage(props: PartnerPageProps) {
 
   const [shell, pricing] = await Promise.all([loadPartnerShell(props), loadOptionalJson<Customer[]>(billing + "/customers")])
   return <PortalShell variant="admin" active="customers" {...shell}>
-    <AdminCustomersPage customers={shell.customers} customersUnavailable={shell.customersUnavailable} pricing={pricing.data} />
+    <AdminCustomersPage key={shell.me.userId} userId={shell.me.userId} customerId={shell.customerId} customers={shell.customers} customersUnavailable={shell.customersUnavailable} pricing={pricing.data} />
   </PortalShell>
 }

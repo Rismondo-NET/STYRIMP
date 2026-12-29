@@ -256,7 +256,11 @@ All enabled switches use the blue primary fill and white thumb in both themes.
 
 ## Inventory lists
 
-Devices, Licenses > Subscriptions, Orders and Azure requests in both portals use the shared inventory table.
+Customers in the partner console and Devices, Licenses > Subscriptions, Orders, Azure subscriptions and
+Azure requests in both portals use the shared inventory table. On Customers, filter by ordering, sync
+or portal access. The details drawer holds both billing switches. Open customer goes to the full page.
+Azure subscriptions appear together across plans. With multiple plans, Add filter offers Plan.
+Plans with no subscriptions remain visible below the list.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
 Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
@@ -275,6 +279,10 @@ Device selection survives filters and sorting. The selection bar counts devices 
 Show selected includes them. Move selected and Remove selected apply to the entire selection.
 Export CSV offers all filtered devices or all selected devices in the current sort order, with
 source and snapshot information and spreadsheet formula protection.
+
+Activity keeps its server filters and day groups. It loads older events near the bottom and announces
+the loaded count. Keyboard users can also focus Load older events. After a failure, Try again resumes
+at the same cursor.
 
 ## Components
 

@@ -31,6 +31,7 @@ type Props<T> = {
   onSearch: (value: string) => void
   clear: () => void
   empty: ReactNode
+  detailRows?: T[]
   details: (row: T) => ReactNode
   selection?: { rows: T[]; ids: Set<string>; change: (ids: string[]) => void; actions: ReactNode }
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
@@ -133,7 +134,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
       </div>
       <div className={styles.controls}>
         <SearchField className={styles.search} label={`Search ${noun}`} placeholder={placeholder} value={search} onChange={onSearch} />
-        <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
+        {filters.length > 0 && <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
           onKeyDown={event => {
             if (event.key === "Escape") {
               event.currentTarget.open = false
@@ -151,7 +152,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
               {Object.entries(filter.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>)}</div>
-        </details>
+        </details>}
         <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
       </div>
     </div>
@@ -191,7 +192,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const inView = rows.filter(row => selected.has(row.id))
   const selectedRows = selection?.rows ?? inView
   const outside = selectedRows.length - inView.length
-  const item = (only ? selectedRows : rows).find(row => row.id === active)
+  const item = (props.detailRows ?? (only ? selectedRows : rows)).find(row => row.id === active)
   if (query !== previous) {
     setPrevious(query)
     setLimit(pageSize)

@@ -1,3 +1,4 @@
+import { statusCategories } from "../lib/inventory-table.ts"
 import * as navigation from "../lib/navigation.ts"
 import * as roles from "../lib/roles.ts"
 import assert from "node:assert/strict"
@@ -28,9 +29,9 @@ const ui = { "@/lib/utils": { cn } }
 const requestDialog = { __esModule: true, default: () => null }
 // Draws every row with its columns, and the details of the opened row. The real table needs a browser, see check-inventory.mjs.
 const inventoryTable = ({ rows, columns, identity, actions, opened, details, category, empty, initialSort }) => createElement("div", null,
-  JSON.stringify(initialSort).replaceAll('"', ""),
+  JSON.stringify(initialSort)?.replaceAll('"', ""),
   Object.keys(category.options).map(key => createElement("i", { key, "data-current": key === category.value }, `${category.options[key]} (${category.counts[key]})`)),
-  rows.length ? rows.map(row => createElement("p", { key: row.id }, identity(row).secondary, columns.map(column => createElement("b", { key: column.key }, column.cell?.(row) ?? column.text(row))))) : empty,
+  rows.length ? rows.map(row => createElement("p", { key: row.id }, identity(row).secondary, identity(row).copy && createElement("button", null, "Copy " + identity(row).copy), columns.map(column => createElement("b", { key: column.key }, column.cell?.(row) ?? column.text(row))))) : empty,
   rows.filter(row => row.id === opened).map(row => createElement("dialog", { key: row.id }, details(row), actions(row, () => {}))))
 const table = component("licenses/RequestsTable", {
   "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
@@ -47,8 +48,12 @@ const table = component("licenses/RequestsTable", {
 })
 const controls = component("azure/AzureControls", {
   "@/components/ui/button": component("ui/button", ui),
-  "@/components/CustomerSwitcher": { __esModule: true, default: () => null },
-  "next/navigation": { useRouter: () => ({}), usePathname: () => "/admin/azure" },
+  "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
+  "@/components/ui/badge": component("ui/badge", ui),
+  "@/components/ui/search": component("ui/search", ui),
+  "@/lib/datetime": { formatDateTime },
+  "@/lib/inventory-table": { statusCategories },
+  "./Azure.module.css": { __esModule: true, default: {} },
 })
 const plan = { id: "plan-id", friendlyName: "Azure plan", status: "active", readAt: "2026-12-20T08:13:00Z", subscriptions: [] }
 const inventory = { inventoryReadAt: "2026-12-01T10:32:00Z", inventoryStale: false, plans: [plan] }
@@ -80,7 +85,7 @@ test("viewers get a scoped read and can copy the child ID while the two read tim
     return { ...inventory, plans: [{ ...plan, subscriptions: [{ id: "azure-id", friendlyName: "Production", status: "suspended" }] }] }
   })
   assert.deepEqual(paths, ["/api/v1/customers/a%2Fb/azure/subscriptions"])
-  assert.match(html, /azure-id<\/code>.*Copy subscription ID for Production/)
+  assert.match(html, /azure-id.*Copy azure-id.*Production/)
   assert.match(html, /Suspended/)
   assert.match(html, /01\.12\.2026, 11:32/)
   assert.match(html, /20\.12\.2026, 09:13/)
@@ -132,11 +137,13 @@ test("Azure actions depend on role, commerce mode, inventory and subscription st
     { id: "two", friendlyName: "Test", status: "suspended" },
   ] }] })
   const html = await render(read, enabled)
-  for (const action of ["Request subscription", "Request suspension", "Request reactivation", "Request cancellation"])
+  for (const action of ["Request subscription", "Request suspension", "Request reactivation"])
     assert.match(html, new RegExp(action))
   assert.doesNotMatch(html, /Request Azure plan/)
-  assert.equal(html.match(/Request cancellation/g).length, 1)
-  assert.doesNotMatch(html.slice(html.indexOf("Copy subscription ID for Test")), /Request cancellation|Request suspension/)
+  // Cancelling is offered in the details only. The browser check covers it.
+  assert.doesNotMatch(html, /Request cancellation/)
+  assert.match(html, /Copy two.*Test.*Request reactivation/)
+  assert.doesNotMatch(html.slice(html.indexOf("Copy two")), /Request cancellation|Request suspension/)
   assert.match(await render(() => ({ ...inventory, plans: [] }), enabled), /Request Azure plan/)
   assert.doesNotMatch(await render(() => ({ inventoryReadAt: null, plans: null }), enabled), /Request Azure plan|Request subscription/)
   for (const scope of [{ ...enabled, commerceMode: "view_only" }, { customers: [], roles: ["Partner.DeviceOperator"] }]) {
