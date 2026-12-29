@@ -7,6 +7,7 @@ import { loadModuleAccess } from "@/lib/overview-loader"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Azure subscriptions" }
 
 export default async function CustomerAzureRoute({ searchParams }: { searchParams: Promise<CostQuery> }) {
   const { me } = await portalAccess()

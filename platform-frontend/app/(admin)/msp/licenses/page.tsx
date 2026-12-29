@@ -9,6 +9,7 @@ import { loadPartnerScope } from "@/lib/partner-scope"
 import { notFound, redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Licenses" }
 
 type PageProps = {
   searchParams?: Promise<{

@@ -8,6 +8,7 @@ import { notificationPath, type NotificationSettings } from "@/lib/notifications
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Notifications" }
 
 export default async function NotificationsPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

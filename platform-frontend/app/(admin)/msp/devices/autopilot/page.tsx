@@ -6,6 +6,7 @@ import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerScope } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Devices" }
 
 type PageProps = { searchParams: Promise<{ customerId?: string | string[] }> }
 

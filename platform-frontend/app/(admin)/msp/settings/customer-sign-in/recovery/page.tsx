@@ -5,6 +5,7 @@ import { requirePageSession } from "@/lib/page-session"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Access recovery" }
 
 export default async function RecoveryPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

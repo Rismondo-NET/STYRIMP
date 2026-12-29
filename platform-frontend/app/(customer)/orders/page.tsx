@@ -10,6 +10,7 @@ import type { CustomerLicenseCapabilities } from "@/types/customers"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Orders" }
 
 export default async function CustomerOrdersRoute({ searchParams }: {
   searchParams: Promise<{ requestId?: string }>

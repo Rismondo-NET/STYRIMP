@@ -8,6 +8,7 @@ import { redirect } from "next/navigation"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Devices" }
 
 export default async function CustomerAutopilotDevicesPage() {
   const { me, roles: sessionRoles } = await portalAccess()

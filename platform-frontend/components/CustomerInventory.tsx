@@ -54,7 +54,7 @@ export function useCustomerPages(request: typeof fetch) {
 export default function CustomerInventory({ userId, list, access, address, changes, toggleBilling }: Props) {
   const { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule, sort, setSort, server, counts } = list
   const options = Object.fromEntries(Object.keys(counts).filter(Boolean).map(key => [key, key.charAt(0).toUpperCase() + key.slice(1)]))
-  const open = (row: Customer) => <a className="summary-link" href={address(row.id)}>Open customer</a>
+  const open = (row: Customer) => <a className="summary-link" href={address(row.id)} aria-label={`Open customer ${row.name}`}>Open customer</a>
   const columns: Column<Customer>[] = [
     { key: "customer", label: "Customer", width: 330, min: 180, max: 600, text: row => row.name },
     { key: "status", label: "Status", width: 104, min: 90, max: 300, text: status,

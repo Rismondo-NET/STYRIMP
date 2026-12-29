@@ -8,6 +8,7 @@ import type { CertificateCredential } from "@/lib/certificate"
 import { loadDirectory, loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "API access" }
 
 export default async function ApiAccessPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

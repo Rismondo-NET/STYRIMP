@@ -8,6 +8,7 @@ import type { CertificateSettings } from "@/lib/certificate"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Certificate" }
 
 export default async function CertificatePage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

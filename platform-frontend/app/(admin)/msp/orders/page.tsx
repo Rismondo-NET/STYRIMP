@@ -7,6 +7,7 @@ import { buildLinks, canOrderLicenses } from "@/lib/navigation"
 import { loadPartnerShell } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Orders" }
 
 export default async function AdminOrdersRoute(props: {
   searchParams: Promise<{ customerId?: string | string[]; requestId?: string }>

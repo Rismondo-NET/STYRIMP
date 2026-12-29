@@ -8,6 +8,7 @@ import type { GeneralStatus } from "@/lib/general-settings"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "General" }
 
 export default async function GeneralPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

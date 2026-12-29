@@ -34,7 +34,7 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
 
 - GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
   customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
-  `approved`, `pending` and nullable `oldestPendingAt`. The two attention routes also supply
+  `approved`, `pending`, `guests` (people who still sign in through the partner directory) and nullable `oldestPendingAt`. The two attention routes also supply
   `oldestPendingAt` per customer only to administrators (otherwise null).
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or

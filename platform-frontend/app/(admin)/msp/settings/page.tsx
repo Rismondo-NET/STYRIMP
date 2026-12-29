@@ -6,6 +6,7 @@ import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
 import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Settings" }
 
 export default async function SettingsPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")

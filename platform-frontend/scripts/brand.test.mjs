@@ -10,7 +10,7 @@ test("screens show the STYRIMP name and never the earlier one", () => {
       assert.doesNotMatch(fs.readFileSync(file, "utf8").replace(/skye-theme|skye-client-secrets:v1/g, ""), /skye/i, file)
     }
   }
-  assert.match(fs.readFileSync(`${root}/app/layout.tsx`, "utf8"), /title: "STYRIMP"/)
+  assert.match(fs.readFileSync(`${root}/app/layout.tsx`, "utf8"), /default: "STYRIMP"/)
 })
 
 test("sign-in, page description and README carry the current tagline", () => {

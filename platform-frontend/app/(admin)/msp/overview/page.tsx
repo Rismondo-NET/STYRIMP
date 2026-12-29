@@ -15,6 +15,7 @@ import { loadOptionalJson, loadOverview } from "@/lib/overview-loader"
 import { loadPartnerScope } from "@/lib/partner-scope"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Overview" }
 
 type PageProps = { searchParams: Promise<{ customerId?: string | string[] }> }
 
