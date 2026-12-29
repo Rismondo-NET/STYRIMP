@@ -53,8 +53,8 @@ public static class FlytimpRoutes
             }));
         }).RequireAuthorization().WithMetadata(new NoStore());
 
-        admin.MapGet("/flytimp", (Guid customerId, PlatformDbContext db, FlytimpRefresh refresh, CancellationToken token) =>
-            Status(customerId, db, refresh, false, false, token)).OpenToDeviceOperators();
+        admin.MapGet("/flytimp", (Guid customerId, bool? storedOnly, PlatformDbContext db, FlytimpRefresh refresh, CancellationToken token) =>
+            Status(customerId, db, refresh, false, false, token, storedOnly == true)).OpenToDeviceOperators();
         admin.MapPost("/flytimp/refresh", (Guid customerId, PlatformDbContext db, FlytimpRefresh refresh, CancellationToken token) =>
             Status(customerId, db, refresh, false, true, token)).OpenToDeviceOperators();
 
@@ -68,7 +68,7 @@ public static class FlytimpRoutes
         })
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().WithMetadata(new NoStore());
 
-        async Task<IResult> Status(Guid id, PlatformDbContext db, FlytimpRefresh refresh, bool portal, bool manual, CancellationToken token)
+        async Task<IResult> Status(Guid id, PlatformDbContext db, FlytimpRefresh refresh, bool portal, bool manual, CancellationToken token, bool storedOnly = false)
         {
             var status = await db.Customers.Where(c => c.Id == id).Select(c => c.Status).SingleOrDefaultAsync(token);
             if (status == null) return jsonMessage(404, "Customer not found. Choose another customer.");
@@ -83,7 +83,7 @@ public static class FlytimpRoutes
                 var baseUrl = await db.FlytimpLinks.OrderByDescending(l => l.CreatedAt).Select(l => l.BaseUrl).FirstOrDefaultAsync(token);
                 return Results.Ok(new { linked = false, baseUrl, health.State, health.Ready, health.ReadyReason });
             }
-            var refreshing = !manual && status == "active" && refresh.Due(link);
+            var refreshing = !storedOnly && !manual && status == "active" && refresh.Due(link);
             if (refreshing) _ = refresh.Run(id, false);
             var summary = link.Summary == null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(link.Summary);
             if (portal) return Results.Ok(new { summary, link.SummaryAt, refreshing, unavailable = link.UserErrorReason != null });

@@ -63,7 +63,9 @@ export async function loadOverview({ audience, customerId, licensesEnabled, azur
   const readLicenses = viewLicenses && (audience === "partner" || licensesEnabled)
   const [capabilities, devices, subscriptions, requests] = await Promise.all([
     autopilotEnabled ? loadOptionalJson<AutopilotCapabilitiesResponse>(`${base}/devices/autopilot/capabilities`) : nothing,
-    autopilotEnabled ? loadDevices(base, customerId) : nothing,
+    !autopilotEnabled ? nothing : audience === "partner"
+      ? loadOptionalJson<OverviewDevices>(`/api/v1/customers/${encodeURIComponent(customerId)}/devices/overview`)
+      : loadDevices(base, customerId),
     readLicenses ? loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`${base}/licenses/subscriptions`) : nothing,
     readLicenses || (viewLicenses && azureEnabled) ? loadOptionalJson<LicenseCommerceActionSummary[]>(`${base}/${readLicenses ? "licenses" : "azure"}/actions`) : nothing,
   ])

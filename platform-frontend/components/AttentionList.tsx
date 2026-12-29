@@ -48,18 +48,24 @@ export function SilencedRows({ items, named, silenced, restore }: Omit<ListProps
   </details>
 }
 
-export function OverviewAttention({ items }: { items: AttentionItem[] }) {
+export function OverviewAttention({ items, named }: { items: AttentionItem[]; named?: boolean }) {
   const { silenced, silence, restore, loading, error } = useSilencedAlerts()
   if (loading) return <section id="attention" className="overview-panel" role="status">Checking for alerts…</section>
   const { shown, hidden } = splitSilenced(items, silenced)
-  const Icon = shown.some((item) => item.state === "error") ? CircleX : shown.length ? CircleAlert : CircleCheck
+  const upcoming = named ? shown.filter(item => item.due) : []
+  const current = named ? shown.filter(item => !item.due) : shown
+  const Icon = error || shown.some((item) => item.state === "error") ? CircleX : shown.length ? CircleAlert : CircleCheck
   return <section id="attention" className="overview-panel" aria-labelledby="attention-title" tabIndex={-1}>
     <div className="overview-panel-title">
       <Icon className={Icon === CircleX ? "state-icon is-error" : shown.length ? "state-icon is-attention" : "state-icon is-ok"} aria-hidden="true" />
-      <h2 id="attention-title">{shown.length ? "Needs your attention" : "Nothing needs your attention"}</h2>
+      <h2 id="attention-title">{error || current.length ? "Needs your attention" : upcoming.length ? "Coming up" : hidden.length ? "No other alerts" : "Nothing needs your attention"}</h2>
     </div>
     {error && <p role="alert" className="field-error-text">{error}</p>}
-    {shown.length ? <AttentionRows items={shown} silence={silence} /> : null}
-    <SilencedRows items={hidden} silenced={silenced} restore={restore} />
+    {current.length ? <AttentionRows items={current} named={named} silence={silence} /> : null}
+    {upcoming.length > 0 && <>
+      {(error || current.length > 0) && <div className="overview-panel-title"><h2>Coming up</h2></div>}
+      <AttentionRows items={upcoming} named silence={silence} />
+    </>}
+    <SilencedRows items={hidden} named={named} silenced={silenced} restore={restore} />
   </section>
 }

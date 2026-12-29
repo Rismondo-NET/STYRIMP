@@ -1051,6 +1051,26 @@ missing or malformed codes keep the generic rejection message. Provider reply
 bodies, descriptions, secret values and tokens are never returned, logged or
 persisted by validation.
 
+## Partner setup
+
+`GET /api/v1/admin/setup` requires exact `Partner.Admin` (403 otherwise). The response is
+`no-store`. This read never contacts Microsoft or starts a backup. Each check returns
+true for recorded evidence, false for an open step and null when its source could not be read.
+
+| Field | Evidence |
+| --- | --- |
+| `connected` | Successful Partner Center discovery in this API process, stored tenant verification or successful inventory sync |
+| `customer` | At least one customer exists |
+| `synced` | At least one customer has a successful sync for each permitted inventory. Devices use the device sync and Licenses and Azure share the subscription sync |
+| `prices` | An active price list with rows |
+| `backup` | The host lists at least one verified backup, whatever its age |
+| `configured` | The installation has a customer app |
+| `signIn` | The customer app is configured and sign-in is enabled for an active customer |
+| `approved` | At least one approved customer identity |
+
+The checklist closes when `connected`, `customer`, `synced` and `backup` are true.
+Sign-in settings describe configuration only. Access holds and role checks still apply.
+
 ## Customer access recovery
 
 The following routes under `/api/v1/admin/access-recovery` always require exact
@@ -1731,7 +1751,7 @@ Per-customer partner routes start at
 device operators can read and refresh. Only exact `Partner.Admin` can change the connection.
 The console checks the origin of writes.
 
-- `GET` includes `state`, `ready` and `readyReason`. When unlinked, `linked:false` and
+- `GET` includes `state`, `ready` and `readyReason`. Overview passes `?storedOnly=true` to read the saved summary without starting a refresh. When unlinked, `linked:false` and
   `baseUrl` give the most recently linked address or null.
   A linked response has `linked:true`, `baseUrl`, `flytimpCustomerName`, `credentialExpiresAt`,
   `showToCustomer`, `lastAttemptAt`, `userErrorReason` and the software status below.

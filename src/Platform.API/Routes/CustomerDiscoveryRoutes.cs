@@ -10,6 +10,7 @@ internal sealed class CustomerDiscoveryCache(IHostApplicationLifetime lifetime)
     internal sealed record Snapshot(DateTimeOffset ReadAt, IReadOnlyCollection<PartnerCenterCustomer> Customers);
     private readonly SemaphoreSlim gate = new(1);
     private Snapshot? snapshot;
+    internal bool HasSuccessfulRead => Volatile.Read(ref snapshot) != null;
 
     public async Task<Snapshot> ReadAsync(IPartnerCenterAdapter adapter, CancellationToken token)
     {

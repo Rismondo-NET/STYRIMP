@@ -55,6 +55,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
   const me = buildPreviewMe(audience, mode)
+  if (page === "admin-overview" && searchParams.get("role") === "operator") me.roles = ["Partner.DeviceOperator"]
   if (audience === "customer" && searchParams.get("role") === "viewer") me.roles = ["Customer.Viewer"]
   const customer = switcherCustomers.find((item) => item.id === selectedCustomer) || switcherCustomers[0]
   const admin = audience === "admin"

@@ -1,4 +1,7 @@
 import { SoftwareTopic, type SoftwareStatus } from "@/components/Software"
+import FinishSetup from "@/components/FinishSetup"
+import { deviceIssue, needsSetup, prioritize, type Setup } from "@/lib/partner-overview"
+import type { CustomerListItem } from "@/types/customers"
 import InventoryUpdate from "@/components/InventoryUpdate"
 import { ChevronRight, CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { accessAttention } from "@/lib/overview-attention"
@@ -22,6 +25,9 @@ type Props = Omit<OverviewInput, "audience" | "links" | "canRequest" | "canOrder
   customers?: readonly (SwitcherCustomer & { licensesCommerceMode?: string | null })[]
   readAt?: string
   preview?: boolean
+  setup?: Setup | null
+  partnerCustomer?: CustomerListItem
+  updatesUnavailable?: boolean
   access?: SignInCustomer | null
   softwareFixture?: SoftwareStatus
 }
@@ -34,7 +40,7 @@ function StateIcon({ state }: { state: State }) {
   return <Icon className={cn("state-icon", state === "ok" && "is-ok", state === "attention" && "is-attention", state === "error" && "is-error")} role="img" aria-label={stateNames[state]} />
 }
 
-export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, softwareFixture, access, ...data }: Props) {
+export default function OverviewView({ variant, me, canRegisterDevices, customerId, customers, readAt, preview = false, softwareFixture, access, setup, partnerCustomer, updatesUnavailable, ...data }: Props) {
   const links = buildLinks({ variant, roles: me.roles, customerId, preview })
   if (variant !== "admin" || !me.roles.includes("Partner.Admin")) links.customer = links.overview
   const canRequest = canChangeDevices(me.roles)
@@ -46,38 +52,54 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
 
   // The same identity as in the alerts of the other pages, so one that was silenced there stays silent here.
   const scopeId = variant === "admin" ? customerId : me.customerId
-  const attention = overview.attention.map((item) => item.id.startsWith("update:") ? item : { ...item, id: `${scopeId}:${item.id}` })
+  const attention = overview.attention.map((item) => item.id.startsWith("update:") || item.id === "access-recovery" ? item : { ...item, id: `${scopeId}:${item.id}` })
 
-  if (variant === "admin" && me.roles.includes("Partner.Admin")) {
+  const partnerAdmin = variant === "admin" && me.roles.includes("Partner.Admin")
+  if (partnerAdmin) {
+    if (updatesUnavailable) attention.push({ id: "updates-unavailable", state: "error", transient: true,
+      text: "Could not check for platform updates. Open Platform updates to try again.", href: links.updates, action: "Review updates" })
     if (access) attention.push(...accessAttention(access, { variant, roles: me.roles, preview }, readAt))
-    else if (access === null) attention.push({ id: "access-unavailable", state: "error", transient: true,
+    else if (access === null || (partnerCustomer && !access)) attention.push({ id: "access-unavailable", state: "error", transient: true,
       text: "Access requests could not be loaded. Open the list to try again.", href: links.accessRequests, action: "Open access requests" })
   }
 
-  return <PortalShell variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
+  const starting = partnerAdmin && setup && needsSetup(setup)
+  const scope = { variant, roles: me.roles, customerId, preview }
+  if (variant === "admin") {
+    if (partnerCustomer) attention.push(...deviceIssue(partnerCustomer, scope))
+    for (const item of attention) {
+      if ((item.id.startsWith(scopeId + ":") && !item.id.includes(":access:")) || item.id === "access-unavailable")
+        item.customer = customers?.find(c => c.id === customerId)?.name
+    }
+    prioritize(attention, readAt)
+  }
+  const actions = overview.actions.filter(item => !partnerAdmin || starting || item.href !== links.licenses)
+  return <PortalShell allCustomers={partnerAdmin} variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
     <div className="overview">
       <div className="portal-page-title">
         <div><h1>Overview</h1></div>
-        {canOrder ? <a className="ui-button ui-button-default ui-button-size-default" href={links.licenses}>New order...</a> : null}
+        {canOrder && !starting ? <a className="ui-button ui-button-default ui-button-size-default" href={links.licenses}>New order...</a> : null}
       </div>
-      <ul className="overview-standing" aria-label="Services at a glance">
+      {partnerAdmin && setup !== undefined && <FinishSetup setup={setup} scope={scope} customers={customers ?? []} />}
+      {variant === "admin" && (attention.length > 0 || (!starting && setup !== null)) && <OverviewAttention items={attention} named />}
+      {(!starting || setup?.synced) && <ul className="overview-standing" aria-label="Services at a glance">
         {overview.standing.map((item) => <li key={item.topic}>
           <StateIcon state={item.state} />
           <span>{item.topic}</span>
           {item.href ? <a href={item.href}>{item.headline}</a> : <strong>{item.headline}</strong>}
           <span>{item.proof}
-            {item.topic === "Licenses" && data.licensesEnabled && <InventoryUpdate customerId={scopeId} admin={variant === "admin"} area="licenses" at={data.licenseSync?.licensesLastSyncSuccessAt} preview={preview} />}
+            {variant === "customer" && item.topic === "Licenses" && data.licensesEnabled && <InventoryUpdate customerId={scopeId} area="licenses" at={data.licenseSync?.licensesLastSyncSuccessAt} preview={preview} />}
             {item.topic === "Autopilot" && data.autopilotEnabled !== false && <>
               {data.devices.data?.syncedAt && <> · Synced {overviewDate(data.devices.data.syncedAt)}</>}
-              <InventoryUpdate customerId={scopeId} admin={variant === "admin"} area="devices" at={data.devices.data?.syncedAt} preview={preview} />
+              {variant === "customer" && <InventoryUpdate customerId={scopeId} area="devices" at={data.devices.data?.syncedAt} preview={preview} />}
             </>}
           </span>
         </li>)}
         {scopeId && (!preview || softwareFixture) ? <SoftwareTopic id={scopeId} partner={variant === "admin"} fixture={softwareFixture}
           href={variant === "admin" && me.roles.includes("Partner.Admin") ? links.customer + "#software" : undefined} /> : null}
-      </ul>
-      <OverviewAttention items={attention} />
-      {overview.show.services || overview.show.activity ? <div className="overview-columns">
+      </ul>}
+      {variant === "customer" && <OverviewAttention items={attention} />}
+      {!partnerAdmin && (overview.show.services || overview.show.activity) ? <div className="overview-columns">
         {overview.show.services ? <section className="overview-panel" aria-labelledby="services-title">
           <div className="overview-panel-title"><h2 id="services-title">Your services</h2>{overview.licensesAsOf ? <span className="overview-note">Synced {overview.licensesAsOf}</span> : null}{variant === "admin" || data.licensesEnabled ? <a className="summary-link" href={links.subscriptions}>All services</a> : null}</div>
           {overview.services.length ? <ul className="overview-rows">
@@ -91,10 +113,10 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
           </ul> : <p className="overview-empty">{overview.activityEmpty}</p>}
         </section> : null}
       </div> : null}
-      {overview.actions.length ? <section className="overview-panel" aria-labelledby="actions-title">
+      {actions.length ? <section className="overview-panel" aria-labelledby="actions-title">
         <div className="overview-panel-title"><h2 id="actions-title">Quick actions</h2></div>
         <ul className="overview-rows">
-          {overview.actions.map((item) => <li key={item.label}><a className="overview-row-link" href={item.href}><ChevronRight aria-hidden="true" />{item.label}</a></li>)}
+          {actions.map((item) => <li key={item.label}><a className="overview-row-link" href={item.href}><ChevronRight aria-hidden="true" />{item.label}</a></li>)}
         </ul>
       </section> : null}
     </div>

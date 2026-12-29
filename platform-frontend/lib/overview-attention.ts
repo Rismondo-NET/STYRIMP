@@ -11,6 +11,7 @@ export type AttentionItem = {
   href: string
   action: string
   customer?: string
+  due?: string
   /** Says that something could not be read. It is gone after the next good read, so it cannot be silenced. */
   transient?: true
 }
@@ -74,8 +75,9 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     for (const [filter, verb, keys] of [["ending", "end", licenses.endingKeys], ["renewing", "renew", licenses.renewingKeys]] as const) {
       if (!keys?.length) continue
       const subject = keys.length === 1 ? `1 subscription ${verb}s` : `${keys.length} subscriptions ${verb}`
-      issue(`${filter}:${keys.length}:${[...keys].sort().join()}`, `${subject} within 30 days.`,
-        `${links.subscriptions}&renewal=${filter}`, `Review ${filter} subscriptions`)
+      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} within 30 days.`,
+        href: `${links.subscriptions}&renewal=${filter}`, action: `Review ${filter} subscriptions`, state: "attention",
+        due: keys.map(key => key.slice(-10)).sort()[0] })
     }
     // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
     const failed = ["failed", "error"].includes(status(licenses.licensesLastSyncStatus))
@@ -104,7 +106,7 @@ export function updateAttention(version: string, links: Pick<Links, "updates">):
 }
 
 export function recoveryAttention(links: { recovery: string }, paused: boolean | null): AttentionItem {
-  if (paused === null) return { id: "access-unavailable", state: "error", transient: true, text: "Access state could not be checked. Try again in Access recovery.", href: links.recovery, action: "Check access" }
+  if (paused === null) return { id: "access-recovery", state: "error", transient: true, text: "Access state could not be checked. Try again in Access recovery.", href: links.recovery, action: "Check access" }
   return { id: "access-recovery", state: "error", transient: true, text: "Customer access is paused. Review access before customers sign in again.", href: links.recovery, action: "Review access" }
 }
 

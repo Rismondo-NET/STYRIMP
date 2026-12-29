@@ -86,6 +86,10 @@ Open the address printed by setup and choose **Sign in with Microsoft**.
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the two apps](APP-REGISTRATION.md#errors-in-part-1) |
 
+On **Overview**, partner administrators see **Finish setup**. Open **Customers > Add customer** to read the Partner Center list. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
+
+The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. **Settings > Price lists** and **Settings > Customer sign-in** remain available for optional steps.
+
 ## 5. Turn on backups
 
 Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Then copy the backup to another computer and test a restore, as shown below.
@@ -134,7 +138,7 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with a list of fictional customers and their services" src="images/customers-light.png">
 </picture>
 
-Choose the new customer at the top of the page, open **Licenses > Subscriptions** and choose **Sync now**. The list shows seats, renewal dates and until when a subscription can be cancelled.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, renewal dates and until when a subscription can be cancelled.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
@@ -169,7 +173,9 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ## 8. Let customer staff in
 
-Today customer staff sign in to the same sign-in app, as guests of your partner directory. STYRIMP has no separate customer sign-in. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
+Customer access is optional. If you have configured a separate customer app, open **Settings > Customer sign-in** and enable sign-in for the intended customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
+
+For existing guest access, customer staff sign in to the staff app as guests of your partner directory. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
 
 1. Do the directory checks and create the three policies and the guest group ([Check the whole directory](GUEST-ISOLATION.md#check-the-whole-directory), [Create three policies](GUEST-ISOLATION.md#create-three-policies)).
 2. For each guest, work through [Prepare the guest before sending the invitation](GUEST-ISOLATION.md#prepare-the-guest-before-sending-the-invitation). It covers MFA, the invitation without a message, the group and the direct assignment of one customer role (`Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` or `Customer.Admin`), and the direct link.
