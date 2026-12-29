@@ -592,6 +592,13 @@ def cleanup_imports():
         self.assertIn("Volumes were not checked", out)
         self.assertNotIn("No live data found", out)
 
+    def test_blank_token_enables_public_updates(self):
+        lines = GUIDED.copy()
+        lines[17] = ""
+        self.invoke(lines=lines + ["install"])
+        status = json.loads((self.root / "update/status.json").read_text())
+        self.assertEqual((status["state"], status["connected"], status["tokenStored"]), ("ready", True, False))
+
     def test_clear_optional_fields(self):
         lines = GUIDED.copy()
         lines[5] = "external.example.test"

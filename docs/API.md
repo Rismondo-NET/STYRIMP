@@ -1190,17 +1190,23 @@ same request ID as `platform.update.outcome`, including after database rollback.
 | POST | `/api/v1/admin/updates/prepare` | `{"version":"0.2.0","releaseId":42}` matching the available release |
 | POST | `/api/v1/admin/updates/install` | Same fields matching the prepared release, after user confirmation |
 | POST | `/api/v1/admin/updates/cancel` | Same fields to discard the prepared release before installation |
-| POST | `/api/v1/admin/updates/source` | `{"token":"<GitHub read token>"}`. An empty token disconnects GitHub |
+| POST | `/api/v1/admin/updates/source` | `{"token":"<GitHub read token>"}`. An empty token removes the stored token and restores anonymous access |
 
 The host tries a new token with GitHub first and keeps the previous one if GitHub
 refuses it. The token passes through the API in one private request file, which the
 host deletes, and is stored only in the host's restricted environment file. It is never returned,
 logged or audited. The request is refused while a release is prepared, during host
-maintenance and, except for disconnecting, until `retryAt`. The repository is read-only here: whoever publishes
+maintenance and, except for token removal, until `retryAt`. The repository is read-only here: whoever publishes
 in it can run code as root on the host, so only the host administrator can change it.
 
 GET returns 200 with a status such as the following. Release notes are plain text.
-`repository` names the update source and `connected` tells whether a token is stored.
+`repository` names the update source. `connected` means the host can use updates,
+including anonymous checks and downloads from public repositories. It does not
+guarantee access to the repository. The optional `tokenStored` flag reports whether
+a token is saved. When absent or null, older helpers require a token and
+`connected` also indicates token storage. Only older helpers report `unconfigured`.
+A missing or private repository during anonymous access gives cause `repository`,
+a rejected token gives `access` and rate limits give `limited`.
 The release, step, cause, message, timestamps, request ID and last result can be
 null. When there is no version information, `installedVersion` can also be null.
 
@@ -1210,6 +1216,7 @@ null. When there is no version information, `installedVersion` can also be null.
   "installedVersion": "0.1.1",
   "repository": "Rismondo-NET/STYRIMP",
   "connected": true,
+  "tokenStored": false,
   "release": { "version": "0.2.0", "releaseId": 42, "notes": "Improved device search." },
   "requestId": "00000000000000000000000000000001",
   "step": null,
@@ -1229,7 +1236,7 @@ null. When there is no version information, `installedVersion` can also be null.
 
 `automaticChecks` is null until the host supports the schedule. `nextCheck` is
 the next daily 03:00 UTC check after any retry delay. It is null while checks
-are disabled, disconnected or paused for installation. `lastCheck` is the last
+are disabled, unavailable or paused for installation. `lastCheck` is the last
 successful check. Enabling checks never downloads or installs a release.
 
 States are `unavailable`, `unconfigured`, `ready`, `checking`, `current`, `available`,

@@ -230,7 +230,8 @@ public sealed class UpdateRoutesTests(DatabaseFactory host) : IClassFixture<Data
         Assert.Equal(["id", "action", "enabled"], payload.EnumerateObject().Select(p => p.Name));
         Assert.False(payload.GetProperty("enabled").GetBoolean());
         Assert.Equal("schedule", payload.GetProperty("action").GetString());
-        var status = new UpdateStatus("current", "1.2.3", AutomaticChecks: true, Connected: true);
+        var status = new UpdateStatus("current", "1.2.3", AutomaticChecks: true, Connected: true, TokenStored: false);
+        Assert.Contains("Private forks", (status with { Cause = "repository" }).Message);
         Assert.True(status.NextCheck > DateTimeOffset.UtcNow);
         Assert.Equal(3, status.NextCheck!.Value.Hour);
         Assert.Null((status with { AutomaticChecks = false }).NextCheck);

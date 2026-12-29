@@ -35,11 +35,12 @@ test("progress distinguishes building, backup, trial and committed restart", () 
   assert.equal(stage({ state: "failed" }), -1)
 })
 
-test("GitHub needs one complete token, and the result names what happened", () => {
+test("adding a token validates it and removal keeps public updates available", () => {
   assert.equal(tokenError("github_pat_11AA_bb"), "")
   const result = { action: "source", state: "available", message: null }
-  assert.equal(resultText(result), "GitHub was connected.")
-  assert.equal(resultText({ ...result, state: "unconfigured" }), "GitHub was disconnected.")
+  assert.equal(resultText(result), "GitHub token saved.")
+  for (const state of ["ready", "unconfigured"]) assert.equal(resultText({ ...result, state }), "GitHub token removed.")
+  assert.deepEqual(updateActions({ state: "ready", connected: true, tokenStored: false }, 0), ["check"])
   assert.equal(resultText({ ...result, message: "GitHub refused access." }), "Changing GitHub access failed.")
   assert.equal(resultText({ action: "install", version: "0.2.0", state: "complete" }), "Installation of 0.2.0 completed.")
   for (const token of ["", "two tokens", "a'b", "x".repeat(513)])
