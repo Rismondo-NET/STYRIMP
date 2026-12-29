@@ -4,6 +4,7 @@ namespace Platform.Core.Modules.Customers;
 
 public interface IPartnerCenterAdapter
 {
+    Task<IReadOnlyCollection<PartnerCenterCustomer>> GetCustomersAsync(CancellationToken cancellationToken = default);
     Task<PartnerCenterCustomerResult> GetCustomerByTenantAsync(string tenantId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default);
@@ -19,6 +20,8 @@ public interface IPartnerCenterAdapter
     Task<PartnerCenterWriteResult> AssignDeviceProfileAsync(string customerId, string deviceId, string profileId, CancellationToken cancellationToken = default);
     Task<PartnerCenterWriteResult> DeleteDeviceAsync(string customerId, string deviceBatchId, string deviceId, CancellationToken cancellationToken = default);
 }
+
+public sealed record PartnerCenterCustomer(Guid TenantId, string? Name, string? Domain, string? Relationship);
 
 public sealed class PartnerCenterCustomerResult
 {

@@ -99,7 +99,9 @@ Open **Customers** and choose **Add customer**. Enter the customer's tenant ID a
 
 ### Find a customer's tenant ID
 
-In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.
+Open **Customers > Partner Center customers**. The list shows which tenants are already in STYRIMP. Open a row to copy the tenant ID. For a possible duplicate, compare the tenant IDs. The list changes nothing.
+
+Without it, in [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customers-dark.png">
