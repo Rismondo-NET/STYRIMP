@@ -213,7 +213,9 @@ class RestoreTests(unittest.TestCase):
             with self.subTest(number=number):
                 site.reset()
                 process = subprocess.Popen(["bash", site.root / "current/deploy/restore.sh", site.dump, site.storage, "--client-secrets", site.secrets, "--yes"],
-                                           env=dict(site.environment, DELAY="5", TEST_SECRET="x"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                           env=dict(site.environment, DELAY="5", TEST_SECRET="x"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                           # A shell job started with & ignores SIGINT and passes that on.
+                                           preexec_fn=lambda: [signal.signal(n, signal.SIG_DFL) for n in (signal.SIGINT, signal.SIGHUP)])
                 for line in process.stdout:
                     if "Bringing the copy" in line: break
                 time.sleep(1)
