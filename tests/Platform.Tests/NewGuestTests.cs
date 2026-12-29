@@ -103,6 +103,28 @@ public sealed class NewGuestTests : IAsyncLifetime
         Assert.Contains("Sign in through your organisation", await answer.Content.ReadAsStringAsync(Token));
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task Settings_count_the_guests_who_do_not_use_customer_sign_in(bool moved, int guests)
+    {
+        var admin = await host.AddPartnerAsync();
+        var customer = (await host.AddCustomerAsync()).Customer;
+        async Task<int> Count() => (await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("customers")[0].GetProperty("guests").GetInt32();
+        Assert.Equal(1, await Count());
+        await host.UseDatabaseAsync(async db =>
+        {
+            db.CustomerIdentities.Add(new CustomerIdentity
+            {
+                CustomerId = customer.Id, UserId = await db.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token),
+                TenantId = Guid.Parse(customer.TenantId), ObjectId = Guid.NewGuid(), GuestKey = Guid.NewGuid().ToString("D"),
+                GuestHomeTenant = customer.TenantId, GuestBlocked = moved, Status = IdentityState.Revoked
+            });
+            return await db.SaveChangesAsync(Token);
+        });
+        Assert.Equal(guests, await Count());
+    }
+
     [Fact]
     public async Task Only_an_administrator_changes_the_switch_and_every_change_is_counted_and_recorded()
     {

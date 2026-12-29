@@ -4,7 +4,9 @@ Use this guide in the **partner directory**. The aim is to let customer guests
 use STYRIMP with multifactor authentication (MFA), block other resources in
 that directory and block legacy sign-in even to STYRIMP.
 
-**STYRIMP does not check or change these settings today.** This guide follows
+**STYRIMP does not check or change these settings today.** **Settings > Customer sign-in** shows how many guests
+still use this sign-in. For them STYRIMP checks the customer, the role and the modules on every request. It cannot
+tell what else they can open in your directory. This guide follows
 Microsoft documentation. No live tenant was used. While **Settings > Customer sign-in > New guests**
 is on, a first sign-in can already activate customer access. Turn it on only
 while you add guests. Use a test customer with no real data.

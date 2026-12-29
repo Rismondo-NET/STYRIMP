@@ -39,7 +39,10 @@ internal static class CustomerSignInAdminRoutes
                                    {
                                        c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
                                        approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
-                                       oldestPendingAt = count.Oldest
+                                       oldestPendingAt = count.Oldest,
+                                       // Everyone linked to the customer who was not moved to customer sign-in, or was moved back.
+                                       guests = db.Users.Count(u => u.CustomerId == c.Id &&
+                                           !db.CustomerIdentities.Any(i => i.UserId == u.Id && (i.GuestKey == null || i.GuestBlocked)))
                                    }).ToListAsync(token);
             return Results.Ok(new
             {

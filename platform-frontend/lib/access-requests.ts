@@ -6,7 +6,7 @@ export function consentAddress(tenantId: string | undefined, clientId: string | 
 
 export type SignInCustomer = {
   id: string; name: string; status: string; enabled: boolean; paused: boolean
-  pending: number; approved: number; oldestPendingAt: string | null
+  pending: number; approved: number; guests: number; oldestPendingAt: string | null
 }
 export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
 export type Person = {

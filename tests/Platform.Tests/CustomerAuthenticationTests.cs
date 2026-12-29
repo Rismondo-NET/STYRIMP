@@ -92,6 +92,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
             var entry = summary.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == customer.Id);
             Assert.Equal(pending, entry.GetProperty("pending").GetInt32());
             Assert.Equal(approved, entry.GetProperty("approved").GetInt32());
+            Assert.Equal(1 - approved, entry.GetProperty("guests").GetInt32());
             Assert.Equal(pending == 0, entry.GetProperty("oldestPendingAt").ValueKind == JsonValueKind.Null);
         }
         await Counts(1, 0);

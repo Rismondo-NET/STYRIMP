@@ -14,7 +14,10 @@ import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import { buildLinks } from "@/lib/navigation"
 import { consentAddress, signInPath, read, post, type SignInCustomer, type SignInSettings } from "@/lib/access-requests"
+import { sourceLink } from "@/lib/source"
 import styles from "@/components/GeneralSettings.module.css"
+
+const guestGuide = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/GUEST-ISOLATION.md"
 
 export function useSettings(request: typeof fetch) {
   return useQuery({ queryKey: ["customer-sign-in"], retry: false, refetchOnWindowFocus: false,
@@ -80,6 +83,9 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       setBusy(false)
     }
   }
+  // Guests of a suspended customer are refused.
+  const withGuests = data?.customers.filter(c => c.guests && c.status === "active") ?? []
+  const guestCount = withGuests.reduce((sum, c) => sum + c.guests, 0)
   const configured = data?.configured && app?.configured && !app.unreadable
   const state = (c: SignInCustomer) => c.status !== "active" ? "Suspended" : c.paused ? "Paused" : c.enabled ? "On" : "Off"
   const affected = selected && selected.status === "active" && !selected.paused && data?.configured ? selected.approved : 0
@@ -120,6 +126,11 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
           <input type="checkbox" role="switch" className="customers-switch" aria-label="New guests" aria-describedby="new-guests-hint" checked={data.newGuests}
             disabled={busy || (!data.newGuests && data.paused)} onChange={() => setGuests(!data.newGuests)} />
         </label>
+        {guestCount > 0 && <div className={styles.section}>
+          <p><strong>{guestCount === 1 ? "1 guest of 1 customer still signs in" : `${guestCount} guests of ${withGuests.length} customer${withGuests.length === 1 ? "" : "s"} still sign in`} through your directory.</strong> STYRIMP
+            checks their customer, role and modules on every request. It has not checked what else they can open in your directory.</p>
+          <p>Move them to customer sign-in when you approve their request, or <a className="summary-link" href={guestGuide} target="_blank" rel="noreferrer">restrict guest access in Entra</a>.</p>
+        </div>}
       </section>
       <section className={styles.panel}>
         <h2>Sign-in by customer</h2>
@@ -140,12 +151,13 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
               checked={c.enabled} onChange={() => select(c)} /> },
           { key: "pending", label: "Pending", width: 135, min: 100, max: 250, text: c => String(c.pending), sort: c => c.pending },
           { key: "approved", label: "Approved", width: 145, min: 110, max: 250, text: c => String(c.approved), sort: c => c.approved },
+          { key: "guests", label: "Guests", width: 120, min: 90, max: 250, text: c => String(c.guests), sort: c => c.guests },
         ]}
         details={c => {
           const consent = configured && consentAddress(tenants.get(c.id), app?.clientId)
           return <>
             <p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
-            <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved</p>
+            <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved · {c.guests} through guest sign-in</p>
             {configured && (consent ? <>
               <p>Administrator consent link</p>
               <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label={`consent link for ${c.name}`} /></div>
