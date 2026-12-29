@@ -23,7 +23,7 @@ type Props<T> = {
   rows: T[]
   columns: Column<T>[]
   defaults: Layout
-  identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy: string }
+  identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
   category: Choice & { counts: Record<string, number>; initial: string }
   filters: Choice[]
   search: string
@@ -36,6 +36,9 @@ type Props<T> = {
   order?: { sort: InventorySort; change: (sort?: InventorySort) => void }
   actions?: (row: T, close: () => void) => ReactNode
   onSelectedView?: (enabled: boolean) => void
+  initialSort?: InventorySort
+  /** The row whose details are open at the start, for a link to one item. */
+  opened?: string
 }
 
 export function CopyValue({ value, label }: { value: string; label: string }) {
@@ -172,8 +175,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const [localLayout, setLayout] = useState<Layout>()
   const layout = localLayout ?? parseLayout(saved, columns, defaults)
   const [editing, setEditing] = useState(false)
-  const [active, setActive] = useState<string>()
-  const [localSort, setLocalSort] = useState<InventorySort>()
+  const [active, setActive] = useState(props.opened)
+  const [localSort, setLocalSort] = useState(props.initialSort)
   const sort = order?.sort ?? localSort
   const setSort = order?.change ?? setLocalSort
   const [limit, setLimit] = useState(pageSize)
@@ -309,7 +312,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           event.currentTarget.querySelector<HTMLButtonElement>("[aria-haspopup=dialog]")?.focus({ preventScroll: true })
           setActive(row.id)
         }}>
-          <td><label><input type="checkbox" aria-label={`Select ${identity.copy ? name : row.id}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
+          <td><label><input type="checkbox" aria-label={`Select ${identity.copy === "" ? row.id : name}`} checked={selected.has(row.id)} onChange={event => select([row], event.target.checked)} /></label></td>
           <td>
             <div className={styles.identity}>
               {identity.icon}

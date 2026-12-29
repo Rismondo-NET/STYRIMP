@@ -34,7 +34,7 @@ export default async function AdminOrdersRoute(props: {
     const query = requestId ? `?requestId=${encodeURIComponent(requestId)}` : ""
     const { data } = await loadOptionalJson<PartnerRequestList>(`/api/v1/admin/requests${query}`)
     return <PortalShell variant="admin" active="orders" allCustomers {...shell}>
-      <OrdersPage key={`all:${requestId}`} audience="admin" allCustomers initialActions={data?.items ?? null}
+      <OrdersPage userId={me.userId} key={`all:${requestId}`} audience="admin" allCustomers initialActions={data?.items ?? null}
         requestId={requestId} finishedLimit={data?.finishedTruncated ? data.finishedLimit : undefined} />
     </PortalShell>
   }
@@ -54,7 +54,7 @@ export default async function AdminOrdersRoute(props: {
     roles: me.roles, licensesEnabled: true, commerceMode: customer.licensesCommerceMode,
   })
   return <PortalShell variant="admin" active="orders" allCustomers {...shell}>
-    <OrdersPage key={`${customer.id}:${requestId}`} audience="admin" initialActions={requests.data}
+    <OrdersPage userId={me.userId} key={`${customer.id}:${requestId}`} audience="admin" initialActions={requests.data}
       requestId={requestId} subscriptions={subscriptions.data ?? []}
       newOrderHref={canOrder ? buildLinks({ variant: "admin", roles: me.roles, customerId }).licenses : undefined} />
   </PortalShell>

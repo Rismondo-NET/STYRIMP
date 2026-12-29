@@ -8,6 +8,7 @@ import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import RequestsTable, { type RequestItem, type RequestSender } from "./RequestsTable"
 
 type Props = {
+  userId: string
   audience: "admin" | "customer"
   initialActions: RequestItem[] | null
   subscriptions?: LicenseSubscriptionSummaryItem[]
@@ -19,7 +20,7 @@ type Props = {
   send?: RequestSender
 }
 
-export default function OrdersPage({ audience, initialActions, subscriptions, requestId, newOrderHref, azure, allCustomers, finishedLimit, send }: Props) {
+export default function OrdersPage({ userId, audience, initialActions, subscriptions, requestId, newOrderHref, azure, allCustomers, finishedLimit, send }: Props) {
   const [actions, setActions, loaded] = useRequestList(initialActions)
   const params = useSearchParams()
   const waiting = actions.filter(awaitsApproval).length
@@ -37,8 +38,8 @@ export default function OrdersPage({ audience, initialActions, subscriptions, re
     </header>
     <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>
     {finishedLimit && <p className="license-console-operational-note">Showing the latest {finishedLimit} finished requests{requestId ? " and the linked request if available" : ""}. Choose a customer for the full history.</p>}
-    {loaded ? <RequestsTable azure={azure} audience={audience} actions={actions} updateRequests={setActions} subscriptions={subscriptions}
-      requestId={requestId} view={{ status: params.get("status"), search: params.get("search"), keep: keepInAddress }} allCustomers={allCustomers} send={send} />
+    {loaded ? <RequestsTable userId={userId} azure={azure} audience={audience} actions={actions} updateRequests={setActions} subscriptions={subscriptions}
+      requestId={requestId} view={{ status: params.get("status"), search: params.get("search"), type: params.get("type"), keep: keepInAddress }} allCustomers={allCustomers} send={send} />
       : <div className="notice-banner notice-banner-error" role="alert">Requests could not be loaded. Reload the page to try again.</div>}
   </div>
 }
