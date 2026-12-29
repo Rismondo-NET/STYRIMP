@@ -4,8 +4,10 @@ STYRIMP includes or is built with the libraries below. Each keeps its own licens
 library are the texts that apply to it. Where a package names its license without including the text,
 the published text of that license is printed with the copyright line of the package.
 
-The Hangfire libraries are unmodified, separate DLL files in the API image, so you can replace them. Their
-source: https://github.com/HangfireIO/Hangfire and https://github.com/hangfire-postgres/Hangfire.PostgreSql.
+The Hangfire libraries are unmodified, separate DLL files in the API image, so you can replace them.
+The matching sources are available at:
+Hangfire.PostgreSql 1.21.1  https://github.com/hangfire-postgres/Hangfire.PostgreSql/tree/e0a4001c6627695d61a0eea19d4403882e4cea34
+Hangfire 1.8.25  https://github.com/HangfireIO/Hangfire/tree/1d4778c23410b365b5f9ce35458202efe0b0f3ea
 
 ====================================================================================================
 Web server and pages

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for release_check.py with small synthetic trees."""
-import hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
 from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 from pathlib import Path
@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import release_check as r
 import ci
 import publish
+import image_sources as sources
 
 
 class ReleaseCheck(unittest.TestCase):
@@ -165,6 +166,7 @@ class ReleaseCheck(unittest.TestCase):
             self.assertEqual({"frontend", "images"}, ci.selected([name]))
         self.assertEqual(set(ci.PATHS), ci.selected(["docs/INSTALL.md", "unknown/input"]))
         self.assertEqual(set(), ci.selected(["docs/INSTALL.md", ".github/ISSUE_TEMPLATE/bug.yml"]))
+        self.assertEqual(set(), ci.selected(["tools/image_sources.py", "tools/image-sources.lock"]))
         for name in (".gitattributes", "nested/.gitattributes", "tools/release_check.py"):
             self.assertIn("images", ci.selected([name]))
 
@@ -256,6 +258,118 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual([], r.check_tree(self.tree))
 
 
+class ImageSources(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.cache = sources.Cache(self.root)
+        self.archive = self.root / "sources.tar"
+        self.row = dict(name="example", source=["debian", "example", "1"], notice="notices/example")
+        self.images = {"web": dict(digest="sha256:" + "a" * 64, packages=[self.row])}
+        self.enterContext(patch.object(sources, "inventory", return_value=(self.images, {"notices/example": b"MIT"})))
+        sources.collect(self.cache, None)
+        checksum = hashlib.sha256(b"source").hexdigest()
+        self.files = {"example_1.dsc": f"Source: example\nVersion: 1\nChecksums-Sha256:\n {checksum} 6 file.tar\n".encode(),
+                      "file.tar": b"source"}
+        self.enterContext(patch.object(sources, "source_files", side_effect=lambda cache, src:
+                                       {"MIT.txt": b"MIT"} if src[0] == "github" else self.files))
+        sources.fetch(self.cache)
+        sources.bundle(self.cache, self.archive)
+
+    def test_repeatable(self):
+        sources.verify(self.archive, None)
+        first = self.archive.read_bytes()
+        sources.bundle(self.cache, self.archive)
+        self.assertEqual(first, self.archive.read_bytes())
+
+    def test_missing_source_even_with_new_sums(self):
+        del self.files["file.tar"]
+        sources.fetch(self.cache)
+        sources.bundle(self.cache, self.archive)
+        with self.assertRaisesRegex(ValueError, "Missing source"):
+            sources.verify(self.archive, None)
+
+    def test_wrong_checksum(self):
+        self.archive.write_bytes(self.archive.read_bytes().replace(b"source\x00", b"broken\x00"))
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            sources.verify(self.archive, None)
+
+    def test_changed_digest(self):
+        self.images["web"]["digest"] = "sha256:" + "b" * 64
+        with self.assertRaisesRegex(ValueError, "digest"):
+            sources.verify(self.archive, None)
+
+    def test_missing_license(self):
+        (self.root / "notices.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "Missing license text"):
+            sources.bundle(self.cache, self.archive)
+
+    def test_unsafe_archive_paths_and_links(self):
+        for path in ("../escape", "/absolute", "a/../outside", "link"):
+            with tarfile.open(self.archive, "w") as archive:
+                entry = tarfile.TarInfo(path)
+                if path == "link":
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = "/outside"
+                archive.addfile(entry)
+            with self.assertRaisesRegex(ValueError, "Unsafe archive path|Invalid archive entry"):
+                sources.verify(self.archive, None)
+
+    def test_static_sources_are_required(self):
+        for field in ("Built-Using", "Static-Built-Using"):
+            self.row[field] = [["debian", "static", "1"]]
+            sources.collect(self.cache, None)
+            with self.assertRaisesRegex(ValueError, "Missing source"):
+                sources.bundle(self.cache, self.archive)
+            del self.row[field]
+
+
+class ImagePackages(unittest.TestCase):
+    def packages(self, status, image="web"):
+        files = {"var/lib/dpkg/status": status.encode(), "usr/share/doc/a/copyright": b"License: MIT\n"}
+        found = []
+        try:
+            for row in sources.packages(image, files, {}, {}):
+                found.append(row)
+        except (ValueError, KeyError) as error:
+            if "third-party-licenses" not in str(error):
+                raise
+        return found
+
+    def test_only_removed_packages_are_skipped(self):
+        for state in ("install ok installed", "hold ok installed"):
+            self.assertEqual(["a"], [p["name"] for p in self.packages(f"Package: a\nStatus: {state}\nVersion: 1\n")])
+        for state in ("deinstall ok config-files", "purge ok not-installed"):
+            self.assertEqual([], self.packages(f"Package: a\nStatus: {state}\n"))
+        for state in ("install ok half-configured", "install ok unpacked", "install reinstreq installed", ""):
+            with self.assertRaisesRegex(ValueError, "not completely installed"):
+                self.packages(f"Package: a\nStatus: {state}\nVersion: 1\n")
+
+    def test_built_using_uses_the_archive_of_the_package(self):
+        entry = "Package: a\nStatus: install ok installed\nVersion: 1\nStatic-Built-Using: {} (= 2)\n"
+        for image, kind in (("api", "ubuntu"), ("web", "debian")):
+            self.assertEqual([[kind, "rust-x", "2"]], self.packages(entry.format("rust-x"), image)[0]["Static-Built-Using"])
+        with self.assertRaisesRegex(ValueError, "need review"):
+            self.packages(entry.format("golang-x"))
+
+    def test_locked_images_have_pinned_sources(self):
+        lock = json.loads((sources.ROOT / "deploy/images.lock").read_text())
+        for image, digest in lock["platforms"]["linux/amd64"].items():
+            sources.pinned({"postgres": "postgres", "caddy": "caddy-docker"}[image.split(":")[0]], digest)
+        with self.assertRaisesRegex(ValueError, "Pin sources for node 99.0.0"):
+            sources.pinned("node", "99.0.0")
+
+    def test_backslash_in_image_path(self):
+        def tar(name):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as archive:
+                archive.addfile(tarfile.TarInfo(name))
+            return raw.getvalue()
+        sources.layer({}, tar("etc/system-a\\x2db.slice"))
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            sources.layer({}, tar("etc/..\\/../../x"))
+
+
 class Publication(unittest.TestCase):
     tag = "v1.2.3"
     commit = "a" * 40
@@ -264,9 +378,10 @@ class Publication(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for directory, name in (("dist", "styrimp-1.2.3.tar.gz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz")):
+        for directory, name in (("dist", "styrimp-1.2.3.tar.gz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz"),
+                                ("images", "styrimp-sources-1.2.3-amd64.tar")):
             archive = self.root / directory / name
-            archive.parent.mkdir()
+            archive.parent.mkdir(exist_ok=True)
             archive.write_bytes(b"fixture")
             archive.with_name(name + ".sha256").write_text(hashlib.sha256(b"fixture").hexdigest() + "  " + name + "\n")
         self.reset()
@@ -283,7 +398,7 @@ class Publication(unittest.TestCase):
             self.assertEqual(args[0], "create")
             tag = args[1]
             self.assertIn("--draft", args)
-            files = [Path(name) for name in args[2:4]]
+            files = [Path(name) for name in args[2:args.index("--draft")]]
             assets = [dict(name=f.name, state="uploaded", digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]
             self.releases[tag] = dict(id=len(self.releases) + 1, tag_name=tag, target_commitish=args[args.index("--target") + 1],
                                       draft=True, prerelease="--prerelease" in args, assets=assets)
@@ -372,6 +487,18 @@ class Publication(unittest.TestCase):
         self.releases["v1.10.0"] = dict(id=99, tag_name="v1.10.0", target_commitish="main", draft=False, prerelease=True, assets=[])
         self.run_release()
         self.assertEqual(self.writes[-1], "publish v1.2.3")
+
+    def test_companion_needs_both_archives_and_checksums(self):
+        folder = self.root / "images"
+        for path in list(folder.iterdir()):
+            saved = path.rename(self.root / path.name)
+            with self.assertRaises(SystemExit):
+                self.run_release()
+            saved.rename(path)
+        (folder / "extra").write_bytes(b"unexpected")
+        with self.assertRaises(SystemExit):
+            self.run_release()
+        self.assertEqual([], self.writes)
 
     def test_public_release_needs_no_image_artifact(self):
         (self.root / "images").rename(self.root / "unavailable")
