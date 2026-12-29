@@ -22,10 +22,9 @@ export default async function CustomerOrdersRoute({ searchParams }: {
     billingEnabled: access.billingEnabled, autopilotEnabled: access.autopilotEnabled }
   const { requestId } = await searchParams
   if (customerCanView(me.roles, "licenses") && !access.licensesEnabled && access.azureEnabled) {
-    if (!requestId) redirect("/azure#requests")
     const requests = await loadOptionalJson<LicenseCommerceActionSummary[]>(
       `/api/v1/customers/${encodeURIComponent(me.customerId)}/azure/actions`)
-    return <PortalShell variant="customer" active="azure" {...shell}>
+    return <PortalShell variant="customer" active="orders" {...shell}>
       <OrdersPage userId={me.userId} key={`${me.customerId}:${requestId}`} audience="customer" initialActions={requests.data} requestId={requestId} azure />
     </PortalShell>
   }
@@ -35,7 +34,7 @@ export default async function CustomerOrdersRoute({ searchParams }: {
         <p className="empty-panel-title">Orders are not available</p>
         <p className="empty-panel-copy">{!customerCanView(me.roles, "licenses") ? outsideRole
           : access.moduleError ? "Access could not be checked. Reload the page to try again."
-          : <>Licenses are not enabled. <ModuleAccessHint roles={me.roles} /></>}</p>
+          : <>Licenses and Azure are not enabled. <ModuleAccessHint roles={me.roles} /></>}</p>
       </div>
     </PortalShell>
   }

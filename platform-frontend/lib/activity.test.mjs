@@ -42,7 +42,7 @@ test("links go to the row’s own customer and respect roles and module access",
   assert.equal(activityHref({ ...admin, roles: ["Partner.Admin"] }, { destination: "updates" }), "/msp/settings/updates?customerId=a")
   assert.equal(activityHref(viewer, request), undefined)
   assert.equal(activityHref({ ...viewer, licensesEnabled: true }, request), "/orders")
-  assert.equal(activityHref({ ...viewer, azureEnabled: true }, request), "/azure#requests")
+  assert.equal(activityHref({ ...viewer, azureEnabled: true }, request), "/orders")
   assert.equal(activityHref({ ...viewer, azureEnabled: true }, { destination: "subscriptions" }), undefined)
   assert.equal(activityHref(viewer, { destination: "devices" }), undefined)
   assert.equal(activityHref({ ...viewer, autopilotEnabled: true }, { destination: "devices" }), "/devices/autopilot/devices")
@@ -63,7 +63,7 @@ test("live requests open the matching order and started events are named", () =>
   const item = { destination: "orders", customerId: "b", requestId: "id&x" }
   assert.equal(activityHref({ variant: "admin", roles: ["Partner.Admin"] }, item), "/msp/orders?customerId=b&requestId=id%26x")
   assert.equal(activityHref({ variant: "customer", licensesEnabled: true, roles: ["Customer.Viewer"] }, item), "/orders?requestId=id%26x")
-  assert.equal(activityHref({ variant: "customer", azureEnabled: true, roles: ["Customer.Viewer"] }, item), "/azure?requestId=id%26x#requests")
+  assert.equal(activityHref({ variant: "customer", azureEnabled: true, roles: ["Customer.Viewer"] }, item), "/orders?requestId=id%26x")
   assert.equal(results.requested, "Started")
   assert.throws(() => activityPath("admin", null, "from=31.02.2026"), RangeError)
 })

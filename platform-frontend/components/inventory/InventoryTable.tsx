@@ -26,6 +26,14 @@ type Props<T> = {
   rows: T[]
   /** Server count when only a page of matching rows has loaded. */
   total?: number
+  server?: {
+    loading: boolean
+    failure: string
+    nextCursor: string | null
+    more: () => void
+    retry: () => void
+    exportControl: (keys: string[]) => ReactNode
+  }
   columns: Column<T>[]
   defaults: Layout
   identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
@@ -175,7 +183,7 @@ function subscribe(listener: () => void) {
 }
 
 export function InventoryTable<T extends { id: string }>(props: Props<T>) {
-  const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order } = props
+  const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order, server } = props
   const saved = useSyncExternalStore(subscribe, () => {
     try { return localStorage.getItem(storageKey) } catch { return null }
   }, () => null)
@@ -183,6 +191,11 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const layout = localLayout ?? parseLayout(saved, columns, defaults)
   const [editing, setEditing] = useState(false)
   const [active, setActive] = useState(props.opened)
+  const [lastOpened, setLastOpened] = useState(props.opened)
+  if (server && props.opened && lastOpened !== props.opened) {
+    setLastOpened(props.opened)
+    setActive(props.opened)
+  }
   const [localSort, setLocalSort] = useState(props.initialSort)
   const sort = order?.sort ?? localSort
   const setSort = order?.change ?? setLocalSort
@@ -232,7 +245,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     return sort && column ? sortRows(rows, column.sort ?? column.text, sort.descending) : rows
   }, [columns, rows, sort, order])
   const results = only ? selection?.rows ?? ordered.filter(row => selected.has(row.id)) : ordered
-  const shown = results.slice(0, limit)
+  const shown = server && !only ? results : results.slice(0, limit)
   const all = shown.length > 0 && shown.every(row => selected.has(row.id))
   function select(targets: T[], checked: boolean) {
     const next = new Set(selected)
@@ -244,17 +257,20 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     else setSelected(next)
     if (!next.size) setOnly(false)
   }
+  const paged = Boolean(server && !only)
+  const loadNext = !only && server?.nextCursor && !server.loading && !server.failure ? server.more : undefined
   useEffect(() => {
-    if (!space || limit >= results.length) return
+    if (!space || (paged ? !loadNext : limit >= results.length)) return
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         observer.disconnect()
-        setLimit(n => n + pageSize)
+        if (loadNext) loadNext()
+        else setLimit(n => n + pageSize)
       }
     }, { rootMargin: "400px" })
     observer.observe(end.current!)
     return () => observer.disconnect()
-  }, [limit, results.length, query, space])
+  }, [limit, results.length, query, space, paged, loadNext])
 
   const selectable = props.selectable !== false
   const reserved = selectable ? 82 : 38
@@ -270,6 +286,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       requestAnimationFrame(() => surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true }))
   }
   return <div className={styles.root} ref={surface}>
+    {server?.exportControl(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
       <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
@@ -351,8 +368,14 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
         </tr>
       }}</InventoryBody>
     </table>}
-    {space > 0 && !shown.length && props.empty}
-    <div ref={end} role="status" hidden={!space}>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</div>
+    {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
+    {server?.failure && <div role="alert">Could not load {noun}. <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
+    <div ref={end} role="status" hidden={!space}>
+      {server && !only ? <>
+        {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}
+        {server.loading ? `Loading ${noun}...` : !server.failure && !server.nextCursor ? "End of results." : null}
+      </> : <>{shown.length} of {only ? results.length : props.total ?? results.length} {noun}</>}
+    </div>
     {editing && <Editor columns={columns} defaults={defaults} layout={layout} apply={apply} close={() => setEditing(false)} />}
     {item && <Drawer title={columns[0].text(item) || "Details"} close={close} footer={<>
       <Button variant="outline" onClick={close}>Close</Button>{props.actions?.(item, () => setActive(undefined))}

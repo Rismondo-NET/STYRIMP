@@ -11,8 +11,6 @@ import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 
 export const dynamic = "force-dynamic"
 
-type PartnerRequestList = { items: RequestItem[]; finishedTruncated: boolean; finishedLimit: number }
-
 export default async function AdminOrdersRoute(props: {
   searchParams: Promise<{ customerId?: string | string[]; requestId?: string }>
 }) {
@@ -31,11 +29,11 @@ export default async function AdminOrdersRoute(props: {
 
   const { requestId } = await props.searchParams
   if (!customer) {
-    const query = requestId ? `?requestId=${encodeURIComponent(requestId)}` : ""
-    const { data } = await loadOptionalJson<PartnerRequestList>(`/api/v1/admin/requests${query}`)
+    // A damaged link still opens the list.
+    const linked = requestId && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId) ? requestId : undefined
     return <PortalShell variant="admin" active="orders" allCustomers {...shell}>
-      <OrdersPage userId={me.userId} key={`all:${requestId}`} audience="admin" allCustomers initialActions={data?.items ?? null}
-        requestId={requestId} finishedLimit={data?.finishedTruncated ? data.finishedLimit : undefined} />
+      <OrdersPage userId={me.userId} key={`all:${linked}`} audience="admin" allCustomers initialActions={null}
+        requestId={linked} />
     </PortalShell>
   }
 

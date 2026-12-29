@@ -736,6 +736,8 @@ dates include only visible requests.
 | POST | `/api/v1/customers/{customerId}/{module}/actions` | Customer.LicenseManager or Customer.Admin. Returns the new summary |
 | POST | `/api/v1/customers/{customerId}/{module}/actions/{actionId}/cancel` | Customer.Admin, or the creator while still Customer.LicenseManager, may withdraw a waiting request. No body required |
 | GET | `/api/v1/admin/requests` | Exact Partner.Admin. License and Azure requests across active customers |
+| GET | `/api/v1/admin/requests/page` | Exact Partner.Admin. Filtered page across active customers |
+| GET | `/api/v1/admin/requests/export` | Exact Partner.Admin. Audited CSV of all matching requests across active customers |
 | GET | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin. Same list |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions` | Partner.Admin |
 | POST | `/api/v1/admin/customers/{customerId}/{module}/actions/{actionId}/decision` | Exact Partner.Admin. Returns the updated summary |
@@ -749,6 +751,33 @@ included. The list includes the latest 500 finished requests (`executed`,
 of finished requests exceeds `finishedLimit`. An optional `requestId` (UUID)
 also includes that request if older and still available for an active customer.
 Select one customer to read its full history through the existing actions route.
+
+The all-customers Orders page uses `/api/v1/admin/requests/page`. Its response is
+`{ items, nextCursor, total, counts, linked }`. Each page contains up to 50 partner
+summaries with `customerName`. The following optional parameters also apply to export.
+
+- `status` selects `open` (default, waiting or approved), `pending_approval` (including
+  legacy waiting states), `approved`, `executed`, `rejected`, `cancelled`, `failed` or `all`.
+  `counts` includes each category after applying type and search. `total` is the selected category count.
+- `type` selects one action type listed below. An empty value includes every type.
+- `search` takes up to 256 characters without control characters and matches a literal substring
+  ignoring case in the customer, request title, action label, requester, subscription, offer or SKU ID,
+  request note or most recent decision note.
+- `sort` accepts `updated` (default), `created`, `request`, `customer`, `status`, `quantity` or
+  `creator`. `direction` accepts `desc` (default) or `asc`. Ties always use ascending request ID.
+
+Only the page endpoint accepts `requestId` and `cursor`. `requestId`, a UUID,
+looks up a separate `linked` summary for an active customer, even outside the filter.
+Otherwise `linked` is null. Pass the opaque `nextCursor` unchanged (up to 4,096 characters)
+with the same filters and order. Null ends the list. Each page uses a consistent database
+snapshot. Later pages reflect later changes. A server restart expires cursors. Then start again without one.
+Invalid, duplicate or unknown parameters and mismatched cursors return 400.
+
+Export requires `columns`, a comma-separated list of distinct sort keys or `actions` in the
+desired order. The CSV uses those keys as headers, UTC timestamps, normalized status codes
+and spreadsheet formula protection. It includes all matches in sort order up to 10,000 rows.
+Above that limit it returns 400 and asks for narrower filters. A successful export records
+`licenses.requests.exported` with the columns, row count, type, status and whether search was used.
 
 Creation accepts `actionType` and optional `confirmationNote` (up to 2,000 characters).
 A license `buy` needs `targetOfferId` or `targetSkuId` and positive `requestedQuantity`.
@@ -870,7 +899,7 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 - Partner console pages live under `/msp/…`. Old `/admin/…` page addresses answer GET and HEAD with a temporary redirect (307) to the same path under `/msp`, query kept; other methods are not forwarded. `/api/v1/admin/…` is unchanged.
 - Admin license console page: `/msp/licenses`
 - Customer license page: `/licenses`
-- Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. With only Azure enabled, the linked customer page reads the Azure actions list alone. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
+- Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. Orders appears with either Licenses or Azure enabled. With only Azure enabled, Orders reads the Azure actions list alone. Existing `/azure#requests` links still open the Azure request list. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
 - `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
 - `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
 - Admin customer proxies:

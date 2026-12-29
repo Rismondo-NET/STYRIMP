@@ -12,3 +12,10 @@
 @media (max-width: 1150px) {
   .actions button, .dialog button { min-height: 44px; }
 }
+.requests :global(.license-pill) { white-space: normal; line-height: 1.35; max-width: 100%; }
+.export { display: grid; justify-items: end; gap: 4px; font-size: var(--font-size-label); color: var(--muted-foreground); }
+@media (max-width: 700px) {
+  .requests dialog:not(.dialog) { width: 100%; }
+  .requests :is(button, summary, select) { min-height: 44px; }
+  .export { justify-items: start; }
+}
