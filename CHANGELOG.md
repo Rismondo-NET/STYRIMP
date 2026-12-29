@@ -2,6 +2,21 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.6 · 29.12.2026
+
+Coming from 0.4.4 or earlier? First read "Before you update" [in the notes of 0.4.5](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.6/CHANGELOG.md#045--29122026). Coming from 0.4.2 or earlier? Read [the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.6/CHANGELOG.md#043--29122026) as well.
+
+### New
+
+- **Set up the app for customer sign-in in the console.** **Settings > Customer sign-in** leads through the steps in Microsoft Entra and shows the redirect addresses to copy. STYRIMP checks the app ID and secret before it saves them encrypted. No restart and no change on the server is needed. The secret also appears under **Client secrets**, with a warning 30 days before it expires.
+- **One Orders page for all customers that loads while you scroll.** Search, filters, numbers and export cover every request, not only the latest 500 finished ones.
+- **Orders for every customer role** that may see licenses or Azure. People with Azure alone were sent to the Azure page before.
+- **The customer portal can have its own address**, for example `portal.example.com`, while the console stays where it is. This is optional and set in [Settings > General](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.6/docs/INSTALL.md#optional-customer-host-name).
+
+### Fixed
+
+- Device names use the same font as the rest of the page.
+
 ## 0.4.5 · 29.12.2026
 
 Coming from 0.4.2 or earlier? First read "Before you update" [in the notes of 0.4.3](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.5/CHANGELOG.md#043--29122026).
