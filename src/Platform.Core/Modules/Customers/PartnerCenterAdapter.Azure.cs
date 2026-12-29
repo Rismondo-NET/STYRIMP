@@ -57,7 +57,7 @@ public sealed partial class PartnerCenterAdapter
                     }
                 }
 
-                page = NextAzurePage(path, root, response.ContinuationToken);
+                page = NextPage(path, root, response.ContinuationToken, UnreadableEntitlements);
                 if (page is not null && (length == 0 || results.Count >= expectedTotal))
                 {
                     throw UnreadableEntitlements();
@@ -71,57 +71,6 @@ public sealed partial class PartnerCenterAdapter
 
         if (expectedTotal is not null && results.Count != expectedTotal) throw UnreadableEntitlements();
         return results.Values;
-    }
-
-    private (string Path, string? Token)? NextAzurePage(string path, JsonElement root, string? token)
-    {
-        void AddToken(string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl) || (token is not null && token != value))
-            {
-                throw UnreadableEntitlements();
-            }
-            token = value;
-        }
-
-        if (token is not null) AddToken(token);
-        if (root.TryGetProperty("continuationToken", out var bodyToken) && bodyToken.ValueKind != JsonValueKind.Null)
-        {
-            AddToken(bodyToken.GetString());
-        }
-
-        var query = "";
-        if (root.TryGetProperty("links", out var links) && links.ValueKind != JsonValueKind.Null
-            && links.TryGetProperty("next", out var next) && next.ValueKind != JsonValueKind.Null)
-        {
-            // Never forward an arbitrary URL, method or headers with the integration token.
-            var expected = new Uri(_partnerCenterApiUrl + path);
-            var uri = ReadId(next, "uri");
-            if (uri is null || !Uri.TryCreate(expected, uri, out var target)
-                || target.Scheme != expected.Scheme || target.Authority != expected.Authority
-                || target.UserInfo.Length != 0 || target.Fragment.Length != 0
-                || !(target.AbsolutePath.Equals(expected.AbsolutePath, StringComparison.OrdinalIgnoreCase)
-                    || target.AbsolutePath.Equals(path, StringComparison.OrdinalIgnoreCase))
-                || (next.TryGetProperty("method", out var method) && method.GetString() != "GET"))
-            {
-                throw UnreadableEntitlements();
-            }
-
-            query = target.Query;
-            if (next.TryGetProperty("headers", out var headers))
-            {
-                foreach (var header in headers.EnumerateArray())
-                {
-                    if (!string.Equals(ReadId(header, "key"), "MS-ContinuationToken", StringComparison.OrdinalIgnoreCase))
-                        throw UnreadableEntitlements();
-                    AddToken(ReadId(header, "value"));
-                }
-            }
-            if (query.Length == 0 && token is null) throw UnreadableEntitlements();
-        }
-
-        if (token is not null && query.Length == 0) query = "?seekOperation=Next";
-        return query.Length == 0 ? null : (path + query, token);
     }
 
     private static PartnerCenterApiException UnreadableEntitlements() =>
