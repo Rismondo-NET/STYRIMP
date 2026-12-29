@@ -474,6 +474,11 @@ or replace the name with `--clear`.
 
 ## Operations
 
+> [!WARNING]
+> **Version 0.4.2 and earlier can lose all data during a restore.** Their `restore.sh` deletes the current
+> database before it knows that the backup is complete. Update first, then restore. If you cannot update,
+> follow [Restore with 0.4.2 and earlier](#restore-with-042-and-earlier) before you start.
+
 New backups use `styrimp-` in both layouts. The inventory, collision checks,
 retention and restore accept both prefixes. In each restore example, replace
 the timestamp with the actual UTC timestamp and use `prefix=skye` for older
@@ -530,7 +535,9 @@ If `restore.sh` reports **Data of another restore is still present** and there i
 restore, it found a database or `.restore-` entries that it did not create. It never removes them. Find
 out what they contain, move them away and start again.
 
-**Version 0.4.2 and earlier** delete the current database before they know that the backup is complete.
+#### Restore with 0.4.2 and earlier
+
+These versions delete the current database before they know that the backup is complete.
 A damaged backup then leaves STYRIMP without data. Update before you restore. If you cannot update,
 first put the set you want to restore where retention cannot remove it, because `backup.sh` deletes
 old sets. Then back up the current data, copy that set as well, and read every archive to the end:
