@@ -15,7 +15,12 @@ function measure() {
   const visible = selector => Boolean(find(selector).offsetWidth)
   const rows = [...document.querySelectorAll(".portal-nav-link")].filter(row => row.offsetWidth)
   const body = style("body")
+  const marker = getComputedStyle(find(".portal-nav-link-active"), "::before")
+  const gap = selector => [...document.querySelectorAll(selector)].filter(el => el.offsetWidth).map(el => parseFloat(getComputedStyle(el).rowGap))
   return {
+    marker: marker.content !== "none" && marker.display !== "none" && marker.visibility === "visible" && Number(marker.opacity) === 1
+      && parseFloat(marker.width) >= 2 && parseFloat(marker.height) >= 16,
+    gaps: gap(".portal-nav, .portal-nav-group"),
     sidebar: find(".portal-sidebar").offsetWidth, viewport: document.documentElement.clientWidth,
     toggle: visible(".portal-menu-toggle"), menu: visible(".portal-menu"), collapse: visible(".portal-collapse"),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -23,9 +28,9 @@ function measure() {
     clipped: rows.filter(row => row.scrollWidth > row.clientWidth || !row.innerText.trim()).map(row => row.outerHTML),
     active: [...document.querySelectorAll(".portal-nav [aria-current=page]")].map(link => link.textContent),
     colours: [body.backgroundColor, style(".command-trigger").backgroundColor, body.color, style(".command-trigger").color,
-      getComputedStyle(find(".portal-nav-link-active"), "::before").backgroundColor,
+      marker.backgroundColor,
       style(".overview .ui-button-default").backgroundColor, style(".overview .ui-button-default").color],
-    radius: parseFloat(style(".command-trigger").borderRadius),
+    radius: [".command-trigger", ".topbar-button", ".overview .ui-button-default", ".portal-signout-button"].map(selector => parseFloat(style(selector).borderRadius)),
     stack: body.fontFamily.replaceAll('"', "").split(", "),
     lineHeight: parseFloat(body.lineHeight) / parseFloat(body.fontSize),
     text: Object.fromEntries(Object.entries({ page: "h1", section: ".overview-panel-title h2", body: "body",
@@ -50,7 +55,11 @@ async function checkLayout(tab, width, theme, touch = false, collapsed = false) 
   assert.ok(m.heights.every(height => height >= (touch ? nav.touchMinPx : nav.rowMinPx)), label + " navigation height")
   const { canvas, surface, text, secondaryText } = reference[theme]
   assert.deepEqual(m.colours, [canvas, surface, text, secondaryText, STYRIMP.accent, STYRIMP.accent, STYRIMP.onAccent].map(rgb), label + " palette")
-  assert.equal(m.radius, controlRadiusPx)
+  if (!drawer) {
+    assert.ok(m.marker, label + " active marker")
+    assert.ok(m.gaps.every(gap => gap === reference.spacingPx[0]), label + " navigation spacing " + m.gaps)
+  }
+  assert.ok(m.radius.every(radius => radius === controlRadiusPx), label + " control radius " + m.radius)
   assert.deepEqual(m.stack, type.stack)
   assert.equal(m.lineHeight, type.bodyLineHeight)
   for (const [role, [size, weight]] of Object.entries(m.text)) {
@@ -70,8 +79,24 @@ async function checkIcon(tab, role, parent = "") {
   assert.deepEqual(actual, [icons.sizePx, icons.sizePx, icons.stroke, "0 0 " + icons.viewBox + " " + icons.viewBox], role + " icon")
 }
 
+const escape = tab => tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+
+async function checkFocus(tab) {
+  // After a key press, focus set by script counts as keyboard focus.
+  await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 })
+  for (const selector of [".portal-nav a", ".portal-collapse", ".command-trigger", ".topbar-button", ".overview .ui-button-default"]) {
+    const outline = await tab.evaluate(`(() => {
+      const element = document.querySelector('${selector}')
+      element.focus()
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(element)
+      return outlineStyle === "solid" && parseFloat(outlineWidth) >= 2 && !outlineColor.endsWith(", 0)")
+    })()`)
+    assert.ok(outline, selector + " keyboard focus")
+  }
+}
+
 async function drawer(tab) {
-  const { evaluate, wait, send, resize } = tab
+  const { evaluate, wait, resize } = tab
   const open = async () => {
     await evaluate('document.querySelector(".portal-menu-toggle").click()')
     await wait('document.querySelector(".portal-menu").offsetWidth')
@@ -85,8 +110,20 @@ async function drawer(tab) {
   await open()
   await checkIcon(tab, "close", ".portal-menu-toggle")
   await evaluate('document.querySelector(".command-trigger").focus()')
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await escape(tab)
   await closed()
+  // Escape closes only the overlay on top and returns focus to its own button.
+  for (const [trigger, overlay] of [["[popovertarget=account-menu]", "#account-menu:popover-open"], [".command-trigger", ".command-dialog[open]"]]) {
+    await open()
+    await evaluate(`{ const button = document.querySelector("${trigger}"); button.focus(); button.click() }`)
+    await wait(`document.querySelector("${overlay}")`)
+    await escape(tab)
+    await wait(`!document.querySelector("${overlay}")`)
+    assert.ok(await evaluate('document.querySelector(".portal-menu").offsetWidth'), trigger + " Escape keeps the menu open")
+    assert.ok(await evaluate(`document.activeElement === document.querySelector("${trigger}")`), trigger + " focus return")
+    await escape(tab)
+    await closed()
+  }
   await open()
   // Keep the document alive long enough to inspect focus before navigation.
   await evaluate(`{
@@ -127,7 +164,7 @@ await withPreview(async newTab => {
     await send("Emulation.setTouchEmulationEnabled", { enabled: touch })
     for (const theme of ["light", "dark"]) {
       await scheme(theme)
-      for (const width of [390, 700, 701, 800, 900, 901, 1000, 1001, 1440, 1440 / 2, 1280 / 2]) {
+      for (const width of [390, 700, 701, 800, 900, 901, 1000, 1001, 1150, 1151, 1440, 1440 / 2, 1280 / 2]) {
         await resize(width, height)
         await checkLayout(tab, width, theme, touch)
       }
@@ -175,13 +212,20 @@ await withPreview(async newTab => {
   await send("Page.addScriptToEvaluateOnNewDocument", { source: 'Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Blocked", "SecurityError") } })' })
   await visit(overview)
   await checkLayout(tab, 1440, "light", true)
-  // Wait for a working React handler after navigation before testing blocked storage.
-  await wait('document.querySelector(".command-dialog").open || (document.querySelector(".command-trigger").click(), false)')
-  await evaluate('document.querySelector(".command-dialog").close()')
   await choose("dark")
   await click(".portal-collapse")
   await checkLayout(tab, 1440, "dark", true, true)
+  await checkFocus(tab)
+  await visit("dashboard")
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    for (const width of [390, 700, 701, 900, 901, 1000, 1001, 1150, 1151, 1440]) {
+      await resize(width)
+      await checkLayout(tab, width, theme, true)
+    }
+  }
   await visit("admin-devices")
+  assert.equal(await evaluate('parseFloat(getComputedStyle(document.querySelector(".ui-input")).borderRadius)'), controlRadiusPx, "input radius")
   await wait('[...document.querySelectorAll("button")].some(b => b.innerText.includes("Register device") && !b.disabled)')
   await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText.includes("Register device")).click()')
   await wait('document.querySelector(".modal-title")')

@@ -47,7 +47,10 @@ export default function SidebarFrame({ brand, footer, children }: { brand: React
     if (!open) return
     const phone = window.matchMedia("(max-width: 700px)")
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") closeMenu()
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      // The browser closes an open popover or dialog itself. The menu below stays for the next Escape.
+      if (document.querySelector(":popover-open, dialog[open]")) return
+      closeMenu()
     }
     function onResize() {
       if (phone.matches) return

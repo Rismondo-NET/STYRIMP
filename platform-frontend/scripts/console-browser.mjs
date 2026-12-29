@@ -65,6 +65,9 @@ async function newTab(browser, http, origin) {
     await send("Page.navigate", { url: origin + "/preview/" + page })
     await wait('!window.previousPage && document.readyState === "complete" && document.querySelector(".portal-nav")')
     await evaluate("document.fonts.ready.then(() => true)")
+    // A working React handler shows that the shell is hydrated.
+    await wait('document.querySelector(".command-dialog").open || (document.querySelector(".command-trigger").click(), false)')
+    await evaluate('document.querySelector(".command-dialog").close()')
   }
   const resize = (width, height = 900) => send("Emulation.setDeviceMetricsOverride", { width, height, mobile: false, deviceScaleFactor: 1 })
   const scheme = value => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] })
