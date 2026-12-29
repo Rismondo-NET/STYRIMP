@@ -52,7 +52,7 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
    sha256sum --check styrimp-X.Y.Z.tar.gz.sha256
    ```
 
-3. Unpack it and run `sudo ./deploy/install.sh --check`. The check changes nothing.
+3. Unpack it with `tar -xzf styrimp-X.Y.Z.tar.gz`, run `cd styrimp-X.Y.Z` and then `sudo ./deploy/install.sh --check`. The check changes nothing.
 
 ## Documentation
 
