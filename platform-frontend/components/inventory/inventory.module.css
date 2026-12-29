@@ -47,7 +47,7 @@
   background: var(--table-row-background); border: 1px solid var(--border); border-radius: var(--corner);
 }
 .root :is(td, th) { text-align: left; overflow-wrap: anywhere; white-space: normal; padding: 5px 8px; border: 0; font: inherit; }
-.root :is(td, th):first-child { width: 44px; padding: 0; }
+.root :is(td, th)[data-selection] { width: 44px; padding: 0; }
 .root :is(td, th):last-child { width: 36px; padding: 0; color: var(--muted-foreground); text-align: center; }
 .root th { position: sticky; top: 0; z-index: 2; height: var(--header); padding-block: 0; color: var(--table-header-foreground); background: var(--table-header-background); }
 .root th:first-child { border-top-left-radius: var(--corner); }
