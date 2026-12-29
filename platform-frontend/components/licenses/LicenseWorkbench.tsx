@@ -120,7 +120,7 @@ function buildDraftFromSubscription(item: LicenseSubscriptionSummaryItem): Licen
     source: "subscription",
     lineKind: "existing_subscription_change",
     title: item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId,
-    subtitle: `${formatNumber(item.quantity)} seats • ${item.billingCycle || item.termDuration || "Current subscription"}`,
+    subtitle: `${item.isUsageBased ? "Billed by use" : `${formatNumber(item.quantity)} seats`} • ${item.billingCycle || item.termDuration || "Current subscription"}`,
     actionType: isSuspendedStatus(item.status) ? "reactivate" : item.isUsageBased ? "suspend" : "change_quantity",
     partnerCenterSubscriptionId: item.partnerCenterSubscriptionId,
     requestedQuantity: item.quantity?.toString() || "",
