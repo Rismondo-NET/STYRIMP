@@ -190,6 +190,23 @@ test("Orders defaults to open work, shows customer names and keeps finished dire
   assert.match(await renderOrders([actions[2]]), /Show all requests/)
 })
 
+test("a decision counts only while the request is unchanged and the right remains", () => {
+  const row = { id: "a1", customerId: "a", status: "pending_approval", updatedAt: "2026-12-19T08:13:00Z", canDelete: true, canDecide: true }
+  assert.equal(table.stillOpen([row], row, "delete"), true)
+  assert.equal(table.stillOpen([{ ...row }], row, "reject"), true)
+  for (const now of [{ ...row, status: "rejected" }, { ...row, updatedAt: "2026-12-19T08:14:00Z" }, { ...row, canDelete: false },
+    { ...row, customerId: "b" }]) assert.equal(table.stillOpen([now], row, "delete"), false)
+  assert.equal(table.stillOpen([], row, "delete"), false)
+  assert.equal(table.stillOpen([row], row, "complete"), false)
+})
+
+test("unknown filters in the address fall back to the open requests", async () => {
+  for (const value of ["__proto__", "constructor", "nothing"]) {
+    const stream = await renderToReadableStream(createElement(table.default, { audience: "admin", actions: [], view: { status: value, type: value, keep() {} } }))
+    assert.match((await new Response(stream).text()).replaceAll("<!-- -->", ""), /data-current="true">Open \(0\)/)
+  }
+})
+
 test("a conflict refresh replaces only the changed customer's rows and retains its name", () => {
   const row = { id: "a1", customerId: "a", customerName: "Alpine" }
   const other = { id: "b1", customerId: "b", customerName: "Bluebird" }

@@ -86,15 +86,22 @@ export function replaceCustomerRequests(current: RequestItem[], row: RequestItem
   ]
 }
 
+/** Whether the request is still the one the person decided on, and the decision is still allowed. */
+export function stillOpen(actions: RequestItem[], read: RequestItem, decision: Decision) {
+  const row = actions.find(item => item.id === read.id && item.customerId === read.customerId)
+  if (!row || row.status !== read.status || row.updatedAt !== read.updatedAt) return false
+  return Boolean({ approve: row.canDecide, reject: row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
+}
+
 export default function RequestsTable({ userId, audience, requestId, actions, subscriptions = [], allCustomers, updateRequests, azure, view, send = fetch }: Props) {
   const id = useId()
   const initial = { status: azure ? "all" : "open", search: "", type: "" }
   const [chosen, setChosen] = useState<View>({
-    status: view?.status && view.status in statuses ? view.status : initial.status,
-    search: view?.search ?? "", type: view?.type && view.type in types ? view.type : "",
+    status: view?.status && Object.hasOwn(statuses, view.status) ? view.status : initial.status,
+    search: view?.search ?? "", type: view?.type && Object.hasOwn(types, view.type) ? view.type : "",
   })
   // A linked request shows whatever the filter is, until somebody filters.
-  const [filtered, setFiltered] = useState(false)
+  const [filtered, setFiltered] = useState(Boolean(view?.status || view?.search || view?.type))
   function show(change: Partial<View>) {
     const next = { ...chosen, ...change }
     setChosen(next)
@@ -133,6 +140,14 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
   function ask(row: RequestItem, decision: Decision) {
     setNote("")
     setDialog({ row, decision })
+  }
+
+  // The list refreshes behind an open dialog. A decision counts only for the request the person read.
+  if (dialog && !busy.includes(dialog.row.id)) {
+    if (!stillOpen(actions, dialog.row, dialog.decision)) {
+      setDialog(null)
+      setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })
+    }
   }
 
   async function change(row: RequestItem, decision: Decision) {
@@ -213,7 +228,7 @@ export default function RequestsTable({ userId, audience, requestId, actions, su
       <InventoryTable noun="requests" label={azure ? "Azure requests" : "Submitted requests"}
         storageKey={`styrimp:inventory:requests${allCustomers ? "-all" : azure ? "-azure" : ""}:${userId}`}
         rows={rows} columns={columns} defaults={{ keys: kept, widths: {}, height: 56 }}
-        initialSort={{ key: "updated", descending: true }} opened={linked?.id}
+        initialSort={{ key: "updated", descending: true }} opened={filtered ? undefined : linked?.id}
         search={chosen.search} onSearch={search => show({ search })} placeholder={allCustomers ? "Customer, item or person" : "Item, person or note"}
         category={{ label: "Request status", options: statuses, counts, value: chosen.status, initial: initial.status, change: status => show({ status }) }}
         filters={[{ label: "Request type", value: chosen.type, change: type => show({ type }),
