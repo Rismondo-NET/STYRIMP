@@ -8,6 +8,9 @@ namespace Platform.API.Services.Billing;
 
 internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient client, IAuditService audit)
 {
+    /// <summary>Shortest pause between two requests for one export, whatever Microsoft answers.</summary>
+    internal TimeSpan MinimumDelay { get; init; } = TimeSpan.FromSeconds(5);
+
     internal static Task Lock(PlatformDbContext db, CancellationToken token) =>
         db.Database.ExecuteSqlRawAsync("SELECT 1 FROM azure_cost_sync WHERE id = 1 FOR UPDATE", token);
 
@@ -79,7 +82,15 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
                     failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
-                await db.SaveChangesAsync(token);
+                try { await Save(op, generation, token); }
+                catch (SyncProblem off) when (off.Code == "off")
+                {
+                    // The switch changed meanwhile. Only Microsoft's waiting time still counts.
+                    if (op.PollAt is { } poll)
+                        await db.Set<AzureCostOperation>().Where(x => x.Period == period)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), token);
+                    return;
+                }
             }
         }
         db.ChangeTracker.Clear();
@@ -115,6 +126,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 await audit.WriteAsync(null, null, "billing.azure_sync.recovered", "azure_sync", null, "success", new { }, token);
             status.FailureCount = 0;
         }
+        else status.UserErrorReason = status.Problem = null;
         // Wake for the first period that may continue. A delay holds back only its own period.
         status.NextAttemptAt = pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
             .Append(Daily(now)).Min();
@@ -155,7 +167,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             op.OperationId = result.Id;
             op.StartedAt ??= DateTimeOffset.UtcNow;
             var delay = result.Delay ?? TimeSpan.Zero;
-            if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+            if (delay < MinimumDelay) delay = MinimumDelay;
             op.PollAt = DateTimeOffset.UtcNow + delay;
             await Save(op, generation, token);
             if (op.PollAt >= deadline) return;

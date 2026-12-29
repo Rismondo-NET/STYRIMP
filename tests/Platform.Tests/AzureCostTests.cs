@@ -59,11 +59,11 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache) { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1) };
 
-    private Task Run(Fake fake) => host.UseDatabaseAsync(async db =>
+    private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
     {
         using var http = new HttpClient(fake, false);
         using var cache = new PartnerCenterTokenCache();
-        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db)).RunAsync(Token);
+        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db)) { MinimumDelay = pause }.RunAsync(Token);
         return true;
     });
 
@@ -253,6 +253,71 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         await Run(fake);
         Assert.Equal(["current", "last", "last"], requests);
         Assert.Equal("permission", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("problem").GetString());
+    }
+
+    [Fact]
+    public async Task Zero_waiting_time_does_not_poll_in_a_loop()
+    {
+        await Start();
+        var polls = 0;
+        using var fake = new Fake(request =>
+        {
+            if (request.Method == HttpMethod.Get) polls++;
+            var response = request.Method == HttpMethod.Get ? Json(new { status = "running" }) : Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.Zero);
+            return Task.FromResult(response);
+        });
+        await Run(fake, TimeSpan.FromMinutes(3));
+        Assert.Equal(0, polls);
+        Assert.True(await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AllAsync(x => x.PollAt > DateTimeOffset.UtcNow.AddMinutes(2))));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task Answer_from_before_a_switch_leaves_only_the_waiting_time(int hours)
+    {
+        var admin = await Start();
+        using var fake = new Fake(async _ =>
+        {
+            foreach (var enabled in new[] { false, true })
+                (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (hours > 0) response.Headers.RetryAfter = new(TimeSpan.FromHours(hours));
+            return response;
+        });
+        await Run(fake);
+        var op = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().SingleAsync(x => x.Period == "current"));
+        Assert.Null(op.RetryAt);
+        Assert.Null(op.Problem);
+        Assert.Equal(hours > 0, op.PollAt > DateTimeOffset.UtcNow.AddHours(4));
+    }
+
+    [Fact]
+    public async Task Recovered_period_is_no_longer_shown_as_failed()
+    {
+        var admin = await Start();
+        var broken = true;
+        using var fake = new Fake(async request =>
+        {
+            var last = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString() == "last";
+            if (!last) return new(broken ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.NotFound);
+            var response = Accepted("test");
+            response.Headers.RetryAfter = new(TimeSpan.FromMinutes(10));
+            return response;
+        });
+        await Run(fake);
+        Assert.Equal("failed", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        broken = false;
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.RetryAt, (DateTimeOffset?)null));
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        });
+        await Run(fake);
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("running", status.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, status.GetProperty("problem").ValueKind);
     }
 
     [Fact]
