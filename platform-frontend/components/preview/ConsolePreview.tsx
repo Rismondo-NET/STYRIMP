@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ComponentProps } from "react"
 import { useSearchParams } from "next/navigation"
 import { azureBillingUrl } from "@/lib/azure-costs"
 import AzureWorkspace from "@/components/azure/AzureWorkspace"
@@ -27,6 +27,12 @@ import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./
 
 const interruptedWrite: typeof fetch = (input, init) => init?.method && init.method !== "GET"
   ? Promise.reject(new TypeError("Preview connection lost")) : fixtureRequest(input, init)
+
+// The preview builds its rows again on every address change. Keep the first ones, so decisions survive a new filter.
+function PreviewOrders(props: ComponentProps<typeof OrdersPage>) {
+  const [{ initialActions, send }] = useState(props)
+  return <OrdersPage {...props} initialActions={initialActions} send={send} />
+}
 
 export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { page: string; mode?: string; mixedBasket: boolean }) {
   const searchParams = useSearchParams()
@@ -111,7 +117,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   </PortalShell>
   if (page.endsWith("-azure")) return <PortalShell preview attention={attention} variant={audience} active="azure"
     licensesEnabled azureEnabled billingEnabled={!viewer} me={me} customerId={selectedCustomer} customers={switcherCustomers}>
-    <AzureWorkspace tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
+    <AzureWorkspace userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
       customers={admin ? switcherCustomers : undefined} send={sender}
       initialRequests={state === "empty" ? [] : visibleRequests.filter(item => item.actionType.startsWith("azure_"))}
       inventory={state === "error" ? null : state === "empty" ? { ...azureInventory, plans: [] } : azureInventory} />
@@ -126,7 +132,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     const links = buildLinks({ variant: audience, roles: me.roles, customerId: selectedCustomer, preview: true })
     return <PortalShell preview attention={attention} variant={audience} active="orders" allCustomers={admin}
       licensesEnabled azureEnabled me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
-      <OrdersPage key={`${selectedCustomer}:${requestId}`} audience={audience} allCustomers={showAll} requestId={requestId}
+      <PreviewOrders userId={me.userId} key={`${selectedCustomer}:${requestId}`} audience={audience} allCustomers={showAll} requestId={requestId}
         initialActions={state === "error" || (!showAll && customer.status !== "active") ? null : rows}
         finishedLimit={showAll && state === "partial" ? 500 : undefined}
         subscriptions={showAll ? undefined : previewSubscriptions}

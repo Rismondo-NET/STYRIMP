@@ -23,6 +23,7 @@ test("search matches names and tenant IDs case-insensitively without hiding inac
 test("switching the customer stays on the page and leaves the first customer's request behind", () => {
   const params = new URLSearchParams("customerId=a&tab=subscriptions&requestId=r1&status=suspended&upload=single")
   assert.equal(switchedAddress("/admin/licenses", params, "b&c"), "/admin/licenses?customerId=b%26c&tab=subscriptions&status=suspended")
+  assert.equal(switchedAddress("/admin/orders", new URLSearchParams("status=all&type=buy&requestId=r1"), "b"), "/admin/orders?customerId=b&status=all&type=buy")
   assert.equal(switchedAddress("/admin/customers", new URLSearchParams(), "b"), "/admin/customer?customerId=b")
   assert.equal(switchedAddress("/admin/customer", new URLSearchParams(), "b"), "/admin/customer?customerId=b")
 })

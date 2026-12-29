@@ -21,7 +21,7 @@ export default async function AdminAzureRoute({ searchParams }: PageProps) {
   const { me, customers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
   return <PortalShell variant="admin" active="azure" me={me} customerId={customer?.id} customers={customers} unavailableId={unavailableId}
     title={customer ? undefined : "Azure subscriptions"}>
-    {customer ? <AzurePage customerId={customer.id} customers={customers} roles={roles} commerceMode={customer.licensesCommerceMode} />
+    {customer ? <AzurePage userId={me.userId} customerId={customer.id} customers={customers} roles={roles} commerceMode={customer.licensesCommerceMode} />
       : <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />}
   </PortalShell>
 }

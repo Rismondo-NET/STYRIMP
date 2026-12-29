@@ -110,6 +110,7 @@ function PlanInventory({ inventory, admin, request }: { inventory: Inventory; ad
 }
 
 export type WorkspaceProps = {
+  userId: string
   tabs?: React.ReactNode
   customerId: string
   roles: readonly string[]
@@ -125,7 +126,7 @@ type Props = WorkspaceProps & {
   send?: RequestSender
 }
 
-export default function AzureWorkspace({ tabs, customerId, customers, access, roles, commerceMode, inventory, initialRequests, status, send = fetch }: Props) {
+export default function AzureWorkspace({ userId, tabs, customerId, customers, access, roles, commerceMode, inventory, initialRequests, status, send = fetch }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [name, setName] = useState("")
   const [note, setNote] = useState("")
@@ -189,7 +190,7 @@ export default function AzureWorkspace({ tabs, customerId, customers, access, ro
       : <PlanInventory inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}
     {!disabled && access !== "unavailable" && <>
       {!loaded && <div className="notice-banner notice-banner-error" role="alert">Request history could not be loaded. <a className="summary-link" href={href}>Reload page</a></div>}
-      {(loaded || actions.length > 0) && <RequestsTable key={requestId} requestId={requestId} audience={admin ? "admin" : "customer"} azure actions={actions} updateRequests={update => { setNotice(""); setActions(update) }} send={send} />}
+      {(loaded || actions.length > 0) && <RequestsTable userId={userId} key={requestId} requestId={requestId} audience={admin ? "admin" : "customer"} azure actions={actions} updateRequests={update => { setNotice(""); setActions(update) }} send={send} />}
     </>}
     {draft && <RequestDialog title={labels[draft.type]} submit={commerceMode === "approval_required" ? "Submit for approval" : "Submit request"}
       busy={busy} disabled={draft.type === "azure_subscription_create" && !name.trim()} onClose={() => setDraft(null)} onSubmit={() => void submit()}>
