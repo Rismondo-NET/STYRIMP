@@ -503,6 +503,10 @@ or replace the name with `--clear`.
 > `backups` folder, because an update removes the oldest ones. Then update and restore. If you cannot update,
 > follow [Restore with 0.4.2 and earlier](#restore-with-042-and-earlier) before you start.
 
+**On a new server, install the newest version first.** Put the saved access record in place
+before you restore the database. Restoring to an older version and then upgrading can look
+like an ordinary update and let customers back in without a check.
+
 New backups use `styrimp-` in both layouts. The inventory, collision checks,
 retention and restore accept both prefixes. In each restore example, replace
 the timestamp with the actual UTC timestamp and use `prefix=skye` for older
@@ -521,7 +525,43 @@ sudo bash -c '. ./lib.sh; compose logs -f api'
 
 ### Restore safely
 
-A restore replaces the current data for good. If you may need it again, run `backup.sh` first.
+Use the newest version for every restore. A restore replaces the current data for good.
+If you may need it again, run `backup.sh` first. Keep the newest `styrimp-access-<time>.json`
+and its checksums in restricted storage away from the server, even when restoring an older dump.
+
+On a **new, empty installation**, run the following command before `restore.sh` if you have a
+saved record. On the original server, leave the live record in its separate volume.
+
+```bash
+sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-20260101-030000.json
+```
+
+Customer sign-in, existing sessions and customer mail pause during the review. Staff can
+still sign in. STYRIMP keeps the stricter restrictions from the database and the access
+record. A missing customer returns suspended. Review the tenant IDs, guests, people,
+roles and modules before opening access.
+
+```bash
+cd "$ROOT/current/deploy"
+sudo ./access.sh status
+sudo ./access.sh open --all
+```
+
+Opening all customers requires an applied record and no unmatched entries. If the record
+was lost or damaged, use `use-record` with the newest trusted copy, then check again.
+Without one, check each customer against your own records. The backup cannot tell you
+who lost access later. Resolve differences before confirming each tenant separately with
+`sudo ./access.sh open --customer <tenant-id>`. Opening asks for confirmation. Scripts
+can add `--yes`. Opening lifts the pause and leaves suspensions and revocations in place.
+
+The first update to a version with this check starts the record. If the backup inside that update
+takes more than six hours, customers are paused as after a restore. Check and open them the same way.
+
+After restoring a **whole-machine snapshot**, keep the server isolated and run
+`sudo ./access.sh pause` before reconnecting it. A snapshot can roll back the database
+and the live record together. STYRIMP cannot detect this. Check later changes against
+a newer copy or your own records. A database loss just after a change can also lose
+that decision if the record had not yet been written.
 
 `restore.sh` works on a second copy and replaces the current data last:
 

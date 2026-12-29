@@ -22,13 +22,13 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
                          where i.TenantId == person.TenantId && i.ObjectId == person.ObjectId
                          select new
                          {
-                             i.Status, i.Role, i.CustomerId, c.TenantId, c.PortalSignInEnabled, Active = c.Status == "active",
+                             i.Status, i.Role, i.CustomerId, c.TenantId, c.AccessHold, c.PortalSignInEnabled, Active = c.Status == "active",
                              HasUser = db.Users.Any(u => u.Id == i.UserId && u.CustomerId == c.Id &&
                                  u.HomeTenantId == person.TenantId.ToString() && u.EntraOid == person.ObjectId.ToString())
                          }).SingleOrDefaultAsync(token);
         if (row == null) return null;
         return new(row.Status, row.Role, row.HasUser, row.CustomerId == customerId && SameTenant(row.TenantId, person.TenantId),
-            row.Active, row.PortalSignInEnabled, await hold.IsHeldAsync(token));
+            row.Active, row.PortalSignInEnabled, row.AccessHold || await hold.IsHeldAsync(token));
     }
 
     // Only the explicit sign-in command creates a request or advances the sign-in timestamp.
@@ -36,11 +36,11 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
     {
         if (person.TenantId == Guid.Empty || person.ObjectId == Guid.Empty) return null;
         var customerId = await FindCustomerAsync(person.TenantId, token);
-        if (customerId == null) return null;
+        if (customerId == null || await hold.IsHeldAsync(token)) return null;
 
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var customer = await LockAsync(customerId.Value, token);
-        if (customer is not { PortalSignInEnabled: true, Status: "active" } ||
+        if (customer is not { AccessHold: false, PortalSignInEnabled: true, Status: "active" } ||
             await FindCustomerAsync(person.TenantId, token) != customer.Id || await hold.IsHeldAsync(token)) return null;
 
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i =>
@@ -85,7 +85,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
 
         // Only a change that opens access has conditions. Suspend, revoke and reject work even when the linked data no longer fits.
         var grants = change is IdentityChange.Approve or IdentityChange.ChangeRole or IdentityChange.Reactivate or IdentityChange.ReturnToGuest;
-        if (grants && (customer.Status != "active" || !SameTenant(customer.TenantId, identity.TenantId) || await hold.IsHeldAsync(token)))
+        if (grants && (customer.AccessHold || customer.Status != "active" || !SameTenant(customer.TenantId, identity.TenantId) || await hold.IsHeldAsync(token)))
             return false;
         var assignsRole = change is IdentityChange.Approve or IdentityChange.ChangeRole;
         if (assignsRole ? !IdentityStates.IsAssignable(role) : role != null) return false;

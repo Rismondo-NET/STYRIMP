@@ -83,6 +83,23 @@ public sealed class CustomerMailTests : IAsyncLifetime
         return true;
     });
 
+    [Fact]
+    public async Task A_restore_pauses_only_customer_mail_until_opening()
+    {
+        var (admin, customer) = await Configure(staff: true);
+        var request = await Request(customer);
+        await Post(admin, $"{Actions(customer, true)}/{request}/decision", new { decision = "approve", note = "Approved" });
+        Assert.True(await host.UseDatabaseAsync(db => db.Access.RunAsync("pause", token: Token)));
+        var sender = new Sender();
+        await Run(sender);
+        Assert.Equal(Staff, Assert.Single(sender.Messages).Address);
+        Assert.True(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(x =>
+            x.Recipient == Inbox && x.Status == "waiting" && x.Attempts == 0, Token)));
+        Assert.True(await host.UseDatabaseAsync(db => db.Access.RunAsync("open", token: Token)));
+        await Run(sender);
+        Assert.Single(sender.Messages, m => m.Address == Inbox);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

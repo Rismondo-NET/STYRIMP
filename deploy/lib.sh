@@ -340,6 +340,18 @@ write_backup_set() {
     log "Backing up database '$(env_value POSTGRES_DB)'"
     files+=("styrimp-db-$stamp.dump")
     compose exec -T postgres pg_dump -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" -Fc > "$folder/styrimp-db-$stamp.dump"
+    if grep -q 'access_record:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.yml"; then
+      name="styrimp-access-$stamp.json"
+      # Atomic replacement makes this one complete revision. A lost volume must not prevent a database backup.
+      # shellcheck disable=SC2016
+      compose run --rm --no-deps -T --entrypoint sh api -ec 'file="${ACCESS_RECORD_ROOT:?}/current.json"; if [ -f "$file" ]; then cat "$file"; fi' > "$folder/$name"
+      if [ -s "$folder/$name" ]; then
+        files+=("$name")
+      else
+        rm -f "$folder/$name"
+        warn "No access record to copy. Run access.sh status before relying on this backup."
+      fi
+    fi
   fi
   log "Backing up uploaded files"
   compose run --rm --no-deps -T --entrypoint sh api -c 'exec tar -czf - -C "${STORAGE_ROOT:?}" .' \
@@ -347,6 +359,7 @@ write_backup_set() {
   (cd "$folder" && sha256sum "${files[@]}") > "$folder/styrimp-checksums-$stamp.sha256"
   for name in "${files[@]}"; do
     case "$name" in
+      *.json) test -s "$folder/$name" ;;
       *.dump) compose exec -T postgres pg_restore --file=/dev/null < "$folder/$name" ;;
       *) tar -tzf "$folder/$name" > /dev/null ;;
     esac

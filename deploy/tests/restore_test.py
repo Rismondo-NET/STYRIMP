@@ -34,7 +34,7 @@ case "$action $*" in
     printf '%s\n' "$text" | "$@" ;;
   "exec -T postgres"*) shift 2; exec "$@" ;;
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
-  "run "*" migrate") fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed')" ;;
+  "run "*" migrate --migrate --stage-restore") fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
     ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" ;;
@@ -73,7 +73,7 @@ class Site:
         key = base64.b64encode(bytes(32)).decode()
         (self.root / "styrimp.env").write_text(f"POSTGRES_DB='styrimp'\nPOSTGRES_USER='styrimp'\nCLIENT_SECRETS_ENCRYPTION_KEY='{key}'\n")
         self.environment = dict(os.environ, PATH=f"{tools}:{BIN}:/usr/bin:/bin", T=str(self.t), PGHOST=str(self.t), STYRIMP_INSTALL_ROOT=str(self.root),
-                                STORAGE_ROOT=str(self.t / "storage"), CLIENT_SECRETS_ROOT=str(self.t / "secrets"))
+                                ACCESS_RECORD_ROOT=str(self.t / "record"), STORAGE_ROOT=str(self.t / "storage"), CLIENT_SECRETS_ROOT=str(self.t / "secrets"))
         self.reset("new")
         self.sets = self.t / "set"
         self.sets.mkdir()
@@ -319,7 +319,12 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(site.state(), "old")
 
     def test_the_check_runs_without_jobs_and_normal_services_follow(self):
-        self.assertEqual(self.site.restore().returncode, 0)
+        result = self.site.restore()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("access.sh status", result.stdout)
+        self.assertEqual(self.site.sql("styrimp", "SELECT access_hold FROM customers"), ["t"])
+        calls = (self.site.t / "calls").read_text()
+        self.assertLess(calls.index("migrate --migrate --stage-restore"), calls.index(" stop "))
         ups = [shlex.split(line) for line in (self.site.t / "calls").read_text().splitlines() if " up " in line and "postgres" not in line]
         self.assertEqual([("api" in up, any(part.endswith("update-trial.yml") for part in up)) for up in ups], [(True, True), (False, False)])
 
@@ -357,6 +362,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(site.sql("styrimp", "SELECT name FROM customers"), ["new"])
         self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory"'), ["first"])
+        self.assertNotIn("--stage-restore", (site.t / "calls").read_text())
         self.assertNotIn("api", (site.t / "running").read_text())
         self.assertTrue((site.t / "storage/old").exists())
         self.assertFalse(site.journal.exists())
@@ -391,6 +397,8 @@ class PowerCutTests(unittest.TestCase):
                             assert back.returncode == 0, (cut, back.stderr)
                     state = site.state()
                     assert state in ("old", "new"), (cut, state)
+                    if state == "new":
+                        assert site.sql("styrimp", "SELECT access_hold FROM customers") == ["t"]
                     seen.add(state)
                 return total, seen
             finally:

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
+using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Customers;
 using Platform.Core.Models;
 
@@ -53,6 +54,7 @@ namespace Platform.Core.Services
 
             if (!isPartnerTenantUser)
             {
+                if (await dbContext.Access.IsHeldAsync(cancellationToken)) throw new AccessRejectedException(AccessRecovery.Message);
                 customer = await FindOrVerifyCustomerAsync(input.TenantId, cancellationToken);
 
                 if (customer == null)
@@ -62,6 +64,7 @@ namespace Platform.Core.Services
                     throw new AccessRejectedException("Your organisation is not registered. Please contact your partner.");
                 }
 
+                if (customer.AccessHold) throw new AccessRejectedException(AccessRecovery.Message);
                 if (IsSuspended(customer.Status))
                 {
                     logger.LogWarning("Tenant {TenantId} is suspended", input.TenantId);
@@ -83,6 +86,12 @@ namespace Platform.Core.Services
                 await dbContext.Database.ExecuteSqlAsync(
                     $"SELECT 1 FROM customers WHERE id = {customer.Id} FOR NO KEY UPDATE", cancellationToken);
             }
+            // There is no customer row to lock on a first sign-in. Serialize creation with pause/open.
+            if (customer != null && dbContext.Entry(customer).State == EntityState.Detached)
+                await dbContext.Access.Lock(cancellationToken);
+            if (customer != null && (await dbContext.Access.IsHeldAsync(cancellationToken) ||
+                await dbContext.Customers.AnyAsync(c => c.Id == customer.Id && c.AccessHold, cancellationToken)))
+                throw new AccessRejectedException(AccessRecovery.Message);
             await CheckGuestAsync(input, cancellationToken);
 
             var user = await dbContext.Users.FirstOrDefaultAsync(
@@ -160,6 +169,8 @@ namespace Platform.Core.Services
         {
             var isPartnerUser = IsPartnerUser(input.TokenRoles);
 
+            if (!isPartnerUser && await dbContext.Access.IsHeldAsync(cancellationToken))
+                throw new AccessRejectedException(AccessRecovery.Message);
             await CheckGuestAsync(input, cancellationToken);
             var user = await dbContext.Users
                 .AsNoTracking()
@@ -186,6 +197,7 @@ namespace Platform.Core.Services
                     throw new AccessRejectedException("Your customer access could not be resolved.");
                 }
 
+                if (customer.AccessHold) throw new AccessRejectedException(AccessRecovery.Message);
                 if (IsSuspended(customer.Status))
                 {
                     throw new AccessRejectedException("Your account has been suspended. Please contact your partner.");

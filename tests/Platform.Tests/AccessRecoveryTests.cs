@@ -1,0 +1,253 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Modules.CustomerIdentity;
+using Platform.Core.Services;
+
+namespace Platform.Tests;
+
+public sealed class AccessRecoveryTests : IAsyncLifetime
+{
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private string FileName => Path.Combine(host.AccessDirectory, "current.json");
+    private Task<AccessState> State() => host.UseDatabaseAsync(db => db.AccessStates.SingleAsync(Token));
+    private Task<bool> Run(string action, Guid? tenant = null, Stream? copy = null) =>
+        host.UseDatabaseAsync(db => db.Access.RunAsync(action, tenant, copy, token: Token));
+    private Task<bool> Held() => host.UseDatabaseAsync(db => db.Access.IsHeldAsync(Token));
+    private Task<int> Change(Guid id, Action<Customer> change) => host.UseDatabaseAsync(async db =>
+    {
+        change(await db.Customers.SingleAsync(c => c.Id == id, Token));
+        return await db.SaveChangesAsync(Token);
+    });
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Only_a_fresh_one_time_mark_proves_a_populated_database_was_updated(bool marked, bool stale)
+    {
+        await host.AddCustomerAsync();
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.AccessStates.ExecuteDeleteAsync(Token);
+            File.Delete(FileName);
+            if (marked) await db.Access.MarkUpdateAsync();
+            if (stale)
+                await db.Database.ExecuteSqlRawAsync("""
+                    DO $stale$ BEGIN
+                        EXECUTE format('ALTER DATABASE %I SET styrimp.update_mark = %L', current_database(),
+                            replace(gen_random_uuid()::text, '-', '') || '.1');
+                    END $stale$
+                    """, Token);
+            return true;
+        });
+        Assert.True(await Run("migrate"));
+        Assert.Equal(!marked || stale, await Held());
+        Assert.False(await host.UseDatabaseAsync(db => db.Database.SqlQuery<bool>($"""
+            SELECT current_setting('styrimp.update_mark', true) IS NOT NULL AS "Value"
+            """).SingleAsync(Token)));
+        if (marked && !stale)
+        {
+            await host.UseDatabaseAsync(db => db.AccessStates.ExecuteDeleteAsync(Token));
+            Assert.True(await Run("migrate"));
+            Assert.True(await Held());
+        }
+    }
+
+    [Fact]
+    public async Task A_counted_installation_at_zero_rejects_a_foreign_copy_even_after_losing_its_file()
+    {
+        await using var other = new DatabaseFactory();
+        await other.InitializeAsync();
+        await other.AddCustomerAsync();
+        await host.AddPartnerAsync();
+        File.Delete(FileName);
+        Assert.True(await Held());
+        await using var foreign = File.OpenRead(Path.Combine(other.AccessDirectory, "current.json"));
+        Assert.False(await Run("use-record", copy: foreign));
+        Assert.False(await Run("open"));
+        Assert.True(await Held());
+    }
+
+    [Fact]
+    public async Task A_role_reduction_wins_and_unrelated_roles_require_an_individual_decision()
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var tenant = Guid.Parse(c.TenantId);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(tenant, Guid.NewGuid(), null, null), Token);
+            return await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.DeviceOperator", token: Token);
+        });
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.ExecuteUpdateAsync(
+            s => s.SetProperty(i => i.Role, "Customer.Admin"), Token));
+        Assert.True(await Run("stage"));
+        Assert.True(await Run("startup"));
+        Assert.True(await Run("open"));
+        Assert.Equal("Customer.DeviceOperator", await host.UseDatabaseAsync(db => db.CustomerIdentities.Select(i => i.Role).SingleAsync(Token)));
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.ExecuteUpdateAsync(
+            s => s.SetProperty(i => i.Role, "Customer.BillingReader"), Token));
+        Assert.True(await Run("stage"));
+        Assert.True(await Run("startup"));
+        Assert.Single((await State()).Unmatched);
+        Assert.False(await Run("open"));
+        Assert.True(await Run("open", tenant));
+        Assert.Equal(IdentityState.Suspended, await host.UseDatabaseAsync(db => db.CustomerIdentities.Select(i => i.Status).SingleAsync(Token)));
+    }
+
+    [Fact]
+    public async Task Parallel_changes_count_each_writer_and_repair_a_crash_between_commit_and_rename()
+    {
+        var a = (await host.AddCustomerAsync()).Customer.Id;
+        var b = (await host.AddCustomerAsync()).Customer.Id;
+        var before = (await State()).Counter;
+        await Task.WhenAll(Change(a, c => c.Status = "suspended"), Change(b, c => c.DisabledModules = ["licenses"]));
+        await Change(a, c => c.AllowedModules = []);
+        await Change(b, c => c.PortalSignInEnabled = true);
+        var previous = await File.ReadAllBytesAsync(FileName, Token);
+        await Change(a, c => c.Status = "active");
+        Assert.Equal(before + 5, (await State()).Counter);
+        Assert.False(await Held());
+        var latest = await File.ReadAllBytesAsync(FileName, Token);
+        await File.WriteAllBytesAsync(FileName, previous, Token);
+        Assert.False(await Held());
+        Assert.Equal(latest, await File.ReadAllBytesAsync(FileName, Token));
+        Assert.DoesNotContain("Test customer", await File.ReadAllTextAsync(FileName, Token));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("damaged")]
+    [InlineData("foreign")]
+    [InlineData("behind")]
+    [InlineData("ahead")]
+    [InlineData("legacy")]
+    [InlineData("legacy-with-record")]
+    public async Task Doubt_holds_both_sign_ins_and_each_request_while_staff_keep_working(string problem)
+    {
+        var a = await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true);
+        var b = await host.AddCustomerAsync();
+        var staff = await host.AddPartnerAsync();
+        var bytes = await File.ReadAllBytesAsync(FileName, Token);
+        switch (problem)
+        {
+            case "legacy":
+            case "legacy-with-record":
+                await host.UseDatabaseAsync(db => db.AccessStates.ExecuteDeleteAsync(Token));
+                if (problem == "legacy") File.Delete(FileName);
+                break;
+            case "missing": File.Delete(FileName); break;
+            case "damaged": await File.WriteAllTextAsync(FileName, "{}", Token); break;
+            case "foreign": await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s =>
+                s.SetProperty(x => x.Installation, Guid.NewGuid()), Token)); break;
+            case "behind": await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s =>
+                s.SetProperty(x => x.Counter, x => x.Counter - 1), Token)); break;
+            case "ahead": await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s =>
+                s.SetProperty(x => x.Counter, x => x.Counter + 2), Token)); break;
+        }
+        var response = await a.Client.GetAsync("/api/v1/me", Token);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains(AccessRecovery.Message, await response.Content.ReadAsStringAsync(Token));
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.Client.PostAsync("/api/auth/sync-login", null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await staff.GetAsync("/api/v1/me", Token)).StatusCode);
+        Assert.Null(await host.UseDatabaseAsync(db => new CustomerIdentityService(db, new AuditService(db), db.Access)
+            .RequestAsync(new(Guid.Parse(a.Customer.TenantId), Guid.NewGuid(), null, null), Token)));
+        Assert.True(await host.UseDatabaseAsync(db => db.Customers.AllAsync(c => c.AccessHold, Token)));
+        Assert.True(await Held());
+        if (problem is "missing" or "damaged" or "legacy")
+        {
+            Assert.False(await Run("open"));
+            if (problem == "legacy")
+            {
+                Assert.True(await Run("use-record", copy: new MemoryStream(bytes)));
+                Assert.True(await Run("open"));
+            }
+            else
+            {
+                Assert.True(await Run("open", Guid.Parse(a.Customer.TenantId)));
+                Assert.Equal(HttpStatusCode.OK, (await a.Client.GetAsync("/api/v1/me", Token)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await b.Client.GetAsync("/api/v1/me", Token)).StatusCode);
+                Assert.False(await Run("open"));
+                Assert.True(await Run("open", Guid.Parse(b.Customer.TenantId)));
+            }
+            Assert.False(await Held());
+            Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "access.opened", Token)));
+        }
+        else if (problem == "foreign") Assert.False(await Run("open"));
+        else Assert.True(await Run("open"));
+    }
+
+    [Fact]
+    public async Task A_read_only_volume_keeps_the_change_and_refuses_access_until_the_record_is_written()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var customer = await host.AddCustomerAsync();
+        var mode = File.GetUnixFileMode(host.AccessDirectory);
+        File.SetUnixFileMode(host.AccessDirectory, UnixFileMode.UserExecute | UnixFileMode.UserRead);
+        try
+        {
+            await Change(customer.Customer.Id, c => c.DisabledModules = ["licenses"]);
+            Assert.True((await State()).PendingWrite);
+            Assert.True(await Held());
+            Assert.True(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.DisabledModules.Contains("licenses"), Token)));
+        }
+        finally { File.SetUnixFileMode(host.AccessDirectory, mode); }
+        Assert.False(await Held());
+        Assert.False((await State()).PendingWrite);
+    }
+
+    [Fact]
+    public async Task Reconcile_keeps_the_stricter_restrictions_and_restores_missing_people_and_customers()
+    {
+        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var other = (await host.AddCustomerAsync()).Customer;
+        var guest = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Id, Token));
+        var tenant = Guid.Parse(customer.TenantId);
+        var person = new CustomerPerson(tenant, Guid.NewGuid(), "Private", "private@example.test");
+        await host.UseDatabaseAsync(async db =>
+        {
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var identity = (await service.RequestAsync(person, Token))!;
+            Assert.True(await service.ChangeAsync(customer.Id, identity.Id, guest.Id, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", guest.Id, Token));
+            Assert.True(await service.ChangeAsync(customer.Id, identity.Id, guest.Id, IdentityState.Approved, IdentityChange.Revoke, token: Token));
+            var request = (await service.RequestAsync(person with { ObjectId = Guid.NewGuid() }, Token))!;
+            return await service.ChangeAsync(customer.Id, request.Id, guest.Id, IdentityState.Pending, IdentityChange.Reject, token: Token);
+        });
+        await Change(customer.Id, c => { c.PortalSignInEnabled = false; c.AllowedModules = ["licenses"]; c.DisabledModules = ["licenses"]; });
+        var latest = (await State()).Counter;
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.CustomerIdentities.ExecuteDeleteAsync(Token);
+            await db.Users.Where(u => u.CustomerId == other.Id).ExecuteDeleteAsync(Token);
+            await db.Customers.Where(c => c.Id == other.Id).ExecuteDeleteAsync(Token);
+            await db.Users.ExecuteUpdateAsync(s => s.SetProperty(u => u.EntraOid, guest.EntraOid), Token);
+            await db.Customers.ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "suspended").SetProperty(c => c.PortalSignInEnabled, true)
+                .SetProperty(c => c.AllowedModules, new[] { "autopilot" }).SetProperty(c => c.DisabledModules, new[] { "azure" }), Token);
+            return await db.AccessStates.ExecuteDeleteAsync(Token);
+        });
+        Assert.True(await Run("stage"));
+        Assert.True(await Run("startup"));
+        Assert.True(await Held());
+        Assert.Equal(latest, (await State()).Counter);
+        Assert.True(await Run("open"));
+        await host.UseDatabaseAsync(async db =>
+        {
+            var c = await db.Customers.SingleAsync(c => c.Id == customer.Id, Token);
+            Assert.Equal("suspended", c.Status);
+            Assert.False(c.PortalSignInEnabled);
+            Assert.Empty(c.AllowedModules);
+            Assert.Equal(["azure", "licenses"], c.DisabledModules.Order().ToArray());
+            Assert.True(await db.Customers.AnyAsync(c => c.Id == other.Id && c.Status == "suspended" && c.Name == other.TenantId, Token));
+            Assert.True(await db.CustomerIdentities.AnyAsync(i => i.GuestKey == guest.EntraOid && i.GuestBlocked && i.Status == IdentityState.Revoked, Token));
+            Assert.True(await db.CustomerIdentities.AnyAsync(i => i.Status == IdentityState.Rejected, Token));
+            return true;
+        });
+    }
+}

@@ -596,6 +596,7 @@ case "$*" in
       *"count(*) FROM pg_database WHERE datname = "*) echo 1 ;;
       *pg_database_size*|*"count(*) FROM pg_database"*) echo 0 ;;
     esac ;;
+  *"ACCESS_RECORD_ROOT"*) echo synthetic-record ;;
   *"pg_dump"*) echo "${DUMP:-backup}" ;;
   *"pg_restore"*) grep -q backup ;;
   *"docker-compose.yml"*"build --pull"*) touch "$root/built" ;;
@@ -698,6 +699,9 @@ UPDATE_GITHUB_TOKEN={TOKEN}
             self.assertNotIn(TOKEN, completed.stdout + completed.stderr)
 
         backup("20260101-000000")
+        record = folder / "styrimp-access-20260101-000000.json"
+        self.assertEqual(record.read_text(), "synthetic-record\n")
+        self.assertIn(record.name, (folder / "styrimp-checksums-20260101-000000.sha256").read_text())
         previous = folder / "styrimp-db-20260101-000000.dump"
         collision = folder / "skye-env-20260102-000000.env"
         collision.symlink_to(previous)
@@ -709,6 +713,7 @@ UPDATE_GITHUB_TOKEN={TOKEN}
         self.assertFalse((self.private / "verified-20260103-000000").exists())
         backup("20260104-000000")
         self.assertFalse(previous.exists())
+        self.assertFalse(record.exists())
         self.assertTrue(collision.is_symlink())
         self.assertEqual((folder / "styrimp-db-20260103-000000.dump").read_text(), "broken\n")
         self.assertTrue((self.private / "verified-20260104-000000").exists())

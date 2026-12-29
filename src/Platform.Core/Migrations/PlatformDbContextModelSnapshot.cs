@@ -22,6 +22,49 @@ namespace Platform.Core.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Platform.Core.Entities.AccessState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<long>("Counter")
+                        .HasColumnType("bigint")
+                        .HasColumnName("counter");
+
+                    b.Property<DateTimeOffset?>("HeldAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("held_at");
+
+                    b.Property<Guid>("Installation")
+                        .HasColumnType("uuid")
+                        .HasColumnName("installation");
+
+                    b.Property<bool>("PendingWrite")
+                        .HasColumnType("boolean")
+                        .HasColumnName("pending_write");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<bool>("RecordApplied")
+                        .HasColumnType("boolean")
+                        .HasColumnName("record_applied");
+
+                    b.PrimitiveCollection<string[]>("Unmatched")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("unmatched");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("access_state", t =>
+                        {
+                            t.HasCheckConstraint("ck_access_state", "id = 1 AND counter >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.AuditEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -699,6 +742,12 @@ namespace Platform.Core.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<bool>("AccessHold")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("access_hold");
 
                     b.PrimitiveCollection<string[]>("AllowedModules")
                         .IsRequired()

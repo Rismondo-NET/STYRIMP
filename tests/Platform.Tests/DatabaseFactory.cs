@@ -18,6 +18,7 @@ using Npgsql;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.Tests;
 
@@ -32,6 +33,7 @@ public sealed class DatabaseFactory : IAsyncLifetime
     private static readonly string? Server = Environment.GetEnvironmentVariable(VariableName);
 
     private readonly string _databaseName = $"styrimp_test_{Guid.NewGuid():N}";
+    public string AccessDirectory => Path.Combine(Path.GetTempPath(), _databaseName);
     private ApiFactory? _baseFactory;
     private WebApplicationFactory<Program>? _factory;
 
@@ -63,6 +65,7 @@ public sealed class DatabaseFactory : IAsyncLifetime
         _baseFactory = new ApiFactory();
         _factory = _baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
+            services.AddSingleton(new AccessRecordStore(AccessDirectory));
             services.RemoveAll<DbContextOptions<PlatformDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<PlatformDbContext>>();
             services.AddDbContext<PlatformDbContext>(options => options.UseNpgsql(connectionString));
@@ -81,6 +84,8 @@ public sealed class DatabaseFactory : IAsyncLifetime
         await UseDatabaseAsync(async database =>
         {
             await database.Database.MigrateAsync();
+            await database.Access.RunAsync("migrate");
+            await database.AuditEvents.Where(e => e.Action == "access.initialized").ExecuteDeleteAsync();
             return true;
         });
     }
@@ -93,6 +98,7 @@ public sealed class DatabaseFactory : IAsyncLifetime
         }
 
         await _factory.DisposeAsync();
+        if (Directory.Exists(AccessDirectory)) Directory.Delete(AccessDirectory, true);
         await _baseFactory!.DisposeAsync();
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS {_databaseName} WITH (FORCE)");
     }

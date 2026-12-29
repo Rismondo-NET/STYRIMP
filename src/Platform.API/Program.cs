@@ -20,15 +20,17 @@ using Platform.API.Services.Notifications;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Modules.CustomerIdentity;
 using Platform.Core.Modules.Files;
 using Platform.Core.Services;
 using Platform.Devices.Modules.Autopilot;
 
 DotNetEnv.Env.Load();
 
+var accessCommand = args.FirstOrDefault() == "--access";
 var isClientSecretCommand = args.Contains("--client-secrets", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(isClientSecretCommand ? Array.Empty<string>() : args);
-if (isClientSecretCommand)
+var builder = WebApplication.CreateBuilder(accessCommand || isClientSecretCommand ? Array.Empty<string>() : args);
+if (accessCommand || isClientSecretCommand)
 {
     // Recovery only prints the CLI's safe outcome; provider/EF diagnostics must not leak through stderr.
     builder.Logging.ClearProviders();
@@ -77,6 +79,34 @@ builder.Services.AddDbContext<PlatformDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<IAuditService, AuditService>();
 
+builder.Services.AddSingleton(new AccessRecordStore(builder.Configuration["ACCESS_RECORD_ROOT"] ??
+    Path.Combine(AppContext.BaseDirectory, "access-record")));
+builder.Services.AddScoped<ICustomerAccessHold>(sp => sp.GetRequiredService<PlatformDbContext>().Access);
+builder.Services.AddScoped<CustomerIdentityService>();
+
+if (accessCommand)
+{
+    using var commandHost = builder.Build();
+    using var scope = commandHost.Services.CreateScope();
+    var access = scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access;
+    try
+    {
+        var success = args switch
+        {
+            [_, "status" or "pause"] => await access.RunAsync(args[1], output: Console.Out),
+            [_, "use-record"] => await access.RunAsync("use-record", copy: Console.OpenStandardInput(), output: Console.Out),
+            [_, "open", "--all"] => await access.RunAsync("open"),
+            [_, "open", "--customer", var id] when Guid.TryParse(id, out var tenant) => await access.RunAsync("open", tenant),
+            _ => false
+        };
+        if (success) return;
+    }
+    catch (Exception) { /* Keep database diagnostics off the terminal. */ }
+    Console.Error.WriteLine("Could not complete the access check. Check the record and run access.sh status.");
+    Environment.ExitCode = 1;
+    return;
+}
+
 // Recovery is independent of OAuth and hosted jobs, including when the current sign-in secret has expired.
 if (isClientSecretCommand)
 {
@@ -118,6 +148,8 @@ var generalSettings = new GeneralSettingsExchange("/var/lib/styrimp/update");
 builder.Services.AddSingleton(generalSettings);
 if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<SettingsObserver>();
 if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<UpdateObserver>();
+if (!args.Contains("--update-ready") && !args.Contains("--migrate"))
+    builder.Services.AddHostedService<AccessStartup>();
 builder.Services.AddHangfire(config => config.UseFilter(new UpdateGuard(updateExchange, generalSettings)).UsePostgreSqlStorage(options => options.UseNpgsqlConnection(hangfireConnectionString)));
 
 // The API hosts the background job server. Tests disable it so the host starts without a database.
@@ -190,6 +222,8 @@ if (args.Contains("--update-ready", StringComparer.Ordinal))
     using var scope = app.Services.CreateScope();
     Environment.ExitCode = await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
         scope.ServiceProvider.GetRequiredService<DeviceOperationReader>(), CancellationToken.None) ? 1 : 0;
+    if (Environment.ExitCode == 0 && builder.Configuration["STYRIMP_VERSION"] == "update-trial")
+        await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access.MarkUpdateAsync();
     return;
 }
 
@@ -199,6 +233,7 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
     await migrationDbContext.Database.MigrateAsync();
+    await migrationDbContext.Access.RunAsync(args.Contains("--stage-restore") ? "stage" : "migrate");
     Console.WriteLine("Database migrations applied.");
     return;
 }

@@ -109,6 +109,14 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
 
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
+        builder.ConfigureServices(services =>
+        {
+            // DatabaseFactory migrates its disposable database after constructing the host.
+            var startup = services.SingleOrDefault(x => x.ImplementationType == typeof(Platform.API.Services.AccessStartup));
+            if (startup != null) services.Remove(startup);
+        });
+
     public ApiFactory()
     {
         // Program reads these before the host is built, so they are supplied as environment variables.

@@ -1,10 +1,40 @@
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.Core.Infrastructure;
 
-public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : DbContext(options)
+public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, AccessRecordStore? records = null) : DbContext(options)
 {
+    private readonly AccessCommit? access = records == null ? null : new(records);
+    internal bool Recovering { get; set; }
+    public AccessRecovery Access => new(this, records ?? throw new InvalidOperationException("Access storage is required."));
+
+    protected override void OnConfiguring(DbContextOptionsBuilder builder)
+    {
+        if (access != null) builder.AddInterceptors(access);
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        if (access != null && AccessCommit.ChangesAccess(this))
+            throw new InvalidOperationException("Use SaveChangesAsync for customer access changes.");
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        if (Recovering || access == null || !AccessCommit.ChangesAccess(this))
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+
+        await using var owned = Database.CurrentTransaction == null ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        access.Count(Database.CurrentTransaction!.TransactionId);
+        var count = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (owned != null) await owned.CommitAsync(cancellationToken);
+        return count;
+    }
+
+    public DbSet<AccessState> AccessStates => Set<AccessState>();
     public DbSet<Webhook> Webhooks => Set<Webhook>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<CustomerIdentity> CustomerIdentities => Set<CustomerIdentity>();
@@ -76,6 +106,12 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
                 "state IN ('installing', 'installed', 'restored', 'failed')"));
         });
 
+        modelBuilder.Entity<AccessState>(entity =>
+        {
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_access_state", "id = 1 AND counter >= 0"));
+        });
+
         modelBuilder.Entity<CustomerIdentity>(entity =>
         {
             entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
@@ -103,6 +139,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         modelBuilder.Entity<Customer>(entity =>
         {
             entity.HasIndex(e => e.TenantId).IsUnique().HasDatabaseName("ix_customers_tenant_id");
+            entity.Property(e => e.AccessHold).HasDefaultValue(false);
             entity.Property(e => e.PortalSignInEnabled).HasDefaultValue(false);
             entity.Property(e => e.AllowedModules).HasDefaultValue(new[] { "autopilot" });
             entity.Property(e => e.DisabledModules).HasDefaultValue(Array.Empty<string>());

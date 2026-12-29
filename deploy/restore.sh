@@ -165,7 +165,10 @@ recover() {
     commit)
       printf 'DROP DATABASE IF EXISTS :"old" WITH (FORCE);\n' | sql
       in_stores "$store_finish"
-      if ! in_transaction; then start_platform; fi
+      if ! in_transaction; then
+        start_platform
+        log "Customer access is paused. Review with sudo $SCRIPT_DIR/access.sh status, then use sudo $SCRIPT_DIR/access.sh open --all or open --customer <tenant-id>."
+      fi
       ;;
     *) die "Unknown restore phase. See docs/INSTALL.md." ;;
   esac
@@ -319,7 +322,7 @@ sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT coun
   || die "This is not a STYRIMP database backup."
 if ! in_transaction; then
   log "Bringing the copy to the installed version"
-  POSTGRES_DB="$staged" trial run --rm --no-deps -T migrate
+  POSTGRES_DB="$staged" trial run --rm --no-deps -T migrate --migrate --stage-restore
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
