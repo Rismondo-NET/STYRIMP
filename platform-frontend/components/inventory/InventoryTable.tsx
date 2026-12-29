@@ -64,7 +64,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
   </button>
 }
 
-function Drawer({ title, children, footer, close }: { title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
+export function Drawer({ title, children, footer, close }: { title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!

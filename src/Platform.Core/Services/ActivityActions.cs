@@ -26,6 +26,7 @@ public static class ActivityActions
         ["attention.silenced"] = new("users", ActivityAudience.Administrator, "Silenced personal alerts."),
         ["attention.restored"] = new("users", ActivityAudience.Administrator, "Restored a personal alert."),
         ["access.initialized"] = new("users", ActivityAudience.Administrator, "Saved the customer access record."),
+        ["access.checked"] = new("users", ActivityAudience.Administrator, "Checked the customer access record."),
         ["access.paused"] = new("users", ActivityAudience.Administrator, "Paused customer access for review."),
         ["access.opened"] = new("users", ActivityAudience.Administrator, "Confirmed customer access after review."),
         ["customer_identity.requested"] = new("users", ActivityAudience.Administrator, "Requested customer sign-in."),

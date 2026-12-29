@@ -863,6 +863,7 @@ app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
+app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
 app.MapIntegrationRoutes();

@@ -1,4 +1,7 @@
 import { redirect } from "next/navigation"
+import { OverviewAttention } from "@/components/AttentionList"
+import { recoveryAttention } from "@/lib/overview-attention"
+import { buildLinks } from "@/lib/navigation"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import OverviewView from "@/components/OverviewView"
 import PortalShell from "@/components/PortalShell"
@@ -17,9 +20,15 @@ export default async function PartnerOverviewPage({ searchParams }: PageProps) {
   const roles = session.user?.roles ?? []
   if (!roles.includes("Partner.Admin") && !roles.includes("Partner.DeviceOperator")) redirect("/dashboard")
 
-  const { me, customers, customer, problem, unavailableId } = await loadPartnerScope((await searchParams).customerId)
+  const [scope, recovery] = await Promise.all([
+    loadPartnerScope((await searchParams).customerId),
+    roles.includes("Partner.Admin") ? loadOptionalJson<{ accessPaused: boolean | null }>("/api/v1/admin/access-recovery/status") : null,
+  ])
+  const { me, customers, customer, problem, unavailableId } = scope
+  const accessPaused = recovery ? recovery.data?.accessPaused ?? null : false
   if (!customer) {
     return <PortalShell variant="admin" active="overview" me={me} customers={customers} unavailableId={unavailableId} title="Overview">
+      {accessPaused !== false && <OverviewAttention items={[recoveryAttention(buildLinks({ variant: "admin", roles }), accessPaused)]} />}
       <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />
     </PortalShell>
   }
@@ -31,6 +40,6 @@ export default async function PartnerOverviewPage({ searchParams }: PageProps) {
     roles.includes("Partner.Admin") ? loadOptionalJson<UpdateStatus>("/api/v1/admin/updates") : null,
   ])
 
-  return <OverviewView variant="admin" updateVersion={announcedVersion(updates?.data)} me={me} customerId={customer.id} customers={customers}
+  return <OverviewView variant="admin" accessPaused={accessPaused} updateVersion={announcedVersion(updates?.data)} me={me} customerId={customer.id} customers={customers}
     licensesEnabled={licensesEnabled} azureEnabled={azureEnabled} customerStatus={customer.status} licenseSync={customer} {...data} />
 }

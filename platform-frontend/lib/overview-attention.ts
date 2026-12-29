@@ -103,9 +103,14 @@ export function updateAttention(version: string, links: Pick<Links, "updates">):
   return { id: `update:${version}`, text: `STYRIMP ${version} is available.`, href: links.updates, action: "Review update", state: "attention" }
 }
 
+export function recoveryAttention(links: { recovery: string }, paused: boolean | null): AttentionItem {
+  if (paused === null) return { id: "access-unavailable", state: "error", transient: true, text: "Access state could not be checked. Try again in Access recovery.", href: links.recovery, action: "Check access" }
+  return { id: "access-recovery", state: "error", transient: true, text: "Customer access is paused. Review access before customers sign in again.", href: links.recovery, action: "Review access" }
+}
+
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function storedAttention(data: { readAt: string; updateVersion?: string | null; customers: (Facts & { id: string; name: string })[] }, scope: NavigationInput): AttentionSnapshot {
+export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
@@ -118,6 +123,7 @@ export function storedAttention(data: { readAt: string; updateVersion?: string |
     const links = buildLinks({ ...scope, customerId: customer.id })
     return buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
   })
+  if (data.accessPaused !== undefined && data.accessPaused !== false && scope.variant === "admin" && scope.roles.includes("Partner.Admin")) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
   if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }
 }

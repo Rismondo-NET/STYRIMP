@@ -1031,10 +1031,42 @@ missing or malformed codes keep the generic rejection message. Provider reply
 bodies, descriptions, secret values and tokens are never returned, logged or
 persisted by validation.
 
+## Customer access recovery
+
+The following routes under `/api/v1/admin/access-recovery` always require exact
+`Partner.Admin` and return `Cache-Control: no-store`. They also cover existing guests
+when customer sign-in is disabled.
+
+- `GET` reads the review without changing access. The response includes `state`
+  (`none`, `held` or `waiting` for a record write), nullable `since` and `reason`,
+  `recordApplied`, `needsCheck`, `unmatched`, `total`, `revision` and `customers`.
+  Each paused customer includes its ID, name, tenant ID, status, sign-in setting,
+  allowed and disabled modules, people with roles and guest restrictions, guest
+  accounts and a `fingerprint`. Guest roles come from Entra at sign-in.
+- `GET /status` returns only `{ accessPaused }` for Overview, independently of other
+  alerts. A null value means the state could not be checked.
+- `POST /check` with `{ revision, fingerprints: [] }` when `needsCheck` is true
+  checks the local record, applies restrictions or retries a pending write.
+  A trusted replacement file can only be supplied on the server.
+- `POST /open/{tenantId}` with `{ revision, fingerprints: [fingerprint] }` lifts
+  the reviewed customer's pause. `POST /open-all` requires the same body with
+  every paused customer's fingerprint exactly once, an applied record and no
+  unmatched entries. With no customers, an empty fingerprint list can lift a
+  general pause under the same conditions. Suspensions, revocations and sign-in
+  settings remain in force.
+
+Successful changes return the current review and record the actor in the audit.
+A single opening records the customer ID. A check that does not start a pause
+records `access.checked`. Refusals return 409 with `REVIEW_CHANGED`,
+`RECORD_NOT_APPLIED`, `UNMATCHED_ENTRIES` or `NOT_PAUSED`. Read again before
+confirming. A saved
+change whose access record could not be written returns 503 with
+`ACCESS_WRITE_FAILED`. Customers stay out until the record can be written.
+
 ## Attention
 
 - `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
-- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
 
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
