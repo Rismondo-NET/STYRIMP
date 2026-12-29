@@ -254,6 +254,22 @@ and All. Deleted rows appear only for Deleted or All; other ended records appear
 Clear filters restores Active. Header counts exclude deleted records and include suspended records.
 All enabled switches use the blue primary fill and white thumb in both themes.
 
+## Inventory lists
+
+Partner Licenses > Subscriptions uses the shared inventory table. Active is the default.
+The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
+Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
+
+Columns changes the order, visible fields and row height (48, 56 or 64px). Drag a divider or use
+the arrow keys to resize a column. Double-click to reset its width. The browser remembers the layout
+per user and table. The first column stays visible. Fields that do not fit appear below the name.
+Headers stay in view as the document scrolls. A row opens its details on the right. Escape returns
+to the name. Seats / units shows the purchased quantity only.
+
+The table displays 50 more rows at a time from the filtered inventory. The header checkbox selects
+loaded rows. Show selected narrows the view. Export CSV covers all matching rows for this customer
+or all customers, regardless of selection or how far the user has scrolled.
+
 ## Components
 
 | Classes | Use |
