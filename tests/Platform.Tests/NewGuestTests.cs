@@ -105,6 +105,7 @@ public sealed class NewGuestTests : IAsyncLifetime
         // A manual pause keeps the setting. During any pause it can only be turned off.
         await Set(true);
         Assert.True(await Run("pause"));
+        Assert.True(await Run("pause"));
         Assert.True((await State()).NewGuests);
         Assert.Equal(HttpStatusCode.NoContent, (await Switch(admin, true, false)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Switch(admin, false, true)).StatusCode);
@@ -136,11 +137,16 @@ public sealed class NewGuestTests : IAsyncLifetime
             await db.Access.LockAsync(Token);
             var signIn = host.CreateClient(oid, tenant, "Customer.Viewer").PostAsync(SignIn, null, Token);
             // It passed the first check and waits for the lock.
-            for (var i = 0; i < 200 && await db.Database.SqlQuery<int>($"""
-                SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-                    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                """).SingleAsync(Token) == 0; i++) await Task.Delay(50, Token);
-            Assert.False(signIn.IsCompleted);
+            var waiters = 0;
+            for (var i = 0; i < 400 && waiters == 0 && !signIn.IsCompleted; i++)
+            {
+                await Task.Delay(50, Token);
+                waiters = await db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                    """).SingleAsync(Token);
+            }
+            Assert.Equal(1, waiters);
             await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, false), Token);
             await tx.CommitAsync(Token);
             return signIn;
@@ -183,6 +189,16 @@ public sealed class NewGuestTests : IAsyncLifetime
         Assert.True(await Run("open"));
         var opened = await State();
         Assert.Equal((null, false), (opened.HeldAt, opened.NewGuests));
+    }
+
+    [Fact]
+    public async Task A_manual_pause_that_discovers_a_restore_turns_the_switch_off()
+    {
+        await host.AddCustomerAsync();
+        File.Delete(System.IO.Path.Combine(host.AccessDirectory, "current.json"));
+        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.Counter, 5), Token));
+        Assert.True(await Run("pause"));
+        Assert.False((await State()).NewGuests);
     }
 
     [Fact]

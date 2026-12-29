@@ -139,7 +139,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
                 result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
-            var pause = bootstrap || staged || action == "pause" || result == RestoreResult.Hold && state.HeldAt == null;
+            var detected = result == RestoreResult.Hold && state.HeldAt == null;
+            var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
             if (pause)
             {
@@ -149,7 +150,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 state.PendingWrite = false;
                 state.Unmatched = [];
                 // The backup can be older than the decision to turn this off.
-                if (action != "pause") state.NewGuests = false;
+                if (action != "pause" || detected) state.NewGuests = false;
             }
             if (bootstrap)
             {
