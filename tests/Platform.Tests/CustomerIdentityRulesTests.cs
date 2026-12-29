@@ -84,6 +84,10 @@ public sealed class CustomerIdentityRulesTests
         { "scp", "openid access_as_user_admin", TokenRefusal.NotAPerson },
         { "acct", "1", TokenRefusal.Guest },
         { "acct", "", TokenRefusal.Guest },
+        { "amr", "pwd", TokenRefusal.NoMfa },
+        { "amr", "rsa", TokenRefusal.NoMfa },
+        { "amr", "MFA", TokenRefusal.NoMfa },
+        { "amr", "pwd mfa", TokenRefusal.NoMfa },
     };
 
     [Theory, MemberData(nameof(Wrong))]
@@ -121,7 +125,8 @@ public sealed class CustomerIdentityRulesTests
         {
             [(Pending, Approve)] = Approved, [(Pending, Reject)] = Rejected, [(Approved, ChangeRole)] = Approved,
             [(Approved, Suspend)] = Suspended, [(Suspended, Reactivate)] = Approved, [(Approved, Revoke)] = Revoked,
-            [(Suspended, Revoke)] = Revoked, [(Revoked, AllowRequest)] = Pending, [(Rejected, AllowRequest)] = Pending
+            [(Suspended, Revoke)] = Revoked, [(Revoked, AllowRequest)] = Pending, [(Rejected, AllowRequest)] = Pending,
+            [(Approved, ReturnToGuest)] = Revoked, [(Suspended, ReturnToGuest)] = Revoked, [(Revoked, ReturnToGuest)] = Revoked
         };
         foreach (var state in Enum.GetValues<IdentityState>())
             foreach (var change in Enum.GetValues<IdentityChange>())
@@ -143,30 +148,50 @@ public sealed class CustomerIdentityRulesTests
         Assert.All(CustomerRoles.All, role => Assert.Equal(role, IdentityStates.RoleOf(open with { Role = role })));
     }
 
-    [Theory]
-    // New installation, update in place, and a second try after a failed update.
-    [InlineData(false, null, false, null, false, RestoreResult.Initialize)]
-    [InlineData(true, null, false, null, true, RestoreResult.Initialize)]
-    [InlineData(true, null, true, 0L, true, RestoreResult.Initialize)]
-    // Running, also after a crash before the record was written.
-    [InlineData(true, 7L, true, 7L, false, RestoreResult.Normal)]
-    [InlineData(true, 8L, true, 7L, false, RestoreResult.Normal)]
-    [InlineData(false, 0L, true, 0L, false, RestoreResult.Normal)]
-    // Older backup on the same server.
-    [InlineData(true, 6L, true, 7L, false, RestoreResult.Hold)]
-    [InlineData(true, null, true, 7L, false, RestoreResult.Hold)]
-    [InlineData(true, null, true, 7L, true, RestoreResult.Hold)]
-    [InlineData(false, null, true, 7L, false, RestoreResult.Hold)]
-    [InlineData(true, null, true, 0L, false, RestoreResult.Hold)]
-    // Backup from before the counter on a fresh server.
-    [InlineData(true, null, false, null, false, RestoreResult.Hold)]
-    // Record lost or damaged.
-    [InlineData(true, 7L, false, null, false, RestoreResult.Hold)]
-    [InlineData(true, 7L, false, null, true, RestoreResult.Hold)]
-    [InlineData(true, 7L, true, null, false, RestoreResult.Hold)]
-    [InlineData(true, null, true, null, true, RestoreResult.Hold)]
-    [InlineData(false, null, true, null, false, RestoreResult.Hold)]
-    [InlineData(true, -1L, true, -1L, false, RestoreResult.Hold)]
-    public void A_restored_database_keeps_customers_out(bool hasData, long? database, bool exists, long? record, bool update, RestoreResult expected) =>
-        Assert.Equal(expected, RestoreCheck.Evaluate(hasData, database, exists, record, update));
+    private static readonly RestoreFacts Running = new(false, true, Id(7), 7, true, Id(7), 7, false);
+    private static readonly RestoreFacts Unused = new(false, false, null, null, false, null, null, false);
+
+    [Fact]
+    public void A_running_installation_stays_open_and_catches_up_after_a_crash()
+    {
+        Assert.Equal(RestoreResult.Normal, RestoreCheck.Evaluate(Running));
+        Assert.Equal(RestoreResult.Normal, RestoreCheck.Evaluate(Running with { HasData = false, DatabaseCounter = 0, RecordCounter = 0 }));
+        Assert.Equal(RestoreResult.CatchUp, RestoreCheck.Evaluate(Running with { DatabaseCounter = 8 }));
+    }
+
+    [Fact]
+    public void Only_an_unused_database_or_a_proven_update_starts_counting()
+    {
+        var failed = Unused with { RecordExists = true, RecordInstallation = Id(7), RecordCounter = 0 };
+        Assert.All(new[] { Unused, failed, Unused with { HasData = true, UpdateInPlace = true }, failed with { HasData = true, UpdateInPlace = true } },
+            facts => Assert.Equal(RestoreResult.Initialize, RestoreCheck.Evaluate(facts)));
+    }
+
+    [Fact]
+    public void A_restored_database_or_doubtful_record_keeps_customers_out()
+    {
+        var early = Running with { DatabaseInstallation = null, DatabaseCounter = null };
+        Assert.All(new[]
+        {
+            // Older backup on the same server, with and without a counter. An update is no excuse.
+            Running with { DatabaseCounter = 6 }, early, early with { UpdateInPlace = true }, early with { HasData = false }, early with { RecordCounter = 0 },
+            // Backup from before the counter on a fresh server.
+            Unused with { HasData = true },
+            // Record lost, damaged, replaced by an older one or from another installation.
+            Running with { RecordExists = false, RecordInstallation = null, RecordCounter = null },
+            Running with { RecordExists = false, RecordInstallation = null, RecordCounter = null, UpdateInPlace = true },
+            Running with { RecordInstallation = null, RecordCounter = null }, Running with { DatabaseCounter = 9 },
+            Running with { RecordInstallation = Id(8) }, Unused with { RecordExists = true }, Unused with { RecordExists = true, HasData = true, UpdateInPlace = true },
+            // Values that cannot be right.
+            Running with { DatabaseCounter = -1, RecordCounter = -1 }, Running with { DatabaseCounter = null }, Running with { DatabaseInstallation = null },
+            Running with { DatabaseInstallation = Guid.Empty, RecordInstallation = Guid.Empty }, Running with { DatabaseCounter = long.MaxValue, RecordCounter = 0 },
+        }, facts => Assert.Equal(RestoreResult.Hold, RestoreCheck.Evaluate(facts)));
+    }
+
+    [Fact]
+    public void A_set_hold_beats_every_counter()
+    {
+        Assert.All(new[] { Running, Running with { DatabaseCounter = 8 }, Unused, Unused with { HasData = true, UpdateInPlace = true } },
+            facts => Assert.Equal(RestoreResult.Hold, RestoreCheck.Evaluate(facts with { HoldSet = true })));
+    }
 }

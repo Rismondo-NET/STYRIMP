@@ -3,7 +3,7 @@ using Platform.Core.Models;
 namespace Platform.Core.Modules.CustomerIdentity;
 
 public enum IdentityState { Pending, Approved, Suspended, Revoked, Rejected }
-public enum IdentityChange { Approve, Reject, ChangeRole, Suspend, Reactivate, Revoke, AllowRequest }
+public enum IdentityChange { Approve, Reject, ChangeRole, Suspend, Reactivate, Revoke, AllowRequest, ReturnToGuest }
 
 /// <summary>What the database says at the time of one request.</summary>
 public sealed record AccessFacts(IdentityState State, string? Role, bool HasUser, bool SameTenant, bool CustomerActive, bool SignInEnabled, bool Hold);
@@ -22,6 +22,8 @@ public static class IdentityStates
         (IdentityState.Suspended, IdentityChange.Reactivate) => IdentityState.Approved,
         (IdentityState.Approved or IdentityState.Suspended, IdentityChange.Revoke) => IdentityState.Revoked,
         (IdentityState.Revoked or IdentityState.Rejected, IdentityChange.AllowRequest) => IdentityState.Pending,
+        // The earlier guest sign-in is used again, so this way in stays closed until a new request.
+        (IdentityState.Approved or IdentityState.Suspended or IdentityState.Revoked, IdentityChange.ReturnToGuest) => IdentityState.Revoked,
         _ => null
     };
 

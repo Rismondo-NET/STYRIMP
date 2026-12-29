@@ -26,7 +26,7 @@ public static class CustomerToken
             || Id("oid") is not { } person || One("iss") != $"https://login.microsoftonline.com/{tenant:D}/v2.0")
             return (null, TokenRefusal.Invalid);
         if (Id("aud") != portalApp || Id("azp") != portalApp) return (null, TokenRefusal.WrongApplication);
-        // Entra sets idtyp only for applications.
+        // Entra sets idtyp only for applications, unless the app registration also asks for it in user tokens. It must not.
         if (claims.Any(claim => claim.Type == "idtyp") || One("scp")?.Split(' ').Contains(Scope, StringComparer.Ordinal) != true)
             return (null, TokenRefusal.NotAPerson);
         if (tenant == PersonalAccounts) return (null, TokenRefusal.PersonalAccount);
