@@ -147,6 +147,30 @@ public sealed class ClientSecretRotationTests
     }
 
     [Fact]
+    public async Task A_wrong_key_never_discards_the_journal_of_a_first_app()
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        f.Audit.FailPhase = "prepare";
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ReplaceAsync(ClientSecretKeys.Customer,
+            "customer-override", DateTimeOffset.UtcNow.AddDays(60), Guid.Empty, null, "console", null, token, Guid.NewGuid()));
+        f.Audit.FailPhase = null;
+        var right = f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"];
+        f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var wrong = new ClientSecretRotationService(new EncryptedClientSecretStore(f.Configuration), f.Validator, f.Audit);
+        Assert.True((await wrong.GetMetadataAsync(token)).Credentials[2].Unreadable);
+        Assert.DoesNotContain("recovery_from_unreadable_store", f.Audit.Phases);
+        f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"] = right;
+        Assert.NotNull(f.Store.ReadPending(true));
+        Assert.False((await f.Service.GetMetadataAsync(token)).Credentials[2].Unreadable);
+        Assert.Equal("interrupted", f.Audit.Phases.Last());
+        // An explicit repair may discard it.
+        File.WriteAllText(Path.Combine(f.Root, "customer-app.pending.json"), "damaged");
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, Guid.Empty, Guid.NewGuid(), null, token);
+        Assert.Null(f.Store.ReadPending(true));
+    }
+
+    [Fact]
     public async Task Unreadable_staff_secrets_still_need_the_explicit_clear_all()
     {
         using var f = new RotationFixture();

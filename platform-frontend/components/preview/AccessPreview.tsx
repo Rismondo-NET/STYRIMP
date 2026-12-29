@@ -12,7 +12,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
   const credentials = createClientSecretsFixtureRequest(initial)
   let configured = initial.credentials[2].configured
   const customers = autopilotCustomers.map((c, i) => ({
-    id: c.id, name: c.name, status: c.status, enabled: configured && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready"),
+    id: c.id, name: c.name, status: c.status, enabled: (configured || mode === "unreadable") && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready"),
   }))
   const states: State[] = ["Pending", "Pending", "Approved", "Suspended", "Rejected", "Revoked"]
   const people = Array.from({ length: mode === "empty" ? 0 : mode === "pages" ? 111 : states.length }, (_, i): Person => {

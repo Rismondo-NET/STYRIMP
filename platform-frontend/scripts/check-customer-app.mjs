@@ -58,4 +58,6 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
   await visit("customer-sign-in?mode=unreadable")
   await wait('document.body.innerText.includes("encrypted customer app cannot be read")')
   assert.equal(await evaluate("Boolean(" + setup + ")"), false)
+  // Without a working app, an enabled customer can still be turned off, and none can be turned on.
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("input[role=switch]")].map(e => [e.checked, e.disabled])'), [[true, false], [false, true]])
 }

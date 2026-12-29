@@ -181,7 +181,7 @@ You need a third registration in your partner directory with its own client ID. 
 
    If Microsoft offers the OAuth 2.1 profile for new apps, you do not need it. STYRIMP uses the v2.0 addresses. Microsoft documents that both issue the same access tokens. Source: [Protocol versions](https://learn.microsoft.com/entra/identity-platform/oauth-oidc-protocol-versions).
 
-4. **Add the optional claims.** In the **Manifest**, add these entries to `optionalClaims.accessToken` and keep entries that are already there:
+4. **Add the optional claims.** In the **Manifest**, add these entries to `optionalClaims.accessToken` and keep entries that are already there. In a new app `optionalClaims` can be `null`. Replace that value. Then choose **Save**:
 
    ```json
    "optionalClaims": {

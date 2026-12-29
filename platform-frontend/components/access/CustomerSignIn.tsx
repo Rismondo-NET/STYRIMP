@@ -93,14 +93,14 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       <section className={styles.panel}>
         <h2>Sign-in by customer</h2>
         <div className={styles.section}>
-          <p>{configured ? "Turning sign-in off keeps decisions and does not restore guest access automatically." : "Switches are disabled until the customer app is configured."}</p>
+          <p>{configured ? "Turning sign-in off keeps decisions and does not restore guest access automatically." : "You can turn sign-in on once the customer app is configured. Turning it off always works."}</p>
           <a className="summary-link" href={links.accessRequests}>Review access requests ({data.pending} pending)</a>
         </div>
         {!data.customers.length && <p className={styles.note}>Add a customer before enabling sign-in.</p>}
         {data.customers.map(c => <label className={styles.toggle} key={c.id}>
           <span>{c.name}<small>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"} · {c.enabled ? "On" : "Off"} · {c.pending} pending · {c.approved} approved</small></span>
           <input type="checkbox" className="customers-switch" role="switch" aria-label={`Customer sign-in for ${c.name}`}
-            disabled={!configured || (!c.enabled && (c.status !== "active" || c.paused))}
+            disabled={!c.enabled && (!configured || c.status !== "active" || c.paused)}
             checked={c.enabled} onChange={() => select(c)} />
         </label>)}
       </section>

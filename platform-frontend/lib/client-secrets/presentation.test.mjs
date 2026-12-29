@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { expiryStatus, looksLikeSecretId, secretExpiry } from "./presentation.ts"
+import { expiryStatus, looksLikeSecretId, secretExpiry, secretProblem } from "./presentation.ts"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "../../components/preview/client-secrets-request.ts"
 
 test("expiry badges handle unknown, expired, soon and future credentials", () => {
@@ -10,6 +10,14 @@ test("expiry badges handle unknown, expired, soon and future credentials", () =>
   assert.deepEqual(expiryStatus({ expiresAt: new Date(now).toISOString() }, now), { label: "Expired", tone: "destructive" })
   assert.deepEqual(expiryStatus({ expiresAt: new Date(now + 1000).toISOString() }, now), { label: "Expires in 1 day", tone: "pending" })
   assert.deepEqual(expiryStatus({ expiresAt: new Date(now + 31 * 86400000).toISOString() }, now), { label: "Expires in 31 days", tone: "success" })
+})
+
+test("the console warns about unreadable, expired and expiring secrets", () => {
+  const problems = state => buildClientSecretsFixture(state).credentials.map(secretProblem).filter(Boolean)
+  assert.deepEqual(problems(), [])
+  assert.deepEqual(problems("unreadable"), ["cannot be read"])
+  assert.deepEqual(problems("expired"), ["has expired"])
+  assert.deepEqual(problems("expiring"), ["expires within 30 days"])
 })
 
 test("secret IDs are detected after whitespace trimming without blocking ordinary secret values", () => {
