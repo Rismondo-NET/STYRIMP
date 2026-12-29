@@ -29,6 +29,8 @@ type Props<T> = {
   server?: {
     loading: boolean
     failure: string
+    /** What the server said about the failure. */
+    message?: string
     nextCursor: string | null
     more: () => void
     retry: () => void
@@ -375,7 +377,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">Could not load {noun}. <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
     <div ref={end} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}

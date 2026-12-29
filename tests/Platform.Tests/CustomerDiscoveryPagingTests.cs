@@ -102,10 +102,28 @@ public sealed class CustomerDiscoveryPagingTests(DatabaseFactory host) : IClassF
         host.PartnerCenter.Customers = _ => Task.FromResult<IReadOnlyCollection<PartnerCenterCustomer>>([]);
         Assert.Equal(0, (await other.GetFromJsonAsync<JsonElement>(Page, Token)).GetProperty("total").GetInt32());
         Assert.Equal(105, (await Get("cursor=" + cursor)).GetProperty("total").GetInt32());
-        clock.Now = clock.Now.AddMinutes(13);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(Page + "cursor=" + cursor, Token)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(pinned, Token)).StatusCode);
+        // Each use keeps the list for another 15 minutes, with the time or only the page mark.
+        clock.Now = clock.Now.AddMinutes(14);
+        Assert.Equal(105, (await Get("")).GetProperty("total").GetInt32());
+        clock.Now = clock.Now.AddMinutes(14);
+        Assert.Equal(50, (await admin.GetFromJsonAsync<JsonElement>(Page + "cursor=" + cursor, Token)).GetProperty("items").GetArrayLength());
+        clock.Now = clock.Now.AddMinutes(15);
+        Assert.Equal(HttpStatusCode.Gone, (await admin.GetAsync(Page + "cursor=" + cursor, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, (await admin.GetAsync(pinned, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(Page + "readAt=yesterday", Token)).StatusCode);
         Assert.Equal(2, host.PartnerCenter.Calls.Count);
+        // An open list does not wait for a read that someone else started.
+        var recent = (await other.GetFromJsonAsync<JsonElement>(Page, Token)).GetProperty("readAt").GetString();
+        clock.Now = clock.Now.AddMinutes(2);
+        var slow = new TaskCompletionSource<IReadOnlyCollection<PartnerCenterCustomer>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PartnerCenter.Customers = _ => { waiting.TrySetResult(); return slow.Task; };
+        var reload = other.GetAsync(Page, Token);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        (await admin.GetAsync(Page + "readAt=" + Uri.EscapeDataString(recent!), Token).WaitAsync(TimeSpan.FromSeconds(10), Token)).EnsureSuccessStatusCode();
+        slow.SetResult([]);
+        (await reload).EnsureSuccessStatusCode();
+        clock.Now = clock.Now.AddMinutes(2);
         foreach (var code in new[] { 429, 500 })
         {
             host.PartnerCenter.Customers = _ => throw new PartnerCenterApiException("private", "private", (HttpStatusCode)code, "12");

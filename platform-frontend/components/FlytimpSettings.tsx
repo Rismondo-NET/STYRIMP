@@ -40,7 +40,8 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
   const now = useReportClock()
   const params = useSearchParams()
   const customer = params.get("customerId")
-  const opened = params.get("setup") === "1" && customer ? customer : undefined
+  const opened = params.get("setup") === "1" && customer && (preview || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(customer))
+    ? customer : undefined
   const [search, setSearch] = useState("")
   const [view, setView] = useState("")
   const [sort, setSort] = useState(defaultSort)
@@ -63,14 +64,14 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
   return <div className="portal-page-stack">
     <header className="portal-page-title"><h1 className="page-heading">FLYTIMP</h1></header>
     <SettingsNav active="flytimp" preview={preview} />
-    {list.failure === "refresh" && !page ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
+    {list.failure && !Object.keys(counts).length ? <p role="alert">Could not load FLYTIMP connections. Reload the page.</p>
       : <InventoryTable selectable={false} key={customer} noun="customers" label="FLYTIMP connections" storageKey={`styrimp:inventory:flytimp:${userId}`}
         rows={rows} total={page?.total ?? 0} detailRows={linked ? [...rows, { ...linked, id: linked.customerId }] : rows}
         columns={columns(now)} defaults={defaults} opened={page ? opened : undefined}
         server={{ ...list, nextCursor: page?.nextCursor ?? null }}
         order={{ sort, change: (next?: InventorySort) => setSort(next ?? defaultSort) }}
         category={{ initial: "", value: view, counts, options, label: "Connection status", change: setView }} filters={[]}
-        search={search} placeholder="Search customers or addresses" onSearch={setSearch}
+        search={search} placeholder="Search customers or addresses" onSearch={value => setSearch(value.slice(0, 256))}
         clear={() => { setSearch(""); setView("") }}
         identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: row.status === "suspended" ? "Suspended" : row.tenantId, copy: row.tenantId })}
         empty={<p className="empty-panel">{Object.keys(counts).length > 1 ? "No matching customers. Try another name or address." : "Add a customer before setting up FLYTIMP."}</p>}

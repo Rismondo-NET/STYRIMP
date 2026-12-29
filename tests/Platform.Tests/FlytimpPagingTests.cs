@@ -32,6 +32,11 @@ public sealed class FlytimpPagingTests(DatabaseFactory host) : IClassFixture<Dat
     {
         var admin = await host.AddPartnerAsync();
         var rows = Enumerable.Range(0, 110).Select(i => Customer(i == 109 ? "Zulu %_" : $"Group {i % 3}")).ToArray();
+        for (var i = 0; i < 60; i++)
+        {
+            if (i % 5 == 0) rows[i].Status = "suspended";
+            if (i % 7 == 0) rows[i].AccessHold = true;
+        }
         var now = DateTimeOffset.UtcNow;
         await host.UseDatabaseAsync(db =>
         {
@@ -82,7 +87,8 @@ public sealed class FlytimpPagingTests(DatabaseFactory host) : IClassFixture<Dat
             {
                 "state" => row.GetProperty("state").GetString() switch { "ready" => "Connected", "needs_attention" => "Needs attention",
                     "not_configured" => "Not set up", _ => "Unavailable" },
-                "visible" => row.GetProperty("portalVisible").GetBoolean() ? "Visible" : "Hidden",
+                "visible" => !row.GetProperty("showToCustomer").GetBoolean() ? "Hidden" : row.GetProperty("status").GetString() != "active"
+                    ? "Hidden while suspended" : row.GetProperty("portalVisible").GetBoolean() ? "Visible" : "Access paused",
                 _ => row.GetProperty(sort switch { "customer" => "name", "workspace" => "flytimpCustomerName",
                     "address" => "baseUrl", "expiry" => "credentialExpiresAt", _ => "summaryAt" }).GetString()
             };

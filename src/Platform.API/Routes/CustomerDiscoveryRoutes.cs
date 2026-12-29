@@ -36,29 +36,44 @@ internal sealed class CustomerDiscoveryCache(IHostApplicationLifetime lifetime, 
     }
 
     private readonly SemaphoreSlim gate = new(1);
-    private readonly Dictionary<DateTimeOffset, Snapshot> retained = [];
+    private readonly Dictionary<DateTimeOffset, (Snapshot Data, DateTimeOffset Used)> retained = [];
     private Snapshot? snapshot;
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
     internal bool HasSuccessfulRead => Volatile.Read(ref snapshot) != null;
 
     public async Task<Snapshot> ReadAsync(IPartnerCenterAdapter adapter, CancellationToken token, DateTimeOffset? readAt = null)
     {
+        // A list that is open never waits while someone else reads Partner Center.
+        if (readAt.HasValue) return Use(readAt.Value) ?? throw new SnapshotExpiredException();
         await gate.WaitAsync(token);
         try
         {
-            var now = Now;
-            foreach (var expired in retained.Keys.Where(time => time.AddMinutes(15) <= now).ToArray())
-                retained.Remove(expired);
-            if (readAt.HasValue)
-                return retained.GetValueOrDefault(readAt.Value) ?? throw new SnapshotExpiredException();
-            if (snapshot != null && snapshot.ReadAt.AddMinutes(1) > now) return snapshot;
+            if (snapshot != null && snapshot.ReadAt.AddMinutes(1) > Now) return Use(snapshot.ReadAt) ?? snapshot;
             // Others may wait for this read, so it does not end with the request that started it.
             var customers = await adapter.GetCustomersAsync(lifetime.ApplicationStopping);
             snapshot = Snapshot.Create(Now, customers);
-            retained.Add(snapshot.ReadAt, snapshot);
+            lock (retained)
+            {
+                retained[snapshot.ReadAt] = (snapshot, snapshot.ReadAt);
+                if (retained.Count > 20) retained.Remove(retained.MinBy(entry => entry.Value.Used).Key);
+            }
             return snapshot;
         }
         finally { gate.Release(); }
+    }
+
+    /// <summary>Snapshots stay for 15 minutes after their last use.</summary>
+    private Snapshot? Use(DateTimeOffset readAt)
+    {
+        lock (retained)
+        {
+            var now = Now;
+            foreach (var (key, entry) in retained.ToArray())
+                if (entry.Used.AddMinutes(15) <= now) retained.Remove(key);
+            if (!retained.TryGetValue(readAt, out var found)) return null;
+            retained[readAt] = found with { Used = now };
+            return found.Data;
+        }
     }
 }
 
@@ -95,7 +110,7 @@ internal static class CustomerDiscoveryRoutes
             var scope = new { search, view, status, relationship, sort, direction };
             Mark? mark = null;
             DateTimeOffset? readAt = null;
-            IResult expired() => jsonMessage(400, "The customer list has expired. Try again to read it from Partner Center.");
+            IResult expired() => jsonMessage(410, "This list has expired. Try again to read it from Partner Center.");
             if (paged)
             {
                 if (query.Any(pair => pair.Key is not ("search" or "view" or "status" or "relationship" or "sort" or "direction" or "cursor" or "readAt")
@@ -108,13 +123,15 @@ internal static class CustomerDiscoveryRoutes
                 if (query.ContainsKey("readAt"))
                 {
                     if (!DateTimeOffset.TryParseExact(Get("readAt"), "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
-                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var time)) return expired();
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var time))
+                        return jsonMessage(400, "Check the customer search, filters and sort order.");
                     readAt = time;
                 }
                 if (query.ContainsKey("cursor"))
                 {
                     if (!PageCursor.TryRead(path, scope, Get("cursor"), out mark) ||
-                        readAt.HasValue && mark!.ReadAt != readAt) return expired();
+                        readAt.HasValue && mark!.ReadAt != readAt)
+                        return jsonMessage(400, "This page link is invalid or expired. Reload the list and try again.");
                     readAt = mark!.ReadAt;
                 }
             }

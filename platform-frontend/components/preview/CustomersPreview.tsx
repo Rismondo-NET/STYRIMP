@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import AdminCustomersPage from "@/components/AdminCustomersPage"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import CustomerPage from "@/components/CustomerPage"
@@ -21,12 +21,21 @@ const pricing: Customer[] = softwareCustomers.map(({ id, name }, index) => {
 
 export default function CustomersPreview({ customerId, state, single, discovery }: { discovery?: boolean; customerId?: string; state?: string; single?: boolean }) {
   const [created, setCreated] = useState<CustomerListItem>()
+  // The third page of the long list fails once, to check that the loaded rows stay.
+  const failed = useRef(false)
   const [request] = useState(() => createCustomerFixtureRequest(state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers, customerUsers))
   const send: typeof fetch = async (input, init) => {
     if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
     if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
       performance.mark(String(input))
       if (state === "error" || state === "down" || state === "denied") return Response.json({}, { status: state === "denied" ? 403 : 502 })
+      const params = new URL(String(input), "http://preview.invalid").searchParams
+      if (state === "inventory" && params.get("cursor") === "100" && !failed.current) {
+        failed.current = true
+        return Response.json({}, { status: 503 })
+      }
+      if (state === "inventory" && params.get("search") === "expired" && params.has("readAt"))
+        return Response.json({ message: "This list has expired. Try again to read it from Partner Center." }, { status: 410 })
       if (state === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
       const duplicateReason = "Another tenant has the same name."
       const items = autopilotCustomers.map(({ name, id, tenantId, status, emailDomain }, index) => ({

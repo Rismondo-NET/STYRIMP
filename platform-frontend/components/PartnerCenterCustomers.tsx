@@ -24,6 +24,7 @@ const words = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).
 
 function useDiscovery(request: typeof fetch, filters: Record<string, string>, enabled = true) {
   const snapshot = useRef<string>("")
+  const expired = useRef(false)
   const send = useCallback(async (url: string, init?: RequestInit) => {
     if (snapshot.current) url += "&readAt=" + encodeURIComponent(snapshot.current)
     const response = await request(url, init).catch(() => Response.json({
@@ -32,6 +33,7 @@ function useDiscovery(request: typeof fetch, filters: Record<string, string>, en
     if (response.status === 403) return Response.json({
       message: "You need partner administrator access to list customers. Check your account.",
     }, { status: 403 })
+    if (!init?.signal?.aborted) expired.current = response.status === 410
     if (response.ok && !snapshot.current) {
       const first = await response.clone().json()
       if (!init?.signal?.aborted) snapshot.current = first.readAt
@@ -40,7 +42,9 @@ function useDiscovery(request: typeof fetch, filters: Record<string, string>, en
   }, [request])
   const list = useServerPages<Row, Snapshot>("/api/v1/admin/customers/partner-center/page",
     new URLSearchParams(filters).toString(), send, { enabled, live: false })
+  // Only an expired list is read from Partner Center again. Anything else repeats the failed page.
   const retry = () => {
+    if (!expired.current) return void list.retry()
     snapshot.current = ""
     void list.refresh()
   }
@@ -56,9 +60,10 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   const [sort, setSort] = useState<InventorySort>()
   const list = useDiscovery(request, { search, view, status, relationship, sort: sort?.key ?? "", direction: sort?.descending ? "desc" : "asc" })
   const { page: data, error } = list
-  const [options, setOptions] = useState<string[]>()
-  if (data && data.relationships !== options) setOptions(data.relationships)
-  const relationships = Object.fromEntries((options ?? []).map(value => [value, words(value)]))
+  // Keep the table with its search and filters while a page loads or fails.
+  const [last, setLast] = useState<Snapshot>()
+  if (data && data !== last) setLast(data)
+  const relationships = Object.fromEntries((last?.relationships ?? []).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
     ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer}>Open customer</a>
     : <Button onClick={() => setSelected(row)}>Select</Button>
@@ -75,28 +80,28 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   return <div className="portal-page-stack customers-page">
     <header className="autopilot-page-header">
       <div><h1 className="page-heading">Partner Center customers</h1>
-        {data && !error && <p className="autopilot-stats">Read {formatDateTime(data.readAt)}. {guidance}</p>}
+        {last && <p className="autopilot-stats">Read {formatDateTime(last.readAt)}. {guidance}</p>}
       </div>
       <a className="ui-button ui-button-outline ui-button-size-default" href={buildLinks({ variant: "admin", roles: [], preview }).customers}>Back to Customers</a>
     </header>
     <section><Button variant="outline" onClick={() => setSelected(null)}>Enter tenant ID manually</Button></section>
     {selected !== undefined && <AddCustomer initial={selected} userId={userId} preview={preview} request={request} close={() => setSelected(undefined)} onAdded={onAdded} />}
-    {error ? <div className="notice-banner notice-banner-error" role="alert">
+    {error && !last ? <div className="notice-banner notice-banner-error" role="alert">
       <p>{error}</p>
       <Button variant="outline" disabled={list.loading} onClick={list.retry}>{list.loading ? "Loading customers..." : "Try again"}</Button>
-    </div> : !options ? <div className="table-skeleton" role="status" aria-label="Loading Partner Center customers">
+    </div> : !last ? <div className="table-skeleton" role="status" aria-label="Loading Partner Center customers">
       {[1, 2, 3, 4].map(key => <Skeleton className="table-skeleton-row" key={key} />)}
-    </div> : data?.available === 0 ? <div className="empty-panel" role="status">Partner Center returned no customers. Check your customer relationships in Partner Center.</div>
+    </div> : last.available === 0 ? <div className="empty-panel" role="status">Partner Center returned no customers. Check your customer relationships in Partner Center.</div>
       : <InventoryTable noun="customers" label="Partner Center customers" selectable={false}
         storageKey={`styrimp:inventory:partner-center-customers:${userId}`} rows={data?.items ?? []} total={data?.total ?? 0} columns={columns}
         server={{ ...list, nextCursor: data?.nextCursor ?? null }} order={{ sort: sort ?? { key: "customer", descending: false }, change: setSort }} defaults={defaults}
-        category={{ label: "Customer registration", value: view, change: setView, initial: "", counts: data?.counts ?? {},
+        category={{ label: "Customer registration", value: view, change: setView, initial: "", counts: last.counts,
           options: { "": "All", local: "In STYRIMP", other: "Not in STYRIMP", duplicates: "Possible duplicates" } }}
         filters={[
           { label: "STYRIMP status", value: status, change: setStatus, options: { "": "All statuses", active: "Active", suspended: "Suspended" } },
           { label: "Relationship", value: relationship, change: setRelationship, options: { "": "All relationships", ...relationships } },
         ]}
-        search={search} placeholder="Name, domain or tenant ID" onSearch={setSearch}
+        search={search} placeholder="Name, domain or tenant ID" onSearch={value => setSearch(value.slice(0, 256))}
         clear={() => { setSearch(""); setView(""); setStatus(""); setRelationship("") }}
         identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: <Match text={row.domain || (row.name ? row.tenantId : "")} query={search} /> })}
         empty={<div className="empty-panel" role="status">No customers match. Change your search or clear the filters.</div>}
@@ -129,10 +134,11 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
   return <Drawer title="Add customer" close={close} footer={<Button variant="outline" onClick={close}>Cancel</Button>}>
     <section className="portal-page-stack">
       <p>Choose a customer from Partner Center. {guidance}</p>
-      <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={setSearch} />
+      <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={value => setSearch(value.slice(0, 256))} />
       {error ? <div role="alert" className="notice-banner notice-banner-error">
         <p>{error}</p><Button variant="outline" disabled={list.loading} onClick={list.retry}>Retry loading</Button>
-      </div> : !data ? <p role="status">Loading Partner Center customers...</p>
+      </div> : null}
+      {!data ? error ? null : <p role="status">Loading Partner Center customers...</p>
         : !data.available ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
         : !rows.length ? <p role="status">No matches. Try another name, domain or tenant ID.</p>
         : <div className="customer-discovery">{rows.map(row => <div key={row.id} className="customers-toggle-row">
@@ -143,7 +149,8 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
           {row.customerId ? <a className="summary-link" href={address(row.customerId)}>Already added</a>
             : <Button onClick={() => select(row)}>Select</Button>}
         </div>)}
-          {data.nextCursor && <Button variant="outline" disabled={list.loading} onClick={list.more}>
+          <span className="sr-only" role="status">{rows.length} of {data.total} customers shown</span>
+          {data.nextCursor && !error && <Button variant="outline" aria-disabled={list.loading} onClick={list.more}>
             {list.loading ? "Loading customers..." : "Load more customers"}
           </Button>}
         </div>}
