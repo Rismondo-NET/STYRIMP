@@ -8,7 +8,8 @@ namespace Platform.Core.Modules.Customers;
 public sealed record SubscriptionFilter(Guid CustomerId, bool Admin, bool Partner, bool Azure, string Status,
     string Search, string Renewal, string Sort, bool Descending, DateOnly? Today);
 public sealed record SubscriptionPosition(Guid Id, string Key, bool Missing);
-public sealed record SubscriptionPage(LicenseSubscriptionSummaryItem[] Items, Dictionary<string, int> Counts, int Current, SubscriptionPosition? Next);
+public sealed record SubscriptionPage(LicenseSubscriptionSummaryItem[] Items, Dictionary<string, int> Counts, int Current, SubscriptionPosition? Next,
+    ReturnWindowCheck? ReturnWindow = null);
 public sealed record OwnedOffer(string? OfferId, string? SkuPartNumber, string? FriendlyName, long Quantity, int Count, bool IsAzurePlan);
 public sealed record SubscriptionOwnership(OwnedOffer[] Items, int Total, bool HasAzurePlan);
 
@@ -49,21 +50,36 @@ public sealed partial class LicenseCommerceService
         // keeping the exact parsing, fallback and unlimited rules shared with CSV and Overview.
         var dateIds = new List<Guid>();
         var days = new List<string?>();
-        if (filter.Today != null || filter.Sort == "renewal")
+        // "Return window open" lists active subscriptions whose stored deadline lies ahead, most urgent first.
+        // It lists nothing when the last complete sync is older than 48 hours, and says so.
+        var window = filter.Renewal == ReturnWindows.Filter;
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var synced = window ? await dbContext.Customers.Where(c => c.Id == filter.CustomerId)
+            .Select(c => c.LicensesLastSyncSuccessAt).SingleOrDefaultAsync(token) : null;
+        var check = window ? new ReturnWindowCheck(ReturnWindows.Fresh(synced, now), synced) : null;
+        var sort = window && filter.Sort == "default" ? "renewal" : filter.Sort;
+        if (filter.Today != null || sort == "renewal")
         {
             var fields = dbContext.Database.SqlQuery<DateFields>($"""
                 SELECT id AS "Id", commitment_end_at AS "Stored", term_duration AS "Term", auto_renew_enabled AS "AutoRenew",
                     jsonb_build_object('commitmentEndDate', raw_payload->'commitmentEndDate',
-                        'commitmentEndDateTime', raw_payload->'commitmentEndDateTime')::text AS "Payload"
+                        'commitmentEndDateTime', raw_payload->'commitmentEndDateTime',
+                        'cancellationAllowedUntilDate', raw_payload->'cancellationAllowedUntilDate')::text AS "Payload"
                 FROM license_subscriptions WHERE customer_id = {filter.CustomerId}
-                    AND ({filter.Today == null} OR (NOT is_azure_plan AND lower(btrim(status, E' \t\n\r')) = 'active'))
+                    AND ({filter.Today == null} OR ((NOT is_azure_plan OR {window}) AND lower(btrim(status, E' \t\n\r')) = 'active'))
                 """).Where(r => ids.Contains(r.Id));
             await foreach (var row in fields.AsAsyncEnumerable().WithCancellation(token))
             {
                 var dates = SubscriptionDates.Read(row.Payload, row.Stored);
-                if (filter.Today is { } today && !dates.Matches(filter.Renewal, row.AutoRenew, row.Term, today)) continue;
+                if (window)
+                {
+                    if (!check!.Fresh || !ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, now)) continue;
+                }
+                else if (filter.Today is { } today && !dates.Matches(filter.Renewal, row.AutoRenew, row.Term, today)) continue;
                 dateIds.Add(row.Id);
-                days.Add(dates.TermEnd?.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
+                // Windows are ordered by their deadline to the second, other lists by the day the term ends.
+                days.Add(window ? dates.CancellationAllowedUntilDate!.Value.UtcDateTime.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)
+                    : dates.TermEnd?.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
             }
         }
 
@@ -79,13 +95,13 @@ public sealed partial class LicenseCommerceService
         if (counts[filter.Status] == 0)
         {
             await tx.CommitAsync(token);
-            return new([], counts, current, null);
+            return new([], counts, current, null, check);
         }
 
         // The order uses the first 200 characters, so that a page mark stays short. Equal values follow the ID.
         var index = dbContext.Database.SqlQuery<SubscriptionKey>($"""
             SELECT s.id AS "Id", CASE WHEN state = 'not_returned' THEN 'deleted' ELSE state END AS "Category",
-                left(CASE {filter.Sort}
+                left(CASE {sort}
                   WHEN 'name' THEN lower(coalesce(nullif(btrim(friendly_name),''), nullif(btrim(sku_part_number),''), partner_center_subscription_id))
                   WHEN 'quantity' THEN lpad((quantity::bigint + 2147483648)::text,10,'0')
                   WHEN 'renewal' THEN d.day
@@ -121,6 +137,6 @@ public sealed partial class LicenseCommerceService
         await tx.CommitAsync(token);
         var last = keys.Count > PageSize ? keys[PageSize - 1] : null;
         return new(items, counts, current,
-            last == null ? null : new(last.Id, last.Value ?? "", last.Value == null));
+            last == null ? null : new(last.Id, last.Value ?? "", last.Value == null), check);
     }
 }

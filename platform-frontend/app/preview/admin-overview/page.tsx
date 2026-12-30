@@ -26,6 +26,12 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     devices: { syncedAt: readAt, unidentified: 0 },
     licenses: { licensesSyncEnabled: true, licensesLastSyncSuccessAt: readAt, hasSubscriptions: true,
       waiting: !calm && i === 2 ? 2 : 0, toOrder: 0, suspended: 0, renewingKeys: !calm && !i ? ["example:2026-05-01"] : [],
+      // Windows that close within 48 hours: two customers with a recent sync, one whose sync is too old to tell.
+      ...(state === "windows" && { returnWindows: [
+        { syncNeeded: false, count: 2, closing: [{ id: "pc-window-standard", until: "2026-04-20T23:00:00Z" }, { id: "pc-window-exchange", until: "2026-04-21T12:00:00Z" }] },
+        { syncNeeded: false, count: 1, closing: [{ id: "pc-window-teams", until: "2026-04-21T08:30:00Z" }] },
+        { syncNeeded: true, count: 1, closing: [] }][i] }),
+      ...(state === "windows" && i === 2 && { licensesLastSyncSuccessAt: "2026-04-17T10:00:00Z" }),
       ...(state === "renewals" && i < 2 && { renewals: i ? { dueSoon: 2, due: 0, needsReview: 0, newestAt: readAt, nextDate: "2026-05-08" }
         : { dueSoon: 1, due: 1, needsReview: 1, newestAt: readAt, nextDate: "2026-05-01" } }) },
   })) }

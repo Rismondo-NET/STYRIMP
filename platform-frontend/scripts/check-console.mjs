@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkChangeRequests } from "./check-change-requests.mjs"
 import { checkRenewals } from "./check-renewals.mjs"
+import { checkReturnWindows } from "./check-return-windows.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
@@ -301,6 +302,7 @@ await withPreview(async newTab => {
   await checkCustomerRequests(other)
   await checkChangeRequests(other)
   await checkRenewals(other)
+  await checkReturnWindows(other)
   await checkCustomers(other)
   await checkCustomerTags(other)
   await checkBackdrop(other)

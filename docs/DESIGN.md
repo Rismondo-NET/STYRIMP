@@ -286,7 +286,7 @@ tags, plus No tags). The tag editor suggests tags in use, never lists them in th
 adds nothing for customers anywhere. The export bar sits above the table and exports all matches.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
-Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
+Use Add filter for renewal dates. In the partner console the same filter offers Return window open. It says until when, in Vienna time, and never a number of seats. Without a recent sync the list is empty and says that a sync is needed. Remove individual filters with their chips or use Clear filters.
 
 Columns changes the order, visible fields and row height (48, 56 or 64px). Drag a divider or use
 the arrow keys to resize a column. Double-click to reset its width. The browser remembers the layout

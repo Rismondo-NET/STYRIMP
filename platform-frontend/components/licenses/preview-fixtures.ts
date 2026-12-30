@@ -185,6 +185,22 @@ export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
   },
 ]
 
+/** Return windows around the fixed preview time: closing soon, later, far ahead, over, and subscriptions that give none. */
+export const windowSubscriptions: LicenseSubscriptionSummaryItem[] = [
+  ["window-standard", "Microsoft 365 Business Standard", "active", iso(5), 12],
+  ["window-exchange", "Exchange Online (Plan 1)", "active", iso(30), 40],
+  ["window-teams", "Teams Premium", "active", iso(24 * 5), 8],
+  ["window-closed", "Microsoft 365 Apps for business", "active", iso(-3), 25],
+  ["window-suspended", "Project Plan 3", "suspended", iso(4), 3],
+  ["window-deleted", "Visio Plan 2", "deleted", iso(6), 2],
+  ["window-unknown", "Defender for Business", "active", undefined, 14],
+].map(([id, friendlyName, status, until, quantity]) => ({
+  ...previewSubscriptions[0], id: id as string, partnerCenterSubscriptionId: `pc-${id}`, friendlyName: friendlyName as string,
+  skuPartNumber: (friendlyName as string).toUpperCase().replace(/[^A-Z0-9]+/g, "_"), status: status as string, quantity: quantity as number,
+  cancellationAllowedUntilDate: until as string | undefined, termEnd: iso(24 * 300),
+  renewalRequest: { possible: false, date: null, reason: null },
+}))
+
 export const inventorySubscriptions = Array.from({ length: 125 }, (_, index) => ({
   ...previewSubscriptions[0],
   id: `inventory-${index}`,

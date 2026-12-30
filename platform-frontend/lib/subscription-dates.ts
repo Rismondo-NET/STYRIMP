@@ -11,6 +11,22 @@ export const renewalFilters = {
 
 export type RenewalFilter = keyof typeof renewalFilters
 
+/** Partner console only. Lists active subscriptions whose stored cancellation deadline lies ahead. */
+export const returnWindowFilter = { window: "Return window open" }
+export type ViewFilter = RenewalFilter | keyof typeof returnWindowFilter
+
+/** The same rule as for renewals: a complete successful sync within the last 48 hours. */
+export function freshSync(synced: string | null | undefined, now: number) {
+  const at = Date.parse(synced ?? "")
+  return Number.isFinite(at) && at <= now && at >= now - 48 * 3_600_000
+}
+
+/** Used where the list is filtered in the browser. Old data never counts as an open window. */
+export function matchesReturnWindow(item: Subscription, now: number, synced: string | null | undefined) {
+  const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
+  return item.status?.trim().toLowerCase() === "active" && freshSync(synced, now) && Number.isFinite(deadline) && deadline > now
+}
+
 export function renewalSort(item: Subscription) {
   const end = Date.parse(item.termEnd ?? "")
   return item.noEndDate || !Number.isFinite(end) ? null : end

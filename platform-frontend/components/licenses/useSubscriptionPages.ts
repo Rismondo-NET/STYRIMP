@@ -5,7 +5,8 @@ import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import type { OwnershipItem } from "./catalog"
 import { lookupSubscriptions, type SubscriptionSender } from "./subscription-lookup"
 
-type Page = ServerPage<Item> & { current: number }
+/** `returnWindow` comes with the filter "Return window open" and says whether the last sync was recent enough to read it. */
+type Page = ServerPage<Item> & { current: number; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null } }
 type Ownership = { items: OwnershipItem[]; total: number; hasAzurePlan: boolean }
 const defaultSort = { key: "default", descending: false }
 

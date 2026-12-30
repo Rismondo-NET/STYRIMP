@@ -23,7 +23,7 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode, windowSubscriptions } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, registrationRequest, groups } from "./fixtures"
 import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
@@ -85,7 +85,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const refreshed = useMemo(() => previewSubscriptions.map(item => seats[item.partnerCenterSubscriptionId] == null ? item
     : { ...item, quantity: seats[item.partnerCenterSubscriptionId] }), [seats])
   const [retriedCatalog, setRetriedCatalog] = useState(false)
-  const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
+  const [lastSyncAt, setLastSyncAt] = useState(state === "windows-stale" ? "2026-04-17T10:00:00Z" : "2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
   const organisationAccount = audience === "customer" && searchParams.get("account") === "organisation"
   const me = { ...buildPreviewMe(audience, mode), organisationAccount, accountMethod: audience === "admin"
@@ -199,7 +199,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
         previewComparison={previewComparison}
         previewSender={state === "paged" ? sendSubscriptions : undefined}
-        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : refreshed} canManageActions={canOrder}
+        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : state?.startsWith("windows") ? windowSubscriptions : refreshed} canManageActions={canOrder}
         preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined

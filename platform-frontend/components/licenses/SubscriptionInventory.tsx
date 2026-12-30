@@ -4,7 +4,7 @@ import { InventoryTable, CopyValue, type Column } from "@/components/inventory/I
 import { Match } from "@/components/ui/search"
 import { keepInAddress } from "@/lib/address"
 import { formatDateTime } from "@/lib/datetime"
-import { cancellationLabel, renewalFilters, renewalLabel, renewalSort, type RenewalFilter } from "@/lib/subscription-dates"
+import { cancellationLabel, renewalFilters, renewalLabel, renewalSort, returnWindowFilter, type ViewFilter } from "@/lib/subscription-dates"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import { ProductMark } from "./ProductMark"
 import { isAzurePlanSubscription } from "./catalog"
@@ -24,7 +24,9 @@ type Props = {
   matching: Item[]
   rows: Item[]
   status: SubscriptionFilter
-  renewal: RenewalFilter | ""
+  renewal: ViewFilter | ""
+  /** Partner console: the list can be limited to subscriptions whose return window is open. */
+  returnWindows?: boolean
   now: number
   search: string
   onSearch: (value: string) => void
@@ -34,7 +36,7 @@ type Props = {
   requestLabel: (item: Item) => string | null
 }
 
-export function SubscriptionInventory({ pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
+export function SubscriptionInventory({ pages, userId, matching, rows, status, renewal, returnWindows, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
   const counts = pages ? pages.server.page?.counts ?? {} : Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
   const columns: Column<Item>[] = [
@@ -61,7 +63,7 @@ export function SubscriptionInventory({ pages, userId, matching, rows, status, r
     defaults={canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
     category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,
       change: value => keepInAddress({ status: value === DEFAULT_SUBSCRIPTION_FILTER ? "" : value }) }}
-    filters={[{ label: "Renewal or end", options: { "": "All renewal dates", ...renewalFilters }, value: renewal, change: renewal => keepInAddress({ renewal }) }]}
+    filters={[{ label: "Renewal or end", options: { "": "All renewal dates", ...renewalFilters, ...(returnWindows ? returnWindowFilter : {}) }, value: renewal, change: renewal => keepInAddress({ renewal }) }]}
     clear={() => { onSearch(""); keepInAddress({ status: "", renewal: "" }) }} empty={empty}
     identity={item => {
       const copy = item.skuPartNumber || item.offerId || item.partnerCenterSubscriptionId

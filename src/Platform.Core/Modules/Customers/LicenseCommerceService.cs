@@ -359,7 +359,8 @@ public sealed partial class LicenseCommerceService(
                     subscription.SkuPartNumber,
                     subscription.OfferId,
                     subscription.IsAzurePlan,
-                    subscription.LastSeenAt
+                    subscription.LastSeenAt,
+                    Synced = customer.LicensesLastSyncSuccessAt
                 })
             .OrderBy(item => item.CustomerName)
             .ThenBy(item => item.FriendlyName)
@@ -369,7 +370,8 @@ public sealed partial class LicenseCommerceService(
         builder.AppendLine("customer_name,tenant_id,subscription_id,product_offer_name,quantity,status,billing_cycle,term_duration,auto_renew,commitment_end_date,is_azure_plan,last_synced,cancellation_allowed_until_date");
 
         var needle = search?.Trim();
-        var today = SubscriptionDates.LocalDate(DateTimeOffset.UtcNow);
+        var exportedAt = DateTimeOffset.UtcNow;
+        var today = SubscriptionDates.LocalDate(exportedAt);
         var exported = 0;
         var customers = new HashSet<Guid>();
         foreach (var row in rows)
@@ -381,7 +383,13 @@ public sealed partial class LicenseCommerceService(
                 !$"{row.FriendlyName} {row.SkuPartNumber} {row.OfferId}".Contains(needle, StringComparison.OrdinalIgnoreCase))
                 continue;
             var dates = SubscriptionDates.Read(row.RawPayload, row.CommitmentEndAt);
-            if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
+            if (renewal == ReturnWindows.Filter)
+            {
+                // Only active subscriptions of customers whose last complete sync is recent have a window that can be read as open.
+                if (!ReturnWindows.Counts(row.Status) || !ReturnWindows.Fresh(row.Synced, exportedAt) ||
+                    !ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, exportedAt)) continue;
+            }
+            else if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
                 !dates.Matches(renewal, row.AutoRenewEnabled, row.TermDuration, today))) continue;
             customers.Add(row.CustomerId);
             exported++;

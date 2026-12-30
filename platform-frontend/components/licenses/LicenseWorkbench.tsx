@@ -13,7 +13,7 @@ import { EmptyCard } from "./EmptyCard"
 import { SeatComparison, type PreviewComparison } from "./SeatComparison"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
-import { changeNotice, matchesRenewal, renewalFilters, type RenewalFilter } from "@/lib/subscription-dates"
+import { changeNotice, freshSync, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, type ViewFilter } from "@/lib/subscription-dates"
 import { formatDateTime } from "@/lib/datetime"
 import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
 import { offerTotals, validQuantity } from "@/lib/billing"
@@ -403,7 +403,8 @@ export default function LicenseWorkbench({
   const status = searchParams.get("status")
   const subscriptionFilter = status === "suspended" || status === "deleted" || status === "all" ? status : DEFAULT_SUBSCRIPTION_FILTER
   const filter = searchParams.get("renewal")
-  const renewal = filter && Object.hasOwn(renewalFilters, filter) ? filter as RenewalFilter : ""
+  // The return window filter is for partner staff only.
+  const renewal = filter && (Object.hasOwn(renewalFilters, filter) || audience === "admin" && Object.hasOwn(returnWindowFilter, filter)) ? filter as ViewFilter : ""
   const [now, setNow] = useState(previewTime ?? Date.now)
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
@@ -460,16 +461,18 @@ export default function LicenseWorkbench({
     const needle = normalize(subscriptionSearch)
     return [...subscriptions]
       .filter((item) => {
-        if (renewal && !matchesRenewal(item, renewal, now)) return false
+        if (renewal === "window" ? !matchesReturnWindow(item, now, lastSyncAt) : renewal && !matchesRenewal(item, renewal, now)) return false
         if (!needle) return true
         return normalize(`${item.friendlyName || ""} ${item.skuPartNumber || ""} ${item.offerId || ""}`).includes(needle)
       })
       .sort((left, right) => {
         const leftBucket = isHistoricalStatus(left.status) ? 2 : isSuspendedStatus(left.status) ? 1 : 0
         const rightBucket = isHistoricalStatus(right.status) ? 2 : isSuspendedStatus(right.status) ? 1 : 0
-        return leftBucket - rightBucket || (right.quantity || 0) - (left.quantity || 0) || (left.friendlyName || "").localeCompare(right.friendlyName || "")
+        // Return windows are listed by deadline, the same order as the server gives.
+        const byDeadline = renewal === "window" ? Date.parse(left.cancellationAllowedUntilDate ?? "") - Date.parse(right.cancellationAllowedUntilDate ?? "") : 0
+        return leftBucket - rightBucket || byDeadline || (right.quantity || 0) - (left.quantity || 0) || (left.friendlyName || "").localeCompare(right.friendlyName || "")
       })
-  }, [subscriptionSearch, subscriptions, renewal, now])
+  }, [subscriptionSearch, subscriptions, renewal, now, lastSyncAt])
   const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
 
   const rows = base ? page?.items ?? noSubscriptions : filteredSubscriptions
@@ -652,9 +655,15 @@ export default function LicenseWorkbench({
     if (!base && error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
     const hasSubscriptions = base ? page?.counts.all : subscriptions.length
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : hasSubscriptions ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : hasSubscriptions ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
-    return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
-      status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
-      canRequest={effectiveCanManageActions} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
+    // Old data cannot say whether a window is open. The list is empty then, and says why.
+    const windowSync = renewal === "window" && (base ? page?.returnWindow?.syncNeeded : !freshSync(lastSyncAt, now))
+    const stale = windowSync ? <EmptyCard title="Sync needed to check the window">{lastSyncAt ? `Licenses were last synced on ${formatDateTime(lastSyncAt)}.` : "Licenses have never been synced."} Sync now, then open this filter again.</EmptyCard> : null
+    return <>
+      {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Renewal (Vienna). Prepare a change for a subscription to see how many seats can be returned.</p>}
+      <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
+        status={subscriptionFilter} renewal={renewal} returnWindows={audience === "admin"} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
+        canRequest={effectiveCanManageActions} empty={stale ?? empty} action={subscriptionAction} requestLabel={requestLabel} />
+    </>
   }
 
   const tabs: Array<[TabKey, string]> = [["shop", "Catalogue"], ["subscriptions", "Subscriptions"]]

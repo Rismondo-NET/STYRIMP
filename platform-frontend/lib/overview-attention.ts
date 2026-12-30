@@ -16,7 +16,15 @@ export type AttentionItem = {
   due?: string
   /** Says that something could not be read. It is gone after the next good read, so it cannot be silenced. */
   transient?: true
+  /** The instant a deadline passes. Alerts with one are listed with the earliest first. */
+  until?: string
 }
+
+/**
+ * Return windows that close within 48 hours, from the last sync. The deadline says until when Microsoft allows a cancellation
+ * or seat reduction. It says nothing about how many seats can be returned.
+ */
+export type ReturnWindows = { syncNeeded: boolean; count: number; closing: { id: string; until: string }[] }
 
 /** The newest times tell a new request from the one it replaced, although the count is the same. */
 export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null
@@ -34,6 +42,8 @@ type Facts = {
     /** Subscription ID and end day, so a silenced alert returns for the next term. */
     endingKeys?: string[]
     renewingKeys?: string[]
+    /** Only partner administrators receive it. */
+    returnWindows?: ReturnWindows | null
   } & RequestFacts) | null
   azureRequests?: RequestFacts | null
   devices: { unidentified: number | null; partial?: boolean; savedAt?: string[]; syncedAt?: string | null; automatic?: boolean } | null
@@ -91,6 +101,22 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
       items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} within 30 days.`,
         href: `${links.subscriptions}&renewal=${filter}`, action: `Review ${filter} subscriptions`, state: "attention",
         due: keys.map(key => key.slice(-10)).sort()[0] })
+    }
+    const windows = partnerAdmin && licenses.licensesSyncEnabled !== false && !licenses.syncPaused && !inactive ? licenses.returnWindows : null
+    if (windows && Number.isInteger(windows.count) && windows.count > 0) {
+      const synced = licensesLastSyncSuccessAt ? ` Last synced ${overviewDate(licensesLastSyncSuccessAt)}.` : ""
+      const closing = Array.isArray(windows.closing) ? windows.closing.filter(w => Number.isFinite(Date.parse(w.until))) : []
+      // Old data names no window, because it cannot tell whether one is open.
+      if (windows.syncNeeded) issue(`window-sync:${windows.count}:${licensesLastSyncSuccessAt ?? ""}`,
+        `Sync needed to check ${windows.count === 1 ? "a return window" : `${windows.count} return windows`}.${licensesLastSyncSuccessAt ? ` Licenses were last synced on ${overviewDate(licensesLastSyncSuccessAt)}.` : " Licenses have never been synced."}`,
+        `${links.customer}#sync`, "Open license sync")
+      else if (closing.length) {
+        const first = closing.reduce((a, b) => Date.parse(b.until) < Date.parse(a.until) ? b : a)
+        items.push({ id: `window:${closing.length}:${closing.map(w => `${w.id}@${w.until}`).sort().join()}`, state: "attention", until: first.until,
+          text: closing.length === 1 ? `Return window open until ${overviewDate(first.until)} (Vienna). Prepare a change in Subscriptions to see how many seats can be returned.${synced}`
+            : `${closing.length} return windows close within 48 hours. The first is open until ${overviewDate(first.until)} (Vienna). Prepare a change in Subscriptions to see how many seats can be returned.${synced}`,
+          href: `${links.subscriptions}&renewal=window`, action: "Review return windows" })
+      }
     }
     // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
     // While the sync is paused nobody can clear an alert about it, so there is none. The figures keep their date.
