@@ -25,6 +25,7 @@ import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
 import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, groups } from "./fixtures"
+import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
 
@@ -154,8 +155,9 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     }).attention.map(alert => ({ ...alert, id: `${item.id}:${alert.id}`, customer: item.name }))
   }) }
   const scope = requested && selection.customer ? { customerId: selection.customer.id } : { unavailableId: requested ?? undefined }
-  if (page === "client-secrets") return <PortalShell customers={switcherCustomers} {...scope} preview attention={attention} previewClientSecrets={clientSecrets} variant="admin" active="settings" title="Client secrets" subtitle="Partner admins can replace client secrets. Every change is audited." me={me}>
-    <ClientSecretsPage preview initialStatus={clientSecrets} request={clientSecretsRequest} />
+  if (page === "client-secrets") return <PortalShell customers={switcherCustomers} {...scope} preview attention={attention} previewClientSecrets={clientSecrets} variant="admin" active="settings" title="App registrations" subtitle="These are suggested Entra names. Existing apps keep their names, IDs and assignments." me={me}>
+    <SettingsNav active="clientSecrets" preview />
+    <ClientSecretsPage preview staffRedirects={["https://console.example.test/api/auth/callback/azure-ad"]} portalRedirects={["https://console.example.test/api/customer-auth/callback/customer"]} signedInAt={clientSecrets.access?.inventory ?? undefined} initialStatus={clientSecrets} request={clientSecretsRequest} />
   </PortalShell>
   if (page.endsWith("-azure")) {
     const plans = azureInventory.plans ?? []

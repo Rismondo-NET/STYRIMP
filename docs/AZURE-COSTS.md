@@ -12,13 +12,13 @@ billing in the Microsoft public cloud. Live Microsoft behaviour has not been ver
 
 ## Entra administrator
 
-The permission gives the existing **Partner Center integration app** read-only access to
+The permission gives the existing **STYRIMP - Partner Center** app read-only access to
 billing data across the **whole partner account**, including customers outside this console.
-The browser sign-in app needs no change. No customer tenant permission is required.
+STYRIMP - MSP needs no change. No customer tenant permission is required.
 
 1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
    tenant. Open **Entra ID > App registrations > All applications** and choose the existing
-   Partner Center integration app.
+   STYRIMP - Partner Center app ([setup guide](APP-PARTNER-CENTER.md)).
 2. On **Overview**, compare **Application (client) ID** with the installation's
    `PARTNER_CENTER_CLIENT_ID`. Stop if they differ.
 3. Under **Manage > API permissions**, select **Add a permission**. Under **Microsoft APIs**,

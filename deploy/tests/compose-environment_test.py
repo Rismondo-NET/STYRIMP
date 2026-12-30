@@ -75,6 +75,8 @@ class ComposeEnvironmentTests(unittest.TestCase):
             services = config["services"]
             for name in ("api", "migrate", "web"):
                 self.assertEqual(services[name]["image"], f"{repo}-{'web' if name == 'web' else 'api'}:{version}")
+            for prefix in ("AZURE_AD", "PARTNER_CENTER", "CUSTOMER_PORTAL"):
+                self.assertEqual(services["api"]["environment"][prefix + "_CLIENT_SECRET_EXPIRY"], "")
             self.assertEqual(services["api"]["environment"]["STYRIMP_VERSION"], version)
             self.assertEqual(services["api"]["environment"]["STYRIMP_PUBLIC_URL"], "https://console.example.test")
             self.assertEqual(services["caddy"]["environment"]["STYRIMP_HOSTNAME"], "console.example.test")
@@ -85,10 +87,12 @@ class ComposeEnvironmentTests(unittest.TestCase):
             self.assertIn("/fixture/update", [v["source"] for v in services["api"]["volumes"]])
 
         for app, secret in (("", ""), ("customer", ""), ("", "private"), ("customer", "private")):
-            values.update(CUSTOMER_PORTAL_CLIENT_ID=app, CUSTOMER_PORTAL_CLIENT_SECRET=secret)
+            values.update(CUSTOMER_PORTAL_CLIENT_ID=app, CUSTOMER_PORTAL_CLIENT_SECRET=secret,
+                          CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY="31.12.2032")
             result = subprocess.check_output([*cli, "-p", project, "-f", LIB.parent / "docker-compose.yml",
                                               "config", "--format", "json"], env=values)
             services = json.loads(result)["services"]
+            self.assertEqual(services["api"]["environment"]["CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY"], "31.12.2032")
             self.assertEqual(services["api"]["environment"]["CustomerPortal__ClientId"], app if secret else "")
             self.assertEqual(services["api"]["environment"]["CustomerPortal__ClientSecret"], secret)
             self.assertEqual(services["web"]["environment"]["CUSTOMER_PORTAL_CLIENT_SECRET"], secret)
@@ -98,9 +102,11 @@ class ComposeEnvironmentTests(unittest.TestCase):
     def test_exported_settings_do_not_reach_compose(self):
         with tempfile.TemporaryDirectory() as folder:
             docker = Path(folder) / "docker"
-            docker.write_text('#!/bin/sh\necho "value=${DEVICES_PROVIDER_WRITES_ENABLED-unset},${BACKGROUND_JOBS_ENABLED-unset} args=$*"\n')
+            docker.write_text('#!/bin/sh\ntest -z "$AZURE_AD_CLIENT_SECRET_EXPIRY$PARTNER_CENTER_CLIENT_SECRET_EXPIRY$CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY" || exit 1\necho "value=${DEVICES_PROVIDER_WRITES_ENABLED-unset},${BACKGROUND_JOBS_ENABLED-unset} args=$*"\n')
             docker.chmod(0o755)
             environment = {**os.environ, "STYRIMP_INSTALL_ROOT": folder, "PATH": f"{folder}:{os.environ['PATH']}", "DEVICES_PROVIDER_WRITES_ENABLED": "true", "BACKGROUND_JOBS_ENABLED": "true"}
+            for prefix in ("AZURE_AD", "PARTNER_CENTER", "CUSTOMER_PORTAL"):
+                environment[prefix + "_CLIENT_SECRET_EXPIRY"] = "31.12.2032"
             result = subprocess.run(["bash", "-c", '. "$1"; compose_in /release ps', "test", str(LIB)],
                                     env=environment, capture_output=True, text=True, check=True)
         self.assertIn("value=unset,unset", result.stdout)

@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState } from "react"
 import { Bell, CircleCheck, RefreshCw, X } from "lucide-react"
 import { OverlayGuard, OverlayGuardContext } from "@/components/ui/overlay-guard"
 import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
+import { useSecretWarnings } from "./client-secrets/ClientSecretExpiryWarning"
+import { CLIENT_SECRET_LABELS, type ClientSecretsResponse } from "@/types/client-secrets"
+import { secretProblem } from "@/lib/client-secrets/presentation"
 import { useSoftwareAlerts } from "./Software"
 import { buildLinks, type NavigationInput } from "@/lib/navigation"
 import { AttentionRows, SilencedRows } from "@/components/AttentionList"
@@ -11,13 +14,14 @@ import { splitSilenced, useSilencedAlerts } from "@/lib/silenced-alerts"
 import { overviewDate, recoveryAttention, storedAttention, type AttentionSnapshot } from "@/lib/overview-attention"
 
 type Props = {
+  previewSecrets?: ClientSecretsResponse
   scope: NavigationInput
   name?: string | null
   overview?: AttentionSnapshot
   unavailable?: boolean
 }
 
-export default function AttentionPanel({ scope, name, overview, unavailable }: Props) {
+export default function AttentionPanel({ scope, name, overview, unavailable, previewSecrets }: Props) {
   const panel = useRef<HTMLDialogElement>(null)
   const { props: dismiss, registry } = useBackdropDismiss({ close: () => panel.current?.close() })
   const bell = useRef<HTMLButtonElement>(null)
@@ -33,11 +37,17 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
   const snapshot = overview ?? result
   const failed = blocked || snapshot === null || (preview && !overview)
   const { silenced, silence, restore, loading: pending, saving, error } = useSilencedAlerts()
-  const alerts = useSoftwareAlerts(snapshot?.items ?? [])
+  const links = buildLinks(scope)
+  const canManage = admin && variant === "admin"
+  const { warnings } = useSecretWarnings(canManage && !preview, canManage && preview ? previewSecrets : undefined)
+  const alerts = useSoftwareAlerts([...(snapshot?.items ?? []), ...warnings.map(item => ({
+    id: "app-" + item.key, state: item.expired || item.unreadable ? "error" as const : "attention" as const,
+    text: CLIENT_SECRET_LABELS[item.key] + " client secret " + secretProblem(item) + ".",
+    href: links.clientSecrets, action: "Open app registrations", transient: true as const,
+  }))])
   const { shown: items, hidden } = splitSilenced(pending ? [] : alerts, silenced)
   const count = items.length
   const urgent = items.some(item => item.state === "error")
-  const links = buildLinks(scope)
 
   useEffect(() => {
     if (overview || blocked || preview) return

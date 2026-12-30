@@ -55,7 +55,7 @@ public sealed class ClientSecretRotationService(
         await using var lease = await store.AcquireLockAsync(cancellationToken);
         await ReconcileAsync(cancellationToken, customer);
         var current = store.Read(customer);
-        EnsureRevision(current, expectedRevision);
+        EnsureRevision(current, expectedRevision, customer);
         var operation = CreateOperation(current, key, userId, source, reason, expiresAt, clientId);
         await ValidateAsync(operation, value, cancellationToken);
 
@@ -68,9 +68,11 @@ public sealed class ClientSecretRotationService(
         };
         var payload = new ClientSecretPayload
         {
-            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials
+            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
+            InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        await ActivateAsync(operation, payload, cancellationToken);
+        await ActivateAsync(operation, payload, cancellationToken, () => credentials[key].ChangedAt = DateTimeOffset.UtcNow);
+        store.Accepted(key, value, clientId);
         return Metadata();
     }
 
@@ -89,7 +91,25 @@ public sealed class ClientSecretRotationService(
         }
     }
 
-    // Only console overrides can be changed here. The recovery command has separate clear-all semantics.
+    public async Task<ClientSecretsMetadata> CheckAsync(string key, Guid revision, Guid userId, CancellationToken token)
+    {
+        EncryptedClientSecretStore.EnsureSupported(key);
+        await using var lease = await store.AcquireLockAsync(token);
+        var customer = key == ClientSecretKeys.Customer;
+        await ReconcileAsync(token, customer);
+        var current = store.Read(customer);
+        EnsureRevision(current, revision, customer);
+        var saved = current.Credentials.GetValueOrDefault(key);
+        var id = customer ? saved?.ClientId ?? store.InstallationId : null;
+        var operation = CreateOperation(current, key, userId, "console", "Check secret", null, id);
+        var value = saved?.Value ?? store.EnvironmentValue(key);
+        store.BeginCheck(key);
+        await ValidateAsync(operation, value, token);
+        await WriteAuditAsync(operation, "checked", CancellationToken.None);
+        store.Accepted(key, value!, id);
+        return Metadata();
+    }
+
     public async Task<ClientSecretsMetadata> ChangeOverrideAsync(string key, Guid revision, Guid userId,
         DateTimeOffset? expiry, CancellationToken token)
     {
@@ -109,16 +129,23 @@ public sealed class ClientSecretRotationService(
             current = new();
             unreadable = true;
         }
-        EnsureRevision(current, revision);
-        if (!current.Credentials.TryGetValue(key, out var saved) && !unreadable)
+        EnsureRevision(current, revision, customer, unreadable);
+        if (!current.Credentials.TryGetValue(key, out var saved) && !unreadable && !expiry.HasValue)
             throw new ClientSecretException("CREDENTIAL_NOT_OVERRIDDEN", "The installation secret is already in use. Reload the page.", 409);
         var remove = unreadable || (customer && !expiry.HasValue && !store.InstallationId.HasValue);
-        var operation = CreateOperation(current, key, userId, "console",
-            expiry.HasValue ? "Correct expiry date" : unreadable ? "Remove unreadable customer app" : remove ? "Remove customer app" : "Use installation secret", expiry,
-            customer && !expiry.HasValue && !remove ? store.InstallationId : saved?.ClientId);
+        var reason = expiry.HasValue
+            ? saved == null ? "Record installation expiry date" : "Correct expiry date"
+            : unreadable ? "Remove unreadable STYRIMP - Customer Portal" : remove ? "Remove STYRIMP - Customer Portal" : "Use installation secret";
+        var installation = !expiry.HasValue && !remove ? store.EnvironmentValue(key) : null;
+        var operation = CreateOperation(current, key, userId, "console", reason, expiry,
+            customer && (!expiry.HasValue || saved == null) && !remove ? store.InstallationId : saved?.ClientId);
         if (unreadable) await WriteAuditAsync(operation, "recovery_from_unreadable_store", token);
         var credentials = new Dictionary<string, ClientSecretValue>(current.Credentials, StringComparer.Ordinal);
-        if (expiry is { } date)
+        if (expiry is { } recorded && saved == null)
+        {
+            current.InstallationDates[key] = store.RecordDate(key, recorded);
+        }
+        else if (expiry is { } date)
         {
             if (date <= DateTimeOffset.UtcNow)
                 throw new ClientSecretException("CREDENTIAL_EXPIRY_INVALID", "Enter a future expiry date from Entra.", 400);
@@ -126,7 +153,7 @@ public sealed class ClientSecretRotationService(
         }
         else
         {
-            try { if (!remove) await ValidateAsync(operation, store.EnvironmentValue(key), token); }
+            try { if (!remove) await ValidateAsync(operation, installation, token); }
             catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_VALIDATION_FAILED")
             {
                 throw new ClientSecretException(ex.Code, "Microsoft rejected the installation secret. The saved secret is still in use. Check the app registration or replace the secret.", 400);
@@ -135,9 +162,11 @@ public sealed class ClientSecretRotationService(
         }
         var payload = new ClientSecretPayload
         {
-            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials
+            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
+            InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        await ActivateAsync(operation, payload, token);
+        await ActivateAsync(operation, payload, token, expiry.HasValue ? null : () => payload.ActivateInstallation([key]));
+        if (installation != null) store.Accepted(key, installation, operation.ClientId);
         return Metadata();
     }
 
@@ -181,9 +210,11 @@ public sealed class ClientSecretRotationService(
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
         var payload = new ClientSecretPayload
         {
-            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials
+            Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
+            InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        await ActivateAsync(operation, payload, cancellationToken);
+        var cleared = (key == "all" ? ClientSecretKeys.Staff : [key]).Where(k => recoveredUnreadableStore || current.Credentials.ContainsKey(k));
+        await ActivateAsync(operation, payload, cancellationToken, () => payload.ActivateInstallation(cleared));
     }
 
     public async Task ReconcileAsync(CancellationToken cancellationToken, bool customer = false)
@@ -229,12 +260,15 @@ public sealed class ClientSecretRotationService(
         store.ClearPending(customer);
     }
 
-    private async Task ActivateAsync(ClientSecretOperation operation, ClientSecretPayload payload, CancellationToken cancellationToken)
+    private async Task ActivateAsync(ClientSecretOperation operation, ClientSecretPayload payload, CancellationToken cancellationToken,
+        Action? stamp = null)
     {
         // Persist the encrypted journal first; an interrupted prepare can then be audited after restart.
         var customer = operation.Key == ClientSecretKeys.Customer;
         store.WritePending(new PendingClientSecretRotation { Operation = operation, Payload = payload }, customer);
         await WriteAuditAsync(operation, "prepare", cancellationToken);
+        // Access seen while Microsoft checked the secret still belongs to the previous one.
+        stamp?.Invoke();
 
         try
         {
@@ -286,12 +320,12 @@ public sealed class ClientSecretRotationService(
         Source = source, Reason = reason, RequestedAt = DateTimeOffset.UtcNow, ExpiresAt = expiresAt?.ToUniversalTime()
     };
 
-    private static void EnsureRevision(ClientSecretPayload current, Guid expected)
+    private void EnsureRevision(ClientSecretPayload current, Guid expected, bool customer, bool unreadable = false)
     {
-        if (current.Revision != expected)
+        if (store.EditRevision(current, customer, unreadable) != expected)
         {
             throw new ClientSecretException("CREDENTIAL_REVISION_CONFLICT",
-                "Another administrator changed a client secret. Reload this page before replacing it.", 409);
+                "The app settings changed. Reload this page and try again.", 409);
         }
     }
 }

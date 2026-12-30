@@ -1,4 +1,4 @@
-import { parseDate, viennaTime } from "../datetime.ts"
+import { formatDate, formatDateTime, parseDate, viennaTime } from "../datetime.ts"
 import type { ClientSecretStatus } from "../../types/client-secrets"
 
 export function secretProblem(credential: ClientSecretStatus) {
@@ -30,4 +30,27 @@ export function customerAppProblem(clientId: string, value: string, expiresAt: s
 export function secretExpiry(text: string) {
   const day = parseDate(text)
   return day ? new Date(Date.parse(viennaTime(day, "00:00", 1)) - 1).toISOString() : null
+}
+
+export function entraLink(id: string | null) {
+  return id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) && !/^0{8}(-0{4}){3}-0{12}$/.test(id)
+    ? "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/" + id : null
+}
+
+export function nextStep(item: ClientSecretStatus) {
+  if (item.unreadable) return "Check the storage key or restore a credential backup."
+  if (item.expired) return "Replace the expired secret."
+  if (!item.configured || !entraLink(item.clientId) || !entraLink(item.tenantId))
+    return item.key === "CUSTOMER_PORTAL_CLIENT_SECRET" ? "Set up only if customers use their own organisation." : "Complete the installation settings."
+  if (item.expiresSoon) return "Replace the secret before it expires."
+  if (!item.expiresAt) return "Record the expiry date."
+  if (!item.checkedAt) return "Check the secret with Microsoft."
+  return null
+}
+
+export function accessTime(item: ClientSecretStatus, time?: string | null) {
+  if (!time && item.key === "AZURE_AD_CLIENT_SECRET") return "Before this version was installed"
+  if (time && item.changedAt && Date.parse(time) < Date.parse(item.changedAt))
+    return "Not seen since the change on " + formatDate(item.changedAt)
+  return formatDateTime(time, "Not seen yet")
 }

@@ -4,11 +4,11 @@ import { recoveryAttention, storedAttention, type AttentionItem, type AttentionS
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
-export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean }
+export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean; missingExpiry?: boolean | null }
 export type StoredOverview = Parameters<typeof storedAttention>[0]
 
 export function needsSetup(setup: Setup) {
-  return ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
+  return setup.missingExpiry === true || ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
 }
 
 export function prioritize(items: AttentionItem[], readAt?: string) {

@@ -69,10 +69,10 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
   with `id`, `displayName`, `email`, `entraOid` and nullable `suspendedAt`. Email does not establish a match.
   Linking a suspended guest returns 409. Approval without linking leaves the guest suspended.
 
-The following customer and per-customer identity routes return 404 without a complete customer app.
+The following customer and per-customer identity routes return 404 without a complete STYRIMP - Customer Portal registration.
 Each request uses the saved pair or, if absent, the installation pair. An unreadable customer file
 disables this sign-in. Changing or removing the app ID invalidates tokens for the old ID immediately.
-The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
+STYRIMP - Customer Portal must be distinct from STYRIMP - MSP. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
 Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
@@ -145,7 +145,7 @@ change there expects Approved. Returning to guest sign-in restores the previous 
 - User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
 - Staff and guest login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
 - Customer suspension is enforced on every authenticated request, not only at login
-- Partner Center calls always use the integration app credentials, never the customer bearer token
+- Partner Center calls always use the credentials of STYRIMP - Partner Center, never the customer bearer token
 
 Request context carries:
 - `userId`
@@ -1125,7 +1125,7 @@ Microsoft identifies [Azure plans](https://learn.microsoft.com/en-us/partner-cen
 by `productType.id` and `productType.subType.id` both equal to `Azure`.
 Stored snapshots are checked to account for older syncs. Rows without a snapshot
 use `is_azure_plan`, excluding legacy `MS-AZR-0145P`. Deleted and `not_returned`
-rows are omitted. For each current plan, the integration app reads
+rows are omitted. For each current plan, STYRIMP - Partner Center reads
 [Azure entitlements](https://learn.microsoft.com/en-us/partner-center/developer/get-a-list-of-azure-entitlements-for-subscription)
 with GET only. Opening either page never triggers a sync or submits a request.
 
@@ -1215,7 +1215,27 @@ There is no endpoint that returns a secret value, prefix, suffix or token.
 
 Overrides use source `override` and UTC `expiresAt`/`changedAt`. `expiresSoon`
 is true at or within 30 days before expiry; `expired` is true at or after expiry.
-Environment expiry is unknown. Rotation is disabled when both runtime settings
+An installation secret uses the expiry recorded for that exact credential, otherwise its optional installation date.
+When the secret changes, the API falls back to the corresponding `_EXPIRY` setting.
+A missing or invalid setting yields null. A damaged reminder entry yields an unknown date
+without affecting credential use. A date by itself never proves acceptance.
+Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
+It is null without evidence, including after restart. GET never contacts Microsoft.
+
+Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
+`inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
+and `customer` (last customer organisation sign-in). The console shows this session’s actual
+STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
+The API returns stored access times even if they predate a change. The console hides
+times older than `changedAt` after replacement, a Customer Portal app switch or a
+return to installation values. Removing an override in the console or via SSH
+(including clear-all) records the return time in the encrypted file. Correcting a
+date preserves this time. An installation credential without a recorded return
+has null `changedAt`. Manual environment edits do not record a switch time, and
+an older writer or damaged activation entry can lose it. In these cases the last
+access shown may belong to a previous credential.
+
+Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
 The staff and integration entries include non-secret `tenantId` and `clientId` from their existing
@@ -1226,14 +1246,26 @@ does not change them. The example IDs above are synthetic.
 The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
 home tenant and the current customer client ID (null when absent). Every entry includes
 `revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-The top-level revision still applies to the two original keys. The customer app uses a
+With encrypted storage enabled, the opaque UUID covers both the file and its
+installation credentials. After an installation credential changes, reload before
+checking, replacing, editing expiry or removing an override. A stale request returns
+409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
 separate encrypted file and revision. If a file is unreadable, its entries are unavailable
 until recovery. The other file remains usable.
+
+### POST /api/v1/admin/client-secrets/{key}/check
+
+Send only `expectedRevision` as JSON (4 KiB maximum). With encrypted storage enabled,
+the API checks the active secret with Microsoft using the replacement validator.
+Success returns metadata with the same revision. The check never publishes a file.
+The audit records `client_secret.checked` or `client_secret.validation_failed`.
+A stale revision returns 409. Each API process permits one attempt per app per minute.
+Further attempts return 429 with `Retry-After`. Other errors match replacement.
 
 ### PUT /api/v1/admin/client-secrets/{key}
 
 `key` must be `AZURE_AD_CLIENT_SECRET`, `PARTNER_CENTER_CLIENT_SECRET` or `CUSTOMER_PORTAL_CLIENT_SECRET`.
-Only the customer app requires `clientId`, a non-empty GUID distinct from both other IDs.
+Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs.
 The API validates that pair in the partner home tenant with the Graph `.default` scope.
 JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
 (future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
@@ -1254,25 +1286,25 @@ No raw provider reply is returned.
 
 ### Correct expiry or return to an installation secret
 
-For a saved override, use the same exact role, same-origin console proxy and key.
+Use the same exact role, same-origin console proxy and key.
 Each POST accepts up to 4 KiB of JSON. Unknown, missing and duplicate fields
 are refused. Success returns the same metadata as GET with a fresh revision.
 
 - `POST /api/v1/admin/client-secrets/{key}/expiry` takes `expectedRevision`
-  and a future `expiresAt`. It changes only the recorded expiry, preserving
+  and `expiresAt`. A saved override requires a future date. Installation secrets also accept a past date to report expiry. It changes only the recorded expiry, preserving
   the value and replacement time. The console converts DD.MM.YYYY to the last
   millisecond of that day in Vienna, including daylight saving changes.
 - `POST /api/v1/admin/client-secrets/{key}/installation` takes only
   `expectedRevision`. It validates the installation value using the same token
   acquisition as a replacement before removing that override. A missing or
-  rejected credential leaves the current revision intact. For the customer app only, when
+  rejected credential leaves the current revision intact. For STYRIMP - Customer Portal only, when
   `installationAvailable` is false, this action removes the app and disables customer
-  organisation sign-in. Approvals and roles remain stored. An `unreadable` customer app
+  organisation sign-in. Approvals and roles remain stored. An `unreadable` STYRIMP - Customer Portal registration
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
 Both use the same encrypted journal, actor and audit phases as replacement.
-A stale revision or missing override returns 409. SSH recovery remains separate.
+A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`
 field. AADSTS7000215 explains that admins must paste the secret **Value**, not
@@ -1296,11 +1328,12 @@ true for recorded evidence, false for an open step and null when its source coul
 | `synced` | At least one customer has a successful sync for each permitted inventory. Devices use the device sync and Licenses and Azure share the subscription sync |
 | `prices` | An active price list with rows |
 | `backup` | The host lists at least one verified backup, whatever its age |
-| `configured` | The installation has a customer app |
-| `signIn` | The customer app is configured and sign-in is enabled for an active customer |
+| `configured` | STYRIMP - Customer Portal is configured |
+| `missingExpiry` | True if any known configured app lacks an expiry date. Otherwise null if any store is unreadable or the check fails, false if all dates are accounted for. |
+| `signIn` | STYRIMP - Customer Portal is configured and sign-in is enabled for an active customer |
 | `approved` | At least one approved customer identity |
 
-The checklist closes when `connected`, `customer`, `synced` and `backup` are true.
+The checklist closes when `connected`, `customer`, `synced` and `backup` are true and no expiry date is known to be missing.
 Sign-in settings describe configuration only. Access holds and role checks still apply.
 
 ## Customer access recovery
