@@ -71,6 +71,8 @@ public static class ActivityActions
         ["licenses.commerce_action.withdrawn"] = new("licenses", ActivityAudience.Customer, "Withdrew a request.", "orders"),
         ["licenses.commerce_action.completed"] = new("licenses", ActivityAudience.Customer, "Marked a request as completed.", "orders"),
         ["licenses.commerce_action.deleted"] = new("licenses", ActivityAudience.Customer, "Deleted a request.", "orders"),
+        ["licenses.favourite.added"] = new("licenses", ActivityAudience.Administrator, "Added a license to personal favourites."),
+        ["licenses.favourite.removed"] = new("licenses", ActivityAudience.Administrator, "Removed a license from personal favourites."),
         ["licenses.sync.skipped"] = new("licenses", ActivityAudience.Customer, "Skipped a subscription sync.", "subscriptions"),
         ["licenses.sync.failed"] = new("licenses", ActivityAudience.Customer, "Could not sync subscriptions.", "subscriptions"),
         ["licenses.sync.completed"] = new("licenses", ActivityAudience.Customer, "Synced subscriptions.", "subscriptions"),

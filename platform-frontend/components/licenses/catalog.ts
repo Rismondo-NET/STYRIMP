@@ -15,9 +15,9 @@ export type CatalogOffer = {
   terms: CatalogTerm[]
 }
 export type LicenseCatalog = { market: string; listMonth: string | null; items: CatalogOffer[] }
-export type CatalogFilters = { search: string; category: string; trials: boolean; sort: "recommended" | "name" }
+export type CatalogFilters = { search: string; category: string; trials: boolean; favourites: boolean; sort: "recommended" | "name" }
 
-export const defaultFilters: CatalogFilters = { search: "", category: "", trials: false, sort: "recommended" }
+export const defaultFilters: CatalogFilters = { search: "", category: "", trials: false, favourites: false, sort: "recommended" }
 export const pageSize = 50
 
 // Historical requests may have only a retired product ID or a symbolic SKU. These names
@@ -118,11 +118,16 @@ function rank(offer: CatalogOffer, subscriptions: readonly OwnershipItem[]) {
     && offer.category === "Microsoft 365 & Office" ? 2 : 3
 }
 
+/**
+ * The Favourites filter keeps the normal order and shows a favourite trial even while trials are hidden, so the
+ * count beside the filter always matches the list. `favourites` holds offer IDs (`product:sku`).
+ */
 export function catalogResults(offers: readonly CatalogOffer[], subscriptions: readonly OwnershipItem[],
-  filters: CatalogFilters) {
+  filters: CatalogFilters, favourites: ReadonlySet<string> = new Set()) {
   const words = normalized(filters.search).split(/\s+/).filter(Boolean)
   const matches = offers.filter(offer => {
-    if ((!filters.trials && offer.trial) || (filters.category && offer.category !== filters.category)) return false
+    if (filters.favourites && !favourites.has(offerId(offer))) return false
+    if ((!filters.trials && !filters.favourites && offer.trial) || (filters.category && offer.category !== filters.category)) return false
     const text = normalized([offer.title, offer.productTitle, offer.description, offerId(offer)].join(" "))
     return words.every(word => text.includes(word))
   }).map(offer => ({ offer, rank: filters.sort === "name" ? 0 : rank(offer, subscriptions) }))
