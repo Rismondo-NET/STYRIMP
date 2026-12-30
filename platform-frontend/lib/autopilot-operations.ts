@@ -24,11 +24,11 @@ export type DeviceProgress = {
   }[]
 }
 
-export function moveRequest(devices: AutopilotDevice[], target: string, createTarget: boolean, confirmNotProven: boolean) {
+export function moveRequest(devices: AutopilotDevice[], target: string, confirmNotProven: boolean) {
   return {
     devices: devices.map(({ id, deviceGroupId }) => ({ deviceId: id, sourceDeviceGroupId: deviceGroupId })),
     targetDeviceGroupId: target.trim(),
-    createTarget,
+    createTarget: false,
     confirmNotProven,
   }
 }

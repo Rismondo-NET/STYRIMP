@@ -10,8 +10,7 @@ public sealed partial class DeviceOperationJob
 {
     private const string CheckRegistration = "The move is unconfirmed. Check both Device Groups and the deployment profile in Partner Center before making another change.";
     private const string CheckProfile = "Registration was found, but the deployment profile is unconfirmed. Check the profile in Partner Center.";
-    private const string RegisterNow = "This device is not registered in any Device Group. Ask an administrator to register it again now and restore its deployment profile.";
-    private const string CheckMissing = "At the last complete check this device was not registered in any Device Group. Check Partner Center now. Wait for any pending request to finish, then register the device again if it is still missing and restore its profile.";
+    private const string CheckMissing = "At the last complete check this device was not registered in any Device Group.";
     private const string Stopped = "The move stopped at an earlier device. This device was left unchanged.";
 
     private static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(2);
@@ -55,6 +54,11 @@ public sealed partial class DeviceOperationJob
         switch (state.Step)
         {
             case "pending":
+                // This also gates pending rows from older releases and retries after a throttle.
+                if (inventory.GroupConflict(state.Target, state.CreateTarget,
+                    remaining.Select(r => new MoveSelection(r.State.DeviceId, r.State.Source))) is { } reason)
+                    return await FinishAsync("failed", reason);
+
                 // Recheck the whole plan before its first delete, then the current device
                 // immediately before each further delete. Never downgrade a proven identity.
                 var checking = batch.Failed + batch.Succeeded == 0 ? remaining : remaining[..1];
@@ -62,9 +66,7 @@ public sealed partial class DeviceOperationJob
                     .Where(m => checking.Any(r => r.State.DeviceId == m.Device.Id)).Select(m => m.Device), token);
                 if (checking.Any(item => inventory.Possible(item.Device, item.State) is not [var original] ||
                         original.Group != item.State.Source || original.Device.Id != item.State.DeviceId ||
-                        !DeviceMoveService.StillValid(original.Device, item.Device, history)) ||
-                    (!state.CreateTarget && !inventory.Groups.Contains(state.Target)) ||
-                    (state.CreateTarget && batch.Succeeded == 0 && inventory.Groups.Contains(state.Target)))
+                        !DeviceMoveService.StillValid(original.Device, item.Device, history)))
                     return await FinishAsync("failed", "The device, profile or Device Group changed. Refresh devices and review the move.");
                 await IntentAsync("removing");
                 return await SendAsync(() => adapter.DeleteDeviceAsync(state.Provider, state.Source, state.DeviceId, token));
@@ -86,15 +88,17 @@ public sealed partial class DeviceOperationJob
                     state.Next = read < state.SettleUntil || state.SettleUntil <= clock.Now ? read : state.SettleUntil;
                     return await CheckpointAsync(state.Step);
                 }
-                var existing = inventory.Groups.Contains(destination);
-                if (!state.Restoring && ((!existing && !state.CreateTarget) ||
-                    (existing && state.CreateTarget && batch.Succeeded == 0)))
+                // Reconcile legacy moves already past deletion. A new name that appeared
+                // before the first registration could belong to someone else's group.
+                if (!inventory.Groups.Contains(destination))
+                    return state.Restoring
+                        ? await FinishAsync("restore_failed", "The original device group is no longer available.")
+                        : await RestoreAsync("The target Device Group changed.");
+                if (!state.Restoring && state.CreateTarget && batch.Succeeded == 0)
                     return await RestoreAsync("The target Device Group changed.");
                 var registration = Registration(row);
                 await IntentAsync("registration_sent");
-                return await SendAsync(() => existing
-                    ? adapter.UploadDevicesToExistingBatchAsync(state.Provider, destination, [registration], token)
-                    : adapter.CreateDeviceBatchAsync(state.Provider, destination, [registration], token));
+                return await SendAsync(() => adapter.UploadDevicesToExistingBatchAsync(state.Provider, destination, [registration], token));
 
             case "registration_sent":
             case "checking_registration":
@@ -270,7 +274,7 @@ public sealed partial class DeviceOperationJob
         async Task<DateTimeOffset?> RestoreAsync(string reason)
         {
             if (state.Restoring)
-                return await FinishAsync("restore_failed", "Microsoft refused to restore the device. " + (state.SettleUntil == null ? RegisterNow : CheckMissing));
+                return await FinishAsync("restore_failed", "Microsoft refused to restore the device.");
             state.Restoring = true;
             state.Refusal = reason;
             state.RegisteredId = null;
@@ -312,9 +316,12 @@ public sealed partial class DeviceOperationJob
 
         async Task<DateTimeOffset?> FinishAsync(string outcome, string? message)
         {
-            if (state.LastInventoryEmpty && outcome is "unconfirmed" or "failed")
-                message = (state.Step is "removed" or "restoring") && state.SettleUntil == null &&
-                    state.WriteAttempts.GetValueOrDefault(state.Step) == 0 ? RegisterNow : CheckMissing;
+            if (outcome is "restore_failed" or "unconfirmed")
+            {
+                if (state.LastInventoryEmpty && outcome == "unconfirmed") message = CheckMissing;
+                message += $" The original device group was “{state.Source}”. Check all groups and pending requests in Partner Center. " +
+                    "Wait for any pending request to finish. Only register the device again if it is still missing, then verify its deployment profile.";
+            }
             var skipped = outcome == "restored"
                 ? $"The move for the device in row {state.Row} was refused. The device was restored. No later devices were changed. Start a new move without that device."
                 : Stopped;

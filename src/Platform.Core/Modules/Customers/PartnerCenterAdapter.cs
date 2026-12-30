@@ -75,24 +75,6 @@ public sealed partial class PartnerCenterAdapter(
         }
     }
 
-    public Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default)
-    {
-        return GetPagedCollectionAsync(
-            $"/customers/{Uri.EscapeDataString(customerId)}/deviceBatches",
-            ParseDeviceBatch,
-            cancellationToken,
-            everyItemRequired: true);
-    }
-
-    public Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default)
-    {
-        return GetPagedCollectionAsync(
-            $"/customers/{Uri.EscapeDataString(customerId)}/deviceBatches/{Uri.EscapeDataString(deviceBatchId)}/devices",
-            ParseBatchDevice,
-            cancellationToken,
-            everyItemRequired: true);
-    }
-
     public async Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
     {
         var subscriptions = await GetPagedCollectionAsync(
@@ -332,11 +314,10 @@ public sealed partial class PartnerCenterAdapter(
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return new PartnerCenterHttpResponse(
-                        body,
-                        response.Headers.TryGetValues("MS-ContinuationToken", out var headerValues)
-                            ? headerValues.FirstOrDefault()
-                            : null, response.Headers.RetryAfter?.ToString(), response.StatusCode);
+                    var tokens = response.Headers.TryGetValues("MS-ContinuationToken", out var headerValues)
+                        ? headerValues.ToArray() : [];
+                    return new PartnerCenterHttpResponse(body, tokens.FirstOrDefault(), response.Headers.RetryAfter?.ToString(),
+                        response.StatusCode, tokens.Length > 1);
                 }
 
                 refresh?.Pause(response.Headers.RetryAfter?.ToString(), response.StatusCode == HttpStatusCode.TooManyRequests);
@@ -752,7 +733,7 @@ public sealed partial class PartnerCenterAdapter(
         string? ReadProfile(string name) => ReadNestedOptionalString(root, "companyProfile", name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
     }
 
-    private static PartnerCenterDeviceBatchResult? ParseDeviceBatch(JsonElement element)
+    private static PartnerCenterDeviceBatchResult? ParseDeviceBatch(JsonElement element, bool requireComplete)
     {
         var id = ReadId(element, "id");
         if (string.IsNullOrWhiteSpace(id))
@@ -760,12 +741,17 @@ public sealed partial class PartnerCenterAdapter(
             return null;
         }
 
+        var count = DeviceCount(element, "devicesCount", requireComplete);
+        var alternate = DeviceCount(element, "deviceCount", requireComplete);
+        if (requireComplete && count.HasValue && alternate.HasValue && count != alternate)
+            throw IncompleteDeviceList();
+
         return new PartnerCenterDeviceBatchResult
         {
             Id = id,
             Name = ReadOptionalString(element, "name") ?? id,
             CreationDate = ReadOptionalDateTimeOffset(element, "creationDate"),
-            DevicesCount = ReadOptionalInt32(element, "devicesCount"),
+            DevicesCount = count ?? alternate,
             DevicesUri = element.TryGetProperty("devicesLink", out var devicesLink)
                 ? ReadOptionalString(devicesLink, "uri")
                 : null
@@ -1029,5 +1015,5 @@ public sealed partial class PartnerCenterAdapter(
 
     public void Dispose() => _httpClient.Dispose();
 
-    private sealed record PartnerCenterHttpResponse(string Body, string? ContinuationToken, string? RetryAfter, HttpStatusCode StatusCode);
+    private sealed record PartnerCenterHttpResponse(string Body, string? ContinuationToken, string? RetryAfter, HttpStatusCode StatusCode, bool MultipleTokens);
 }

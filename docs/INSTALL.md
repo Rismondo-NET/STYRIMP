@@ -1111,15 +1111,18 @@ The assigned user and group tag set in Intune can be lost.
   checks the same locked journal. Uploads accepted for manual checking stay submitted.
 - A lost write response is reconciled by reading Microsoft. A 429 or failed sign-in before dispatch
   allows a retry after the requested delay and fresh inventory checks, up to 40 attempts per device
-  and step. If all registration attempts are blocked, the device needs immediate manual registration.
-- A rejected registration triggers restoration to the source group. Only a confirmed move allows work on
+  and step. Check the result in Operations if the worker exhausts those attempts.
+- A move requires an existing destination and at least one device left in each source group. A rejected
+  registration or missing destination after removal triggers an attempt to return the device to its
+  original group. The worker cannot recreate a missing group. Only a confirmed move allows work on
   the next device. Even a successful restoration stops the operation and leaves later devices unchanged.
   Review the refused device and start a new move without it.
 - Disabling background jobs pauses queued work until the server runs again. Turning off writes stops further
   provider changes, **including automatic recovery after a delete**. When the worker sees the switch off,
   it closes the affected move and skips the remaining rows. Turning writes back on does not replay a closed move.
-- For an unconfirmed outcome, check both groups and the deployment profile in Partner Center. Wait for any
-  outstanding Microsoft job to finish before making changes. If the device is absent, an authorized administrator
+- For a failed return or an unconfirmed outcome, check all groups, pending requests and the deployment
+  profile in Partner Center. Wait for any outstanding Microsoft job to finish and check again.
+  If the device is still absent, an authorized administrator
   must re-register it using the saved identity, recreate the original group if needed, restore the saved profile,
   and verify the assigned user and group tag in Intune. Do not replay a stale database backup against live devices.
 

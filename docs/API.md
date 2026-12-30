@@ -811,13 +811,21 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
     { "deviceId": "old-2", "sourceDeviceGroupId": "C" }
   ],
   "targetDeviceGroupId": "B",
-  "createTarget": true,
+  "createTarget": false,
   "confirmNotProven": false
 }
 ```
 
-- Select 1–100 distinct IDs. The target must differ from every source. `createTarget` defaults to false
-  and requires an existing group. True requests an unused name and creates it with the first registration.
+- Select 1–100 distinct IDs and an existing destination different from every source. Omit
+  `createTarget` or send `false`. Both POSTs return 409 `MOVE_PREFLIGHT_FAILED` for `true`,
+  a missing destination or a selection that would leave any source group empty. At least one
+  unselected device must remain in each source group so the worker can attempt a return.
+  To create a group, use the separate upload route with another device first.
+- Moves read all group and device pages. They follow `continuationToken` in the body or
+  `MS-ContinuationToken` in the response headers. A conflicting or repeated token, a duplicate ID,
+  an unreadable or incomplete page, or more than 1,000 pages in a list stops the check.
+  Moves check any collection totals and compare the members with `devicesCount` or `deviceCount`
+  when supplied. A count mismatch blocks the move even if ordinary inventory can still be displayed.
 - Preflight returns 200 with `{"notProvenDeviceIds":["old-1"]}`. Start repeats all checks from live
   inventory, including the original deployment profile. A saved inventory copy cannot authorize a move.
   Registration uses a hardware hash first, then a Windows product ID, then the exact OEM tuple.
@@ -828,10 +836,15 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
 - Start returns 202 with `{"operationId":"<uuid>"}`. Only one move can run per customer (409 `MOVE_RUNNING`).
   Other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
   A queue, audit or storage error stops publication. Check Operations before resubmitting an uncertain request.
-- The worker processes one device at a time. It checks removal, polls registration, verifies destination
-  membership using the new device ID or exact identity, then restores and verifies the original
-  `o_o_b_e` profile. Only a definitive refusal triggers an attempt to restore the original group
-  and profile. Unclear writes are reconciled by reading Partner Center. No competing registration
+- Before every removal, including a retry, the worker checks the destination and all remaining
+  source groups again. This also applies to moves queued before the update. A device whose
+  removal has already started continues through verification and recovery.
+- The worker checks removal, polls registration, verifies destination membership using the new
+  device ID or exact identity, then restores and verifies the original `o_o_b_e` profile.
+  If the destination disappears before registration or Microsoft refuses the registration,
+  the worker checks for the device again before trying to return it to its original group.
+  A move never creates a group. If the original group is also gone, the result is `restore_failed`.
+  Unclear writes are reconciled by reading Partner Center. No competing registration
   is sent. Only `moved` allows the next device to start. Even after a successful restoration,
   all remaining devices are skipped and unchanged. Start a new move without the refused device.
 - After a 429 or a failure to obtain a token, the worker waits for `Retry-After` (default 30 seconds),
@@ -874,8 +887,9 @@ Move progress includes `pending`, `removing`, `removed`, `registration_sent`, `r
 Final move results are `moved`, `restored`, `failed`, `restore_failed`, `unconfirmed` or `skipped`.
 Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source and device ID.
 `unconfirmed` means the full move or upload could not be verified. Follow the row message.
-After a registration exhausts its unsent attempts, the device needs immediate re-registration.
-If a request may still be in progress, check Microsoft and wait for it to finish before intervening.
+For a `restore_failed` or `unconfirmed` move, check all groups and pending requests in Partner Center.
+Wait for pending requests to finish and check again. Register the device again only if it is still
+missing, then verify its deployment profile. The row message identifies the original group.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.
 
 The Operations list shows `succeeded + failed` as checked, out of `total`. Only `succeeded` counts
@@ -887,8 +901,8 @@ for a user with operations access.
 ### Current Partner Center write reality
 
 - Upload to an existing Device Group is proven with the current app-only integration
-- Create a new Device Group is proven with the current app-only integration when at least one valid device is included
-- Empty Device Group creation is not supported
+- An earlier app-only upload created a group with devices. Microsoft [lists App+User for new batches](https://learn.microsoft.com/en-us/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer). Check support for your installation before using that upload.
+- STYRIMP requires at least one valid device to create a Device Group.
 - Delete is proven with the current app-only integration and returned synchronous `204 No Content` in the proven case
 - Background moves require both switches. End-to-end registration, restoration and profile assignment still need a real test device.
 - Rename Device Group is not enabled

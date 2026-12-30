@@ -42,15 +42,34 @@ internal sealed record MoveInventory(HashSet<string> Groups, List<MoveMember> Me
     {
         var groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var members = new List<MoveMember>();
-        foreach (var group in await adapter.GetDeviceBatchesAsync(provider, token))
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in await adapter.GetDeviceBatchesAsync(provider, token, requireComplete: true))
         {
             if (!groups.Add(group.Id)) throw new PartnerCenterApiException("The Device Group list is ambiguous.", null);
-            var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token);
+            var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token, requireComplete: true);
             if (group.DevicesCount.HasValue && group.DevicesCount != devices.Count)
                 throw new PartnerCenterApiException("The Device Group is incomplete.", null);
-            members.AddRange(devices.Select(d => new MoveMember(group.Id, d)));
+            foreach (var device in devices)
+            {
+                if (!ids.Add(device.Id)) throw new PartnerCenterApiException("The device list is ambiguous.", null);
+                members.Add(new(group.Id, device));
+            }
         }
         return new(groups, members);
+    }
+
+    internal string? GroupConflict(string target, bool create, IEnumerable<MoveSelection> selections)
+    {
+        if (create || !Groups.Contains(target))
+            return "Choose an existing destination group. To use a new group, create it with another device first.";
+
+        // Exclude the whole selection. Two selected devices cannot keep each other's source available for return.
+        var selected = selections.ToArray();
+        var ids = selected.Select(d => d.DeviceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var survivors = Members.Where(m => !ids.Contains(m.Device.Id)).Select(m => m.Group).ToHashSet(StringComparer.Ordinal);
+        return selected.Any(d => !survivors.Contains(d.SourceDeviceGroupId))
+            ? "Leave at least one device in each source group so Microsoft can return a device if registration fails."
+            : null;
     }
 
     // Treat any overlap as a possible match. Require agreement on every known value before
@@ -102,8 +121,8 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
 
         var provider = customer.ProviderId();
         var inventory = await MoveInventory.LoadAsync(adapter, provider, token);
-        if (inventory.Groups.Contains(target!) == request.CreateTarget)
-            throw Conflict("Refresh devices and choose an existing Device Group or enter an unused name.");
+        if (inventory.GroupConflict(target!, request.CreateTarget, request.Devices) is { } reason)
+            throw Conflict(reason);
 
         var selected = request.Devices.Select(d => d.DeviceId).ToHashSet(StringComparer.Ordinal);
         var history = await HistoryAsync(db, customerId, inventory.Members.Where(m => selected.Contains(m.Device.Id))

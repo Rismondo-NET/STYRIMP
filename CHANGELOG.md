@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.20 · unreleased
+
+### Fixed
+
+- **Safer device moves.** STYRIMP checks every page of the device list before removal, requires an existing destination and leaves at least one device in each source group. If a return fails or a move cannot be confirmed, Operations names the original group and explains what to check before registering again.
+
 ## 0.4.19 · 30.12.2026
 
 ### New
