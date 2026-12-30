@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Platform.API.Services;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
 
@@ -26,9 +27,11 @@ public static class CustomerListRoutes
             http.Response.Headers.CacheControl = "no-store";
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
             if (http.Request.Query.Count != 0) return Invalid();
+            var missingApp = !http.CustomerConfigured();
             var row = await db.Customers.Where(c => c.Id == customerId).Select(c => new
             {
-                c.Id, c.Name, oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                c.Id, c.Name, signInUnavailable = missingApp && c.PortalSignInEnabled,
+                oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                     .Min(i => (DateTimeOffset?)i.RequestedAt)
             }).SingleOrDefaultAsync(token);
             return row == null ? jsonMessage(404, "This customer is unavailable. Choose another customer.") : Results.Ok(row);

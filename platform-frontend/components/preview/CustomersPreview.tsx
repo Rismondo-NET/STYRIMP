@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import AdminCustomersPage from "@/components/AdminCustomersPage"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import CustomerPage from "@/components/CustomerPage"
@@ -9,6 +9,9 @@ import type { CustomerListItem } from "@/types/customers"
 import { buildLinks } from "@/lib/navigation"
 import type { Customer, Settings } from "@/lib/billing"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
+import { accessFixture } from "./AccessPreview"
+import { buildClientSecretsFixture } from "./client-secrets-request"
+import { signInPath } from "@/lib/access-requests"
 import { discoveryPage } from "./discovery-page"
 import { createCustomerFixtureRequest } from "./customer-request"
 import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
@@ -25,9 +28,12 @@ export default function CustomersPreview({ customerId, state, single, discovery 
     ...autopilotCustomers[i % 2], id: `company-${i}`, name: `Company ${String(i).padStart(3, "0")}`,
   })) : state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers)
   const [request] = useState(() => createCustomerFixtureRequest(rows, customerUsers, pricing))
+  const access = useMemo(() => accessFixture(state ?? "ready", buildClientSecretsFixture(
+    state === "missing" || state === "unreadable" ? state : "configured"), created ? [...rows, created] : rows), [created, rows, state])
   // The third page of the long list fails once, to check that the loaded rows stay.
   const failed = useRef(false)
   const send: typeof fetch = async (input, init) => {
+    if (String(input).startsWith(signInPath)) return access(input, init)
     if (state === "error" && String(input).startsWith("/api/v1/admin/customers/page?")) return Response.json({}, { status: 503 })
     if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
     if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
@@ -54,7 +60,7 @@ export default function CustomersPreview({ customerId, state, single, discovery 
     }
     return request(input, init)
   }
-  const me = buildPreviewMe("admin", "approval_required")
+  const me = { ...buildPreviewMe("admin", "approval_required"), accountMethod: "Signed in as staff" }
   const scope = created ? { customers: [...autopilotCustomers, created], customerId: created.id }
     : single ? { customers: softwareCustomers, customerId } : previewScope(customerId)
   const customer = created ?? scope.customers.find(item => item.id === scope.customerId)

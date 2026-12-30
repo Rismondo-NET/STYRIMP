@@ -4,11 +4,16 @@ export function consentAddress(tenantId: string | undefined, clientId: string | 
   return `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${clientId}`
 }
 
-export type SignInCustomer = {
-  id: string; name: string; status: string; enabled: boolean; paused: boolean
-  pending: number; approved: number; guests: number; suspendedGuests: number; oldestPendingAt: string | null
+export type CustomerAccessSummary = { id: string; name: string; oldestPendingAt: string | null; signInUnavailable?: boolean }
+export type SignInCustomer = Omit<CustomerAccessSummary, "signInUnavailable"> & {
+  status: string; enabled: boolean; paused: boolean
+  lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean
+  pending: number; approved: number; guests: number; suspendedGuests: number
 }
-export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
+export type SignInSettings = {
+  clientId?: string | null; appProblem?: "unreadable" | "storage" | "missing" | null
+  configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[]
+}
 export type Person = {
   id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
   displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean

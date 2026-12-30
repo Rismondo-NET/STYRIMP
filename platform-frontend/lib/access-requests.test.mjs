@@ -59,3 +59,25 @@ test("the web proxy applies settings protection to the list, switches and decisi
     assert.equal(settingsLimit("https://example.test/api/v1/admin/" + path), 4096)
   }
 })
+
+test("only administrators see an app outage, alongside exactly one pending alert", () => {
+  const scope = { variant: "admin", roles: ["Partner.Admin"] }
+  const outage = { ...customer, signInUnavailable: true }
+  assert.equal(accessAttention(outage, scope).length, 2)
+  assert.equal(accessAttention({ ...outage, oldestPendingAt: null }, scope)[0].action, "Check customer app")
+  assert.deepEqual(accessAttention({ ...customer, oldestPendingAt: null }, scope), [])
+  for (const role of ["Partner.DeviceOperator", "Customer.Admin", "Customer.Viewer", "Customer.DeviceOperator", "Customer.LicenseManager", "Customer.BillingReader"]) {
+    assert.deepEqual(accessAttention(outage, { ...scope, roles: [role] }), [])
+  }
+})
+
+test("the session method follows the sign-in and home tenant, with no guess for missing tenant data", async () => {
+  const { accountMethod } = await import("./account-method.ts")
+  const partner = "aaaaaaaa-0000-0000-0000-000000000001"
+  const home = "bbbbbbbb-0000-0000-0000-000000000002"
+  assert.equal(accountMethod(true, home, partner), "Your organisation's account")
+  assert.equal(accountMethod(false, home, partner), "Guest of your provider")
+  assert.equal(accountMethod(false, partner.toUpperCase(), partner), "Signed in as staff")
+  assert.equal(accountMethod(false, "", partner), undefined)
+  assert.equal(accountMethod(false, home), undefined)
+})

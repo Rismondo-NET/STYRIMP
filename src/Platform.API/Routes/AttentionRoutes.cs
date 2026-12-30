@@ -16,11 +16,11 @@ public static class AttentionRoutes
             if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
                 return Task.FromResult(JsonMessage(403, "You do not have access to the partner console."));
 
-            return ReadAsync(db, null, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token);
+            return ReadAsync(db, null, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), IsAdmin(context) && !context.CustomerConfigured(), token);
         }).RequireAuthorization().OpenToDeviceOperators();
 
         app.MapGet("/api/v1/customers/{customerId:guid}/attention", (Guid customerId, HttpContext context, UpdateExchange updates, PlatformDbContext db, CancellationToken token) =>
-            ReadAsync(db, customerId, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), token)).RequireAuthorization().RequireCustomerScope().OpenToCustomers().OpenToDeviceOperators();
+            ReadAsync(db, customerId, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), IsAdmin(context) && !context.CustomerConfigured(), token)).RequireAuthorization().RequireCustomerScope().OpenToCustomers().OpenToDeviceOperators();
 
         SilencedAlertRoutes.Map(app);
         return app;
@@ -40,7 +40,7 @@ public static class AttentionRoutes
 
     // Cross-module summary. Gate each projection separately, including on the partner route.
     // One query reads stored facts only. Only the condition IDs reach the response.
-    private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, CancellationToken token)
+    private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, bool missingApp, CancellationToken token)
     {
         var accessPaused = admin && customerId == null ? await AccessRecoveryRoutes.PauseStatus(db, token) : false;
         try
@@ -64,6 +64,7 @@ public static class AttentionRoutes
                 .Select(c => new
                 {
                     c.Id, c.Name, c.Status,
+                    SignInUnavailable = missingApp && c.PortalSignInEnabled,
                     OldestPendingAt = admin && c.Status == "active" ? db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                         .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new
@@ -124,7 +125,7 @@ public static class AttentionRoutes
                     .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
-                    row.Id, row.Name, row.Status, row.OldestPendingAt, row.AzureRequests, row.Devices,
+                    row.Id, row.Name, row.Status, row.SignInUnavailable, row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,

@@ -169,7 +169,11 @@ test("the account menu names the user and role and holds the appearance and sign
   const html = shell(["Partner.DeviceOperator"])
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))
   assert.match(html, /popoverTarget="account-menu"/i)
-  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator · Microsoft Entra<\/span>/)
+  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator<\/span><\/p>/)
+  for (const accountMethod of ["Signed in as staff", "Guest of your provider", "Your organisation's account"]) {
+    const me = { roles: ["Customer.Viewer"], displayName: "Preview User", accountMethod }
+    assert.ok(shell(me.roles, { variant: "customer", me }).includes(accountMethod.replace("'", "&#x27;")))
+  }
   assert.match(menu, /data-theme-toggle/)
   assert.match(menu, /data-sign-out/)
   assert.doesNotMatch(html.slice(0, html.indexOf("</aside>")), /data-theme-toggle|data-sign-out/)

@@ -14,6 +14,17 @@ internal static class CustomerSignInAdminRoutes
     private sealed record GuestSwitch(bool? ExpectedEnabled, bool? Enabled);
     private sealed record Switch(bool? ExpectedEnabled, bool? Enabled, int? ExpectedApproved);
 
+    private static (Guid? ClientId, string? Problem) AppStatus(HttpContext http)
+    {
+        try
+        {
+            var store = http.RequestServices.GetRequiredService<EncryptedClientSecretStore>();
+            var app = store.Metadata(store.Read(true), DateTimeOffset.UtcNow, customer: true).Credentials.Single();
+            return (app.ClientId, !store.Enabled ? "storage" : app.ClientId == null ? "missing" : null);
+        }
+        catch (ClientSecretException) { return (null, "unreadable"); }
+    }
+
     internal static void MapCustomerSignInAdminRoutes(this IEndpointRouteBuilder app,
         Func<int, string, IResult> message)
     {
@@ -35,22 +46,40 @@ internal static class CustomerSignInAdminRoutes
                 Pending = g.Count(i => i.Status == IdentityState.Pending),
                 Oldest = g.Min(i => i.Status == IdentityState.Pending ? (DateTimeOffset?)i.RequestedAt : null)
             });
+            // Recovery can recreate a restriction with a synthetic RequestedAt. Only original requests have this audit event.
+            var activity = from i in db.CustomerIdentities
+                           join c in db.Customers on i.CustomerId equals c.Id
+                           where i.TenantId != Guid.Empty && i.TenantId.ToString() == c.TenantId.ToLower()
+                           group i by i.CustomerId into g
+                           select new
+                           {
+                               CustomerId = g.Key,
+                               LastSignIn = g.Max(i => i.LastSignInAt),
+                               LastRequest = g.Max(i => db.AuditEvents.Any(e => e.CustomerId == i.CustomerId &&
+                                   e.TargetId == i.Id && e.Action == "customer_identity.requested" && e.Result == "success")
+                                   ? (DateTimeOffset?)i.RequestedAt : null)
+                           };
+            var appStatus = AppStatus(http);
             var customers = await (from c in db.Customers
                                    join count in counts on c.Id equals count.CustomerId into matches
                                    from count in matches.DefaultIfEmpty()
+                                   join history in activity on c.Id equals history.CustomerId into histories
+                                   from history in histories.DefaultIfEmpty()
                                    orderby c.Name, c.Id
                                    select new
                                    {
                                        c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
                                        approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
                                        oldestPendingAt = count.Oldest,
+                                       lastSignInSeen = history.LastSignIn, lastRequestSeen = history.LastRequest,
+                                       hasGuestAccounts = guests.Any(u => u.CustomerId == c.Id && u.HomeTenantId.ToLower() == c.TenantId.ToLower()),
                                        // Everyone linked to the customer who was not moved to customer sign-in, or was moved back.
                                        guests = guests.Count(u => u.CustomerId == c.Id),
                                        suspendedGuests = guests.Count(u => u.CustomerId == c.Id && u.GuestSuspendedAt != null)
                                    }).ToListAsync(token);
             return Results.Ok(new
             {
-                configured = http.CustomerConfigured(), customers, pending = customers.Sum(c => c.pending),
+                configured = appStatus.ClientId.HasValue, appStatus.ClientId, appProblem = appStatus.Problem, customers, pending = customers.Sum(c => c.pending),
                 paused = paused || customers.Any(c => c.paused),
                 newGuests = await db.AccessStates.AnyAsync(s => s.NewGuests, token)
             });

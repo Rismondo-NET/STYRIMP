@@ -155,6 +155,64 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     }
 
     [Fact]
+    public async Task Account_sources_and_observed_activity_follow_identity_and_tenant_even_with_the_same_address()
+    {
+        var first = (await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var second = (await db.AddCustomerAsync()).Customer;
+        var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
+        using var factory = new ApiFactory();
+        using var storage = new RotationFixture();
+        using var app = Create(factory, connection, storage: storage);
+        async Task Save(Guid id) => await storage.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic",
+            DateTimeOffset.UtcNow.AddDays(10), storage.Store.Read(true).Revision, null, "console", null, Token, id);
+        await Save(Guid.Parse(portal));
+        using var client = Client(app, Jwt(first.TenantId, c => c["email"] = "user@example.test"));
+        using var admin = await db.AddPartnerAsync();
+        Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
+        // An installation with no app still reports the tenant history.
+        var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("clientId").ValueKind);
+        JsonElement Customer(Guid id) => settings.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == id);
+        Assert.Equal(Customer(first.Id).GetProperty("lastSignInSeen").GetDateTimeOffset(),
+            Customer(first.Id).GetProperty("lastRequestSeen").GetDateTimeOffset());
+        Assert.Equal(JsonValueKind.Null, Customer(second.Id).GetProperty("lastSignInSeen").ValueKind);
+        Assert.True(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
+        var request = await db.UseDatabaseAsync(d => d.CustomerIdentities.SingleAsync(i => i.CustomerId == first.Id, Token));
+        using var staff = Client(app, Jwt(Partner, c => c["azp"] = c["aud"] = Staff));
+        await db.UseDatabaseAsync(async d =>
+        {
+            d.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
+            return await d.SaveChangesAsync(Token);
+        });
+        var replacement = Guid.NewGuid();
+        await Save(replacement);
+        var changed = await staff.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.Equal(replacement, changed.GetProperty("clientId").GetGuid());
+        var history = changed.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == first.Id);
+        Assert.Equal(Customer(first.Id).GetProperty("lastSignInSeen").GetDateTimeOffset(), history.GetProperty("lastSignInSeen").GetDateTimeOffset());
+        Assert.False(history.TryGetProperty("consentVerified", out _));
+        var decision = new { expectedState = "Pending", role = "Customer.Viewer" };
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"/api/v1/admin/customers/{first.Id}/identities/{request.Id}/approve", decision, Token)).StatusCode);
+        async Task<JsonElement[]> People(Guid id) => (await admin.GetFromJsonAsync<JsonElement>($"/api/admin/customers/{id}", Token))
+            .GetProperty("users").EnumerateArray().ToArray();
+        var rows = await People(first.Id);
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, u => Assert.Equal("user@example.test", u.GetProperty("email").GetString()));
+        Assert.Equal("Approved", rows.Single(u => u.GetProperty("accountSource").GetString() == "customer").GetProperty("approvalStatus").GetString());
+        Assert.Single(rows, u => u.GetProperty("accountSource").GetString() == "guest");
+        Assert.Equal("guest", Assert.Single(await People(second.Id)).GetProperty("accountSource").GetString());
+        var alert = $"/api/v1/customers/{first.Id}/attention";
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>(alert, Token)).GetProperty("customers")[0].GetProperty("signInUnavailable").GetBoolean());
+        Assert.False((await staff.GetFromJsonAsync<JsonElement>(alert, Token)).GetProperty("customers")[0].GetProperty("signInUnavailable").GetBoolean());
+        foreach (var role in Platform.Core.Models.CustomerRoles.All)
+        {
+            using var viewer = (await db.AddCustomerAsync(role)).Client;
+            Assert.Equal(Forbidden, (await viewer.GetAsync(Settings, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await viewer.GetAsync($"/api/admin/customers/{first.Id}", Token)).StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task Switch_checks_holds_suspension_and_approvals_and_preserves_a_guest_transfer()
     {
         var customer = (await db.AddCustomerAsync()).Customer;
