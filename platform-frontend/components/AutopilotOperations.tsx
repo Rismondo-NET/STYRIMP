@@ -65,7 +65,7 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
     }
   }
 
-  return <Modal title={review ? "Confirm device move" : "Move selected devices"} className="autopilot-modal-card"
+  return <Modal title={review ? "Confirm device move" : "Move selected devices"} className="autopilot-modal-card" dismissible={!review}
     description={`${devices.length} selected · ${[...new Set(devices.map((d) => d.deviceGroupName))].join(", ")}`}
     isBusy={busy} onClose={onClose} footer={<>
       <span className="field-helper-text" id="move-reason" aria-live="polite">{disabledReason}</span>

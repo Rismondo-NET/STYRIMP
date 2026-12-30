@@ -783,6 +783,9 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
         <Modal
           title={isNewGroup ? "Create Device Group" : addEntryMode === "single" ? "Quick upload" : "Upload CSV"}
           isBusy={isSubmittingAdd}
+          dismissible
+          // A dropped file fires no input event, so the state reports it. Otherwise the input events decide.
+          dirty={Boolean(addFile || createDeviceGroupName.trim() || Object.values(singleDeviceForm).some(value => value.trim())) || undefined}
           description={isNewGroup ? "Partner Center creates the Device Group together with its first device." : "Add devices to a Partner Center Device Group."}
           onClose={resetAddDevicesModal}
           className="autopilot-modal-card quick-upload-dialog"

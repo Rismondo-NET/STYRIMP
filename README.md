@@ -20,7 +20,7 @@ All pictures show fictional data.
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
 | Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
-| Administration | Roles from Entra ID, notifications, certificate, backups, updates, API access and an activity log |
+| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, notifications, certificate, backups, updates, API access and an activity log |
 
 **STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.
 
@@ -44,6 +44,8 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 ## Install it
 
 You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations: one for sign-in in Microsoft Entra ID and one in Partner Center.
+
+For customer access, we recommend a separate customer portal app. People sign in with their own organisation account. A partner administrator checks each request and assigns a role in STYRIMP. The older guest option remains available.
 
 1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures. [Register the apps](docs/APP-REGISTRATION.md) comes before the installer.
 2. Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:

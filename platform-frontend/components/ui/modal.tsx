@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef } from "react"
 import { X } from "lucide-react"
+import { OverlayGuardContext } from "./overlay-guard"
+import { useBackdropDismiss } from "./useBackdropDismiss"
 
 type ModalProps = {
   title: string
@@ -11,13 +13,22 @@ type ModalProps = {
   onClose: () => void
   isBusy?: boolean
   className?: string
+  /**
+   * Lets a click on the backdrop close the dialog. For a dialog that only shows details or a form
+   * that is still empty. Never for one that confirms something or shows a secret once. Changed
+   * input keeps it open.
+   */
+  dismissible?: boolean
+  /** For a dialog whose owner knows what would be lost: true keeps it open, false lets it close. */
+  dirty?: boolean
 }
 
-export default function Modal({ title, description, children, footer, onClose, isBusy = false, className }: ModalProps) {
+export default function Modal({ title, description, children, footer, onClose, isBusy = false, className, dismissible = false, dirty }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   const busyRef = useRef(isBusy)
   const titleId = useId()
+  const { props: dismiss, registry } = useBackdropDismiss({ close: onClose, busy: isBusy, dirty, panel: () => dialogRef.current })
   useEffect(() => { closeRef.current = onClose; busyRef.current = isBusy }, [onClose, isBusy])
   useEffect(() => {
     const dialog = dialogRef.current
@@ -50,7 +61,7 @@ export default function Modal({ title, description, children, footer, onClose, i
     }
   }, [])
   return (
-    <div className="modal-backdrop" role="presentation">
+    <div className="modal-backdrop" role="presentation" {...(dismissible ? dismiss : {})}>
       <div className={className ? `modal-card ${className}` : "modal-card"} ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={titleId + "-description"}>
         <div className="modal-header">
           <div>
@@ -61,8 +72,10 @@ export default function Modal({ title, description, children, footer, onClose, i
             <X aria-hidden="true" />
           </button>
         </div>
-        <div className="modal-content">{children}</div>
-        <div className="modal-footer">{footer}</div>
+        <OverlayGuardContext value={registry}>
+          <div className="modal-content">{children}</div>
+          <div className="modal-footer">{footer}</div>
+        </OverlayGuardContext>
       </div>
     </div>
   )

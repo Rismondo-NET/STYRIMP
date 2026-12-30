@@ -139,6 +139,7 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
           grant_type: "refresh_token", refresh_token: refreshToken, scope }),
       })
       const data = await response.json()
+      if (data.error === "invalid_client" && (response.status === 400 || response.status === 401)) return "invalid_client" as const
       if (["invalid_grant", "interaction_required", "login_required", "consent_required"].includes(data.error)) return "rejected" as const
       if (response.ok && data.access_token && data.expires_in > 0) {
         const previous = identity(access)

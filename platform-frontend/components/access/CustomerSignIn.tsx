@@ -108,7 +108,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             {configured ? <>
               <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="customer app client ID" />}</div>
               <p>Expiry date · {formatDate(app.expiresAt, "Not recorded")}</p>
-              <p>Open a customer below and send the consent link to their administrator. Then turn on sign-in and approve the first request.</p>
+              <p>First turn on sign-in for the customer below. Then send the consent link to their administrator. Review each request and assign a role in STYRIMP.</p>
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here. Guest access stays unchanged.</p>}
             {secrets?.rotationEnabled ? <div className={styles.actions}>
               <Button onClick={() => edit(true)}>{configured ? "Manage app" : "Set up customer app"}</Button>
@@ -159,7 +159,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             <p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
             <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved · {c.guests} through guest sign-in</p>
             {configured && (consent ? <>
-              <p>Administrator consent link</p>
+              <p>Administrator consent link{!c.enabled && ". Turn on sign-in before sending this link."}</p>
               <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label={`consent link for ${c.name}`} /></div>
             </> : <p>Consent link unavailable. Check the tenant ID and reload this page.</p>)}
             <a className="summary-link" href={links.accessRequests}>Review access requests</a>

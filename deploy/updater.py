@@ -93,7 +93,7 @@ def fsync_dir(path):
         os.close(fd)
 
 
-def save(path, data, mode=0o600):
+def save(path, data, mode=0o600, *, sync_directory=True):
     tmp = path.with_suffix(".tmp")
     with tmp.open("w") as stream:
         os.fchmod(stream.fileno(), mode)
@@ -101,7 +101,8 @@ def save(path, data, mode=0o600):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(tmp, path)
-    fsync_dir(path.parent)
+    if sync_directory:
+        fsync_dir(path.parent)
 
 
 def unique(pairs):
@@ -171,7 +172,12 @@ def claim(inbox, private, uid=API_UID):
         raise
 
 
-def candidate(release):
+def notes(text):
+    encoded = text.encode("utf-8", errors="replace")
+    return dict(notes=encoded[:16384].decode("utf-8", errors="ignore"), notesTruncated=len(encoded) > 16384)
+
+
+def candidate(release, token=""):
     version = release.get("tag_name", "")
     if (not isinstance(version, str) or not re.fullmatch("v" + VERSION, version)
             or release.get("draft") is not False or release.get("prerelease") is not False
@@ -191,7 +197,10 @@ def candidate(release):
     if (not re.fullmatch("sha256:[0-9a-f]{64}", digest) or asset["size"] > ARCHIVE_LIMIT
             or checksum["size"] > 4096 or checksum["id"] == asset["id"]):
         return None
-    return dict(version=version, releaseId=release["id"], notes=(release.get("body") or "")[:16384],
+    body = release.get("body") or ""
+    if token:
+        body = body.replace(token, "[redacted]")
+    return dict(version=version, releaseId=release["id"], **notes(body),
                 size=asset["size"], digest=digest[7:], asset=asset["id"],
                 checksum=checksum["id"], checksumSize=checksum["size"])
 
@@ -212,6 +221,7 @@ class GitHub:
     def __init__(self, repo, token):
         require(re.fullmatch(REPOSITORY, repo) and (token == "" or re.fullmatch(TOKEN, token)), "source")
         self.repo, self.token = repo, token
+        self.progress = None
 
     def get(self, path, limit, output=None):
         asset = path.startswith("/releases/assets/")
@@ -246,6 +256,7 @@ class GitHub:
                 if asset and response.length is not None:
                     require(response.length == limit, "digest")
                 data, size, digest = bytearray(), 0, hashlib.sha256()
+                next_report = 0
                 while True:
                     require(time.monotonic() < deadline, "source")
                     chunk = response.read1(min(65536, limit - size + 1))
@@ -258,6 +269,10 @@ class GitHub:
                     else:
                         output.write(chunk)
                         digest.update(chunk)
+                        if self.progress and time.monotonic() >= next_report:
+                            next_report = time.monotonic() + 1
+                            with contextlib.suppress(Exception):
+                                self.progress(size, limit)
                 require(not asset or size == limit, "digest")
                 return digest.hexdigest() if output is not None else bytes(data)
             finally:
@@ -274,18 +289,16 @@ class GitHub:
             releases = self.metadata(f"/releases?per_page=100&page={page}")
             require(isinstance(releases, list) and len(releases) <= 100, "source")
             for release in releases:
-                item = candidate(release)
+                item = candidate(release, self.token)
                 if item and newer(item["version"], best["version"] if best else installed):
                     best = item
             if len(releases) < 100:
-                if best and self.token:
-                    best["notes"] = best["notes"].replace(self.token, "[redacted]")
                 return best
         raise Failure("source")
 
     def download(self, item, path):
         actual = candidate(self.metadata("/releases/" + str(item["releaseId"])))
-        require(actual and all(actual[k] == v for k, v in item.items() if k != "notes"), "changed")
+        require(actual and all(actual[k] == v for k, v in item.items() if k not in ("notes", "notesTruncated")), "changed")
         checksum = self.get("/releases/assets/" + str(item["checksum"]), item["checksumSize"])
         expected = f'{item["digest"]}  styrimp-{item["version"]}.tar.gz'.encode()
         require(checksum.rstrip(b"\r\n") == expected, "digest")
@@ -400,13 +413,30 @@ class Updater:
 
     def publish(self):
         save(self.record, self.data)
+        self.publish_status()
+
+    def publish_status(self, progress=None):
         public = {key: self.data.get(key) for key in
                   ("state", "cause", "lastCheck", "lastResult", "requestId", "step")}
         public.update(installedVersion=self.version, repository=self.repo, connected=True, tokenStored=bool(self.token))
         public["retryAt"] = utc(self.data["retry"]) if self.data.get("retry") else None
         item = self.data.get("offer")
-        public["release"] = ({k: item[k] for k in ("version", "releaseId", "notes")} if item else None)
-        save(self.status, public, 0o640)
+        public["release"] = self.release(item) if item else None
+        installed = self.data.get("installedRelease")
+        if installed and installed["version"] == self.version and installed["repository"] == self.repo:
+            public["installedRelease"] = self.release(installed)
+        if self.data.get("state") in ("installing", "recovery"):
+            public["fromVersion"] = self.data.get("installed")
+        if progress:
+            public["progress"] = progress
+        save(self.status, public, 0o640, sync_directory=progress is None)
+
+    @staticmethod
+    def release(item):
+        # Also bound older offers that were limited by character count.
+        result = dict(version=item["version"], releaseId=item["releaseId"], **notes(item["notes"]))
+        result["notesTruncated"] |= item.get("notesTruncated", False)
+        return result
 
     def reset(self):
         self.data.update(offer=None, lastCheck=None, cause=None, step=None,
@@ -428,6 +458,9 @@ class Updater:
         phase = self.journal.read_text().strip() if self.journal.exists() else ""
         if phase == "complete":
             self.version = settings(self.root)[2]
+            item = self.data.get("offer")
+            if item and item["version"] == self.version:
+                self.data["installedRelease"] = dict(self.release(item), repository=self.data["repository"])
             self.data.update(offer=None, installed=self.version)
             self.finish("complete")
             self.package.unlink(missing_ok=True)
@@ -435,7 +468,7 @@ class Updater:
             cause = (self.operation / "failure").read_text().strip()
             self.finish("failed", cause, (self.operation / "restored").exists())
         elif phase:
-            self.data.update(state="recovery", cause="forward" if phase in ("commit", "start", "refresh") else "recovery")
+            self.data.update(state="recovery", step=phase, cause="forward" if phase in ("commit", "start", "refresh") else "recovery")
             self.publish()
             raise Failure("recovery")
         else:
@@ -565,7 +598,13 @@ class Updater:
                 self.data.update(state="preparing" if action == "prepare" else "installing", cause=None)
                 self.publish()
                 if action == "prepare":
-                    github.download(item, self.package)
+                    # Only the verified archive size measures the download. Never journal samples.
+                    github.progress = lambda done, total: self.publish_status(dict(done=done, total=total))
+                    try:
+                        github.download(item, self.package)
+                    finally:
+                        with contextlib.suppress(OSError):
+                            self.publish_status()
                 require(self.package.is_file() and self.package.stat().st_size == item["size"], "digest")
                 with self.package.open("rb") as stream:
                     digest = hashlib.sha256()

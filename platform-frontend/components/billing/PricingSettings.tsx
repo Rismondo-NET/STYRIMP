@@ -229,7 +229,7 @@ export function PriceLists({ settings, lists, preview, changes }: { settings: Se
       </fieldset>
       <p className="billing-note">96 MB maximum · One UTF-8 CSV · 256 MB expanded · 750 000 rows</p>
     </form>
-    {comparison && <Modal className="price-comparison" title="Offer changes"
+    {comparison && <Modal className="price-comparison" dismissible title="Offer changes"
       description={`${comparison.market} · ${month(comparison.month)} compared with the previous active list`}
       onClose={() => setComparison(undefined)} footer={<Button variant="outline" onClick={() => setComparison(undefined)}>Close comparison</Button>}>
       <PriceChanges id={comparison.id} preview={changes} />

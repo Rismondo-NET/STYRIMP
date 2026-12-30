@@ -118,6 +118,8 @@ export function useAlertPreferences(userId: string | undefined, preview: boolean
   const enabled = userId && !write.isPending && !query.isError
   return {
     loading: !!userId && !preview && query.isPending,
+    /** A change is being written. */
+    saving: write.isPending,
     error: query.isError ? "Could not load silenced alerts. Showing all alerts. Reload the page to try again."
       : write.isError ? "Could not save your alert change. Check your connection and try again." : "",
     silenced: write.isPending ? applyChange(current, write.variables) : current,

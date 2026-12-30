@@ -1,5 +1,6 @@
 "use client"
 
+import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { useRef, useState } from "react"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
@@ -56,6 +57,8 @@ export default function PriceChanges({ id, against, preview }: { id: string; aga
     setFilters({ ...filters, against: baseline, page: 1, ...values })
   }
   return <>
+    {/* The filters only narrow the list. */}
+    <OverlayGuard dirty={false} />
     <p className="billing-note">{formatDate(data.oldDate)} → {formatDate(data.newDate)} · Whole-term partner costs, excl. VAT</p>
     <p role="status">{count(totals.added)} added · {count(totals.removed)} removed · {count(totals.repriced)} repriced · {count(totals.ambiguous)} cannot be compared</p>
     {totals.ambiguous > 0 && <p className="billing-note">Conflicting prices apply to the same dates. Check the original export for these offers.</p>}

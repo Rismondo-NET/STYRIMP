@@ -38,7 +38,7 @@ function CreateCredential({ customers, busy, alert, close, create }: CreateProps
   const hint = !permissions.length ? "Choose at least one permission." : !grants ? "Select at least one customer."
     : !name.trim() ? "Enter a name." : ""
 
-  return <Modal title="Create credential" description="To change permissions later, create a new credential." isBusy={busy} onClose={close}
+  return <Modal title="Create credential" description="To change permissions later, create a new credential." dismissible isBusy={busy} onClose={close}
     footer={<Button form="create-credential" type="submit" disabled={busy || !!hint}>Create credential</Button>}>
     <form className="certificate-form" id="create-credential" onSubmit={event => {
       event.preventDefault()

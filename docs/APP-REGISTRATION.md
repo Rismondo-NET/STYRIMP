@@ -1,8 +1,8 @@
 # Register the apps
 
-STYRIMP needs two app registrations in your partner directory: a sign-in app that people use and carries the roles, and a Partner Center app that STYRIMP uses to read customers, subscriptions and devices. Do both before you install. The two must have different client IDs. Create both in the same partner directory, so both tenant IDs are the same. STYRIMP compares them to recognize your staff.
+STYRIMP needs two app registrations in your partner directory: a sign-in app that carries roles for staff and guests, and a Partner Center app that STYRIMP uses to read customers, subscriptions and devices. Do both before you install. The two must have different client IDs. Create both in the same partner directory, so both tenant IDs are the same. STYRIMP compares them to recognize your staff.
 
-A third app is optional. With it, customers sign in with their own organization instead of a guest account. See [Part 3](#part-3-customer-portal-app-optional). You can add it at any time.
+We recommend a third, optional app for customers. They sign in with their own organisation account and receive a role after approval in STYRIMP. The older guest option remains available. See [Part 3](#part-3-customer-portal-app-optional). You can add it at any time.
 
 Each step says what you should see. **Microsoft documents** marks what Microsoft's pages state. **The code implies** marks what STYRIMP's source shows but Microsoft does not say for this case. Nothing here was tried against a live tenant. See [What only a live tenant can confirm](#what-only-a-live-tenant-can-confirm).
 
@@ -21,7 +21,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and select
 
 1. **Register the app.** Choose **New registration**.
    - **Name:** `STYRIMP`.
-   - **Supported account types:** **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**). STYRIMP signs in only against your partner directory. Customers use the separate app from part 3, or come in as guests (see [Customer staff](GETTING-STARTED.md#8-let-customer-staff-in)). A multitenant or personal-account choice is not used.
+   - **Supported account types:** **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**). The staff app signs in only against your partner directory. Customers use the separate app from part 3, or come in as guests (see [Customer staff](GETTING-STARTED.md#8-let-customer-staff-in)). A multitenant or personal-account choice is not used.
    - **Redirect URI:** leave it empty. You add it in step 6.
    - Choose **Register**.
 
@@ -197,7 +197,7 @@ You need a third registration in your partner directory with its own client ID. 
    | --- | --- |
    | `acct` | Tells members (0) from guests (1) of the customer's directory. Guests are refused |
    | `amr` | Contains `mfa` after multifactor authentication. Without it STYRIMP asks the person to sign in again with it |
-   | `email` | Shown in the access request. It never identifies anyone |
+   | `email` | Shown in the access request and used for request updates if valid. It never identifies anyone |
 
    `acct` and `amr` are required. When one is missing, nobody gets in. Do not add `idtyp`: STYRIMP then refuses every person. Source: [Optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims).
 
@@ -214,15 +214,15 @@ You need a third registration in your partner directory with its own client ID. 
 
    You should see **Sign in with your organisation** on the sign-in page. **Settings > Customer sign-in** shows **Customer app configured** with the client ID.
 
-9. **Ask the customer's administrator for consent.** Send the administrator of the customer this address with your client ID and the tenant ID of the customer:
+9. **Turn on sign-in before requesting consent.** Open **Settings > Customer sign-in**, select the customer and turn on sign-in. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. If the tenant allows user consent, members may send requests before their administrator grants consent. Then copy the consent link and send it to the customer's administrator. Check the tenant ID and client ID against this format:
 
    `https://login.microsoftonline.com/<customer tenant ID>/adminconsent?client_id=<client ID>`
 
-   They sign in, check the name and the permission and accept. Then the sign-in page of the portal opens. Until this is done, people of this customer see **Administrator approval needed**. Source: [Grant tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent#construct-the-url-for-granting-tenant-wide-admin-consent).
+   They sign in, check the name and the permission and accept. Then the sign-in page of the portal opens. Until consent is granted, people who cannot consent for themselves see **Administrator approval needed**. Source: [Grant tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent#construct-the-url-for-granting-tenant-wide-admin-consent).
 
    Microsoft shows an app without a verified publisher as unverified. Tell the administrator to compare the client ID.
 
-10. **Let the customer in.** In STYRIMP, turn on **Settings > Customer sign-in** for this customer. Ask one person to sign in. Then open **Access requests**, check the person and the organization, choose a role and approve.
+10. **Approve the first person in STYRIMP.** After consent, ask one person to sign in with their own organisation account. Then open **Access requests**, check the person and the organization, choose a role and approve.
 
 ### Errors in part 3
 

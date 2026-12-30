@@ -64,7 +64,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     } finally { setBusy(false) }
   }
 
-  return <Modal title={app.configured ? "Manage customer app" : "Set up customer app"} className={styles.dialog}
+  return <Modal title={app.configured ? "Manage customer app" : "Set up customer app"} className={styles.dialog} dismissible
     description={instructions ? "1 of 2 · Register the app in Microsoft Entra" : redirects ? "2 of 2 · Enter the details from Entra" : "Check the app in your partner tenant before saving."}
     onClose={close} isBusy={busy} footer={<>
       <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>

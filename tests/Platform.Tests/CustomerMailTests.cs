@@ -11,6 +11,7 @@ using Platform.API.Services.Certificates;
 using Platform.API.Services.Notifications;
 using Platform.Core.Entities;
 using Platform.Core.Services;
+using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.Tests;
 
@@ -307,5 +308,83 @@ public sealed class CustomerMailTests : IAsyncLifetime
             Branding(true, logo: [1, 2, 3]), Branding(true, logo: NotificationHtml.Logo, removeLogo: true) })
             foreach (var route in new[] { "/preview", "/branding" })
                 Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(Path + route, invalid, Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_a_new_access_request_queues_partner_mail_and_delivery_failure_leaves_it_pending()
+    {
+        using var admin = await host.AddPartnerAsync();
+        var customer = (await host.AddCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Name = "Contoso"; })).Customer;
+        var name = "Fabrikam <Member>".PadRight(79, 'a');
+        var person = new CustomerPerson(Guid.Parse(customer.TenantId), Guid.NewGuid(), name + "😀hidden", Inbox);
+        Task<CustomerIdentity?> RequestAccess(CustomerPerson who) => host.UseDatabaseAsync(db =>
+            new CustomerIdentityService(db, new AuditService(db), db.Access).RequestAsync(who, Token));
+
+        await Post(admin, Path, Settings(false));
+        await RequestAccess(person with { ObjectId = Guid.NewGuid() });
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(Token)));
+        await Post(admin, Path, Settings(true));
+        var requests = await Task.WhenAll(RequestAccess(person), RequestAccess(person));
+        var id = requests[0]!.Id;
+        Assert.Equal(id, requests[1]!.Id);
+        Assert.Equal(id, (await host.UseDatabaseAsync(db => db.NotificationOutbox.SingleAsync(Token))).BatchId);
+        var settings = await admin.GetFromJsonAsync<JsonElement>(Path, Token);
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("lastTest").ValueKind);
+        Assert.Single(settings.GetProperty("requestDeliveries").EnumerateArray());
+
+        var sender = new Sender(MailResult.Rejected);
+        await Run(sender);
+        await Run(sender);
+        var (address, message) = Assert.Single(sender.Messages);
+        Assert.Equal(Staff, address);
+        Assert.Contains("Contoso", message.Body);
+        Assert.Contains("Name from the customer's directory", message.Body);
+        Assert.Contains(name, message.Body);
+        Assert.DoesNotContain("hidden", message.Body);
+        Assert.DoesNotContain("😀", message.Body);
+        Assert.DoesNotContain("\uFFFD", message.Body);
+        Assert.Contains("Fabrikam &lt;Member&gt;", message.Html);
+        Assert.Contains("https://outside.example.test/msp/customers/access-requests?customerId=all", message.Body);
+        foreach (var value in new[] { id.ToString(), customer.TenantId, person.ObjectId.ToString(), Inbox })
+            Assert.DoesNotContain(value, message.Body + message.Html + message.Subject);
+        Assert.Equal(IdentityState.Pending, (await RequestAccess(person))!.Status);
+
+        // A damaged recipient list violates the unique batch/recipient constraint.
+        await host.UseDatabaseAsync(db => db.NotificationSettings.ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.Recipients, new[] { Staff, Staff }), Token));
+        await Assert.ThrowsAsync<DbUpdateException>(() => RequestAccess(person with { ObjectId = Guid.NewGuid() }));
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.CustomerIdentities.CountAsync(Token)));
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == "customer_identity.requested", Token)));
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.NotificationOutbox.CountAsync(Token)));
+    }
+
+    [Fact]
+    public async Task Access_request_mail_stops_at_ten_batches_per_customer_in_a_rolling_day()
+    {
+        using var admin = await host.AddPartnerAsync();
+        await Post(admin, Path, Settings(true));
+        await host.UseDatabaseAsync(db => db.NotificationSettings.ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.Recipients, new[] { Staff, "partner@contoso.test" }), Token));
+        async Task<Guid> Tenant() => Guid.Parse((await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer.TenantId);
+        async Task<Guid> RequestAndCheck(Guid tenant, int expected)
+        {
+            var person = new CustomerPerson(tenant, Guid.NewGuid(), "Contoso", null);
+            var identity = await host.UseDatabaseAsync(db =>
+                new CustomerIdentityService(db, new AuditService(db), db.Access).RequestAsync(person, Token));
+            Assert.Equal(IdentityState.Pending, identity!.Status);
+            var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e =>
+                e.Action == "customer_identity.requested" && e.TargetId == identity.Id).Select(e => e.Detail).SingleAsync(Token));
+            Assert.Equal(expected, JsonSerializer.Deserialize<JsonElement>(detail!).GetProperty("notificationCount").GetInt32());
+            Assert.Equal(expected, await host.UseDatabaseAsync(db => db.NotificationOutbox.CountAsync(n => n.BatchId == identity.Id, Token)));
+            return identity.Id;
+        }
+        var tenant = await Tenant();
+        var oldest = await RequestAndCheck(tenant, 2);
+        for (var n = 1; n < 10; n++) await RequestAndCheck(tenant, 2);
+        await RequestAndCheck(tenant, 0);
+        await RequestAndCheck(await Tenant(), 2);
+        await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.BatchId == oldest)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.CreatedAt, DateTimeOffset.UtcNow.AddHours(-25)), Token));
+        await RequestAndCheck(tenant, 2);
     }
 }

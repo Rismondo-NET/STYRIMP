@@ -61,7 +61,7 @@ export default function CertificateUpload({ preview, onClose, onSubmitted }: {
     } finally { setBusy(false) }
   }
 
-  return <Modal title={checked ? "Install certificate" : "Replace certificate"} isBusy={busy} onClose={onClose}
+  return <Modal title={checked ? "Install certificate" : "Replace certificate"} dismissible={!checked} isBusy={busy} onClose={onClose}
     description={preview ? "Preview only. The example result does not check or install your files."
       : checked ? "Confirm the new certificate for the console. If verification fails, the host will try to restore the previous certificate."
         : "Include all console DNS names and issuing certificates. Checking the files leaves the current certificate in place."}

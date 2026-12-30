@@ -1,5 +1,6 @@
 "use client"
 
+import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { useCallback, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "next/navigation"
 import { useServerPages, type ServerPage } from "./inventory/useServerPages"
@@ -90,6 +91,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
   const [notice, setNotice] = useState("")
   const [match, setMatch] = useState<Match>()
   const [address, setAddress] = useState(row.baseUrl ?? addresses[0] ?? "")
+  const [typed, setTyped] = useState(false)
   const suspended = row.status !== "active"
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: row.id, preview })
   const path = `/api/v1/admin/customers/${encodeURIComponent(row.id)}/flytimp`
@@ -114,6 +116,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
       setMatch(undefined)
       setEditing(false)
       setConfirm(false)
+      setTyped(false)
       setNotice(result.message || "Connection checked.")
       await reload()
     } catch {
@@ -132,7 +135,9 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
     else void change("PUT", "", { ...input, credentialExpiresAt: fields.get("expiry") || null, flytimpCustomerId: match.flytimpCustomerId })
   }
 
+  const unsaved = editing || confirm || typed || Boolean(match)
   return <section className="customer-column flytimp-connection">
+    <OverlayGuard busy={busy} dirty={unsaved} />
     {suspended && <p className="notice-banner notice-banner-warning">This customer is suspended. Reactivate the customer before setting up or checking FLYTIMP.</p>}
     {error && <p role="alert" className="field-error-text">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -163,7 +168,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
         </div>
       </>}
     </>}
-    {!suspended && (!row.linked || editing) && <form className="customer-column" onSubmit={submit} onInput={event => { if ((event.target as HTMLInputElement).name !== "expiry") setMatch(undefined) }}>
+    {!suspended && (!row.linked || editing) && <form className="customer-column" onSubmit={submit} onInput={event => { setTyped(true); if ((event.target as HTMLInputElement).name !== "expiry") setMatch(undefined) }}>
       <p className="table-secondary-text">In FLYTIMP under Automation &gt; API access &amp; reviews, create a credential for this customer only with reporting:read and update-health:read.</p>
       <label className="customer-field"><span className="field-label">FLYTIMP address</span>
         <input className="ui-input" name="address" type="url" required disabled={busy} list="flytimp-addresses" value={address}
@@ -177,7 +182,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
       {match && <p role="status">FLYTIMP customer <strong>{match.flytimpCustomerName}</strong> matches {row.name}. Tenant ID <span className="detail-mono">{match.tenantId}</span></p>}
       <div className="customers-section-heading">
         <Button type="submit" disabled={busy}>{match ? "Save connection" : "Test connection"}</Button>
-        {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setMatch(undefined); setError("") }}>Cancel</Button>}
+        {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setMatch(undefined); setTyped(false); setError("") }}>Cancel</Button>}
       </div>
     </form>}
   </section>

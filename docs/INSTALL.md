@@ -57,7 +57,7 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. For customers, we recommend the separate customer app below. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Optional customer organisation sign-in
 
@@ -97,7 +97,7 @@ Use a separate web app for accounts in any organisational directory. [Part 3 of 
 guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
 the redirect address for each console host, the token settings and the consent of the
 customer's administrator. Keep the existing staff and guest callback.
-Each customer also needs sign-in enabled and each user needs partner approval.
+Turn on sign-in for the customer before sending the consent link to their administrator. Each user still needs partner approval and a role.
 
 ### Permissions by feature
 
@@ -845,7 +845,9 @@ timers stay disabled on upgrade. Manual checks remain available.
 
 1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
    **Check for updates**. A newer release also appears on the partner Overview.
-2. Review the plain-text release notes. Choose **Download and check**. The host
+2. Review the release notes. The archive checksum does not cover them. If the
+   notes are shortened, follow the link to the full release on GitHub.
+   Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
    stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
@@ -853,7 +855,14 @@ timers stay disabled on upgrade. Manual checks remain available.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
    work first. Both portals are interrupted for the backup, migration and restart.
-   Leave the page open. It reconnects automatically and shows the result.
+   The first bar counts completed steps. The second shows the current step.
+   Only the archive download can show a percentage, when the host reports bytes.
+   Leave the page open. It shows the last confirmed step and reconnects automatically.
+   After success, choose **Reload console** to load the new version. The host keeps
+   the installed version’s notes across checks. Older hosts may omit these notes.
+   If installation stops, check the failed step and whether the previous version
+   was restored. For **Recovery required**, ask the host administrator to resume
+   the update before trying again.
 4. If work is still in progress, let the jobs and device batches finish before
    trying again. An unresolved submission must be reconciled before upgrading.
    A prepared release pauses automatic checks until installed or discarded.

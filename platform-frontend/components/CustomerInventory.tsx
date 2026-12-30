@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { Building2 } from "lucide-react"
 import { CopyValue, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
@@ -91,7 +92,9 @@ export default function CustomerInventory({ userId, list, access, address, chang
     empty={<div className="empty-panel" role="status">No customers match your search. Try another name or tenant ID.</div>}
     details={original => {
       const row = { ...original, allowedModules: access[original.id] ?? original.allowedModules }
+      // Billing access saves with each switch, so there is nothing to lose once the save has finished.
       return <>
+      <OverlayGuard busy={changes[row.id] === "saving"} dirty={false} />
       {columns.slice(1).filter(column => column.key !== "open").map(column => <div key={column.key}><span>{column.label}</span>{column.text(row)}
         {column.key === "tenant" && <CopyValue label="Tenant ID" value={row.tenantId} />}
       </div>)}

@@ -67,7 +67,13 @@ The web server calls the status routes below directly. Its general browser proxy
 - `GET /api/v1/customer-sign-in` checks access without saving anything.
 - `POST /api/v1/customer-sign-in` takes no body. It requests access or refreshes the last sign-in time.
   The API allows 10 attempts per person and 300 per tenant each UTC minute and process. A 429 means to try
-  again next minute.
+  again next minute. STYRIMP saves a new pending request, its audit event and any queued mail in one
+  transaction. The first ten access notification batches per customer in a rolling 24 hours each
+  queue one message per enabled partner recipient under **Settings > Notifications**. Further
+  requests still appear for review. The audit field `notificationCount` counts queued recipients,
+  including zero when disabled or capped. Repeated sign-ins and reopening an existing request do
+  not queue more mail. After commit, the worker sends the customer name, directory display name
+  (up to 80 characters) and a link to Access requests. Delivery failure leaves the request pending.
 - Both require the customer scheme and return `{ status, message }`. Status is `pending`, `approved` or
   `refused`. Only approved or suspended identities in a matching tenant may receive an optional
   `reason` on refusal (`person_suspended`, `organisation_suspended` or `recovery_hold`).
@@ -75,6 +81,12 @@ The web server calls the status routes below directly. Its general browser proxy
   evidence returns 401 with `code` set to `mfa_required` and a sign-in instruction.
 - Only an approved person of an active customer with sign-in enabled and no access hold can open the
   customer routes, profile, modules and alert preferences. Role and module changes apply on the next request.
+
+On first approval, a single valid mailbox from the request’s `email` claim becomes the contact
+address for request updates. This also applies when explicitly linking a guest. Without a usable
+claim the guest keeps their address at linking. At each subsequent approved sign-in, a valid claim
+updates the person's contact address and a missing or invalid claim clears it. Pending and suspended
+sign-ins leave it unchanged. Reapproval preserves the current contact address. Email never determines identity, linking or permissions.
 
 Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
 GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
@@ -111,10 +123,10 @@ change there expects Approved. Returning to guest sign-in restores the previous 
 | `Customer.Admin` | All of the above and Portal modules | All of the above and portal module choices |
 
 - The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
-- A user can hold several roles and gets the areas of all of them. A sign-in with a role STYRIMP does not know is refused
+- Staff and guests can hold several Entra roles and get the areas of all of them. Their sign-in is refused if a role is unknown. A customer signing in with their own organisation has one role assigned in STYRIMP.
 - The backend resolves the authenticated request context once per request
 - User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
-- Login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
+- Staff and guest login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
 - Customer suspension is enforced on every authenticated request, not only at login
 - Partner Center calls always use the integration app credentials, never the customer bearer token
 
@@ -1289,7 +1301,7 @@ requires same-origin POSTs. Responses use `Cache-Control: no-store`. Use JSON.
   The latest request or test reports `status` (waiting, sent or failed), nullable
   `reason`, `at` (UTC), `test` (boolean), `sent` and `total` recipient counts.
   Sent requires confirmed SMTP acceptance for all recipients. `requestDeliveries`
-  lists the five most recent customer request batches, newest first. Nullable
+  lists the five most recent customer request batches (access, license or Azure), newest first. Nullable
   `lastTest` reports the latest test separately. Both use the same delivery fields.
   These counts and `lastDelivery` exclude customer updates. Staff mail needs
   `enabled`, saved recipients, `configured` and `jobsEnabled`. Additional fields
@@ -1455,7 +1467,20 @@ logged or audited. The request is refused while a release is prepared, during ho
 maintenance and, except for token removal, until `retryAt`. The repository is read-only here: whoever publishes
 in it can run code as root on the host, so only the host administrator can change it.
 
-GET returns 200 with a status such as the following. Release notes are plain text.
+GET returns 200 with a status such as the following. Treat release notes as
+untrusted Markdown text. The archive checksum does not cover them. Newer hosts
+limit notes to 16 KiB of UTF-8 and set `release.notesTruncated` when shortened.
+The optional `installedRelease` has the same fields as `release`. It holds the
+last successfully installed console release for this repository while its version
+matches `installedVersion`. Checks do not replace it.
+
+During installation or recovery, optional `fromVersion` identifies the version
+before installation, even after the host switches to the new release. During
+`preparing`, optional `progress` (for example `{"done":1048576,"total":4194304}`)
+counts downloaded archive bytes against the verified asset size. It does not
+measure checksum verification or installation. A missing or null field means
+no measurement is available. Older hosts and APIs may omit all these fields.
+
 `repository` names the update source. `connected` means the host can use updates,
 including anonymous checks and downloads from public repositories. It does not
 guarantee access to the repository. The optional `tokenStored` flag reports whether

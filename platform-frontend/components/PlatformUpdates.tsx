@@ -1,5 +1,6 @@
 "use client"
 
+import "./platform-updates.css"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Check, CircleAlert, CircleCheck, Download, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -7,20 +8,70 @@ import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { formatDateTime } from "@/lib/datetime"
 import SettingsNav from "@/components/SettingsNav"
-import { defaultRepository, labels, resultText, tokenError, stages, stage, updateActions, updateBody, updateBusy, type UpdateStatus, type UpdateAction, type Release } from "@/lib/updates"
+import { releaseNotes } from "@/lib/release-notes"
+import { startingVersion, connectionAge, installationSnapshot, restoreInstallation, measuredDownload, defaultRepository, labels, resultText, tokenError, stages, stage, updateActions, updateBody, updateBusy, type UpdateStatus, type UpdateAction, type Release } from "@/lib/updates"
 
 const base = "/api/v1/admin/updates"
 const pendingState = { schedule: "checking", check: "checking", prepare: "preparing", install: "installing", cancel: "preparing", source: "checking" } as const
 
-function Progress({ status }: { status: UpdateStatus }) {
+const snapshotKey = "styrimp-installation"
+
+const megabytes = (value: number) => (value / 1e6).toFixed(1)
+
+function ConnectionAge({ confirmedAt, updating }: { confirmedAt: number; updating: boolean }) {
+  const [time, setTime] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setTime(Date.now()), 5000)
+    return () => clearInterval(timer)
+  }, [])
+  return <p className="update-age">{connectionAge(time - confirmedAt, updating)}</p>
+}
+
+function Progress({ status, offline }: { status: UpdateStatus; offline: boolean }) {
   const index = stage(status)
   if (index < 0) return null
-  return <ol className="update-stages" aria-label="Update progress">
-    {stages.map((label, i) => <li key={label} aria-current={index === i && updateBusy(status.state) ? "step" : undefined}
-      className={index > i ? "update-done" : undefined}>
-      <span>{index > i ? <Check size={14} aria-label="Complete" /> : i + 1}</span>{label}
-    </li>)}
-  </ol>
+  const running = updateBusy(status.state)
+  const stopped = status.state === "failed" || status.state === "recovery"
+  const overall = `${index} of ${stages.length} steps complete`
+  const step = `Step ${index + 1} of ${stages.length}, ${stages[index]}`
+  const bytes = measuredDownload(status)
+  const activity = bytes ? `${bytes.percent}% · ${megabytes(bytes.done)} of ${megabytes(bytes.total)} MB`
+    : offline ? "Waiting for connection" : status.step === "restore" || status.step === "restart" ? "Restoring previous version" : "In progress"
+  return <>
+    <div className="update-progress">
+      <div role="status">{offline ? "Last confirmed · " : stopped ? "Stopped · " : ""}{running || stopped ? step : overall}</div>
+      <div role="progressbar" data-stopped={stopped} aria-label="Overall update" aria-valuetext={overall} aria-valuenow={index} aria-valuemax={stages.length}>
+        <span style={{ width: `${100 * index / stages.length}%` }} />
+      </div>
+      {running && <>
+        <div className="update-activity">{activity}</div>
+        <div role="progressbar" aria-label={stages[index]} aria-valuetext={activity} aria-valuenow={bytes?.percent} data-paused={offline}>
+          <span style={bytes ? { width: `${100 * bytes.done / bytes.total}%` } : undefined} />
+        </div>
+      </>}
+    </div>
+    <ol className="update-stages" aria-label="Update progress">
+      {stages.map((label, i) => <li key={label} aria-current={index === i && running ? "step" : undefined}
+        className={index > i ? "update-done" : undefined}>
+        <span>{index > i ? <Check size={14} aria-label="Complete" /> : stopped && index === i
+          ? <><i aria-hidden="true">×</i><i className="sr-only">Stopped</i></> : i + 1}</span>{label}
+      </li>)}
+    </ol>
+  </>
+}
+
+function Notes({ release, repository, installed }: { release: Release; repository: string; installed: boolean }) {
+  return <section className="overview-panel">
+    <div className="overview-panel-title"><h2>{installed ? "Installed release notes" : "Release notes"} for {release.version}</h2></div>
+    <div className="update-notes update-markdown">
+      {release.notes.trim() ? <>
+        <p className="update-disclaimer">The archive checksum does not cover these notes.</p>
+        {releaseNotes(release.notes)}
+      </> : <p>No notes were published for this release.</p>}
+      {release.notesTruncated && <p>These notes were shortened. <a target="_blank" rel="noopener noreferrer"
+        href={`https://github.com/${repository}/releases/tag/v${release.version}`}>Read the full release on GitHub</a></p>}
+    </div>
+  </section>
 }
 
 function SourceForm({ repository, replacing = false, disabled, onConnect, onCancel }: {
@@ -54,17 +105,36 @@ function SourceForm({ repository, replacing = false, disabled, onConnect, onCanc
   </form>
 }
 
-export default function PlatformUpdates({ initial, preview = false }: { initial: UpdateStatus | null; preview?: boolean }) {
+export default function PlatformUpdates({ initial, preview = false, disconnected = false, loadedVersion = process.env.STYRIMP_VERSION }: {
+  initial: UpdateStatus | null; preview?: boolean; disconnected?: boolean; loadedVersion?: string
+}) {
   const [status, setStatus] = useState(initial)
   const [confirm, setConfirm] = useState<Release | null>(null)
   const [editing, setEditing] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [error, setError] = useState("")
-  const [offline, setOffline] = useState(!initial)
+  const [offline, setOffline] = useState(!initial || disconnected)
   const [pending, setPending] = useState<{ action: UpdateAction; id?: string; since: number } | null>(null)
   const [now, setNow] = useState(Date.now)
   const busy = Boolean(pending || (status && updateBusy(status.state)))
   const installing = pending?.action === "install" || status?.state === "installing"
+
+  useEffect(() => {
+    if (preview) return
+    try {
+      if (!status) {
+        const saved = restoreInstallation(sessionStorage.getItem(snapshotKey))
+        if (saved) queueMicrotask(() => {
+          setStatus(previous => previous ?? saved)
+          if (saved.confirmedAt) setNow(saved.confirmedAt)
+        })
+      } else if (!offline) {
+        const snapshot = installationSnapshot(status, now)
+        if (snapshot) sessionStorage.setItem(snapshotKey, snapshot)
+        else sessionStorage.removeItem(snapshotKey)
+      }
+    } catch { /* Polling also works when storage is disabled. */ }
+  }, [now, offline, preview, status])
 
   useEffect(() => {
     if (preview || (pending && !pending.id)) return
@@ -150,16 +220,21 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
   const locked = offline || busy || ["prepared", "recovery", "unavailable"].includes(status.state)
   const limited = Boolean(status.retryAt && Date.parse(status.retryAt) > now)
   const unavailable = state === "unavailable" || state === "unconfigured"
+  const reload = Boolean(loadedVersion && current.installedVersion && current.installedVersion !== loadedVersion
+    && (state === "complete" || state === "current"))
+  const installed = current.installedRelease?.version === current.installedVersion ? current.installedRelease : null
+  const notes = release || installed
+  const from = startingVersion(current)
   const title = pending?.action === "cancel" ? "Discarding release" : state === "failed" && lastResult?.rolledBack
     ? "Update failed and rolled back" : labels[state]
-  const detail = offline && installing ? "The update is in progress. This page will reconnect when the console restarts."
+  const detail = offline && installing ? "Connection lost. The update may still be running. This page will reconnect automatically."
     : offline ? "The console is temporarily unavailable. This page will keep trying to reconnect."
     : current.message || (state === "prepared" ? "The archive matches both published checksums. Installation starts only after you confirm."
       : state === "installing" ? "The console will be unavailable briefly. This page will reconnect automatically."
       : state === "current" ? "You have the latest stable release."
       : state === "ready" ? "Check for the latest stable release."
       : state === "available" ? "Download the release to check its contents before installing."
-      : state === "complete" ? "The new version is running. Reload the console to use it." : null)
+      : state === "complete" ? "The new version is running." : null)
   return <div className="portal-page-stack">
     <header className="portal-page-title">
       <div>
@@ -178,7 +253,12 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
         <div role="status" aria-live="polite">
           <h2>{failed || unavailable ? <CircleAlert className={failed ? "state-icon is-error" : "state-icon is-attention"} aria-hidden="true" /> :
             ["current", "prepared", "complete"].includes(state) ? <CircleCheck className="state-icon is-ok" aria-hidden="true" /> : null}
-            {title}{release && !failed ? ` · STYRIMP ${release.version}` : ""}</h2>
+            {title}{release && !installing && !failed ? ` · STYRIMP ${release.version}` : ""}</h2>
+          {release && (installing || failed) && <p>{from
+            ? <>From <b>{from}</b> to </> : "Target version "}<b>{release.version}</b></p>}
+          {state === "failed" && lastResult?.action === "install" && <p>{lastResult.rolledBack
+            ? `Version ${current.installedVersion} was restored and passed the readiness check.`
+            : `No restore was needed. Version ${current.installedVersion} remains installed.`}</p>}
           {detail && <p>{detail}</p>}
           {limited && <p>Next retry {formatDateTime(current.retryAt)} Vienna time</p>}
         </div>
@@ -186,13 +266,15 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
           {actions.includes("prepare") && <Button onClick={() => void send("prepare")}><Download size={16} aria-hidden="true" />Download and check</Button>}
           {actions.includes("cancel") && <Button variant="outline" onClick={() => void send("cancel")}>Discard release</Button>}
           {actions.includes("install") && release && <Button onClick={() => setConfirm(release)}>Install update</Button>}
-          {state === "complete" && <Button variant="outline" onClick={() => location.reload()}>Reload console</Button>}
+          {reload && <Button variant="outline" onClick={() => location.reload()}>Reload console</Button>}
         </div>
       </div>
-      <Progress status={current} />
+      {offline && <ConnectionAge confirmedAt={now} updating={!!pending || updateBusy(current.state)} />}
+      <Progress status={pending && (pending.action === "cancel" || offline) ? status : current} offline={offline} />
       {state === "unconfigured" && <SourceForm repository={repository} disabled={locked || limited}
         onConnect={token => void send("source", null, token)} />}
     </section>
+    {notes && notes.releaseId > 0 && <Notes release={notes} repository={repository} installed={!release} />}
     {current.automaticChecks != null && <section className="overview-panel">
       <div className="update-summary">
         <div><h2>Daily update checks</h2>
@@ -220,15 +302,11 @@ export default function PlatformUpdates({ initial, preview = false }: { initial:
       {editing && <SourceForm repository={repository} replacing={tokenStored} disabled={locked || limited} onCancel={() => setEditing(false)}
         onConnect={token => void send("source", null, token)} />}
     </section>}
-    {release && <section className="overview-panel">
-      <div className="overview-panel-title"><h2>Release notes for {release.version}</h2></div>
-      <p className="update-notes">{release.notes || "No notes were published for this release."}</p>
-    </section>}
     {lastResult && <section className="overview-panel">
       <div className="overview-panel-title"><h2>Last result</h2><time className="overview-note" dateTime={lastResult.at}>{formatDateTime(lastResult.at)} Vienna time</time></div>
       <div className="update-notes">
         {resultText(lastResult)}
-        {lastResult.rolledBack && ` Version ${current.installedVersion} was restored and passed the readiness check.`}
+        {state !== "failed" && lastResult.rolledBack && ` Version ${current.installedVersion} was restored and passed the readiness check.`}
         {lastResult.message && lastResult.message !== detail && ` ${lastResult.message}`}
       </div>
     </section>}
