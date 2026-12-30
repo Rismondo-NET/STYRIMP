@@ -158,11 +158,11 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, renewal dates and until when a subscription can be cancelled.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
-  <img alt="Subscriptions with renewal date and cancellation deadline" src="images/subscriptions-light.png">
+  <img alt="Subscriptions with current term and cancellation deadline" src="images/subscriptions-light.png">
 </picture>
 
 ### Compare monthly seats
@@ -283,15 +283,50 @@ In **Licenses > Subscriptions**, choose **Request change** on the subscription. 
 request cart, set **Change type** to **Seat change** or **Cancellation** and check the
 date beside **At renewal**. For a reduction, enter the new total in **Seats** with at least
 one seat remaining. Choose **Now** for an immediate request. Then choose **Review and submit**.
-If the date is unavailable, sync licenses and check automatic renewal and any open request in **Orders**.
+If the date is unavailable, sync licenses and check for open requests in **Orders**.
+With auto-renew off you can still request cancellation at renewal. Reducing seats at
+renewal requires auto-renew to be on.
+
+Partner administrators can open an active subscription under **Licenses > Subscriptions**
+to check **End of term** and **Returnable seats**. The list shows the current term and
+auto-renew setting. **Unknown** means you need to check in Partner Center.
+
+For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
+Switching off auto-renew alone can move an eligible subscription to a paid
+[extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
+Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
+there is no monthly plan. The drawer may show **Cancels at term end** for up to
+24 hours before Microsoft switches to the paid term.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
-Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
+If auto-renew is off for a cancellation, confirm in a note that the end of term is set
+to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
 
 **Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
+
+### Check a completed license change
+
+In **Orders**, choose **Completed** and open the request. Staff see the **Partner Center check**
+for changes to existing license subscriptions. STYRIMP checks the next successful sync
+and reads the scheduled action for changes at renewal.
+
+- **Matches at last check** shows when the schedule matched. STYRIMP keeps checking
+  until renewal because the schedule can change. It then waits for the next license sync.
+- **Not visible yet** means STYRIMP is waiting for evidence. Refresh licenses if the
+  sync is out of date.
+- **Ended, waiting for deletion** means Microsoft reports the subscription as
+  disabled or expired. STYRIMP keeps checking each sync for deletion.
+- **Differs** stays in Overview until a check matches. For example, a subscription
+  requested for cancellation is still active the day after renewal. Check Partner
+  Center. STYRIMP keeps checking even if staff complete another order.
+- **Confirmed by Partner Center** means the change took effect. For a renewal,
+  STYRIMP checks the new term and seat count or verifies deletion for the requested
+  term. Only then does the customer see **Confirmed by Microsoft**.
+- **Cannot be checked** means the records do not establish what happened.
+  Check the subscription history in Partner Center.
 
 ### Request Microsoft 365 changes
 

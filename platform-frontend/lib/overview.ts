@@ -168,7 +168,10 @@ export function buildOverview(input: OverviewInput): Overview {
     toOrder, approved,
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
     newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)),
-    ...(partnerAdmin && !inactive && { renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()) }) }
+    ...(partnerAdmin && !inactive && {
+      differingRequestIds: requests?.filter(row => row.status === "executed" && row.verification?.state === "differs").map(row => row.id),
+      renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()),
+    }) }
 
   const off = (module: string, ...keys: string[]) => {
     const local = keys.some(key => input.disabledModules?.includes(key))

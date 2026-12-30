@@ -5,8 +5,8 @@ export const renewalFilters = {
   "30": "Due within 30 days",
   "60": "Due within 60 days",
   "90": "Due within 90 days",
-  ending: "Ending within 30 days",
-  renewing: "Long terms renewing, 30 days",
+  ending: "Auto-renew off, 30 days",
+  renewing: "Long terms, auto-renew on, 30 days",
 }
 
 export type RenewalFilter = keyof typeof renewalFilters
@@ -19,9 +19,9 @@ export function renewalSort(item: Subscription) {
 export function renewalLabel(item: Subscription) {
   if (item.noEndDate) return "No end date"
   const end = renewalSort(item)
-  if (end == null) return "Unknown"
-  const action = item.autoRenewEnabled == null ? "Term ends" : item.autoRenewEnabled ? "Renews" : "Ends"
-  return `${action} ${formatDate(end)}`
+  const date = end == null ? "Unknown" : `Term ends ${formatDate(end)}`
+  if (item.autoRenewEnabled == null) return date
+  return `${date} · Auto-renew ${item.autoRenewEnabled ? "on" : "off"}`
 }
 
 export function cancellationLabel(item: Subscription, now: number) {

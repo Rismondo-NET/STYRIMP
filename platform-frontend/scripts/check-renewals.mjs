@@ -67,13 +67,13 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     assert.equal(body.atRenewal, true)
     assert.equal(body.renewalDate, "2026-05-09")
 
-    // A subscription that cannot be changed at renewal says why, and the request goes out without a date.
+    // With auto-renew off, a seat reduction goes out without a renewal date.
     await visit(audience + "-licenses?tab=subscriptions")
     await wait(row("Microsoft 365 E3"))
     await empty()
     await evaluate(`${button("Request change", row("Microsoft 365 E3"))}.click()`)
     await type("#request-cart .license-console-quantity-stepper input", "200")
-    await wait(text("#request-cart") + '.includes("Automatic renewal is off, so this subscription ends on its own on 15.05.2026.")')
+    await wait(text("#request-cart") + '.includes("A seat reduction at renewal requires auto-renew to be on.")')
     assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
     await evaluate('performance.clearMarks()')
     await evaluate(`${button("Review and submit", "document")}.click()`)
@@ -195,6 +195,8 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     return { reject: await evaluate(`!!${button("Reject...", dialog)}`), approve: await evaluate(`!!${button("Approve", dialog)}`),
       schedule: await evaluate(`!!${button("Mark as scheduled...", dialog)}`), text: await evaluate(text("dialog[open]")) }
   }
+  assert.match((await buttons("renewal-2")).text, /Set the end of term to Cancel/)
+  assert.match((await buttons("renewal-7")).text, /Renews with 40 seats/)
   const review = await buttons("renewal-5")
   assert.deepEqual([review.reject, review.approve, review.schedule], [true, false, true], "waiting and in review")
   const unconfirmed = await buttons("renewal-10")
@@ -230,6 +232,10 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   const customer = await evaluate(text("dialog[open]"))
   assert.ok(customer.includes("Due soon") && customer.includes("Nothing changes at Microsoft before that."))
   assert.ok(!customer.includes("Partner Center, then mark it as scheduled"))
+  assert.doesNotMatch(customer, /paid extended term/)
+  await visit("customer-orders?state=renewals&requestId=renewal-7")
+  await wait(dialog)
+  assert.doesNotMatch(await evaluate(text("dialog[open]")), /Partner Center check|Renews with 40 seats/)
 
   // Overview: staff see what is due and what needs a check.
   await visit("admin-overview?customerId=cust-1&state=renewals")

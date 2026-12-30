@@ -93,13 +93,32 @@ public sealed partial class PartnerCenterAdapter(
             everyItemRequired: true);
     }
 
-    public Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
     {
-        return GetPagedCollectionAsync(
+        var subscriptions = await GetPagedCollectionAsync(
             $"/customers/{Uri.EscapeDataString(customerId)}/subscriptions",
             ParseSubscription,
             cancellationToken,
-            everyItemRequired: true);
+            everyItemRequired: true, rejectDuplicates: true);
+        SubscriptionIds(subscriptions);
+        return subscriptions;
+    }
+
+    internal static HashSet<string> SubscriptionIds(IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions)
+    {
+        var ids = subscriptions.Select(s => s.Id).ToHashSet(SubscriptionIdComparer.Instance);
+        if (ids.Count != subscriptions.Count) throw new PartnerCenterApiException("Partner Center returned duplicate subscriptions.", null);
+        return ids;
+    }
+
+    /// <summary>The same GUID can be written in several formats. Other IDs are compared as they are, ignoring case.</summary>
+    public sealed class SubscriptionIdComparer : IEqualityComparer<string>
+    {
+        public static readonly SubscriptionIdComparer Instance = new();
+        private static string Key(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id;
+        public bool Equals(string? x, string? y) => x == null || y == null ? x == y
+            : string.Equals(Key(x), Key(y), StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode(string id) => StringComparer.OrdinalIgnoreCase.GetHashCode(Key(id));
     }
 
     public Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default)
@@ -170,7 +189,7 @@ public sealed partial class PartnerCenterAdapter(
         string relativePath,
         Func<JsonElement, T?> map,
         CancellationToken cancellationToken,
-        bool everyItemRequired = false)
+        bool everyItemRequired = false, bool rejectDuplicates = false)
         where T : class
     {
         var items = new List<T>();
@@ -182,7 +201,7 @@ public sealed partial class PartnerCenterAdapter(
             var response = await SendGetAsync(relativePath, continuationToken, seekNext, cancellationToken);
             try
             {
-                using var document = JsonDocument.Parse(response.Body);
+                using var document = JsonDocument.Parse(response.Body, new JsonDocumentOptions { AllowDuplicateProperties = !rejectDuplicates });
                 foreach (var item in document.RootElement.GetProperty("items").EnumerateArray())
                 {
                     var mapped = map(item);
@@ -511,7 +530,7 @@ public sealed partial class PartnerCenterAdapter(
 
     private static PartnerCenterSubscriptionResult? ParseSubscription(JsonElement element)
     {
-        var id = ReadId(element, "id");
+        var id = ReadId(element, "id")?.Trim();
         if (string.IsNullOrWhiteSpace(id))
         {
             return null;

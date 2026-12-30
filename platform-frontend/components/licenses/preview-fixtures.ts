@@ -72,7 +72,7 @@ export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
     termEnd: iso(24 * 25),
     cancellationAllowedUntilDate: iso(48),
     autoRenewEnabled: false,
-    renewalRequest: { possible: false, date: null, reason: "Automatic renewal is off, so this subscription ends on its own on 15.05.2026. A request at renewal is not possible." },
+    renewalRequest: { possible: false, cancellationPossible: true, date: "2026-05-15", reason: "A seat reduction at renewal requires auto-renew to be on." },
     isAzurePlan: false,
     lastSeenAt: iso(-3),
   },
@@ -316,6 +316,7 @@ export const renewalActions: LicenseCommerceActionSummary[] = [
   { id: "renewal-7", customerId: "cust-1", partnerCenterSubscriptionId: "pc-sub-teams-exploratory", actionType: "change_quantity", status: "executed",
     productTitle: "Teams Exploratory", requestedQuantity: 25, requestedSeatDelta: -15, decidedAt: iso(-300), executedAt: iso(-300), decidedByDisplayName: "Robin Admin",
     decisionNote: "Scheduled in Partner Center.", providerWriteAttempted: false, createdByDisplayName: "Ava Richter", createdByEmail: "ava.richter@contoso.example",
+    verification: { state: "differs", readAt: iso(-271), expectedTotal: 25, observed: "Renews with 40 seats", reason: "Check the change in Partner Center." },
     createdAt: iso(-320), updatedAt: iso(-300), renewal: { date: "2026-03-14", seats: 40, state: "completed", reviewReason: null } },
   { id: "renewal-9", customerId: "cust-1", partnerCenterSubscriptionId: "inventory-1", actionType: "cancel", status: "renewal_pending",
     productTitle: "Business Premium 2", providerWriteAttempted: false, createdByDisplayName: "Ava Richter", createdByEmail: "ava.richter@contoso.example",
@@ -513,7 +514,7 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
 
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {
-    reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+    endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
   }
   return { reported: true, total: 0, windows: [] }
 }

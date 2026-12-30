@@ -328,13 +328,21 @@ test("an inactive customer shows no request alert the API would refuse", () => {
   assert.ok(build({ customerStatus: "active", requests: refused }).attention.some((item) => /request/i.test(item.text)))
 })
 
+test("only staff see differing completions and can open them in Orders", () => {
+  const requests = loaded([request("check", { status: "executed", verification: { state: "differs" } })])
+  assert.deepEqual(build({ requests }).attention, [])
+  const [alert] = build({ requests, audience: "partner", partnerAdmin: true }).attention
+  assert.match(alert.text, /1 completed request differs/)
+  assert.equal(alert.href, "/o?status=executed&requestId=check")
+})
+
 test("live and stored renewal alerts use the same subscription IDs and scope the filtered link", () => {
   const role = { variant: "admin", roles: ["Partner.Admin"], customerId: "fiction" }
   const dated = { termEnd: "2026-10-01", termDuration: "P1Y", autoRenewEnabled: true }
   const subscriptions = loaded([subscription("b", dated), subscription("a", dated),
     subscription("c", { ...dated, autoRenewEnabled: false }), subscription("monthly", { ...dated, termDuration: "P1M" })])
   const live = build({ subscriptions, links: buildLinks(role) }).attention
-  assert.deepEqual(live.map(x => x.text), ["1 subscription ends within 30 days.", "2 subscriptions renew within 30 days."])
+  assert.deepEqual(live.map(x => x.text), ["1 subscription is due within 30 days with auto-renew off. Check what happens at term end.", "2 subscriptions are due within 30 days with auto-renew on."])
   const stored = storedAttention({ readAt: "2026-09-01T10:00:00Z", customers: [{ id: "fiction", name: "Example", status: "active",
     licenses: { ...synced, hasSubscriptions: true, suspended: 0, waiting: 0, endingKeys: ["c:2026-10-01"], renewingKeys: ["a:2026-10-01", "b:2026-10-01"] }, devices: null }] }, role)
   assert.deepEqual(stored.items.map(x => x.id), live.map(x => "fiction:" + x.id))

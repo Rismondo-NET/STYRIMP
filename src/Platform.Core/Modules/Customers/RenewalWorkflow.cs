@@ -15,13 +15,15 @@ public static class RenewalWorkflow
 
     public static RenewalOption Option(LicenseSubscription item, DateTimeOffset? sync, DateTimeOffset now, bool blocked, string mode)
     {
-        var snapshot = RenewalSnapshot.Read(item);
+        var snapshot = RenewalSnapshot.Read(item, cancelling: true);
         var reason = !LicenseRequestPolicy.AllowsRequests(mode) ? "Requests are turned off for this customer."
             : blocked ? "Check the open request for this subscription in Orders."
             : !Fresh(sync, now) ? "Sync licenses to confirm the renewal date and seat count."
             : snapshot == null || snapshot.CommitmentStart > now ? "Check that this is an active new commerce seat subscription with automatic renewal and a known term."
             : snapshot.RenewalDate <= SubscriptionDates.LocalDate(now) ? "The renewal date has arrived. Sync licenses to check the next term."
             : null;
+        if (reason == null && item.AutoRenewEnabled == false)
+            return new(false, snapshot!.RenewalDate, "A seat reduction at renewal requires auto-renew to be on.") { CancellationPossible = true };
         return new(reason == null, snapshot?.RenewalDate, reason);
     }
 
@@ -54,7 +56,7 @@ public static class RenewalWorkflow
         if (action.RenewalDate is not { } date) return null;
         var original = Snapshot(action);
         var phase = RenewalRequestPolicy.State(original, confirmed ? original : null, action.Status, now);
-        var reason = action.RenewalReviewReason;
+        var reason = phase == RenewalState.CompletedByPerson ? null : action.RenewalReviewReason;
         if (phase == RenewalState.NeedsReview) reason ??= "passed";
         var state = phase switch
         {
@@ -72,7 +74,7 @@ public static class RenewalWorkflow
             "passed" => "The renewal date has passed. Check the subscription in Partner Center.",
             "missing" => "Microsoft no longer lists this subscription. Check Partner Center.",
             "inactive" => "The subscription is no longer active. Check Partner Center.",
-            "disabled" => "Automatic renewal is off. Check Partner Center.",
+            "disabled" => "Auto-renew is off. Check what happens at the end of the term in Partner Center.",
             "seats" => "The seat count has changed. Check the current total in Partner Center.",
             "start" => "The commitment start has changed. Check the current term in Partner Center.",
             "date" => "The renewal date has changed. Check the current term in Partner Center.",
@@ -104,6 +106,8 @@ public static class RenewalWorkflow
         DateTimeOffset now, CancellationToken token)
     {
         if (Stage(action, now) is not { } stage) return;
+        if (!await db.Customers.AnyAsync(c => c.Id == action.CustomerId && c.Status == "active" &&
+            c.AllowedModules.Contains("licenses") && c.LicensesSyncEnabled, token)) return;
         var recipients = await db.NotificationSettings.Where(s => s.Enabled).Select(s => s.Recipients).SingleOrDefaultAsync(token);
         if (recipients == null) return;
         var previous = await db.NotificationOutbox.Where(n => n.RequestId == action.Id && n.Reminder == stage)

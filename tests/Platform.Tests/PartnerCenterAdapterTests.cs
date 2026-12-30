@@ -147,6 +147,30 @@ public sealed class PartnerCenterAdapterTests
     }
 
     [Fact]
+    public async Task Duplicate_subscription_ids_across_pages_reject_the_whole_inventory()
+    {
+        var page = 0;
+        using var adapter = Create(() =>
+        {
+            var response = Json(++page == 1 ? """{"items":[{"id":"one","status":"active"}]}""" : """{"items":[{"id":"ONE","status":"deleted"}]}""");
+            if (page == 1) response.Headers.Add("MS-ContinuationToken", "next");
+            return response;
+        });
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetSubscriptionsAsync("customer", Token));
+        Assert.Equal(2, page);
+    }
+
+    [Theory]
+    [InlineData("6f9619ff-8b86-d011-b42d-00c04fc964ff", "6F9619FF8B86D011B42D00C04FC964FF", true)]
+    [InlineData("opaque-1", "opaque1", false)]
+    public async Task Subscription_ids_in_another_GUID_format_are_duplicates(string first, string second, bool duplicate)
+    {
+        using var adapter = Create(() => Json($$"""{"items":[{"id":"{{first}}"},{"id":"{{second}}"}]}"""));
+        if (duplicate) await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetSubscriptionsAsync("customer", Token));
+        else Assert.Equal([first, second], (await adapter.GetSubscriptionsAsync("customer", Token)).Select(s => s.Id));
+    }
+
+    [Fact]
     public async Task An_empty_collection_is_an_empty_inventory()
     {
         using var adapter = Create(() => Json("""{"totalCount":0,"items":[]}"""));

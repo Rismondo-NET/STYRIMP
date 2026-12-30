@@ -181,7 +181,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             db.LicenseSubscriptions.Add(new LicenseSubscription
             {
                 Id = Guid.NewGuid(), CustomerId = user.Customer.Id, PartnerCenterSubscriptionId = "item", Status = "active",
-                Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY", LastSeenAt = DateTimeOffset.UtcNow,
+                Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY",
+                TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = DateTimeOffset.UtcNow,
                 RawPayload = JsonSerializer.Serialize(new { billingType = "license", commitmentStartDate = date.AddMonths(-12),
                     commitmentEndDate = date.AddDays(-1) })
             });
@@ -247,6 +248,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
         Assert.Equal("approved", page.GetProperty("linked").GetProperty("renewal").GetProperty("state").GetString());
         Assert.Contains(date.ToString("yyyy-MM-dd"), await partner.GetStringAsync("/api/v1/admin/requests/export?columns=status", Token));
         Assert.True((await partner.PostAsJsonAsync(url, new { decision = "complete" }, Token)).IsSuccessStatusCode);
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == requestId, Token));
+        Assert.Equal(new RenewalOffer("PRODUCT", "0001", "P1Y", "MONTHLY"), LicenseCommerceService.VerificationData(action, DateTimeOffset.UtcNow).Offer);
         var deliveries = await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.RequestId == requestId).ToArrayAsync(Token));
         Assert.Equal(3, deliveries.Length);
         Assert.All(deliveries, n => Assert.Equal("typed_waiting", n.Status));
@@ -292,11 +295,10 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
         Assert.True((await partner.PostAsJsonAsync(url, new { decision = "complete", note = "Checked the scheduled total" }, Token)).IsSuccessStatusCode);
     }
 
-    // Staff schedule a cancellation by turning automatic renewal off. That is the expected result.
     [Fact]
-    public async Task Turning_automatic_renewal_off_confirms_a_cancellation_and_only_questions_a_seat_change()
+    public async Task Turning_automatic_renewal_off_requires_review_only_for_seat_changes()
     {
-        foreach (var (type, reason) in new[] { ("cancel", (string?)null), ("change_quantity", "disabled") })
+        foreach (var type in new[] { "cancel", "change_quantity" })
         {
             var date = Today.AddDays(21);
             var user = await Seed(date, "self_service");
@@ -318,16 +320,112 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
                 set => set.SetProperty(s => s.AutoRenewEnabled, false), Token));
             await RunAsync();
             var row = Assert.Single((await user.Client.GetFromJsonAsync<JsonElement[]>(Path(id), Token))!).GetProperty("renewal");
-            Assert.Equal(reason == null ? "approved" : "needs_review", row.GetProperty("state").GetString());
-            Assert.Equal(reason, await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == key)
+            Assert.Equal(type == "cancel" ? "approved" : "needs_review", row.GetProperty("state").GetString());
+            Assert.Equal(type == "cancel" ? null : "disabled", await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == key)
                 .Select(a => a.RenewalReviewReason).SingleAsync(Token)));
             var staff = (await partner.GetFromJsonAsync<JsonElement>($"/api/v1/admin/requests?requestId={key}", Token)).GetProperty("items")
                 .EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == key);
-            Assert.Equal(reason != null, staff.GetProperty("canDecide").GetBoolean());
+            Assert.Equal(type != "cancel", staff.GetProperty("canDecide").GetBoolean());
             Assert.True(staff.GetProperty("canComplete").GetBoolean());
             var done = await partner.PostAsJsonAsync(decision, new { decision = "complete" }, Token);
-            Assert.Equal(reason == null, done.IsSuccessStatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, done.StatusCode);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancellation_approval_sync_and_manual_confirmation_do_not_trigger_review(bool initialAutoRenew)
+    {
+        var date = Today.AddDays(21);
+        var user = await Seed(date);
+        var id = user.Customer.Id;
+        var partner = await host.AddPartnerAsync();
+        var providerId = Guid.NewGuid();
+        var subscription = await host.UseDatabaseAsync(async db =>
+        {
+            var item = await db.LicenseSubscriptions.SingleAsync(s => s.CustomerId == id, Token);
+            item.PartnerCenterSubscriptionId = providerId.ToString();
+            item.AutoRenewEnabled = initialAutoRenew;
+            await db.SaveChangesAsync(Token);
+            return item;
+        });
+        if (!initialAutoRenew)
+        {
+            var rows = await user.Client.GetFromJsonAsync<JsonElement[]>($"/api/v1/customers/{id}/licenses/subscriptions", Token);
+            var option = Assert.Single(rows!).GetProperty("renewalRequest");
+            Assert.False(option.GetProperty("possible").GetBoolean());
+            Assert.True(option.GetProperty("cancellationPossible").GetBoolean());
+            var seats = new { actionType = "change_quantity", requestedQuantity = 4, partnerCenterSubscriptionId = providerId, atRenewal = true, renewalDate = date };
+            Assert.Equal(HttpStatusCode.BadRequest, (await user.Client.PostAsJsonAsync(Path(id), seats, Token)).StatusCode);
+        }
+        var cancel = new { actionType = "cancel", partnerCenterSubscriptionId = providerId, atRenewal = true, renewalDate = date };
+        var created = await user.Client.PostAsJsonAsync(Path(id), cancel, Token);
+        created.EnsureSuccessStatusCode();
+        var key = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        var decision = $"/api/v1/admin/customers/{id}/licenses/actions/{key}/decision";
+        (await partner.PostAsJsonAsync(decision, new { decision = "approve" }, Token)).EnsureSuccessStatusCode();
+        host.PartnerCenter.Subscriptions[user.Customer.PartnerCenterId] = [new PartnerCenterSubscriptionResult
+        {
+            Id = providerId.ToString(), Quantity = 10, Status = "active", AutoRenewEnabled = false,
+            OfferId = subscription.OfferId, RawPayload = subscription.RawPayload!
+        }];
+        async Task Sync() => (await partner.PostAsync($"/api/v1/admin/customers/{id}/licenses/sync/run", null, Token)).EnsureSuccessStatusCode();
+        await Sync();
+        await RunAsync();
+        var path = $"/api/v1/admin/requests/page?requestId={key}";
+        var row = (await partner.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("linked");
+        Assert.Equal("approved", row.GetProperty("renewal").GetProperty("state").GetString());
+        Assert.True(row.GetProperty("renewal").GetProperty("confirmCancellation").GetBoolean());
+        Assert.DoesNotContain("confirmCancellation", await user.Client.GetStringAsync(Path(id), Token));
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(n => n.RequestId == key && n.Reminder == "needs_review", Token)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await partner.PostAsJsonAsync(decision, new { decision = "complete" }, Token)).StatusCode);
+        var done = await partner.PostAsJsonAsync(decision, new { decision = "complete", note = "Checked Cancel in Partner Center." }, Token);
+        done.EnsureSuccessStatusCode();
+        var completed = (await done.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("renewal");
+        Assert.Equal("completed", completed.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, completed.GetProperty("reviewReason").ValueKind);
+        Assert.False(completed.TryGetProperty("confirmCancellation", out _));
+        await Sync();
+        var end = new DateTimeOffset(date.AddDays(-1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        host.PartnerCenter.SubscriptionDetailsById[(user.Customer.PartnerCenterId, providerId)] = () => new(null, new("cancel"), true, end);
+        await host.UseDatabaseAsync(async db =>
+        {
+            await new LicenseVerificationJob(db, new AuditService(db), new(() => (IPartnerCenterAdapter)host.PartnerCenter),
+                host.Factory.Services.GetRequiredService<InventoryRefresh>(), new Clock(DateTimeOffset.UtcNow.AddHours(27))).RunAsync(Token);
+            return true;
+        });
+        var result = (await partner.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("linked");
+        var check = result.GetProperty("verification");
+        Assert.Equal("pending", check.GetProperty("state").GetString());
+        Assert.True(check.GetProperty("matchesAtLastCheck").GetBoolean());
+        Assert.True(check.GetProperty("readAt").GetDateTimeOffset() < end);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("renewal").GetProperty("reviewReason").ValueKind);
+        var customer = (await user.Client.GetFromJsonAsync<JsonElement>(Path(id), Token))[0];
+        Assert.False(customer.TryGetProperty("confirmedByMicrosoft", out _));
+        Assert.False(customer.TryGetProperty("verification", out _));
+    }
+
+    [Theory]
+    [InlineData("module")]
+    [InlineData("sync")]
+    [InlineData("suspension")]
+    public async Task Ineligible_customers_get_no_new_reminders(string skip)
+    {
+        var date = Today.AddDays(9);
+        var user = await Seed(date);
+        var created = await user.Client.PostAsJsonAsync(Path(user.Customer.Id), Request(date), Token);
+        var key = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var customer = await db.Customers.SingleAsync(c => c.Id == user.Customer.Id, Token);
+            if (skip == "module") customer.AllowedModules = ["azure"];
+            if (skip == "sync") customer.LicensesSyncEnabled = false;
+            if (skip == "suspension") customer.Status = "suspended";
+            return await db.SaveChangesAsync(Token);
+        });
+        await RunAsync(new Clock(DateTimeOffset.UtcNow.AddDays(3)));
+        Assert.False(await host.UseDatabaseAsync(db => db.NotificationOutbox.AnyAsync(n => n.RequestId == key && n.Reminder != null, Token)));
     }
 
     [Fact]
@@ -430,6 +528,7 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Theory]
+    [InlineData("module")]
     [InlineData("close")]
     [InlineData("disable")]
     [InlineData("late")]
@@ -458,7 +557,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             Assert.Equal("typed_waiting", mail.Status);
             Assert.Equal("due_soon", mail.Reminder);
             mail.DueAt = DateTimeOffset.UtcNow.AddSeconds(-1);
-            if (change == "disable") (await db.NotificationSettings.SingleAsync(Token)).Enabled = false;
+            if (change == "module") (await db.Customers.SingleAsync(c => c.Id == id, Token)).AllowedModules = ["azure"];
+            else if (change == "disable") (await db.NotificationSettings.SingleAsync(Token)).Enabled = false;
             else
             {
                 var row = await db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token);

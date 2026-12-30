@@ -8,8 +8,8 @@ const item = { status: "active", quantity: 6, termDuration: "P1Y", autoRenewEnab
   termEnd: "2026-03-31T21:59:59Z", cancellationAllowedUntilDate: "2026-03-01T23:00:00Z" }
 
 test("renewal and cancellation labels use Vienna time and distinguish missing and unlimited terms", () => {
-  assert.equal(renewalLabel(item), "Renews 31.03.2026")
-  assert.equal(renewalLabel({ ...item, autoRenewEnabled: false }), "Ends 31.03.2026")
+  assert.equal(renewalLabel(item), "Term ends 31.03.2026 · Auto-renew on")
+  assert.equal(renewalLabel({ ...item, autoRenewEnabled: false }), "Term ends 31.03.2026 · Auto-renew off")
   assert.equal(renewalLabel({ termEnd: "2026-06-30T22:00:00Z" }), "Term ends 01.07.2026")
   assert.equal(renewalLabel({ noEndDate: true }), "No end date")
   assert.equal(renewalLabel({}), "Unknown")

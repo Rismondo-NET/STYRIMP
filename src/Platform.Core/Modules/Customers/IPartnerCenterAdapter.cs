@@ -11,7 +11,7 @@ public interface IPartnerCenterAdapter
     Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default);
-    Task<RefundableQuantity?> GetRefundableQuantityAsync(string customerId, Guid subscriptionId, CancellationToken cancellationToken = default);
+    Task<SubscriptionDetails> GetSubscriptionDetailsAsync(string customerId, Guid subscriptionId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterAzureEntitlement>> GetAzureEntitlementsAsync(string customerId, Guid planId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterCatalogSkuResult>> GetCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);
