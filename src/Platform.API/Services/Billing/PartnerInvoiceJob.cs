@@ -156,6 +156,8 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         foreach (var number in removed) saved.Remove(number);
         bool Ready(InvoiceHeader h) => saved.TryGetValue(h.Number, out var i) && i.Complete && i.Currency == h.Currency &&
             (i.MatchedAmount == "subtotal" ? i.Subtotal : i.Total) == h.Total && i.InvoiceDate == h.Date;
+        var stale = list.Where(h => saved.TryGetValue(h.Number, out var prior) && prior.Complete &&
+            (h.Kind != InvoiceKind.Billable || !Ready(h))).Select(h => saved[h.Number].InvoiceNumber).ToArray();
         var eligible = list.Where(h => h.Kind == InvoiceKind.Billable && !voids.Contains(h.Number)).ToArray();
         state.CoveredMonths = list.GroupBy(Month).Where(g =>
         {
@@ -169,6 +171,13 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         {
             await Lock(db, token);
             await Check(db, state.Revision, token);
+            if (stale.Length > 0)
+            {
+                await db.Set<PartnerInvoice>().Where(i => stale.Contains(i.InvoiceNumber)).ExecuteUpdateAsync(set =>
+                    set.SetProperty(i => i.Complete, false).SetProperty(i => i.MatchedAmount, (string?)null), token);
+                await audit.WriteAsync(null, null, "billing.partner_invoice.invalidated", "partner_invoice", null,
+                    "success", new { invoices = stale.Length }, token);
+            }
             if (removed.Length > 0)
             {
                 await db.Set<PartnerInvoice>().Where(i => removed.Contains(i.InvoiceNumber)).ExecuteDeleteAsync(token);

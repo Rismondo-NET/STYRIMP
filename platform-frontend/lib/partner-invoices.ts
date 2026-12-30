@@ -55,12 +55,12 @@ export const chargeLabel = (type: string) => chargeLabels[type.toLowerCase()] ??
 /** Microsoft's own word, when the plain words differ from it. */
 export const chargeWord = (type: string) => chargeLabel(type) === type ? "" : type
 
-/** What the filter offers: every known type, and every other word on the lines read so far. The value is the exact one the API compares. */
+/** What the filter offers: every known type, and every other word on the lines read so far. Match the API case-insensitively while retaining the selected spelling. */
 export function chargeOptions(seen: readonly string[], selected?: string) {
   const options = new Map<string, string>()
   for (const type of seen) options.set(type.toLowerCase(), type)
   for (const type of chargeSpelling) if (!options.has(type.toLowerCase())) options.set(type.toLowerCase(), type)
-  if (selected && ![...options.values()].includes(selected)) options.set(selected.toLowerCase() + "\u0000", selected)
+  if (selected) options.set(selected.toLowerCase(), selected)
   return [...options.values()].map(value => ({ value, label: chargeLabel(value) }))
     .sort((a, b) => a.label.localeCompare(b.label, "en"))
 }
@@ -89,7 +89,7 @@ export function customerName(names: Names, customerId: string | null | undefined
   return name ?? (tenantId ? `${unknownCustomer} · ${tenantId.slice(0, 8)}` : unknownCustomer)
 }
 
-export const price = (value: number | null | undefined, currency: string) => value == null ? "—"
+export const price = (value: number | null | undefined, currency: string) => value == null || !/^[a-z]{3}$/i.test(currency) ? "—"
   : value.toLocaleString("de-AT", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 4 })
 export const amount = (value: number | null | undefined, currency: string) => value == null ? "—" : money(value, currency)
 /** A difference always shows its direction. */

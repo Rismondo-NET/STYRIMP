@@ -60,17 +60,29 @@ and a state. Invoices in different currencies are never added up.
 | Not verified | The lines are shown as imported, but they were not matched to a listed amount. The comparison cannot rely on them. |
 
 Open an invoice for its lines. The first 50 load with the page and the next 50 load when you
-scroll down. Filter by customer and by charge type. A charge type is shown in plain words, for
+scroll down. If an import replaces the invoice while you scroll, the page restarts
+at the first 50 lines with your filters. If loading fails, use **Retry loading lines**.
+When automatic loading is unavailable, use the button below the lines.
+Filter by customer and by charge type. Capitalization does not affect the filter. A charge type is shown in plain words, for
 example **Billing period charge** for `cycleCharge`, with Microsoft's own word below it. A word
 STYRIMP does not know is shown unchanged. Every line shows its customer, product, charge
 period, quantity, unit price, subtotal, tax and total. Credits are negative. A customer that
 is not in STYRIMP is shown as **Unknown customer** with the start of its tenant ID.
 
 **Export CSV** downloads all lines that match the current filter, including the lines you have
-not scrolled to. Every export is recorded in **Activity**. Text cells are protected against
+not scrolled to. It includes the pricing currency and exchange rate. Every export is recorded in **Activity**. Text cells are protected against
 spreadsheet formulas.
 
 ## Comparison
+
+If Microsoft changes the listed date, currency or amount, the previous import stays
+**Not verified** until a replacement is checked successfully. A failed retry leaves
+the previous lines available for inspection.
+
+STYRIMP keeps the first seat quantity observed for each subscription on each UTC day.
+Later syncs update the monthly seat comparison without overwriting that evidence.
+Days without a reading remain unknown. Older monthly snapshots can establish only
+the day on which they were read.
 
 The **Comparison** tab of an invoice compares, per customer and subscription, the billed
 subtotal before tax with the amount STYRIMP expects from the opening-day seat count, the price

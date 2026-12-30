@@ -90,11 +90,21 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
         if (months == 0 || distance % months != 0 || purchase.AddMonths(distance) != start ||
             purchase.AddMonths(distance + months).AddDays(-1) != end)
             return Missing("A complete regular billing cycle is required.");
+        // A UTC day can cross a Vienna month boundary. Prefer the earlier observation.
+        var month = start.AddDays(1 - start.Day);
+        var through = start.AddDays(1).AddDays(1 - start.AddDays(1).Day);
         var readings = await db.LicenseSeatObservations.AsNoTracking().Where(x => x.CustomerId == owner.Id &&
-            x.ReadAt >= start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) &&
-            x.ReadAt < start.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToListAsync(token);
-        var seats = readings.Count == 1 ? Seats(readings[0]) : null;
-        var match = seats?.SingleOrDefault(x => x.SubscriptionId.Equals(key.Subscription, StringComparison.OrdinalIgnoreCase));
+            x.Month >= month && x.Month <= through).OrderBy(x => x.Month).ToListAsync(token);
+        StoredSeat? match = null;
+        foreach (var reading in readings)
+        {
+            var seat = Seats(reading, true)?.SingleOrDefault(x => x.SubscriptionId.Equals(key.Subscription, StringComparison.OrdinalIgnoreCase));
+            if (seat == null) continue;
+            if (seat.Runs == null && DateOnly.FromDateTime(reading.ReadAt.UtcDateTime) == start) match = seat;
+            if (seat.Runs?.Where(r => r.From <= start && start <= r.To).ToArray() is [var run])
+                match = seat with { Quantity = run.Quantity, SkuKey = run.SkuKey };
+            if (match != null) break;
+        }
         if (match?.Quantity is not > 0 || match.Quantity != row.BillableQuantity ||
             match.SkuKey?.Split(':') is not [var productId, var sku] || productId.ToUpperInvariant() != product.Product ||
             Pricing.Sku(sku) != product.Sku)
@@ -108,14 +118,14 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
         return estimate with { Key = key };
     }
 
-    private static StoredSeat[]? Seats(LicenseSeatObservation reading)
+    private static StoredSeat[]? Seats(LicenseSeatObservation reading, bool historical = false)
     {
         if (reading.FormatVersion != 1) return null;
         try
         {
             var rows = JsonSerializer.Deserialize<StoredSeat[]>(reading.Rows);
-            return rows == null || rows.Any(x => x == null || string.IsNullOrWhiteSpace(x.SubscriptionId) || x.Quantity is null or < 0) ||
-                rows.DistinctBy(x => x.SubscriptionId, StringComparer.OrdinalIgnoreCase).Count() != rows.Length ? null : rows;
+            return rows == null || rows.Any(x => x == null || string.IsNullOrWhiteSpace(x.SubscriptionId) || !historical && x.Quantity is null or < 0) ||
+                rows.DistinctBy(x => x.SubscriptionId, StringComparer.OrdinalIgnoreCase).Count() != rows.Length ? null : historical ? rows : rows.Where(x => !x.Departed).ToArray();
         }
         catch (JsonException) { return null; }
     }

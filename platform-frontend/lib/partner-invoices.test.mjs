@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
-  lineFilters, nameIndex, signed, tabHref, validMonth, validNumber,
+  lineFilters, nameIndex, price, signed, tabHref, validMonth, validNumber,
 } from "./partner-invoices.ts"
 
 const tenant = "00000000-0000-4000-8000-000000000101"
@@ -117,4 +117,12 @@ test("an unusual change says whether cost, seats or both changed", () => {
   const rows = changeRows({ complete: true, reason: "", changes: [{ ...change, cost: alert, seats: null }, { ...change, tenantId: "t2", cost: alert, seats: alert }, { ...change, tenantId: "t3", cost: null, seats: alert }] }, names)
   assert.deepEqual(rows.map(row => row.what), ["Cost", "Cost and seats", "Seats"])
   assert.equal(new Set(rows.map(row => row.id)).size, 3)
+})
+
+
+test("one charge option per meaning keeps the selected spelling and unsafe currencies never reach Intl", () => {
+  const options = chargeOptions(["CycleCharge", "cycleCharge"], "CYCLECHARGE")
+  assert.deepEqual(options.filter(x => x.label === "Billing period charge").map(x => x.value), ["CYCLECHARGE"])
+  assert.equal(price(1, "bad!"), "—")
+  assert.match(price(1, "EUR"), /€/)
 })

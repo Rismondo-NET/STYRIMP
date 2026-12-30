@@ -2328,8 +2328,8 @@ arithmetic. A trailing question mark below means the value can be null.
 | GET | `/{number}/reconciliation` | Reconciliation object |
 | GET | `/unusual?month=YYYY-MM-01` | Change report for a closed month |
 
-Both line and CSV reads accept optional exact query filters `customerId`,
-`tenantId`, `subscriptionId` and `chargeType` together. The number starts with
+Both line and CSV reads accept optional query filters `customerId`,
+`tenantId`, `subscriptionId` and `chargeType` together. Charge types ignore case. Other filters are exact. CSV includes pricing currency and exchange rate. The number starts with
 an ASCII letter or digit and contains up to 80 letters, digits, underscores or
 hyphens. Invalid input returns 400, an unknown invoice 404 and a stale revision
 409. A manual run also returns 409 during a provider delay, pending export,

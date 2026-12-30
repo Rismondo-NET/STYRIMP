@@ -52,7 +52,7 @@ const sampleLines: InvoiceLine[] = Array.from({ length: lineCount }, (_, i) => {
 function matching(number: string, filters: ReturnType<typeof lineFilters>) {
   return number !== sampleNumber ? [] : sampleLines.filter(line => (!filters.customer || line.customerId === filters.customer) &&
     (!filters.tenant || line.tenantId === filters.tenant) && (!filters.subscription || line.subscriptionId === filters.subscription) &&
-    (!filters.chargeType || line.chargeType === filters.chargeType))
+    (!filters.chargeType || line.chargeType.toLowerCase() === filters.chargeType.toLowerCase()))
 }
 
 export function invoicePage(number: string, query: InvoiceQuery): { data: InvoicePage | null; error: string | null } {
@@ -141,8 +141,8 @@ export function previewView(query: InvoiceQuery & { state?: string }): PartnerIn
   if (query.invoice) return { view: "invoice", number: query.invoice, part: query.part === "comparison" ? "comparison" : "lines", filters: lineFilters(query),
     page: invoicePage(query.invoice, query), comparison: query.invoice === sampleNumber ? { data: sampleComparison, error: null }
       : { data: { ...sampleComparison, invoiceNumber: query.invoice, result: "cannotCheck", customers: [] }, error: null },
-    sync: null, invoices: { data: null, error: null }, fixture: matching(query.invoice, lineFilters(query)), ...common }
-  const base = { sync: syncFixture(query.state), invoices: { data: list, error: null }, ...common }
+    sync: null, invoices: { data: null, error: null }, fixture: { lines: matching(query.invoice, lineFilters(query)), retry: query.state === "retry", replaced: query.state === "replaced" }, ...common }
+  const base = { sync: syncFixture(query.state), invoices: query.state === "listError" ? { data: null, error: "Unavailable" } : { data: list, error: null }, ...common }
   if (query.view !== "unusual") return { view: "invoices", ...base }
   const monthsClosed = closedMonths(list, new Date("2026-12-30T09:00:00Z"))
   const month = validMonth(query.month) && monthsClosed.includes(query.month) ? query.month : monthsClosed[0] ?? null

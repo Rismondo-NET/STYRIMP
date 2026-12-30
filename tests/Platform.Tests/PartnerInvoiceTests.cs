@@ -60,6 +60,13 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.DoesNotContain("discard-marker", JsonSerializer.Serialize(line));
     }
 
+    [Fact]
+    public void Malformed_pricing_currency_is_rejected_before_publication()
+    {
+        var row = Row(Guid.NewGuid().ToString()).Replace("\"PricingCurrency\":\"EUR\"", "\"PricingCurrency\":\"bad!\"");
+        Assert.Throws<SyncProblem>(() => PartnerInvoiceImport.Parse(Encoding.UTF8.GetBytes(row), new() { InvoiceNumber = "TEST1" }, partner));
+    }
+
     [Theory]
     [InlineData("1E-29")]
     [InlineData("0.111111111111111111111111111111")]
@@ -145,6 +152,8 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         {
             var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             sync.Enabled = true;
+            db.Add(new PartnerInvoice { InvoiceNumber = "G000024131", InvoiceDate = day.AddDays(1), Currency = "EUR",
+                Total = -45m, Complete = true, MatchedAmount = "total" });
             db.Add(new PartnerInvoice { InvoiceNumber = "G000024130", InvoiceDate = day, Complete = true });
             return await db.SaveChangesAsync(Token);
         });
@@ -186,7 +195,14 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         {
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             Assert.Equal("G000024131", Assert.Single(state.FailedInvoices));
-            Assert.False(await db.Set<PartnerInvoice>().AnyAsync(x => x.InvoiceNumber == "G000024131", Token));
+            state.LastMaintenance = day;
+            await db.SaveChangesAsync(Token);
+            await new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db)).Retain(DateTimeOffset.UtcNow, Token);
+            Assert.Empty(state.FailedInvoices);
+            var prior = await db.Set<PartnerInvoice>().SingleAsync(x => x.InvoiceNumber == "G000024131", Token);
+            Assert.False(prior.Complete);
+            Assert.Null(prior.MatchedAmount);
+            Assert.Equal(-45m, prior.Total);
             Assert.DoesNotContain(day, state.CoveredMonths);
             var report = JsonSerializer.SerializeToElement(await new PartnerInvoiceReport(db).Unusual(day, Token));
             Assert.False(report.GetProperty("complete").GetBoolean());
@@ -332,7 +348,11 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         // Two separate 8.37 charges and a 1.00 credit give 15.74 before tax.
         Assert.Equal(15.74m, result.GetProperty("invoice").GetProperty("subtotal").GetDecimal());
         Assert.Equal("total", result.GetProperty("invoice").GetProperty("matchedAmount").GetString());
-        var csv = await admin.GetStringAsync(Root + "/TEST1/csv?chargeType=customerCredit", Token);
+        var filtered = await admin.GetFromJsonAsync<JsonElement>(Root + "/TEST1?chargeType=CYCLECHARGE", Token);
+        Assert.Equal(2, filtered.GetProperty("total").GetInt32());
+        var csv = await admin.GetStringAsync(Root + "/TEST1/csv?chargeType=CUSTOMERCREDIT", Token);
+        Assert.Contains("Pricing currency,Exchange rate", csv);
+        Assert.EndsWith(",EUR,1", csv.TrimEnd());
         Assert.Contains("'=1+2", csv);
         Assert.DoesNotContain("cycleCharge", csv);
         Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(x => x.Action == "billing.partner_invoice.export", Token)));
@@ -375,11 +395,12 @@ public sealed class PartnerInvoiceReportTests(DatabaseFactory host) : IClassFixt
     public async Task Verified_opening_seats_use_purchase_list_and_ignore_tax()
     {
         var customer = (await host.AddCustomerAsync(configure: c => c.BillingMarket = "AT")).Customer;
-        var start = Regions.Month.AddMonths(-2);
+        var month = Regions.Month.AddMonths(-2);
+        var start = month.AddDays(11);
         var end = start.AddMonths(1).AddDays(-1);
         await host.UseDatabaseAsync(async db =>
         {
-            var upload = new PriceListUpload { Month = start, Market = "AT", Active = true, RowCount = 1,
+            var upload = new PriceListUpload { Month = month, Market = "AT", Active = true, RowCount = 1,
                 Status = "completed", FileName = "synthetic.csv", Sha256 = new string('a', 64) };
             db.Add(upload);
             db.Add(new PriceListItem { UploadId = upload.Id, RowNumber = 1, Market = "AT", Currency = "EUR",
@@ -388,7 +409,7 @@ public sealed class PartnerInvoiceReportTests(DatabaseFactory host) : IClassFixt
             db.Add(new LicenseSubscription { Id = Guid.NewGuid(), CustomerId = customer.Id, PartnerCenterSubscriptionId = "seat",
                 OfferId = "ITEM:0001", TermDuration = "P1M", BillingCycle = "Monthly", Quantity = 3,
                 CommitmentEndAt = end.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) });
-            db.Add(new LicenseSeatObservation { CustomerId = customer.Id, Month = start, FormatVersion = 1,
+            db.Add(new LicenseSeatObservation { CustomerId = customer.Id, Month = month, FormatVersion = 1,
                 ReadAt = start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
                 Rows = JsonSerializer.Serialize(new[] { new StoredSeat("seat", "ITEM:1", "Item", 3) }) });
             var invoice = new PartnerInvoice { InvoiceNumber = "PRICE", InvoiceDate = end, Currency = "EUR",
@@ -405,6 +426,13 @@ public sealed class PartnerInvoiceReportTests(DatabaseFactory host) : IClassFixt
             Assert.Equal(25.11m, check.GetProperty("expected").GetDecimal());
             Assert.Equal(.02m, check.GetProperty("delta").GetDecimal());
             Assert.Equal("difference", report.GetProperty("result").GetString());
+            var reading = await db.LicenseSeatObservations.SingleAsync(x => x.CustomerId == customer.Id, Token);
+            reading.Rows = JsonSerializer.Serialize(StoredSeat.Merge([], start.AddDays(9),
+                JsonSerializer.Deserialize<StoredSeat[]>(reading.Rows)!, start));
+            reading.ReadAt = start.AddDays(9).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            await db.SaveChangesAsync(Token);
+            var retained = JsonSerializer.SerializeToElement(await new PartnerInvoiceReport(db).Reconcile(invoice, Token));
+            Assert.Equal("difference", retained.GetProperty("result").GetString());
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
             state.InvoiceNumber = invoice.InvoiceNumber;
             state.ExpectedTotal = 35m;
@@ -431,6 +459,13 @@ public sealed class PartnerInvoiceReportTests(DatabaseFactory host) : IClassFixt
             state.CoveredMonths = Enumerable.Range(0, 4).Select(i => month.AddMonths(-i)).ToArray();
             state.LastSuccessAt = DateTimeOffset.UtcNow;
             foreach (var date in state.CoveredMonths)
+            {
+                var old = new StoredSeat("departed", "ITEM:1", "Item", 10);
+                var rows = date == month ? StoredSeat.Merge([], date.AddDays(1), [old], date) : [old];
+                db.Add(new LicenseSeatObservation { CustomerId = customer.Id, Month = date, FormatVersion = 1,
+                    ReadAt = date.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), Rows = JsonSerializer.Serialize(rows) });
+            }
+            foreach (var date in state.CoveredMonths)
             foreach (var currency in new[] { "EUR", "USD" })
             {
                 var number = currency + date.Month;
@@ -445,6 +480,7 @@ public sealed class PartnerInvoiceReportTests(DatabaseFactory host) : IClassFixt
             var alert = JsonSerializer.SerializeToElement(await report.Unusual(month, Token), JsonSerializerOptions.Web);
             var change = Assert.Single(alert.GetProperty("changes").EnumerateArray());
             Assert.Equal("EUR", change.GetProperty("currency").GetString());
+            Assert.Equal(JsonValueKind.Null, change.GetProperty("seats").ValueKind);
             Assert.Equal(100.01m, change.GetProperty("cost").GetProperty("delta").GetDecimal());
             Assert.Equal(100.01m, Assert.Single(change.GetProperty("contributions").EnumerateArray()).GetProperty("delta").GetDecimal());
             Assert.Equal("new", change.GetProperty("lines")[0].GetProperty("chargeType").GetString());

@@ -126,6 +126,31 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await wait(text("Not enough data to compare 11.2026 yet"))
   assert.equal(await evaluate('document.querySelectorAll("table").length'), 0)
   await fits("incomplete month")
+  await visit(base + "&view=unusual&state=listError")
+  await wait(text("Invoices could not be loaded"))
+  assert.equal(await evaluate(text("No closed month to look at yet")), false)
+
+  // Exercise manual paging in a browser without the observer, including a failed page and a replaced invoice.
+  await send("Page.enable")
+  const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: "delete window.IntersectionObserver" })
+  const more = '[...document.querySelectorAll("button")].find(b => b.innerText === "Load 50 more lines")'
+  try {
+    await visit(invoice + "&state=retry")
+    await wait(more)
+    await evaluate(more + ".click()")
+    await wait(text("Retry loading lines"))
+    assert.equal(await evaluate(rows), 50)
+    await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Retry loading lines").click()')
+    await wait(text("100 of 120 lines loaded"))
+    assert.equal(await evaluate(rows), 100)
+    await visit(invoice + "&state=replaced")
+    await wait(more)
+    await evaluate("window.originalImport = true; " + more + ".click()")
+    await wait("!window.originalImport && " + text("50 of 120 lines loaded"))
+    assert.equal(await evaluate(rows), 50)
+  } finally {
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
+  }
   await send("Emulation.setScrollbarsHidden", { hidden: false })
   console.log("Checked Microsoft invoices")
 }

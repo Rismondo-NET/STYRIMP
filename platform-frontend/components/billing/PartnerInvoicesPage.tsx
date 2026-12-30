@@ -24,7 +24,7 @@ export type PartnerInvoiceView = {
   /** Fixture comparisons by invoice number. Only the preview has them. */
   comparisons?: Record<string, Reconciliation>
 } & ({ view: "invoices" } | { view: "unusual"; months: string[]; month: string | null; unusual: Loaded<UnusualReport> }
-  | { view: "invoice"; number: string; part: "lines" | "comparison"; filters: LineFilters; page: Loaded<InvoicePage>; comparison: Loaded<Reconciliation> | null; fixture?: InvoiceLine[] }
+  | { view: "invoice"; number: string; part: "lines" | "comparison"; filters: LineFilters; page: Loaded<InvoicePage>; comparison: Loaded<Reconciliation> | null; fixture?: { lines: InvoiceLine[]; retry?: boolean; replaced?: boolean } }
 )
 export type { InvoiceLine }
 
@@ -77,6 +77,7 @@ function Comparison({ number, report, names, kept }: { number: string; report: R
 
 function Unusual({ props, kept }: { props: PartnerInvoiceView & { view: "unusual" }; kept: string }) {
   const { months, month, unusual } = props
+  if (props.invoices.error) return failed("Invoices")
   if (!months.length) return <div className="empty-panel"><strong>No closed month to look at yet</strong>
     <p>Unusual costs compare a finished month with the three months before it. They appear after the import has read four consecutive months of invoices.</p></div>
   return <section className={styles.comparison} aria-label="Unusual costs">

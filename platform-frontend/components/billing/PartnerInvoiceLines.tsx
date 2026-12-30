@@ -48,20 +48,34 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
   directory: { id: string; name: string }[]
   kept: string; hidden: [string, string][]
   /** All matching lines, for the preview that has no API. */
-  fixture?: InvoiceLine[]
+  fixture?: { lines: InvoiceLine[]; retry?: boolean; replaced?: boolean }
 }) {
   const { invoice } = data
   const filtered = Boolean(filters.customer || filters.tenant || filters.subscription || filters.chargeType)
   const end = useRef<HTMLDivElement>(null)
   // Known only in the browser, so the server and the first render agree and show no button.
   const observed = useSyncExternalStore(never, () => typeof IntersectionObserver !== "undefined", () => null)
+  const failOnce = useRef(fixture?.retry)
   const list = useInfiniteQuery({
-    queryKey: ["partner-invoice-lines", invoice.invoiceNumber, apiFilters(filters).toString(), Boolean(fixture)],
+    queryKey: ["partner-invoice-lines", invoice.invoiceNumber, invoice.importedAt, apiFilters(filters).toString(), Boolean(fixture)],
     initialPageParam: 1, initialData: { pages: [data], pageParams: [1] },
     retry: false, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchOnMount: false, gcTime: 0,
-    queryFn: async ({ pageParam, signal }): Promise<InvoicePage> => fixture
-      ? { ...data, page: pageParam, lines: fixture.slice((pageParam - 1) * pageSize, pageParam * pageSize) }
-      : request<InvoicePage>(`/partner-invoices/${encodeURIComponent(invoice.invoiceNumber)}?${apiFilters(filters, pageParam)}`, undefined, signal),
+    queryFn: async ({ pageParam, signal }): Promise<InvoicePage> => {
+      if (failOnce.current) {
+        failOnce.current = false
+        throw new Error("Preview page unavailable")
+      }
+      const page = fixture
+        ? { ...data, page: pageParam, invoice: fixture.replaced ? { ...invoice, importedAt: "2027-01-01T10:00:00Z" } : invoice,
+            lines: fixture.lines.slice((pageParam - 1) * pageSize, pageParam * pageSize) }
+        : await request<InvoicePage>(`/partner-invoices/${encodeURIComponent(invoice.invoiceNumber)}?${apiFilters(filters, pageParam)}`, undefined, signal)
+      if (page.invoice.importedAt !== invoice.importedAt) {
+        // Refresh the server-rendered heading and first page together, retaining the address and filters.
+        if (!signal.aborted) window.location.reload()
+        throw new Error("Invoice replaced")
+      }
+      return page
+    },
     getNextPageParam: (last, pages) => last.lines.length > 0 && pages.reduce((sum, page) => sum + page.lines.length, 0) < last.total ? pages.length + 1 : undefined,
   })
   const { hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = list

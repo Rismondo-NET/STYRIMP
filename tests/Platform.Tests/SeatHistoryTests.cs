@@ -26,6 +26,43 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
     };
 
     [Fact]
+    public void Daily_evidence_preserves_first_count_breaks_gaps_and_keeps_departures_at_zero()
+    {
+        var day = new DateOnly(2026, 2, 12);
+        var seat = new StoredSeat("seat", "ITEM:1", "Item", 3);
+        var rows = StoredSeat.Merge([seat], day.AddDays(1), [seat], day);
+        rows = StoredSeat.Merge([seat with { Quantity = 9 }], day.AddDays(1), rows, day.AddDays(1));
+        Assert.Equal(9, rows[0].Quantity);
+        Assert.Equal(new SeatRun(day, day.AddDays(1), 3, "ITEM:1"), Assert.Single(rows[0].Runs!));
+        rows = StoredSeat.Merge([seat], day.AddDays(3), rows, day.AddDays(1));
+        rows = StoredSeat.Merge([], day.AddDays(4), rows, day.AddDays(3));
+        Assert.True(rows[0].Departed);
+        Assert.Equal(2, rows[0].Runs!.Length);
+        Assert.Equal(day.AddDays(3), rows[0].Runs![1].From);
+        var legacy = JsonSerializer.Deserialize<LegacySeat[]>(JsonSerializer.Serialize(rows))!;
+        Assert.Equal(0, Assert.Single(legacy).Quantity);
+    }
+
+    private sealed record LegacySeat(string SubscriptionId, string? SkuKey, string? Name, int? Quantity);
+
+    [Fact]
+    public async Task A_departed_subscription_retains_evidence_but_disappears_from_the_current_comparison()
+    {
+        var owner = await host.AddCustomerAsync();
+        var c = owner.Customer;
+        var admin = await host.AddPartnerAsync();
+        host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [Row(7)];
+        (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
+        host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [];
+        (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
+        var rows = await host.UseDatabaseAsync(db => db.LicenseSeatObservations.Where(s => s.CustomerId == c.Id)
+            .Select(s => s.Rows).SingleAsync(Token));
+        Assert.Equal(7, Assert.Single(Assert.Single(JsonSerializer.Deserialize<StoredSeat[]>(rows)!).Runs!).Quantity);
+        var comparison = await admin.GetFromJsonAsync<JsonElement>(PathFor(c, true), Token);
+        Assert.Empty(comparison.GetProperty("rows").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Monthly_refresh_replaces_only_older_reads_prunes_and_cascades()
     {
         var owner = await host.AddCustomerAsync("Customer.Viewer");
@@ -99,6 +136,8 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
         foreach (var bad in new[] { "?from=wrong", "?from=2020-04&to=2020-02", "?from=2001-01&to=2001-02" })
             Assert.Equal(HttpStatusCode.BadRequest, (await owner.Client.GetAsync(path + bad, Token)).StatusCode);
 
+        var latest = await host.UseDatabaseAsync(db => db.LicenseSeatObservations.SingleAsync(s => s.CustomerId == c.Id && s.Month == month, Token));
+        Assert.Equal(3, Assert.Single(JsonSerializer.Deserialize<StoredSeat[]>(latest.Rows)![0].Runs!).Quantity);
         var future = DateTimeOffset.UtcNow.AddMinutes(1);
         await host.UseDatabaseAsync(db => db.LicenseSeatObservations.Where(s => s.CustomerId == c.Id && s.Month == month)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.ReadAt, future), Token));

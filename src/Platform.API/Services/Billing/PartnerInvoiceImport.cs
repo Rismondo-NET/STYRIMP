@@ -66,6 +66,7 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
             Adjustment = Adjusted("PromotionId") || Adjusted("PriceBenefits") || Adjusted("PriceAdjustmentDescription") ||
                 Adjusted("ProductQualifiers") ? "adjusted" : ""
         };
+        if (line.PricingCurrency != "" && !Regex.IsMatch(line.PricingCurrency, @"\A[A-Z]{3}\z")) throw Invalid();
         if (Math.Abs(line.Subtotal + line.Tax - line.Total) > .02m || line.ChargeStart > line.ChargeEnd ||
             line.SubscriptionStart > line.SubscriptionEnd) throw Invalid();
         invoice.Subtotal += line.Subtotal;

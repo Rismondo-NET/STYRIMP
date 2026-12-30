@@ -73,8 +73,18 @@ public sealed partial class LicenseCommerceService
             var observation = new SeatObservation(customer.Id, readAt, true, rows);
             observation.Validate(customer.Id);
             var month = observation.Month;
-            var json = JsonSerializer.Serialize(rows.Where(r => r.Counts)
-                .Select(r => new StoredSeat(r.SubscriptionId, r.SkuKey, r.Name, r.Quantity)));
+            // Serialize first inserts as well as replacements. Never merge an observation from a bad clock.
+            await dbContext.Database.ExecuteSqlAsync($"SELECT 1 FROM customers WHERE id = {customer.Id} FOR UPDATE", token);
+            var prior = await dbContext.LicenseSeatObservations.FromSql($"""
+                SELECT * FROM license_seat_observations WHERE customer_id = {customer.Id} AND month = {month}
+                AND read_at <= now() + interval '1 hour' FOR UPDATE
+                """).AsNoTracking().SingleOrDefaultAsync(token);
+            if (prior?.ReadAt >= readAt) return false;
+            if (prior != null && prior.FormatVersion != 1) throw new JsonException();
+            var previous = prior == null ? [] : JsonSerializer.Deserialize<StoredSeat[]>(prior.Rows) ?? throw new JsonException();
+            var json = JsonSerializer.Serialize(StoredSeat.Merge(rows.Where(r => r.Counts)
+                .Select(r => new StoredSeat(r.SubscriptionId, r.SkuKey, r.Name, r.Quantity)),
+                DateOnly.FromDateTime(readAt.UtcDateTime), previous, DateOnly.FromDateTime((prior?.ReadAt ?? readAt).UtcDateTime)));
             // PostgreSQL 18 exposes OLD on upsert. Distinguish an insert from refresh, stale read or clock skew.
             var outcome = await dbContext.Database.SqlQuery<int>($"""
                 WITH clock AS (

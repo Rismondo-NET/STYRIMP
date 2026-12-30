@@ -120,7 +120,7 @@ public static class PartnerInvoiceRoutes
             http.Response.ContentType = "text/csv; charset=utf-8";
             http.Response.Headers.ContentDisposition = "attachment; filename=partner-invoice.csv";
             await using var writer = new StreamWriter(http.Response.Body, new UTF8Encoding(true), 65536, true);
-            await writer.WriteLineAsync("Invoice,Line,Tenant,Customer,Subscription,Product,SKU,Product name,SKU name,Charge type,Quantity,Billable quantity,Effective unit price,Currency,Subtotal,Tax,Total,Charge start,Charge end,Subscription start,Subscription end,Term,Billing frequency,Order date,Credit reason");
+            await writer.WriteLineAsync("Invoice,Line,Tenant,Customer,Subscription,Product,SKU,Product name,SKU name,Charge type,Quantity,Billable quantity,Effective unit price,Currency,Subtotal,Tax,Total,Charge start,Charge end,Subscription start,Subscription end,Term,Billing frequency,Order date,Credit reason,Pricing currency,Exchange rate");
             var currency = invoice.Currency;
             await foreach (var l in rows.AsAsyncEnumerable().WithCancellation(token))
             {
@@ -134,7 +134,7 @@ public static class PartnerInvoiceRoutes
                 object?[] fields = [number, l.LineNumber, l.TenantId, l.CustomerId, l.SubscriptionId, l.ProductId, l.SkuId,
                     l.ProductName, l.SkuName, l.ChargeType, l.Quantity, l.BillableQuantity, l.EffectiveUnitPrice, currency, l.Subtotal,
                     l.Tax, l.Total, l.ChargeStart, l.ChargeEnd, l.SubscriptionStart, l.SubscriptionEnd, l.Term, l.BillingFrequency,
-                    l.OrderDate, l.CreditReason];
+                    l.OrderDate, l.CreditReason, l.PricingCurrency, l.ExchangeRate];
                 await writer.WriteLineAsync(string.Join(',', fields.Select(Cell)));
             }
             await tx.CommitAsync(token);
@@ -170,5 +170,5 @@ public static class PartnerInvoiceRoutes
     private static IQueryable<PartnerInvoiceLine> Filter(PlatformDbContext db, string number, Guid? customer, Guid? tenant,
         string? subscription, string? type) => db.Set<PartnerInvoiceLine>().AsNoTracking().Where(l => l.InvoiceNumber == number &&
             (customer == null || l.CustomerId == customer) && (tenant == null || l.TenantId == tenant) &&
-            (subscription == null || l.SubscriptionId == subscription) && (type == null || l.ChargeType == type)).OrderBy(l => l.LineNumber);
+            (subscription == null || l.SubscriptionId == subscription) && (type == null || l.ChargeType.ToLower() == type.ToLower())).OrderBy(l => l.LineNumber);
 }
