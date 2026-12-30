@@ -12,7 +12,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Restore and rollback.** Use the installed restore script. A restored database can still restart after a failed update with the same MSP app and tenant. It still needs a staff check for the next update if the backup predates the switch.
 - **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0420-or-later). Going back to 0.4.18 reopens guest sign-in.
 
-## 0.4.19 · unreleased
+## 0.4.19 · 30.12.2026
 
 ### New
 
