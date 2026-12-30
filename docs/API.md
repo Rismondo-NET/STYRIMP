@@ -2448,24 +2448,26 @@ before tax in the currency of the invoice. Currencies are never added or compare
   `{currency, frequency, productId, skuId, productName, skuName, from, to, difference}`.
   `frequency` is `monthly`, `once` (annual, annually, yearly, triennial or triennially,
   billed in full up front) or `other` (anything else, including none). Rows of different
-  frequencies are never merged. `from` and `to` are null when that month has no verified
+  frequencies are never merged. Lines without a product or SKU ID are grouped by their names
+  as well. `from` and `to` are null when that month has no verified
   invoice in the row's currency: that is no data, not zero. `difference` is `to` minus
   `from`, or null if either is null. A month with invoices in the currency but no line
   for the product has `lines` 0 and amount 0.
 - A side is `{amount, lines, credit, creditLines, change, changeLines, quantity}`.
-  `amount` is the sum of all lines, so credits and mid-term changes are part of it.
-  A credit is a line with a negative subtotal or a credit reason. A mid-term change is
-  a non-credit line whose charge type is not `new`, `renew` or `cycleCharge`; Microsoft
-  prorates these. `credit` and `change` are the parts of `amount` that these lines
+  `amount` is the sum of all lines, so credits and other charges are part of it.
+  A credit is a line with a negative subtotal or a credit reason. `change` covers every
+  other line whose charge type is not `new`, `renew` or `cycleCharge`, for example added
+  seats or a type STYRIMP does not know. `credit` and `change` are the parts of `amount` that these lines
   contribute. `quantity` sums the billable quantity (else the quantity) of regular
   non-credit lines only, and is null when there is none.
 - `totals` has one `{currency, frequency, from, to, fromLines, toLines, difference}` per
   currency and frequency, over all lines, also those beyond the rows returned.
-- Rows are ordered by the absolute difference, largest first, and limited to 500.
+- Rows with a difference come first, then the others, each by the absolute change, largest
+  first, and limited to 500.
   `truncated` is true and `omitted` counts the products left out of the rows.
 - `unassigned` lists, for each chosen month that has some,
-  `{month, lines, invoices, numbers}`: lines of verified invoices that have no customer
-  in STYRIMP, with up to five invoice numbers, most lines first. They are never
+  `{month, lines, invoices, numbers}`: lines of verified invoices that matched no customer
+  in STYRIMP when they were imported, with up to five invoice numbers, most lines first. They are never
   assigned to the requested customer. Open the invoice lines to see them.
 
 Both reads happen in one repeatable-read transaction and the answer is marked `no-store`.

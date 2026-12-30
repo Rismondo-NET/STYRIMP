@@ -18,7 +18,7 @@ function Month({ label, side, currency }: { label: string; side: HistorySide | n
       <div><span>Quantity</span>{quantityText(side)}</div>
       <div><span>Lines</span>{count(side.lines)}</div>
       <div><span>Credits</span>{side.creditLines ? `${amount(side.credit, currency)} · ${plural(side.creditLines, "line")}` : "None"}</div>
-      <div><span>Mid-term changes</span>{side.changeLines ? `${amount(side.change, currency)} · ${plural(side.changeLines, "line")}` : "None"}</div>
+      <div><span>Other charges</span>{side.changeLines ? `${amount(side.change, currency)} · ${plural(side.changeLines, "line")}` : "None"}</div>
     </>}
   </>
 }
@@ -55,7 +55,7 @@ export default function BilledCostTable({ rows, from, to, kept }: { rows: Histor
       <Month label={b} side={row.to} currency={row.currency} />
       <h3>Difference</h3>
       <div><span>{b} minus {a}</span>{differenceText(row.difference, row.currency)}</div>
-      <p className={styles.muted}>Before tax, as on the invoice lines. A credit or a mid-term change is part of the amount. The quantity counts regular charges only. Compare the lines with Partner Center.</p>
+      <p className={styles.muted}>Before tax, as on the invoice lines. Credits and other charges, such as added seats, are part of the amount. The quantity counts regular charges only. Compare the lines with Partner Center.</p>
     </>}
     actions={() => <a className="ui-button ui-button-default ui-button-size-default" href={tabHref(kept)}>Show invoices</a>} />
 }

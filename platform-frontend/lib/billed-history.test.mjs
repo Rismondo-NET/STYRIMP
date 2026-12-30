@@ -9,10 +9,15 @@ const side = (amount, lines = 1, quantity = null) => ({ amount, lines, credit: 0
 
 test("an address asks for both months or none, two different months, the earlier one first", () => {
   assert.deepEqual(chosenMonths({}), { from: undefined, to: undefined, invalid: false })
-  assert.deepEqual(chosenMonths({ from: "2026-10", to: "2026-11" }), { from: "2026-10", to: "2026-11", invalid: false })
+  const now = new Date("2026-12-30T12:00:00Z")
+  for (const [from, to] of [["2026-10", "2026-11"], ["2025-01", "2026-12"]])
+    assert.deepEqual(chosenMonths({ from, to }, now), { from, to, invalid: false })
+  assert.deepEqual(chosenMonths({ from: "2026-10", to: "2026-11" }, now), { from: "2026-10", to: "2026-11", invalid: false })
   for (const bad of [{ from: "2026-10" }, { to: "2026-10" }, { from: "2026-11", to: "2026-11" }, { from: "2026-11", to: "2026-10" },
-    { from: "2026-13", to: "2026-14" }, { from: "2026-10-01", to: "2026-11-01" }, { from: "x", to: "y" }])
-    assert.deepEqual(chosenMonths(bad), { from: undefined, to: undefined, invalid: true }, JSON.stringify(bad))
+    { from: "2026-13", to: "2026-14" }, { from: "2026-10-01", to: "2026-11-01" }, { from: "x", to: "y" },
+    // Before the 24 kept months, and after the current one.
+    { from: "2024-12", to: "2026-11" }, { from: "2026-12", to: "2027-01" }])
+    assert.deepEqual(chosenMonths(bad, now), { from: undefined, to: undefined, invalid: true }, JSON.stringify(bad))
   assert.ok(validChoice("2026-01") && !validChoice("2026-1") && !validChoice(undefined))
 })
 

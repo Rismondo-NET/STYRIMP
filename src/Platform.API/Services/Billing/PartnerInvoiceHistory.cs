@@ -74,6 +74,8 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
             .Select(x => new
             {
                 x.i.Currency, x.l.ProductId, x.l.SkuId, x.l.ProductName, x.l.SkuName, x.l.Subtotal,
+                // Without an ID only the names tell two products apart.
+                Named = x.l.ProductId == "" || x.l.SkuId == "" ? x.l.ProductName + "\n" + x.l.SkuName : "",
                 Frequency = x.l.BillingFrequency.ToLower() == "monthly" ? Monthly :
                     x.l.BillingFrequency.ToLower() == "annual" || x.l.BillingFrequency.ToLower() == "annually" ||
                     x.l.BillingFrequency.ToLower() == "yearly" || x.l.BillingFrequency.ToLower() == "triennial" ||
@@ -83,12 +85,12 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
                 Regular = x.l.ChargeType.ToLower() == "new" || x.l.ChargeType.ToLower() == "renew" || x.l.ChargeType.ToLower() == "cyclecharge",
                 Seats = x.l.BillableQuantity ?? x.l.Quantity
             })
-            // A credit is a credit. Everything else that is not a regular charge is a mid-term change, which Microsoft prorates.
+            // A credit is a credit. Everything else that is not a regular charge is another charge, for example added seats.
             .Select(x => new
             {
-                x.Currency, x.ProductId, x.SkuId, x.ProductName, x.SkuName, x.Subtotal, x.Frequency, x.Second, x.Credit,
+                x.Currency, x.ProductId, x.SkuId, x.ProductName, x.SkuName, x.Named, x.Subtotal, x.Frequency, x.Second, x.Credit,
                 Change = !x.Credit && !x.Regular,
-                // Only regular charges carry a seat quantity. A credit or a mid-term change would count seats twice.
+                // Only regular charges carry a seat quantity. A credit or another charge could count seats twice.
                 Counted = !x.Credit && x.Regular && x.Seats != null, x.Seats
             });
 
@@ -97,9 +99,11 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
         var omitted = 0;
         if (first.State == "data" && second.State == "data")
         {
-            var grouped = lines.GroupBy(x => new { x.Currency, x.Frequency, x.ProductId, x.SkuId }).Select(g => new
+            // Only a currency that both months have gives a difference. Those rows come first, so the limit never hides one.
+            var shared = first.Currencies.Intersect(second.Currencies).ToArray();
+            var grouped = lines.GroupBy(x => new { x.Currency, x.Frequency, x.ProductId, x.SkuId, x.Named }).Select(g => new
             {
-                g.Key.Currency, g.Key.Frequency, g.Key.ProductId, g.Key.SkuId,
+                g.Key.Currency, g.Key.Frequency, g.Key.ProductId, g.Key.SkuId, g.Key.Named,
                 ProductName = g.Max(x => x.ProductName), SkuName = g.Max(x => x.SkuName),
                 FromAmount = g.Sum(x => x.Second ? 0 : x.Subtotal), ToAmount = g.Sum(x => x.Second ? x.Subtotal : 0),
                 FromLines = g.Count(x => !x.Second), ToLines = g.Count(x => x.Second),
@@ -110,8 +114,8 @@ internal sealed class PartnerInvoiceHistory(PlatformDbContext db)
                 FromSeats = g.Sum(x => !x.Second && x.Counted ? x.Seats : 0), ToSeats = g.Sum(x => x.Second && x.Counted ? x.Seats : 0),
                 FromCounted = g.Count(x => !x.Second && x.Counted), ToCounted = g.Count(x => x.Second && x.Counted)
             });
-            var found = await grouped.OrderByDescending(x => Math.Abs(x.ToAmount - x.FromAmount)).ThenBy(x => x.Currency)
-                .ThenBy(x => x.Frequency).ThenBy(x => x.ProductId).ThenBy(x => x.SkuId).Take(MaxRows + 1).ToArrayAsync(token);
+            var found = await grouped.OrderByDescending(x => shared.Contains(x.Currency)).ThenByDescending(x => Math.Abs(x.ToAmount - x.FromAmount)).ThenBy(x => x.Currency)
+                .ThenBy(x => x.Frequency).ThenBy(x => x.ProductId).ThenBy(x => x.SkuId).ThenBy(x => x.Named).Take(MaxRows + 1).ToArrayAsync(token);
             omitted = found.Length > MaxRows ? await grouped.CountAsync(token) - MaxRows : 0;
             rows = found.Take(MaxRows).Select(x =>
             {

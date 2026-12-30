@@ -5,6 +5,7 @@ import {
 } from "@/lib/billed-history"
 
 // Fictional customers, products and invoices. Nothing here exists at Microsoft. The preview "today" is 30.12.2026.
+export const today = new Date("2026-12-30T12:00:00Z")
 const window = Array.from({ length: 24 }, (_, i) => new Date(Date.UTC(2025, i, 1)).toISOString().slice(0, 7))
 const states: Record<string, MonthState> = Object.fromEntries(window.map((month): [string, MonthState] =>
   [month, month < "2025-11" ? "none" : month === "2026-01" || month === "2026-12" ? "unverified" : "data"]))
@@ -60,7 +61,7 @@ function months(state?: string): HistoryMonth[] {
 export function historyFixture(query: { from?: string; to?: string; state?: string }): BilledHistory {
   const list = months(query.state)
   const customerId = customers[0].id
-  const choice = chosenMonths(query)
+  const choice = chosenMonths(query, today)
   const latest = monthsWithData(list).slice(-2).map(month => month.month)
   const [from, to] = choice.from && choice.to ? [choice.from, choice.to] : latest.length === 2 ? latest : [null, null]
   if (!from || !to) return { customerId, from: null, to: null, months: list, rows: [], totals: [], truncated: false, omitted: 0, unassigned: [] }

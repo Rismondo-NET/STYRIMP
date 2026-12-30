@@ -130,21 +130,21 @@ and estimates nothing. These rules keep the numbers honest:
   Unusual costs. The charge period printed on a line plays no part. The page says so.
 - **No data is not zero.** A month without a verified invoice, and a currency without a verified
   invoice in that month, show **No data** and no difference. An invoice that is **Not verified**
-  is left out and named. A month with invoices but no line for a product shows **Not billed**.
+  is left out, and the page says how many. A month with invoices but no line for a product shows **Not billed**.
   STYRIMP can only count invoices it has imported, and a month may have more than one.
 - **Currencies** are never added or compared. A product billed in two currencies has two rows
   and two totals.
 - **Billing kinds** are kept apart: **Monthly**, **Billed once** (yearly and three-year charges
   billed in full up front) and **One-time or other**. A yearly renewal therefore never looks like
   a jump in the monthly cost, and each kind is compared only with the same kind.
-- **Credits and mid-term changes** are part of the amount. A credit is a negative line or one with
-  a credit reason. A mid-term change is a line that is not a regular charge, such as added or
-  removed seats, which Microsoft prorates. Open a product to see both apart. The **quantity** counts
-  regular charges only, so a credit or a prorated line does not count a seat twice.
-- **Lines without a customer** belong to a tenant that is not a customer in STYRIMP. They are never
+- **Credits and other charges** are part of the amount. A credit is a negative line or one with
+  a credit reason. Another charge is a line that is neither new, a renewal nor a cycle charge, for
+  example seats added during a term. Open a product to see both apart. The **quantity** counts
+  regular charges only, so a credit or an added seat does not count a seat twice.
+- **Lines without a customer** matched no customer in STYRIMP when they were imported. They are never
   guessed. The page shows how many there are and links to the invoices where they appear as
   **Unknown customer**.
-- At most 500 products are listed, largest difference first. The totals always cover every line.
+- At most 500 products are listed. Those that can be compared come first, largest difference first. The totals always cover every line.
 
 Months that have data are listed under **Verified invoices exist for ... months**. See the
 [API](API.md#billed-cost-history).

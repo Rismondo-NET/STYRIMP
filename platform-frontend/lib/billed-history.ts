@@ -34,11 +34,13 @@ export const frequencyNotes: Record<Frequency, string> = {
 
 export const validChoice = (value: string | undefined): value is string => !!value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
 
-/** The two months an address asks for. Both or none, two different months, the earlier one first. Anything else is dropped. */
-export function chosenMonths(query: { from?: string; to?: string }) {
+/** The two months an address asks for. Both or none, two different months of the 24 kept, the earlier one first. Anything else is dropped. */
+export function chosenMonths(query: { from?: string; to?: string }, now = new Date()) {
   const { from, to } = query
   if (from === undefined && to === undefined) return { from: undefined, to: undefined, invalid: false }
-  const valid = validChoice(from) && validChoice(to) && from < to
+  // The same UTC months as the route. An old bookmark leaves them one day.
+  const month = (ago: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - ago, 1)).toISOString().slice(0, 7)
+  const valid = validChoice(from) && validChoice(to) && from < to && from >= month(23) && to <= month(0)
   return valid ? { from, to, invalid: false } : { from: undefined, to: undefined, invalid: true }
 }
 

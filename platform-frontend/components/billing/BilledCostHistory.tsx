@@ -55,7 +55,7 @@ export default function BilledCostHistory({ customer, history, invalid, kept }: 
     <div className="billing-heading"><div><h2>Billed cost of {customer.name}</h2>
       <p>What Microsoft billed you for this customer, month by month.</p></div></div>
     <p>These figures come only from the invoice lines STYRIMP has imported and matched to Microsoft&apos;s list. Nothing is estimated and no price list or markup is used.</p>
-    {invalid && <p className="notice-banner notice-banner-info" role="status">Choose two different months, the earlier one first. The latest two months with data are shown instead.</p>}
+    {invalid && <p className="notice-banner notice-banner-info" role="status">Choose two different months of the last 24, the earlier one first. The latest two months with data are shown instead.</p>}
     <form method="get" className="billing-row">
       <input type="hidden" name="tab" value="invoices" /><input type="hidden" name="view" value="history" />
       {[...new URLSearchParams(kept)].map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
@@ -83,12 +83,12 @@ export default function BilledCostHistory({ customer, history, invalid, kept }: 
           <BilledCostTable key={`${from}:${to}`} rows={rows} from={from} to={to} kept={kept} />
         </>}
       {data.unassigned.length > 0 && <div className="notice-banner notice-banner-info" role="status">
-        <span>{data.unassigned.map(item => `${count(item.lines)} lines in ${monthLabel(item.month)}`).join(" and ")} belong to a tenant that is not a customer in STYRIMP. They are not counted here. They show as Unknown customer in{" "}
+        <span>{data.unassigned.map(item => `${count(item.lines)} lines in ${monthLabel(item.month)}`).join(" and ")} matched no customer in STYRIMP when they were imported. They are not counted here. They show as Unknown customer in{" "}
           {data.unassigned.flatMap(item => item.numbers).filter((number, index, all) => all.indexOf(number) === index).map((number, index) =>
             <span key={number}>{index > 0 && ", "}<a className="summary-link" href={invoiceHref(number, "lines", {}, kept)}>{number}</a></span>)}.</span></div>}
     </>}
     <p className="billing-note">The month is the month in which Microsoft issued the invoice, as in Unusual costs. Amounts are before tax and only from verified invoices. A month with no verified invoice is No data, never zero. A month may have more than one invoice, and only imported invoices count.</p>
-    <p className="billing-note">Credits (negative lines and lines with a credit reason) and mid-term changes such as added or removed seats, which Microsoft prorates, are part of the amount. Open a product to see them apart. The quantity counts regular charges only.</p>
+    <p className="billing-note">Credits (negative lines and lines with a credit reason) and other charges, such as seats added during a term, are part of the amount. Open a product to see them apart. The quantity counts regular charges only.</p>
     <p className="billing-note">Currencies are never added or compared. Yearly and three-year charges billed in full are listed as Billed once and compared only with the same kind of charge.</p>
   </section>
 }

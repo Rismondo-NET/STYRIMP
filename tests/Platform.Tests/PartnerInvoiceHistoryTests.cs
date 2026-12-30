@@ -250,13 +250,47 @@ public sealed class PartnerInvoiceHistoryTests(DatabaseFactory host) : IClassFix
     {
         var admin = await host.AddPartnerAsync();
         var customer = (await host.AddCustomerAsync()).Customer;
+        // The current month has only an unverified invoice, so the two months before it are the latest.
+        await Store(Invoice("DEF-A1", Month(2)), Invoice("DEF-B1", Month(1)), Invoice("DEF-C1", Month(0), complete: false));
         var (_, now) = await Get(admin, customer.Id);
-        var latest = now.GetProperty("months").EnumerateArray().Where(m => m.GetProperty("state").GetString() == "data").TakeLast(2)
-            .Select(m => m.GetProperty("month").GetString()).ToArray();
-        // Earlier tests in this class stored months. The answer must name exactly the last two of them, earlier first.
-        Assert.Equal(latest[0], now.GetProperty("from").GetString());
-        Assert.Equal(latest[1], now.GetProperty("to").GetString());
+        Assert.Equal(Label(Month(2)), now.GetProperty("from").GetString());
+        Assert.Equal(Label(Month(1)), now.GetProperty("to").GetString());
         Assert.Equal(24, now.GetProperty("months").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Products_without_an_id_are_told_apart_by_name()
+    {
+        var admin = await host.AddPartnerAsync();
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var (a, b) = (Month(13), Month(12));
+        PartnerInvoiceLine Unnamed(string number, int line, string name, decimal amount)
+        {
+            var row = Line(number, line, customer, "", amount, sku: "");
+            row.ProductName = name;
+            return row;
+        }
+        await Store(Invoice("NOID-A1", a), Invoice("NOID-B1", b), Unnamed("NOID-A1", 1, "Fictional Lark", 10), Unnamed("NOID-B1", 1, "Fictional Lark", 13),
+            Unnamed("NOID-A1", 2, "Fictional Wren", 100), Unnamed("NOID-B1", 2, "Fictional Wren", 90));
+        var (_, body) = await Get(admin, customer.Id, a, b);
+        Assert.Equal([("Fictional Wren", -10m), ("Fictional Lark", 3m)], body.GetProperty("rows").EnumerateArray()
+            .Select(r => (r.GetProperty("productName").GetString()!, r.GetProperty("difference").GetDecimal())));
+    }
+
+    [Fact]
+    public async Task Rows_without_a_difference_never_push_out_a_real_one()
+    {
+        var admin = await host.AddPartnerAsync();
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var (a, b) = (Month(3), Month(2));
+        var rows = new List<object> { Invoice("MIX-A1", a), Invoice("MIX-B1", b), Invoice("MIX-B2", b, "USD"),
+            Line("MIX-A1", 1, customer, "P1", 10), Line("MIX-B1", 1, customer, "P1", 11) };
+        for (var p = 0; p < PartnerInvoiceHistory.MaxRows; p++) rows.Add(Line("MIX-B2", p + 1, customer, "USD" + p, 1000));
+        await Store(rows.ToArray());
+        var (_, body) = await Get(admin, customer.Id, a, b);
+        Assert.Equal(PartnerInvoiceHistory.MaxRows, body.GetProperty("rows").GetArrayLength());
+        Assert.Equal(1, body.GetProperty("omitted").GetInt32());
+        Assert.Equal(1m, body.GetProperty("rows")[0].GetProperty("difference").GetDecimal());
     }
 
     [Fact]
