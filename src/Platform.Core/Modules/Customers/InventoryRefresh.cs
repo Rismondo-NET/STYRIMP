@@ -128,7 +128,7 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
     /// One read per customer and inventory, so the next one can use its result. Two device syncs would also insert the same
     /// new device twice. Manual license syncs are <paramref name="shared"/>: the later one replaces the earlier.
     /// </summary>
-    internal async Task<IDisposable> LockAsync(Guid id, bool devices, bool shared, CancellationToken token)
+    public async Task<IDisposable> LockAsync(Guid id, bool devices, bool shared, CancellationToken token)
     {
         var key = (id, devices);
         CustomerGate customer;
@@ -152,7 +152,8 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
                     }
                     changed = customer.Changed.Task;
                 }
-                await changed.WaitAsync(token);
+                // A manual sync waits only as long as its request may take. An automatic read has no such limit.
+                await InteractiveWait.EnterAsync(changed.WaitAsync, token);
             }
         }
         catch

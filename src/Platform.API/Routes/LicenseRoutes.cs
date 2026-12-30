@@ -90,6 +90,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the catalog request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -127,6 +131,10 @@ public static partial class LicenseRoutes
             catch (InvalidOperationException ex)
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
             }
             catch (PartnerCenterAuthorizationException)
             {
@@ -167,6 +175,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the availability request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -202,6 +214,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the SKU request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -236,6 +252,10 @@ public static partial class LicenseRoutes
             catch (InvalidOperationException ex)
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
             }
             catch (PartnerCenterAuthorizationException)
             {

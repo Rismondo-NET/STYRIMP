@@ -25,6 +25,7 @@ test("switching the customer stays on the page and leaves the first customer's r
   const params = new URLSearchParams("customerId=a&tab=subscriptions&requestId=r1&status=suspended&upload=single")
   assert.equal(switchedAddress("/msp/licenses", params, "b&c"), "/msp/licenses?customerId=b%26c&tab=subscriptions&status=suspended")
   assert.equal(switchedAddress("/msp/orders", new URLSearchParams("status=all&type=buy&requestId=r1"), "b"), "/msp/orders?customerId=b&status=all&type=buy")
+  assert.equal(switchedAddress("/msp/billing", new URLSearchParams("tab=invoices&view=history&from=2026-10"), "b"), "/msp/billing?customerId=b&tab=invoices&view=history&from=2026-10")
   assert.equal(switchedAddress("/msp/customers", new URLSearchParams(), "b"), "/msp/customer?customerId=b")
   assert.equal(switchedAddress("/msp/customer", new URLSearchParams(), "b"), "/msp/customer?customerId=b")
 })

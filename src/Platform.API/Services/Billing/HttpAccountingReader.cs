@@ -33,11 +33,12 @@ internal sealed class HttpAccountingReader : IAccountingReader, IDisposable
 
     // Applied to every resolved address after the webhook handler's mandatory checks.
     private static readonly IPNetwork GlobalV6 = IPNetwork.Parse("2000::/3");
-    private static readonly IPNetwork[] Private = new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7" }
-        .Select(IPNetwork.Parse).ToArray();
-    private static readonly IPNetwork[] Reserved = new[] { "0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24",
+    private static readonly IPNetwork[] Private = [new(new IPAddress([10, 0, 0, 0]), 8), new(new IPAddress([172, 16, 0, 0]), 12),
+        new(new IPAddress([192, 168, 0, 0]), 16), IPNetwork.Parse("fc00::/7")];
+    private static readonly IPNetwork Shared = new(new IPAddress([100, 64, 0, 0]), 10);
+    private static readonly IPNetwork[] Reserved = new[] { "0.0.0.0/8", "192.0.0.0/24",
         "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
-        "224.0.0.0/3", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20" }.Select(IPNetwork.Parse).ToArray();
+        "224.0.0.0/3", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20" }.Select(IPNetwork.Parse).Append(Shared).ToArray();
 
     internal static bool Allowed(IPAddress ip, bool allowPrivate)
     {

@@ -305,6 +305,12 @@ app.Use(async (http, next) =>
     }
     await next();
 });
+// Every Partner Center read of a request from a person shares one waiting budget. Jobs and automatic reads never pass here.
+app.Use(async (context, next) =>
+{
+    using var wait = InteractiveWait.Begin();
+    await next();
+});
 app.UseAuthentication();
 app.Use(CustomerAuthentication.Guard);
 app.UseAuthorization();
@@ -928,6 +934,7 @@ app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, m
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
@@ -976,6 +983,10 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     catch (AccessRejectedException ex)
     {
         return JsonMessage(StatusCodes.Status403Forbidden, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonMessage(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Answer(context, ex));
     }
     catch
     {
@@ -1110,10 +1121,12 @@ app.MapPost("/api/v1/admin/customers/verify", async (HttpContext context, Create
 
     PartnerCenterCustomerResult verification;
     try { verification = await adapter.GetCustomerByTenantAsync(tenantId, token); }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex)) { return JsonMessage(429, PartnerCenterBusy.Answer(context, ex)); }
     catch { return JsonMessage(502, "Could not verify the tenant. Try again in a few minutes."); }
 
     try { CustomerVerification.RequirePartnerCenterId(verification); }
     catch (InvalidOperationException ex) { return JsonMessage(400, ex.Message); }
+    catch (CustomerVerificationUnavailableException ex) when (ex.RetryAfter != null) { return JsonMessage(429, PartnerCenterBusy.Answer(context, ex)); }
     catch (CustomerVerificationUnavailableException ex) { return JsonMessage(502, ex.Message); }
     return Results.Ok(new { name = verification.Name });
 }).RequireAuthorization();
@@ -1139,6 +1152,10 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
     catch (InvalidOperationException ex)
     {
         return JsonMessage(StatusCodes.Status400BadRequest, ex.Message);
+    }
+    catch (CustomerVerificationUnavailableException ex) when (ex.RetryAfter != null)
+    {
+        return JsonMessage(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Answer(context, ex));
     }
     catch (CustomerVerificationUnavailableException ex)
     {
@@ -1262,10 +1279,9 @@ app.MapPost("/api/v1/admin/customers/{customerId:guid}/licenses/sync/run", async
     {
         return JsonMessage(404, "Customer not found. Choose another customer.");
     }
-    catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
     {
-        if (ex.RetryAfter != null) context.Response.Headers.RetryAfter = ex.RetryAfter;
-        return JsonError(429, "PARTNER_CENTER_THROTTLED", "Partner Center is busy. Try again in a few minutes.");
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1312,6 +1328,10 @@ app.MapPost("/api/admin/customers/{customerId:guid}/autopilot-partner-center-syn
     {
         var result = await syncService.SyncCustomerAsync(customerId, "manual", requestContext.UserId, cancellationToken);
         return result is null ? Results.NotFound(new { message = "Customer not found." }) : Results.Ok(result);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1424,7 +1444,12 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/
     }
     catch (PartnerCenterDeviceGroupOperationException ex)
     {
+        if (ex.StatusCode == StatusCodes.Status429TooManyRequests) context.Response.Headers.RetryAfter = RetryAdvice.Seconds(ex.RetryAfter);
         return JsonError(ex.StatusCode, ex.ErrorCode, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1455,7 +1480,12 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterDeviceGroupOperationException ex)
     {
+        if (ex.StatusCode == StatusCodes.Status429TooManyRequests) context.Response.Headers.RetryAfter = RetryAdvice.Seconds(ex.RetryAfter);
         return JsonError(ex.StatusCode, ex.ErrorCode, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1481,6 +1511,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups"
         return result is null
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDeviceGroupsResponse(result));
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1511,6 +1545,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDeviceGroupsResponse(result));
     }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
+    }
     catch (PartnerCenterAuthorizationException)
     {
         return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
@@ -1539,6 +1577,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1572,6 +1614,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {

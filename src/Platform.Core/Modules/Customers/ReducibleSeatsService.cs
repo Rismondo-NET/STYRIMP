@@ -46,7 +46,7 @@ public sealed class ReducibleSeatsService(PlatformDbContext db, IMemoryCache cac
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                throw new ReducibleSeatsException(429, "Partner Center is busy. Try again in a few minutes.", ex.RetryAfter);
+                throw new ReducibleSeatsException(429, RetryAdvice.BusyMessage(ex.RetryAfter), RetryAdvice.Seconds(ex.RetryAfter));
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {

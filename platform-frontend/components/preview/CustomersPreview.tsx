@@ -22,11 +22,17 @@ const pricing: Customer[] = softwareCustomers.map(({ id, name }, index) => {
   return { id, name, enabled: !index, azureEnabled: !index, effectiveAzureMarkup: index ? 0 : 10, azureMarkupPercent: index ? 0 : null, showPrices: !index, ...own, effectiveCurrency: "EUR", effectiveMarket: own.market ?? settings.market, effectiveMarkup: own.markupPercent ?? settings.markupPercent }
 })
 
+/** The picture of the guides: five customers with different services, device counts and tags. */
+const galleryCustomers = softwareCustomers.map((customer, index) => ({
+  ...customer, autopilotPartnerCenterDeviceCount: [16, 8, 23, 26, 12][index] ?? customer.autopilotPartnerCenterDeviceCount,
+  allowedModules: index === 1 ? ["autopilot"] : index === 2 ? ["autopilot", "licenses", "costs", "prices"] : customer.allowedModules,
+}))
+
 export default function CustomersPreview({ customerId, state, single, discovery }: { discovery?: boolean; customerId?: string; state?: string; single?: boolean }) {
   const [created, setCreated] = useState<CustomerListItem>()
   const [rows] = useState(() => state === "inventory" && !single ? Array.from({ length: 125 }, (_, i) => ({
     ...autopilotCustomers[i % 2], id: `company-${i}`, name: `Company ${String(i).padStart(3, "0")}`,
-  })) : state === "empty" ? [] : single ? softwareCustomers : autopilotCustomers)
+  })) : state === "empty" ? [] : state === "gallery" ? galleryCustomers : single ? softwareCustomers : autopilotCustomers)
   const [request] = useState(() => createCustomerFixtureRequest(rows, customerUsers, pricing))
   const access = useMemo(() => accessFixture(state ?? "ready", buildClientSecretsFixture(
     state === "missing" || state === "unreadable" ? state : "configured"), created ? [...rows, created] : rows), [created, rows, state])
@@ -71,7 +77,7 @@ export default function CustomersPreview({ customerId, state, single, discovery 
     ...users[index % users.length], userId: `person-${index}`, displayName: `Person ${index}`, email: `person${index}@example.test`,
   })) : users
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
-  return <PortalShell preview variant="admin" active="customers" me={me} {...scope} customers={state === "inventory" && !single ? rows : scope.customers}>
+  return <PortalShell preview variant="admin" active="customers" me={me} {...scope} customers={(state === "inventory" || state === "gallery") && !single ? rows : scope.customers}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />
       : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview failPriceSave={state === "price-error" ? "The prices could not be saved. Try again in a few minutes." : undefined} request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
       pricing={state === "no-prices" || !price ? null : { settings, customer: price }}

@@ -31,6 +31,11 @@ timestamps and English labels. No tax calculation, payment or order occurs.
 
 Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/quotations-dark.png">
+  <img alt="Billing, Quotations of a fictional customer: a list with a draft, a sent, two accepted, a declined, a withdrawn, a superseded and an expired quotation, each with its monthly and annual total excluding VAT" src="images/quotations-light.png">
+</picture>
+
 1. Choose a customer in **Billing → Licenses**. Select **Create estimate**,
    add products and quantities, then choose **Save as quotation**. You can
    set a validity of 1 to 30 days (default 14) and include a customer note.
@@ -95,6 +100,11 @@ cover both lists in full. Only partner administrators can see this comparison.
 
 ## License shop
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/license-shop-dark.png">
+  <img alt="Customer portal, Licenses, Catalogue: licenses with a star for favourites, term and billing, seats and the button Add to request. Two licenses are marked as favourites" src="images/license-shop-light.png">
+</picture>
+
 The shop uses the customer's billing country, falling back to the partner
 default when the customer has no override. It shows the month of the current
 active list or, if missing, the newest earlier active list for that country.
@@ -118,6 +128,12 @@ The shop renders this content as text. A `Trial` or `Free` tag in the
 semicolon-separated `Tags` column or a billing plan of `None` marks a free
 offer. A SKU is a trial when all its current rows are free offers.
 The shop hides these by default. Select **Show trials** to include them.
+
+**Favourites.** Select the star next to a license to keep it, and switch on **Favourites** to show only
+those. Favourites belong to you and the customer you are viewing. Nobody else sees them, and they follow
+you to every device. The list keeps its order. A license that leaves the price list stays saved and comes
+back when it returns. You can keep up to 200 per customer. If STYRIMP cannot read the list, the stars stay
+hidden and the shop offers **Retry favourites**. Favourites change no price and send nothing to Microsoft.
 
 ## Format and matching
 

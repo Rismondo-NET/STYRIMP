@@ -116,6 +116,7 @@ Use a distinct client ID for each app. To change this one later, [replace the ap
 | "Partner Center rejected STYRIMP - Partner Center" when you add a customer | The key is wrong or expired, the app is not in **App management**, or Partner Center refuses app-only access for this call | Check client ID and tenant ID against Entra. Choose **Check secret**. Create a new key and [replace it](#rotate-the-secret-without-downtime) |
 | "Partner Center has no customer with this tenant ID" | The ID is not a customer of your account, or has no reseller relationship | Check the ID: [Find a customer's tenant ID](GETTING-STARTED.md#find-a-customers-tenant-id) |
 | "Partner Center could not confirm this tenant right now" | Partner Center was busy or unreachable | Try again in a few minutes |
+| "Partner Center is busy. Try again in about 2 minutes." | Partner Center asked STYRIMP to pause. A page waits at most 10 seconds and sends nothing more before the time shown | Wait for the time shown. The button to try again stays locked until then. Automatic syncs and device operations wait as before |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The value is not the key of this app | Copy the key again, or create a new one with **Add key** |
 | STYRIMP says "This client secret has expired in Entra" | The key ran out | Create a new key and replace it |
 | STYRIMP says "Application … was not found in tenant …" | Wrong client ID or tenant ID on the server | Compare with **Overview** in Entra |

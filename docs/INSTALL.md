@@ -48,7 +48,9 @@ mean the file already in that directory.
 
 For a custom directory or if both default directories hold installations, set
 `ROOT` to the intended absolute path and put `STYRIMP_INSTALL_ROOT="$ROOT"`
-immediately after `sudo` in every deployment command. The scripts refuse to
+immediately after `sudo` in every deployment command, including the installer
+and `./deploy/status.sh`. For example,
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --check`. The scripts refuse to
 guess between two installations. Old answers and host overrides with the
 `SKYE_` prefix still work. Supply one spelling per setting. Conflicting answers
 or host overrides stop the operation. Settings in the environment file switch
@@ -80,7 +82,7 @@ Leave the app unset in both places for staff and guest sign-in only.
 
 Alternatively, set both values on the server. The API and web service receive the pair.
 On an installed server, open the environment file with
-`sudoedit /opt/styrimp/styrimp.env` (or `/opt/skye/skye.env` on an upgraded
+`sudoedit "$ROOT/styrimp.env"` (`$ROOT/skye.env` on an upgraded
 installation). Add both lines, each value in single quotes:
 
 ```text
@@ -91,8 +93,8 @@ CUSTOMER_PORTAL_CLIENT_SECRET='<secret value>'
 Then restart the two services from the installed release:
 
 ```bash
-cd /opt/styrimp/current/deploy   # /opt/skye/current/deploy on an upgraded installation
-sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
+cd "$ROOT/current/deploy"
+sudo STYRIMP_INSTALL_ROOT="$ROOT" bash -c '. ./lib.sh; compose up -d --no-deps web api'
 ```
 
 The console is unavailable for a few seconds. If there is no saved app, turn the option off by emptying both
@@ -141,7 +143,7 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    sha256sum -c styrimp-X.Y.Z.tar.gz.sha256 &&
      tar -xzf styrimp-X.Y.Z.tar.gz &&
      cd styrimp-X.Y.Z
-   sudo ./deploy/install.sh --check
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --check
    ```
 
 2. **Passed** means the probe succeeded. **Attention** calls for review.
@@ -154,8 +156,8 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    Partner Center. Failures here are warnings, including on offline guests.
    With `--check --config /root/answers.env`, setup also compares the console
    DNS record with guest addresses. It sends no app credentials during `--check`.
-3. Run `sudo ./deploy/install.sh`. On a VM missing Docker, use
-   `sudo ./deploy/install.sh --install-docker` instead. Review the Docker
+3. Run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh`. On a VM missing Docker, use
+   `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --install-docker` instead. Review the Docker
    repository, packages and service change before confirming. This step may
    leave packages and a running Docker service after interruption.
 4. Choose the DNS name and ports. Copy the printed Web redirect URI including
@@ -203,7 +205,7 @@ Type **none** to clear the external DNS name or update token, or to replace a
 supplied encryption key with a generated one during initial setup.
 
 ```bash
-sudo ./deploy/install.sh --config /root/answers.env --non-interactive
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --config /root/answers.env --non-interactive
 ```
 
 ### First sign-in and first task
@@ -221,7 +223,7 @@ generated the encryption key, this file holds its only copy.
    name. Never bypass a trust warning or export the CA private key.
 
    ```bash
-   sudo "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```
 
@@ -264,21 +266,22 @@ For a failed 0.1.1 certificate step, use plain removal to clear the listed
 leftovers. The installer checks each release for STYRIMP's Compose file
 before removing certificates. If 0.1.1 wrote its configuration but never
 built a running stack, verify that you need no live data, then run
-`sudo ./deploy/uninstall.sh --delete-data` from the extracted new release.
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh --delete-data` from the extracted new release.
 A failed build has no running database for an upgrade backup.
 
-**Running 0.1.1 installations** must first run `sudo ./deploy/update.sh`
+**Running 0.1.1 installations** must first run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/update.sh`
 from this release before they can use plain uninstall. The original installer
 cannot reinstall retained data. If you intend to erase live data instead,
 verify your off-guest backup before using **--delete-data**.
 
 Run these from the extracted release, including when the current link is missing.
-For a custom path, for example, run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/status.sh`.
+The commands include `STYRIMP_INSTALL_ROOT="$ROOT"`. On a standard installation it changes nothing.
+On a custom path or with two installations it selects the folder.
 
 ```bash
-sudo ./deploy/status.sh
-sudo ./deploy/diagnostics.sh
-sudo ./deploy/uninstall.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/status.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/diagnostics.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 ```
 
 Status reports version, service states, local readiness, served certificate
@@ -292,14 +295,14 @@ Before removal, finish recovery, stop user work and verify an off-guest backup.
 Review the printed list and type **uninstall**. This removes the installed stack,
 installed units and release code. Docker, images, volumes, certificates,
 configuration, maintenance records and backups remain. To return, extract the
-same version and run `sudo ./deploy/install.sh`. For an offline reinstall with a matching private bundle,
-run `sudo ./deploy/install.sh --images FILE` and replace FILE with the matching
+same version and run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh`. For an offline reinstall with a matching private bundle,
+run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --images FILE` and replace FILE with the matching
 bundle path. Keep its checksum alongside the bundle.
 It reuses the saved configuration, certificates and volumes. Once the stack is
 running, use the newer release’s `deploy/update.sh` so its backup runs before
 migration. Never reinstall an older release. An installation journal permits
 removal, but other maintenance journals require recovery first. To erase live data too,
-run `sudo ./deploy/uninstall.sh --delete-data` from the extracted archive and
+run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh --delete-data` from the extracted archive and
 confirm **uninstall**, then **DELETE DATA**. This irreversibly removes the
 listed volumes, configuration, certificates and maintenance records. Backups
 remain sensitive even after deletion. Keep them protected. If deletion stops,
@@ -362,7 +365,7 @@ sha256sum -c "styrimp-$version.tar.gz.sha256" &&
 ```
 
 For a **new guest**, follow the installation steps above with
-`sudo ./deploy/install.sh --images "$bundle"`. For an **existing installation**,
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --images "$bundle"`. For an **existing installation**,
 schedule a maintenance window, review [manual updates](#update-manually), then run
 `sudo ./deploy/update.sh --images "$bundle"`. Keep the files until the operation
 finishes. An interrupted installation continues with the same command. Use [update recovery](#recover-an-interrupted-update) after an
@@ -372,7 +375,7 @@ To change the bundle during installation recovery, rerun the installer with
 `--images FILE`. A different path loads the replacement bundle. Repeating the
 same path after a successful load resumes startup without loading the images
 again. If the load itself was interrupted, setup retries it.
-If the bundle is missing or damaged, `sudo ./deploy/install.sh --build` forgets
+If the bundle is missing or damaged, `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --build` forgets
 the saved path and retries the local build using internet access. Choose one
 of these options per run. Both preserve the saved configuration and keys.
 

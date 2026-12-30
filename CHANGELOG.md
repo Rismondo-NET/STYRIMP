@@ -16,14 +16,22 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
+- **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
+- **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 
 ### Changed
 
 - **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
+- **First sign-in and first approval say what to do next.** The page for a staff account without a role names the Entra steps for the first administrator. A person waiting for approval sees their account and organisation, and is told that STYRIMP sends no email about the decision. Approving a request reminds you to tell the person. An empty request list says when it stays empty because no customer has sign-in on.
+- **The setup list uses the names of the pages.** The price step reads **Upload price list**, offers **Set markup**, and says that customers see prices after both. The notice for a shop without markup links to the default markup under Settings and no longer points to Billing.
 
 ### Prepare for the next update
 
 - **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.
+
+### Fixed
+
+- **Partner Center asking to wait no longer keeps you waiting for hours.** A page you have open now waits at most 10 seconds in all for Partner Center to be ready, however many retries or pages it needs, and gives up after four minutes at the latest. When Partner Center asks for a longer pause, STYRIMP says so at once, for example "Partner Center is busy. Try again in about 2 minutes.", and sends nothing more before that time. This includes sign-in and adding a customer, which showed a general failure before. The buttons to try again stay locked and show the time until it passes. Automatic syncs and device operations behave as before.
 
 ## 0.4.18 · 30.12.2026
 

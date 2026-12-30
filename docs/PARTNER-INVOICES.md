@@ -117,9 +117,14 @@ Microsoft listed every invoice. Legacy recurring invoices are left out.
 
 ## Billed cost
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/billed-cost-dark.png">
+  <img alt="Billing, Microsoft invoices, Billed cost: two months compared for a fictional customer, with a total per currency and billing kind and a table of products with amounts and differences" src="images/billed-cost-light.png">
+</picture>
+
 **Billing > Microsoft invoices > Billed cost** shows what Microsoft billed you for one customer
-in two months, product by product. Choose the customer in the top bar, then an earlier and a
-later month. Without a choice, the two latest months with verified invoices are shown. Each
+in two months, product by product. Choose the customer in the top bar, then **Earlier month** and
+**Later month**, and choose **Compare months**. Without a choice, the two latest months with verified invoices are shown. Each
 product row has the amount and quantity of both months and the difference. A total per
 currency and billing kind stands above the table. Only partner administrators can open it.
 
@@ -146,7 +151,7 @@ and estimates nothing. These rules keep the numbers honest:
   **Unknown customer**.
 - At most 500 products are listed. Those that can be compared come first, largest difference first. The totals always cover every line.
 
-Months that have data are listed under **Verified invoices exist for ... months**. See the
+Months that have data are listed under **Verified invoices exist for N of 24 months**. See the
 [API](API.md#billed-cost-history).
 
 ## Keeping the data
