@@ -37,15 +37,20 @@ internal sealed class FlytimpClient(IHttpClientFactory factory)
         return addresses.Length > 0 && addresses.All(Allowed) ? addresses : throw new HttpRequestException();
     }
 
-    internal static SocketsHttpHandler Handler() => new()
+    internal static SocketsHttpHandler Handler() => Handler(null);
+
+    internal static SocketsHttpHandler Handler(Func<IPAddress, bool>? additionalCheck) => new()
     {
-        AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectCallback = Connect
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectCallback =
+            (context, token) => Connect(context, token, additionalCheck)
     };
 
-    private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken token)
+    private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken token,
+        Func<IPAddress, bool>? additionalCheck)
     {
         var endpoint = context.DnsEndPoint;
         var addresses = await Resolve(endpoint.Host, token);
+        if (additionalCheck != null && !addresses.All(additionalCheck)) throw new HttpRequestException();
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
         try
         {

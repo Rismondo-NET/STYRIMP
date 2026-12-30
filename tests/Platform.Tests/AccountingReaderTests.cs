@@ -9,35 +9,39 @@ public sealed class AccountingReaderTests
     private static readonly DateTimeOffset Now = new(2026, 6, 8, 22, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Last = Now.AddDays(-1);
     private static readonly TimeSpan Age = TimeSpan.FromMinutes(15);
-    private static readonly ExternalInvoice Bill = new("001", "A-1", 2, InvoiceKind.Invoice, "EUR", 10.35m, 10.35m, new(2026, 6, 9));
+    private static readonly ExternalInvoice Bill = new("001", "A-1", 2, "INV-1", AccountingInvoiceKind.Invoice,
+        new(2026, 6, 1), new(2026, 6, 9), "EUR", 10.35m, 10.35m, false, false, true);
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private sealed class Fake : IAccountingReader
     {
-        internal AccountingRead<ExternalInvoice[]> List = new("001", ReadStatus.Complete, Now, [Bill]);
-        internal AccountingRead<ExternalBalance[]> Balance = new("001", ReadStatus.Complete, Now, [new("001", "EUR", 10.35m)]);
+        internal InvoicePage List = new("001", Now, 1, [Bill], true, null);
+        internal BalanceRead Balance = new("001", Now, [new("001", "EUR", 10.35m)]);
         internal ExternalDocument File = new("001", "A-1", 2, "application/pdf", "%PDF-1.7\n%%EOF"u8.ToArray());
         internal bool Fail;
+        internal Func<int, InvoicePage>? Pages;
         internal bool FailDownload;
         internal int Calls;
         internal string? Requested;
 
-        public Task<AccountingRead<ExternalInvoice[]>> ListAsync(string customerNumber, CancellationToken token)
+        public Task<AccountingInfo> InfoAsync(CancellationToken token) => Task.FromResult(new AccountingInfo(1, "Example", "Europe/Vienna"));
+
+        public Task<InvoicePage> ListAsync(string customerNumber, string? cursor, CancellationToken token)
         {
             Calls++;
             Requested = customerNumber;
             if (Fail) throw new IOException("https://example.invalid/raw");
-            return Task.FromResult(List);
+            return Task.FromResult(Pages?.Invoke(Calls) ?? List);
         }
 
-        public Task<AccountingRead<ExternalBalance[]>> BalanceAsync(string customerNumber, CancellationToken token)
+        public Task<BalanceRead> BalanceAsync(string customerNumber, CancellationToken token)
             => Task.FromResult(Balance);
 
-        public Task<ExternalDocument?> OpenAsync(string customerNumber, string id, long version, CancellationToken token)
+        public Task<ExternalDocument> OpenAsync(string customerNumber, string id, long version, CancellationToken token)
         {
             Calls++;
             if (FailDownload) throw new IOException("https://example.invalid/raw");
-            return Task.FromResult<ExternalDocument?>(File);
+            return Task.FromResult<ExternalDocument>(File);
         }
     }
 
@@ -45,7 +49,7 @@ public sealed class AccountingReaderTests
         AccountingReader.ReadAsync(fake, Customer, links ?? Links, () => Now, Age, Last, Token);
 
     private static Task<InvoicePdf?> Download(Fake fake, string id = "A-1", long version = 2) =>
-        AccountingReader.DownloadAsync(fake, Customer, Links, id, version, () => Now, Age, Token);
+        AccountingReader.DownloadAsync(fake, Customer, Links, id, version, () => Now, Age, Last, Token);
 
     private static void Unknown(AccountView result)
     {
@@ -63,8 +67,8 @@ public sealed class AccountingReaderTests
             [Links[0], new(Guid.NewGuid(), "001")], [new(Customer, " ")], [new(Customer, "001 ")]];
         foreach (var links in invalid)
         {
-            Assert.True((await Read(fake, links)).Unknown);
-            Assert.Null(await AccountingReader.DownloadAsync(fake, Customer, links, "A-1", 2, () => Now, Age, Token));
+            Unknown(await Read(fake, links));
+            Assert.Null(await AccountingReader.DownloadAsync(fake, Customer, links, "A-1", 2, () => Now, Age, Last, Token));
         }
         Assert.Equal(0, fake.Calls);
         Assert.False((await Read(fake)).Unknown);
@@ -78,11 +82,11 @@ public sealed class AccountingReaderTests
         var list = fake.List;
         fake.List = list with { CustomerNumber = "002" };
         Unknown(await Read(fake));
-        fake.List = list with { Data = [Bill, Bill with { CustomerNumber = "002", Version = 1 }] };
+        fake.List = list with { Invoices = [Bill, Bill with { CustomerNumber = "002", Version = 1 }] };
         Unknown(await Read(fake));
         Assert.Null(await Download(fake));
         fake.List = list;
-        fake.Balance = fake.Balance with { Data = [new("002", "EUR", 1)] };
+        fake.Balance = fake.Balance with { Balances = [new("002", "EUR", 1)] };
         Unknown(await Read(fake));
         fake.Balance = new Fake().Balance with { CustomerNumber = "002" };
         Unknown(await Read(fake));
@@ -92,31 +96,22 @@ public sealed class AccountingReaderTests
     public async Task Provider_balances_are_decimal_independent_and_never_inferred()
     {
         var fake = new Fake();
-        fake.Balance = fake.Balance with { Data = [new("001", "EUR", 0m), new("001", "USD", -3.015m)] };
+        fake.Balance = fake.Balance with { Balances = [new("001", "EUR", 0m), new("001", "USD", -3.015m)] };
         var view = await Read(fake);
         Assert.Equal(Now, view.LastGoodRead);
         Assert.Equal(0m, view.Balances!["EUR"]);
         Assert.Equal(-3.015m, view.Balances["USD"]);
-        fake.Balance = fake.Balance with { Data = [new("001", "EUR", 2), new("001", "EUR", 3)] };
+        fake.Balance = fake.Balance with { Balances = [new("001", "EUR", 2), new("001", "EUR", 3)] };
         Unknown(await Read(fake));
-        fake.Balance = fake.Balance with { Data = [new("001", "USD", 0)] };
+        fake.Balance = fake.Balance with { Balances = [new("001", "USD", 0)] };
         Unknown(await Read(fake));
-        fake.Balance = fake.Balance with { Data = [] };
+        fake.Balance = fake.Balance with { Balances = [] };
         Unknown(await Read(fake));
     }
 
     [Fact]
     public async Task Incomplete_failed_and_stale_reads_keep_only_the_last_good_time()
     {
-        foreach (var status in Enum.GetValues<ReadStatus>().Where(x => x != ReadStatus.Complete))
-        {
-            var fake = new Fake();
-            fake.List = fake.List with { Status = status };
-            Unknown(await Read(fake));
-            fake.List = new Fake().List;
-            fake.Balance = fake.Balance with { Status = status };
-            Unknown(await Read(fake));
-        }
         var old = new Fake();
         old.List = old.List with { ReadAt = Now - Age - TimeSpan.FromSeconds(1) };
         Unknown(await Read(old));
@@ -124,6 +119,28 @@ public sealed class AccountingReaderTests
         old.Balance = old.Balance with { ReadAt = Last };
         Unknown(await Read(old));
         Unknown(await Read(new Fake { Fail = true }));
+    }
+
+    [Fact]
+    public async Task Limits_apply_across_pages_and_stop_before_another_request()
+    {
+        var fake = new Fake();
+        fake.Pages = page => new InvoicePage("001", Now, page, [Bill with { Id = $"id-{page}" }], false, $"next-{page}");
+        Unknown(await Read(fake));
+        Assert.Equal(AccountingReader.MaxPages, fake.Calls);
+
+        fake.Calls = 0;
+        fake.Pages = page => new InvoicePage("001", Now, page, [Bill with { Id = $"id-{page}" }], false, "same");
+        Unknown(await Read(fake));
+        Assert.Equal(2, fake.Calls);
+
+        fake.Calls = 0;
+        fake.Pages = page => page == 1
+            ? new InvoicePage("001", Now, 1, [Bill], false, "next")
+            : new InvoicePage("001", Now, 2, Enumerable.Range(1, AccountingReader.MaxRows)
+                .Select(i => Bill with { Id = $"id-{i}" }).ToArray(), true, null);
+        Unknown(await Read(fake));
+        Assert.Equal(2, fake.Calls);
     }
 
     [Fact]
@@ -147,7 +164,7 @@ public sealed class AccountingReaderTests
     {
         var midnight = new DateTimeOffset(2026, 12, 9, 23, 0, 0, TimeSpan.Zero);
         var fake = new Fake();
-        fake.List = fake.List with { ReadAt = midnight.AddMinutes(-1), Data = [Bill with { Due = new(2026, 12, 9) }] };
+        fake.List = fake.List with { ReadAt = midnight.AddMinutes(-1), Invoices = [Bill with { Due = new(2026, 12, 9) }] };
         fake.Balance = fake.Balance with { ReadAt = fake.List.ReadAt };
         var before = await AccountingReader.ReadAsync(fake, Customer, Links, () => midnight.AddSeconds(-1), Age, null, Token);
         var after = await AccountingReader.ReadAsync(fake, Customer, Links, () => midnight, Age, null, Token);
@@ -156,15 +173,17 @@ public sealed class AccountingReaderTests
     }
 
     [Fact]
-    public async Task Latest_version_per_id_wins_and_conflicting_replays_fail_closed()
+    public async Task Duplicate_ids_and_changed_versions_fail_closed()
     {
         var fake = new Fake();
         var older = Bill with { Version = 1, Open = 2 };
-        fake.List = fake.List with { Data = [older, Bill, Bill, older, Bill with { Id = "B" }] };
-        var items = (await Read(fake)).Invoices!;
-        Assert.Equal(2, items.Length);
-        Assert.Equal(10.35m, Assert.Single(items, x => x.Id == Bill.Id).Open);
-        fake.List = fake.List with { Data = [Bill, Bill with { Open = 1 }] };
+        fake.List = fake.List with { Invoices = [older, Bill, Bill, older, Bill with { Id = "B" }] };
+        Unknown(await Read(fake));
+        fake.List = fake.List with { Invoices = [Bill, older] };
+        Unknown(await Read(fake));
+        fake.List = fake.List with { Invoices = [Bill, Bill] };
+        Unknown(await Read(fake));
+        fake.List = fake.List with { Invoices = [Bill, Bill with { Open = 1 }] };
         Unknown(await Read(fake));
     }
 
@@ -172,7 +191,7 @@ public sealed class AccountingReaderTests
     public async Task Only_external_invoice_and_credit_note_kinds_are_displayable()
     {
         var fake = new Fake();
-        fake.List = fake.List with { Data = [Bill with { Kind = InvoiceKind.Unknown }] };
+        fake.List = fake.List with { Invoices = [Bill with { Kind = (AccountingInvoiceKind)99 }] };
         Unknown(await Read(fake));
         Assert.Null(await Download(fake));
         Assert.True(new CustomerEstimate(Now, null, [], [], null, null).IsEstimate);
@@ -182,19 +201,19 @@ public sealed class AccountingReaderTests
     public async Task Payment_dispute_and_Vienna_due_date_are_independent()
     {
         var fake = new Fake();
-        fake.List = fake.List with { Data = [Bill,
+        fake.List = fake.List with { Invoices = [Bill,
             Bill with { Id = "B", Open = 2, Due = Bill.Due.AddDays(-1), Disputed = true },
             Bill with { Id = "C", Open = 0 },
             Bill with { Id = "D", Open = -1 },
-            Bill with { Id = "E", Open = -5, Total = -5, Kind = InvoiceKind.CreditNote },
+            Bill with { Id = "E", Open = -5, Total = -5, Kind = AccountingInvoiceKind.CreditNote },
             Bill with { Id = "F", Cancelled = true, Due = Bill.Due.AddDays(-1) },
             Bill with { Id = "G", Due = Bill.Due.AddDays(1) }] };
-        var items = (await Read(fake)).Invoices!.ToDictionary(x => x.Id);
+        var items = (await Read(fake)).Invoices!.ToDictionary(x => x.Invoice.Id);
         Assert.Equal(PaymentState.Open, items["A-1"].Payment);
         Assert.Equal(DueState.Today, items["A-1"].Timing);
         Assert.Equal(PaymentState.PartPaid, items["B"].Payment);
         Assert.Equal(DueState.Overdue, items["B"].Timing);
-        Assert.True(items["B"].Disputed);
+        Assert.True(items["B"].Invoice.Disputed);
         Assert.Equal(PaymentState.Paid, items["C"].Payment);
         Assert.Equal(PaymentState.Overpaid, items["D"].Payment);
         Assert.Equal(PaymentState.CreditNote, items["E"].Payment);
@@ -210,6 +229,9 @@ public sealed class AccountingReaderTests
         Assert.Null(await Download(fake, "other"));
         Assert.Null(await Download(fake, version: 1));
         Assert.Equal(2, fake.Calls);
+        fake.List = fake.List with { Invoices = [Bill with { HasDocument = false }] };
+        Assert.Null(await Download(fake));
+        fake.List = new Fake().List;
         var file = fake.File;
         fake.File = file with { CustomerNumber = "002" };
         Assert.Null(await Download(fake));
@@ -225,16 +247,18 @@ public sealed class AccountingReaderTests
     {
         var fake = new Fake();
         var file = fake.File;
-        Assert.Equal("document-A-1.pdf", (await Download(fake))!.FileName);
+        Assert.Equal("document.pdf", (await Download(fake))!.FileName);
         fake.File = file with { ContentType = "text/html" };
         Assert.Null(await Download(fake));
         fake.File = file with { Bytes = "<html>"u8.ToArray() };
+        Assert.Null(await Download(fake));
+        fake.File = file with { Bytes = "%PDF-1.7\ntruncated"u8.ToArray() };
         Assert.Null(await Download(fake));
         var oversized = new byte[AccountingReader.MaxPdfBytes + 1];
         file.Bytes.CopyTo(oversized, 0);
         fake.File = file with { Bytes = oversized };
         Assert.Null(await Download(fake));
-        fake.List = fake.List with { Data = [Bill with { Id = "https://example.invalid/raw" }] };
+        fake.List = fake.List with { Invoices = [Bill with { Id = ".." }] };
         Unknown(await Read(fake));
     }
 }
