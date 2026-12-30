@@ -59,8 +59,8 @@ Application proxy app settings:
   External URL:               https://$STYRIMP_EXTERNAL_HOSTNAME/
   Translate URLs in headers:  No   (the connector must pass the external host name through)
 
-Add this redirect URI (Web platform) to the Entra sign-in app registration $(env_value AZURE_AD_CLIENT_ID):
+Add this redirect URI (Web platform) to STYRIMP - MSP. Find its client ID under Settings > App registrations:
   https://$STYRIMP_EXTERNAL_HOSTNAME/api/auth/callback/azure-ad
 EOF
-echo "If you use customer organisation sign-in, add this Web redirect URI to the customer portal app registration:"
+echo "If you use customer organisation sign-in, add this Web redirect URI to the active STYRIMP - Customer Portal app shown there:"
 echo "  https://$STYRIMP_EXTERNAL_HOSTNAME/api/customer-auth/callback/customer"

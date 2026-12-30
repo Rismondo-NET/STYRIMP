@@ -7,8 +7,14 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### New
 
 - **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
+- **Replace an app registration.** In Settings > App registrations, partner administrators can check a new Partner Center or Customer Portal app, review who and what will be affected, then switch without restarting. Keep the previous pair for recovery until access is verified. **Replace secret** keeps the current client ID.
+- **Recovery over SSH.** Restore the previous app or return to the original registration. A normal Partner Center switch waits until running device operations have finished. Recovery over SSH never waits; it shows how many are running.
 - **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. The balance can also include payments on account. Microsoft invoices stay separate.
 - **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
+
+### Prepare for the next update
+
+- **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.
 
 ## 0.4.18 · 30.12.2026
 

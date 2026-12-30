@@ -1,6 +1,23 @@
 export type ClientSecretKey = "AZURE_AD_CLIENT_SECRET" | "PARTNER_CENTER_CLIENT_SECRET" | "CUSTOMER_PORTAL_CLIENT_SECRET"
 
+export type AppImpact = {
+  customers: number
+  approved?: number | null
+  deviceOperations?: number | null
+  unknownDeviceOperations?: number | null
+  costs?: boolean | null
+  invoices?: boolean | null
+}
+
 export type ClientSecretStatus = {
+  replacement?: {
+    state: "none" | "prepared" | "active" | "finished" | "unreadable"
+    originalUnreadable?: boolean
+    preparedId?: string | null
+    previousId?: string | null
+    preparedExpiry?: string | null
+    preparedAt?: string | null
+  } | null
   key: ClientSecretKey
   revision?: string
   unreadable?: boolean
@@ -18,7 +35,7 @@ export type ClientSecretStatus = {
 
 export type ClientSecretsResponse = {
   revision: string
-  access?: { inventory: string | null; costs: string | null; customer: string | null } | null
+  access?: { inventory: string | null; costs: string | null; customer: string | null; staffConfirmedAt?: string | null; staffConfirmationCurrent?: boolean; staffMembership?: "Member" | "Guest" | "Unknown" } | null
   rotationEnabled: boolean
   credentials: ClientSecretStatus[]
 }

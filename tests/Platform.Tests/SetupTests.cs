@@ -71,7 +71,10 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
         Assert.False((await admin.GetFromJsonAsync<JsonElement>(Route, Token)).GetProperty("configured").GetBoolean());
         async Task<JsonElement> Access() => (await client.GetFromJsonAsync<JsonElement>(
             "/api/v1/admin/client-secrets?access=true", Token)).GetProperty("access");
-        Assert.All((await Access()).EnumerateObject(), field => Assert.Equal(JsonValueKind.Null, field.Value.ValueKind));
+        var access = await Access();
+        Assert.Equal("Unknown", access.GetProperty("staffMembership").GetString());
+        Assert.False(access.GetProperty("staffConfirmationCurrent").GetBoolean());
+        Assert.All(access.EnumerateObject().Where(f => f.Name is not ("staffMembership" or "staffConfirmationCurrent")), field => Assert.Equal(JsonValueKind.Null, field.Value.ValueKind));
         var first = await Read();
         Assert.True(first["configured"]);
         Assert.Null(first["backup"]);

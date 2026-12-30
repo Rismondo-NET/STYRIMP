@@ -99,7 +99,7 @@ Where each part belongs:
 - If the installation secret has no date, choose **Record expiry date**. After a replacement the same action is called **Correct expiry date**.
 - To use a new key, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
-The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the server.
+Use a distinct client ID for each app. To change this one later, [replace the app](#replace-the-app) in the console.
 
 ## Check that it works
 
@@ -139,7 +139,15 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 3. **See that access works.** Wait for the next license or device sync, or choose **Sync now** for a customer. Then reload the page. Wait until **Last license or device sync** shows a time. If you use Azure costs, wait for a time under **Last Azure cost sync** too.
 4. **Delete the old key** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for STYRIMP's old key, **Delete**. Never delete a row you cannot identify for certain. In a shared app other integrations depend on their own keys. If in doubt, leave the old key to expire.
 
-The way back: as long as the old installation key exists, **Use installation secret** switches back to it after a check. After step 4 that way is gone.
+On the original app, as long as the old installation key exists, **Use installation secret** switches back to it after a check. After step 4 that way is gone.
+
+## Replace the app
+
+Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) with a new web app from **App management**. STYRIMP requests a Partner Center token and reads one small page of customers. If Azure costs or invoices are on, it also requests a Microsoft Graph token. That alone cannot establish billing access. Device write permissions remain **Not verified**.
+
+Review the customer count, enabled syncs and device operations. A running operation blocks switching in either direction. STYRIMP checks again immediately before the switch. An upload or removal request without a recorded outcome counts as running for one hour. Older unresolved requests, manually tracked uploads and legacy imports count as unknown and do not block. Check those devices in Partner Center before you finish the replacement.
+
+Syncs, device changes, Azure costs, invoices and directory checks use the new app. Verify a fresh license or device sync and any billing reads you use before finishing. Keep the previous app working until then.
 
 ## Recover over SSH
 
@@ -161,7 +169,7 @@ You rarely need this: sign-in does not depend on this app, so **Replace secret**
 
    The script asks for the key twice without showing it. STYRIMP checks it with Microsoft before it uses it and writes an audit event.
 
-`clear PARTNER_CENTER_CLIENT_SECRET` returns to the installation key. Do this only if that key still exists and has not expired. [What each clear removes](APP-MSP.md#what-each-clear-removes) lists every variant. `clear all` also removes the saved STYRIMP - Customer Portal app. [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
+For a replacement app, use `review` then `back PARTNER_CENTER_CLIENT_SECRET` with the reported `--revision` to check and restore its previous pair. `clear-app PARTNER_CENTER_CLIENT_SECRET` removes only the replacement and restores the original app and any saved key. `clear PARTNER_CENTER_CLIENT_SECRET` removes the saved key and returns to the installation key only when no replacement exists. Do this only if that key still exists and has not expired. [What each clear removes](APP-MSP.md#what-each-clear-removes) lists every variant. `clear all` also removes the saved STYRIMP - Customer Portal app. [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
 
 ## What only a live tenant can confirm
 

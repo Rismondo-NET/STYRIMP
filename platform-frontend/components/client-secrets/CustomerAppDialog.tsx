@@ -13,13 +13,12 @@ import styles from "./CustomerAppDialog.module.css"
 type Props = {
   app: ClientSecretStatus
   redirects?: string[]
-  switching?: boolean
   request: typeof fetch
   close: () => void
   saved: (status: ClientSecretsResponse) => void
 }
 
-export default function CustomerAppDialog({ app, redirects, request, close, saved, switching = false }: Props) {
+export default function CustomerAppDialog({ app, redirects, request, close, saved }: Props) {
   const [instructions, showInstructions] = useState(!app.configured)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -49,8 +48,6 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     const expiresAt = secretExpiry(String(fields.get("expiry")))
     const issue = customerAppProblem(clientId, value, expiresAt)
     if (issue) return fail(issue)
-    if (switching && clientId.toLowerCase() === app.clientId?.toLowerCase())
-      return fail("Enter a different client ID. To keep this app, cancel and choose Replace secret.")
     setBusy(true)
     setError("")
     try {
@@ -67,7 +64,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     } finally { setBusy(false) }
   }
 
-  return <Modal title={switching ? "Use another app" : app.configured ? "Manage STYRIMP - Customer Portal" : "Set up customer app"} className={styles.dialog} dismissible
+  return <Modal title={app.configured ? "Manage STYRIMP - Customer Portal" : "Set up customer app"} className={styles.dialog} dismissible
     description={instructions ? "1 of 2 · Register the app in Microsoft Entra" : redirects ? "2 of 2 · Enter the details from Entra" : "Check the app in your partner tenant before saving."}
     onClose={close} isBusy={busy} footer={<>
       <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
@@ -101,8 +98,8 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
         {error && <p className="notice-banner notice-banner-error" role="alert" ref={problem} tabIndex={-1}>{error}</p>}
         <div>
           <label className="field-label" htmlFor="customer-client-id">Client (application) ID</label>
-          <Input ref={client} name="clientId" id="customer-client-id" required maxLength={36} defaultValue={switching ? "" : app.clientId ?? ""} disabled={busy || instructions} />
-          <p className="field-helper-text">Use a separate app from staff and Partner Center. Changing the ID ends customer sessions and requires consent again in each organisation.</p>
+          <Input ref={client} name="clientId" id="customer-client-id" required maxLength={36} defaultValue={app.clientId ?? ""} readOnly={app.configured} disabled={busy || instructions} />
+          <p className="field-helper-text">{app.configured ? "To change the client ID, choose Replace app in Settings > App registrations." : "Use a separate app from staff and Partner Center."}</p>
         </div>
         <div>
           <label className="field-label" htmlFor="customer-value">Secret value</label>

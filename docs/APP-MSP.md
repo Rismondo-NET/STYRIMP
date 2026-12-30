@@ -63,7 +63,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. With Admins only, users cannot consent themselves. You grant consent for the whole directory in step 8.
 
-4. **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
+4. **Add the staff claim.** In **Token configuration > Add optional claim**, select **Access**, choose `acct` and select **Add**. In the manifest this puts `acct` in `optionalClaims.accessToken`. Keep the other claims. No new permission is needed.
+
+   **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
    - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
 
@@ -169,6 +171,8 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
+
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. A guest cannot confirm membership. The next version will refuse guest staff sign-ins and requires a confirmation within seven days before updating. This version changes nobody’s access.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
@@ -235,7 +239,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
 ### What each clear removes
 
-`replace` is the normal recovery. `clear` removes what was saved in STYRIMP, and the installation values from the server's environment file apply again. Run it the same way, for example:
+`replace` is the normal recovery. A single-key `clear` is refused while the app has a prepared, active or finished replacement. Use `clear-app` with that key to restore the original app first. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
@@ -247,7 +251,9 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
-| `clear all` | All three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
+| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
+| `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
+| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 
@@ -255,7 +261,7 @@ Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP
 - For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals, roles and guest sign-in stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
-The script never changes a client ID or tenant ID. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
+The script keeps the MSP client ID and all tenant IDs unchanged. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
 
 [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) in the installation guide has the full reference.
 

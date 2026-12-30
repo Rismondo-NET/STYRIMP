@@ -184,12 +184,14 @@ def candidate(release, token=""):
             or not valid_id(release.get("id"))):
         return None
     version = version[1:]
-    name = f"styrimp-{version}.tar.gz"
     items = release.get("assets", [])
     if len(items) != 2 or any(a.get("state") != "uploaded" or not valid_id(a.get("id"))
                               or not valid_id(a.get("size")) for a in items):
         return None
     assets = {a["name"]: a for a in items}
+    name = f"styrimp-{version}.tgz"
+    if name not in assets:
+        name = f"styrimp-{version}.tar.gz"
     if set(assets) != {name, name + ".sha256"}:
         return None
     asset, checksum = assets[name], assets[name + ".sha256"]
@@ -200,7 +202,7 @@ def candidate(release, token=""):
     body = release.get("body") or ""
     if token:
         body = body.replace(token, "[redacted]")
-    return dict(version=version, releaseId=release["id"], **notes(body),
+    return dict(version=version, releaseId=release["id"], filename=name, **notes(body),
                 size=asset["size"], digest=digest[7:], asset=asset["id"],
                 checksum=checksum["id"], checksumSize=checksum["size"])
 
@@ -300,7 +302,7 @@ class GitHub:
         actual = candidate(self.metadata("/releases/" + str(item["releaseId"])))
         require(actual and all(actual[k] == v for k, v in item.items() if k not in ("notes", "notesTruncated")), "changed")
         checksum = self.get("/releases/assets/" + str(item["checksum"]), item["checksumSize"])
-        expected = f'{item["digest"]}  styrimp-{item["version"]}.tar.gz'.encode()
+        expected = f'{item["digest"]}  {actual["filename"]}'.encode()
         require(checksum.rstrip(b"\r\n") == expected, "digest")
         with path.open("wb") as stream:
             digest = self.get("/releases/assets/" + str(item["asset"]), item["size"], stream)
@@ -485,8 +487,11 @@ class Updater:
             env["STYRIMP_PREPARED_TREE"] = str(tree)
         env.pop("UPDATE_GITHUB_TOKEN", None)
         # Keep the transaction lock across an unexpected exit of the Python parent.
-        subprocess.run(["bash", str(script), *args], env=env, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(self.lock_fd,))
+        result = subprocess.run(["bash", str(script), *args], env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(self.lock_fd,))
+        if tree is not None and result.returncode == 42 and not self.journal.exists():
+            self.finish("failed", "staff_membership")
+            return
         self.install_result()
 
     def recover(self):

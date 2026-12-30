@@ -73,6 +73,7 @@ Open **Settings > App registrations** as a partner administrator with the exact 
 | --- | --- | --- |
 | **Configured** | A tenant ID, a client ID and a secret are present | That Microsoft accepts them |
 | **Secret accepted by Microsoft** | STYRIMP itself sent this very secret to Microsoft and got an app token, at the time shown. **Check secret** does this on request: it requests a token for Microsoft Graph, or for Partner Center for that app, reads no data and changes nothing | That sign-in, consent or any permission works. A secret from the installation that STYRIMP never sent shows "Not checked by STYRIMP" |
+| **Staff check** | A partner administrator signed in as a member of the partner directory with this MSP app on the date shown | That every administrator is a member. A guest sees a warning even if another administrator confirmed the check |
 | **Your current sign-in**, **Last license or device sync**, **Last Azure cost sync**, **Last customer sign-in** | STYRIMP saw real work succeed with this app, at the time shown. STYRIMP - MSP shows when your current session signed in, STYRIMP - Partner Center the last sync of each kind, STYRIMP - Customer Portal the last customer sign-in | That an earlier sign-in or sync proves the new secret works |
 
 After a change, wait until a time appears. “Not seen since the change on DD.MM.YYYY” means the last recorded use was earlier. “Not seen yet” means there is no recorded use. Older staff sessions can show “Before this version was installed”.
@@ -83,6 +84,19 @@ The card also shows the client ID with **Open in Entra**, where the secret comes
   <source media="(prefers-color-scheme: dark)" srcset="images/app-registrations-dark.png">
   <img alt="Settings, App registrations with fictional data. Each app has a card. The card of STYRIMP - MSP shows tenant ID, client ID, redirect address, secret source, expiry date and the actions" src="images/app-registrations-light.png">
 </picture>
+
+## Replace an app
+
+Use **Replace secret** for a new secret on the same app. To change the client ID of **STYRIMP - Partner Center** or **STYRIMP - Customer Portal**, use the following steps. STYRIMP - MSP supports secret changes only.
+
+1. Register the new app in the same partner directory. Keep both apps and their secrets working. Each app must have a distinct client ID, including any prepared or previous app.
+2. On the existing card choose **Replace app**. Enter the new client ID, secret **Value** and expiry (DD.MM.YYYY). Choose **Check app**. STYRIMP saves a successful preparation encrypted. The current app stays in use.
+3. Review the impact. You can close the dialog and choose **Review replacement** and **Review impact** later. **Discard preparation** cancels the change. For Customer Portal, check the new manifest here. The ordinary card still checks the current app.
+4. Choose **Switch app**. STYRIMP repeats the checks and activates both fields together. Verify [Partner Center reads](APP-PARTNER-CENTER.md#replace-the-app) or [customer sign-in](APP-CUSTOMER-PORTAL.md#replace-the-app). Earlier activity does not prove access with this pair.
+5. Under **Manage replacement**, choose **Review impact** and **Restore previous app** to go back. STYRIMP first checks the exact pair saved at the switch. If that check fails, the current app stays in use. See [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+6. Once access works, choose **Manage replacement > Finish replacement** and confirm. This removes the saved way back for this change. STYRIMP never removes a registration or secret from Entra.
+
+**Check secret**, **Replace secret** and expiry corrections always apply to the app currently in use. A prepared pair stays separate. Installation credentials are unavailable while a replacement is prepared or in use. The original installation and credential files remain intact for older releases. Keep the original credentials valid if you may roll back the software.
 
 ## Check a manifest
 
@@ -99,7 +113,7 @@ Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft
 
 Before you install:
 
-- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, seven app roles, Web redirect address, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
+- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, optional claim `acct` on the access token, seven app roles, Web redirect address, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
 - [ ] `Partner.Admin` assigned to at least one person, ideally two
 - [ ] STYRIMP - Partner Center: created in Partner Center **App management**, key and expiry noted
 - [ ] The two client IDs differ, the tenant IDs are the same
@@ -110,6 +124,7 @@ After the first sign-in, on **Settings > App registrations**:
 - [ ] Each installation secret has an expiry date, or you recorded it
 - [ ] **Check secret** shows **Secret accepted by Microsoft** for both
 - [ ] An assigned person who is not a Global Administrator can sign in
+- [ ] In **Entra ID > App registrations > STYRIMP - MSP > Token configuration**, add `acct` to the access token. Sign out and sign in again as a partner administrator who is a directory member. **Staff check** must show a confirmation within the last seven days for the next update.
 - [ ] STYRIMP - MSP shows a time under **Your current sign-in**. STYRIMP - Partner Center shows a time under **Last license or device sync** after the first sync
 
 For customer sign-in:

@@ -37,7 +37,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
 
     private sealed class Fake(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler, IRuntimeClientSecrets
     {
-        public CurrentClientSecret GetCurrent(string key) => new("secret-marker", Guid.Empty);
+        public CurrentClientSecret GetCurrent(string key) => new("secret-marker", Guid.Empty, "00000000-0000-0000-0000-000000000002");
         internal Action? SignedIn { get; init; }
         internal Func<Task<HttpResponseMessage>>? SignIn { get; init; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

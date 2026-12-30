@@ -207,6 +207,49 @@ class Protocol(Temporary):
             with patch.object(u, setting, 2), self.assertRaises(u.Failure):
                 u.unpack(self.request, self.private / setting, VERSION)
 
+    def test_archive_transition(self):
+        releases = []
+        for version in ("0.4.21", "0.4.20", "0.4.19"):
+            item, _ = release(package())
+            item["tag_name"] = "v" + version
+            for asset in item["assets"]:
+                asset["name"] = asset["name"].replace(VERSION, version)
+                if version != "0.4.19":
+                    asset["name"] = asset["name"].replace(".tar.gz", ".tgz")
+            releases.append(item)
+        github = u.GitHub("example/repo", TOKEN)
+        with patch.object(github, "metadata", return_value=releases):
+            self.assertEqual(github.latest("0.4.19")["version"], "0.4.21")
+        # A shallow CI checkout may have no tags. Exercise the released code when present.
+        for version in ("0.4.1", "0.4.9", "0.4.18"):
+            source = subprocess.run(["git", "show", f"v{version}:deploy/updater.py"], cwd=DEPLOY, capture_output=True)
+            if source.returncode:
+                self.skipTest("Release tags unavailable in this checkout")
+            old = {"__name__": "released_updater"}
+            exec(compile(source.stdout, "updater.py", "exec"), old)
+            installed = old["GitHub"]("example/repo", TOKEN)
+            with patch.object(installed, "metadata", return_value=releases):
+                self.assertEqual(installed.latest(version)["version"], "0.4.19")
+
+    def test_tgz_download_requires_a_matching_checksum_name(self):
+        data = package()
+        item, proof = release(data)
+        for asset in item["assets"]:
+            asset["name"] = asset["name"].replace(".tar.gz", ".tgz")
+        github = u.GitHub("example/repo", TOKEN)
+        def download(path, size, stream=None):
+            if stream is None:
+                return proof
+            stream.write(data)
+            return hashlib.sha256(data).hexdigest()
+        with patch.object(github, "metadata", return_value=item), patch.object(github, "get", download):
+            with self.assertRaises(u.Failure):
+                github.download(u.candidate(item), self.request)
+            proof = proof.replace(b".tar.gz", b".tgz")
+            item["assets"][1]["size"] = len(proof)
+            github.download(u.candidate(item), self.request)
+            self.assertEqual(self.request.read_bytes(), data)
+
     def test_release_selection(self):
         item, _ = release(package())
         self.assertEqual(u.candidate(item)["version"], VERSION)
@@ -658,7 +701,15 @@ case "$*" in
   *" psql "*)
     sql=$(cat)
     [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
+    if [[ -n "${PROOF_FIXTURE:-}" && ( "$sql" == *staff_membership.confirmed* || "$sql" == *"WITH affected AS"* ) ]]; then
+      while [[ "$1" != "psql" ]]; do shift; done
+      shift 8
+      { cat "$PROOF_FIXTURE"; echo "$sql"; } | psql -XqAt -v ON_ERROR_STOP=1 "$@"
+      exit
+    fi
     case "$sql" in
+      *staff_membership.confirmed*) echo "${PROOF:-f}" ;;
+      *"WITH affected AS"*) echo "2|5|3|1" ;;
       *"count(*) FROM pg_database WHERE datname = "*) echo 1 ;;
       *pg_database_size*|*"count(*) FROM pg_database"*) echo 0 ;;
     esac ;;
@@ -951,6 +1002,107 @@ UPDATE_GITHUB_TOKEN={TOKEN}
             self.assertNotIn("stop -t", calls)
             self.assertNotIn("pg_dump", calls)
             self.assert_version(self.old)
+
+    def test_membership_preflight_never_stops_services(self):
+        (self.source / "VERSION").write_text("0.4.20")
+        shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+        for old in ("0.4.18", "0.4.19"):
+            self.env.write_text(self.env.read_text().replace(self.old, old).replace("0.4.18", old))
+            before = self.env.read_bytes()
+            for proof in ("f", "unreadable"):
+                for browser in (False, True):
+                    self.trace.write_text("")
+                    if browser:
+                        host = u.Updater(self.root)
+                        host.reset()
+                        with (self.private / "lock").open("a") as lock, patch.dict(os.environ, dict(self.environment, PROOF=proof)):
+                            host.lock_fd = lock.fileno()
+                            host.run_script(self.private / "update.sh", tree=self.source)
+                        self.assertEqual(u.read(host.status)["cause"], "staff_membership")
+                    else:
+                        result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                                env=dict(self.environment, PROOF=proof), text=True, timeout=30)
+                        self.assertEqual(result.returncode, 42)
+                        self.assertIn("0.4.19", result.stderr)
+                        self.assertIn("acct", result.stderr)
+                        self.assertIn("2. Guest accounts: 5.", result.stdout)
+                    self.assertEqual(before, self.env.read_bytes())
+                    self.assertFalse(self.journal.exists())
+                    self.assertFalse((self.private / "operation").exists())
+                    self.assertNotRegex(self.trace.read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
+        # Manual update runs the extracted script, regardless of the archive suffix.
+        archive = self.root / "styrimp-0.4.20.tgz"
+        with tarfile.open(archive, "w:gz") as package_file:
+            package_file.add(self.source, arcname="styrimp-0.4.20")
+        subprocess.run(["tar", "-xzf", archive], cwd=self.root, check=True)
+        self.invoke(source=self.root / "styrimp-0.4.20", PROOF="t")
+        self.assert_version("0.4.20")
+
+    @unittest.skipUnless(os.environ.get("STYRIMP_TEST_PSQL") == "1", "Requires local test psql with PG* variables")
+    def test_membership_preflight_reads_postgres(self):
+        (self.source / "VERSION").write_text("0.4.20")
+        shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
+        tenant = "00000000-0000-0000-0000-000000000001"
+        app = "00000000-0000-0000-0000-000000000002"
+        fixture = self.root / "fixture.sql"
+        environment = dict(self.environment, PROOF_FIXTURE=str(fixture))
+        setup = """SET search_path = pg_temp;
+CREATE TEMP TABLE users(id int, customer_id int, home_tenant_id text, guest_suspended_at timestamptz);
+CREATE TEMP TABLE customers(id int, status text, tenant_id text, portal_sign_in_enabled bool);
+CREATE TEMP TABLE customer_identities(customer_id int, user_id int, tenant_id uuid, status text, guest_key text, guest_blocked bool);
+INSERT INTO customers VALUES (1,'active',:'client',true), (2,'active',:'client',true);
+INSERT INTO users VALUES (1,NULL,:'tenant',NULL), (2,NULL,:'client',NULL), (3,1,:'client',NULL),
+ (4,1,:'client',now()), (5,2,:'client',NULL);
+INSERT INTO customer_identities VALUES (2,5,:'client','approved',NULL,false);
+CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz);
+"""
+        def event(client, directory, days):
+            detail = json.dumps(dict(clientId=client, tenantId=directory))
+            return f"INSERT INTO audit_events VALUES ('staff_membership.confirmed','success','{detail}',now() - interval '{days} days');\n"
+        for old in ("0.4.18", "0.4.19"):
+            self.reset()
+            self.env.write_text(self.env.read_text().replace(self.old, old) +
+                                f"AZURE_AD_CLIENT_ID='{app}'\nAZURE_AD_TENANT_ID='{tenant}'\n")
+            before = self.env.read_bytes()
+            marker = event(app, tenant, 1).replace("confirmed", "cutover")
+            for data in ("", marker, event(app, tenant, 8), event(tenant, tenant, 1), event(app, app, 1),
+                         event(app, tenant, -1), "DROP TABLE pg_temp.audit_events;\n"):
+                fixture.write_text(setup + data)
+                self.trace.write_text("")
+                result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                        env=environment, text=True, timeout=30)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertIn("1. Guest accounts: 1.", result.stdout)
+                self.assertIn("Outside the partner tenant: 1", result.stdout)
+                host = u.Updater(self.root)
+                host.reset()
+                with (self.private / "lock").open("a") as lock, patch.dict(os.environ, environment):
+                    host.lock_fd = lock.fileno()
+                    host.run_script(self.private / "update.sh", tree=self.source)
+                self.assertEqual(u.read(host.status)["cause"], "staff_membership")
+                self.assertEqual(before, self.env.read_bytes())
+                self.assertFalse(self.journal.exists())
+                self.assertFalse((self.private / "operation").exists())
+                self.assertNotRegex(self.trace.read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
+        # A development build of the cutover version is held too.
+        # So is an installation where nobody has signed in yet.
+        fixture.write_text(setup + "DELETE FROM pg_temp.users;\n")
+        (self.source / "VERSION").write_text("0.4.20-dev.abc1234")
+        result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True, env=environment, text=True, timeout=30)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        (self.source / "VERSION").write_text("0.4.20")
+        fixture.write_text(setup + event(app, tenant, 1))
+        self.invoke(PROOF_FIXTURE=str(fixture))
+        self.assert_version("0.4.20")
+
+    def test_candidate_membership_hold_after_stop_restores_and_restarts(self):
+        (self.source / "VERSION").write_text("0.4.20")
+        calls = self.invoke(PROOF="t", FAIL="migrate", expect=False)
+        self.assert_version(self.old)
+        self.assertLess(calls.index("stop -t"), calls.index("--exit-code-from migrate"))
+        self.assertLess(calls.index("--exit-code-from migrate"), calls.index("pg_restore -U"))
+        self.assertLess(calls.index("pg_restore -U"), calls.index("restart normal compose"))
+        self.assertNotIn("image tag", calls)
 
     def test_every_precommit_failure(self):
         for phase in ("build", "drain", "stop", "backup", "migrate", "trial", "ready"):
