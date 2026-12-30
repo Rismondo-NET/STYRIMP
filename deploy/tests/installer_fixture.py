@@ -48,7 +48,7 @@ def endpoint(host):
     return not failed("network")
 
 def free(port):
-    if port == 8443:
+    if port == 8443 or (port == 80 and failed("port80")):
         return False
     if port == 9443 and not hasattr(free, "retried"):
         free.retried = True

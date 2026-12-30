@@ -43,7 +43,7 @@ These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=
 
 ## 2. Register two apps
 
-Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Add the optional claim `acct` to its access token ([step 4](APP-MSP.md#register-the-app)). After sign-in, **Settings > App registrations** shows the date of the **Staff check**. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
+Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
 
 For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. Use its own addresses from the sheet or add it after installation. Customer roles for that app are assigned in STYRIMP.
 
@@ -66,11 +66,11 @@ From the same release folder, start guided setup. Add `--install-docker` if need
 sudo ./deploy/install.sh
 ```
 
-1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup asks nothing else. It fills in the usual defaults, generates the encryption key and lists everything in the summary. Both apps must be in the same partner directory.
-2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to discard the saved answers or `install` to approve. Enter alone asks again.
+1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup fills in the usual defaults, generates the encryption key and lists everything in the summary. It asks about a default only if that does not fit, for example when port 80 is taken. Both apps must be in the same partner directory.
+2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to delete the saved answers, Ctrl+C to continue later or `install` to approve. Enter alone asks again.
 3. After installation, copy `styrimp.env` from the installation folder to a safe place as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 
-If setup stops, run the same command again. During the questions, setup saves each non-secret answer. Keep these with Enter or type `restart` when offered to start over. Supply secrets, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
+If setup stops, run the same command again. During the questions, setup saves your answers except secrets and their expiry dates. Keep these with Enter or type `restart` when offered to start over. Supply secrets, their dates, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
 
 ## 4. Sign in
 

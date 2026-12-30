@@ -255,15 +255,15 @@ generated the encryption key, this file holds its only copy.
 
 **During the questions**, run the same command again. Setup shows when the
 answers were saved. Press Enter to keep each value or type **restart** when
-offered to start over. Enter the app secrets and the PFX password again. Set a
+offered to start over. Enter the app secrets, their expiry dates and the PFX password again. Set a
 GitHub token or custom encryption key again in the summary. None of these go
 into the saved answers.
 
 Guided setup saves each accepted non-secret answer in `/var/lib/styrimp-setup`
 (mode 0700), in a root-only file (0600) per installation path. It ignores
-damaged, unsafe or different-version files. **cancel** at the summary,
+damaged or unsafe files. **cancel** at the summary,
 handover to the installation journal and confirmed removal clear the draft.
-`--check`, `--config` and `--non-interactive` ignore it.
+`--check`, `--config` and `--non-interactive` ignore it. A successful handover removes it.
 
 For a failed build or start, inspect the reported step. The private command
 tail in `$ROOT/.updater/failure-private.log` is root-only and may contain

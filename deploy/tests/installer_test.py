@@ -32,8 +32,9 @@ QUESTIONS = ["console.example.test", "7443", "outside.example.test", "internal",
              TENANT, CLIENT, SECRET, "02.03.2031", PARTNER, SECRET, "03.04.2031"]
 # The remaining settings start with their default and are changed by number in the summary.
 FIRST = QUESTIONS + ["3", "8080", "15", "false", "16", "Example/Portal", "17", SECRET, "18", KEY,
-                     "19", PORTAL, "20", SECRET, "04.05.2031"]
-REPEAT = [value if value == SECRET else "" for value in QUESTIONS]
+                     "19", PORTAL, SECRET, "04.05.2031"]
+# Secrets and their dates are never saved.
+REPEAT = [value if value == SECRET or value[2:3] == "." else "" for value in QUESTIONS]
 
 
 class Installer(unittest.TestCase):
@@ -201,13 +202,13 @@ esac
             for count, prompt, key, expected in (
                 (1, "HTTPS port (Enter for 443): ", "STYRIMP_HOSTNAME", FIRST[0]),
                 (9, "Partner Center secret (required): ", "PARTNER_CENTER_CLIENT_ID", PARTNER),
-                (25, "Customer Portal expiry (Enter keeps it, none clears it): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
-                (26, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY", FIRST[-1]),
+                (24, "Customer Portal expiry (Enter keeps it, none clears it): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
+                (25, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
             ):
                 with self.subTest(signal=sig, prompt=prompt):
-                    answers = self.interrupt_questions(FIRST[:count], prompt, sig, 8 if count == len(FIRST) else 1)
+                    answers = self.interrupt_questions(FIRST[:count], prompt, sig, 7 if count == len(FIRST) else 1)
                     self.assertEqual(answers[key], expected)
-                    self.assertFalse(any(k.endswith(("_SECRET", "_TOKEN", "_PASSWORD", "_KEY")) for k in answers))
+                    self.assertFalse(any(k.endswith(("_SECRET", "_EXPIRY", "_TOKEN", "_PASSWORD", "_KEY")) for k in answers))
                     # A saved Customer Portal app needs its secret again. Its settings are otherwise kept.
                     resumed = ([*REPEAT, SECRET, FIRST[-1]] if count > len(QUESTIONS) else REPEAT[:count] + FIRST[count:])
                     out = self.invoke(lines=["", *resumed, "cancel"])
@@ -222,8 +223,9 @@ esac
         out = self.invoke(lines=["", *REPEAT, SECRET, "", "17", SECRET, "18", KEY, "install"], block="build", ok=False)
         self.assertRegex(out, r"saved on \d{4}-\d\d-\d\d at \d\d:\d\d:\d\d UTC")
         for prompt in ("MSP secret (required)", "Partner Center secret (required)", "Customer Portal secret (optional)", "Enter for corrected.example.test",
-                       "HTTP port  8080", "Example/Portal", "Enter for 02.03.2031", PORTAL):
+                       "HTTP port  8080", "Example/Portal", PORTAL):
             self.assertIn(prompt, out)
+        self.assertNotIn("Enter for 02.03.2031", out)
         self.assertFalse(list(self.setup.iterdir()))
         before = self.env.read_bytes()
         self.assertIn(b"STYRIMP_PUBLIC_URL='https://corrected.example.test:7443'", before)
@@ -259,7 +261,7 @@ esac
         target = self.base / "target"
         target.write_bytes(original)
         target.chmod(0o600)
-        for case in ("symlink", "mode", "truncated", "unknown", "changed", "version", "owner"):
+        for case in ("symlink", "mode", "truncated", "unknown", "changed", "owner"):
             with self.subTest(case=case):
                 draft.unlink()
                 if case == "symlink":
@@ -279,8 +281,6 @@ esac
                     draft.write_text(json.dumps(data, sort_keys=True))
                 elif case == "changed":
                     draft.write_bytes(original.replace(b"old.example", b"bad.example"))
-                elif case == "version":
-                    (self.source / "VERSION").write_text("0.1.2")
                 elif case == "owner":
                     if os.geteuid() == 0:
                         os.chown(draft, 1234, -1)
@@ -302,7 +302,34 @@ Path.lstat = different_owner
                 self.assertFalse(draft.is_symlink())
                 self.assertIn("fresh.example.test", self.draft().read_text())
                 self.assertEqual(target.read_bytes(), original)
-                (self.source / "VERSION").write_text("0.1.1")
+
+    def test_newer_release_keeps_prepared_addresses(self):
+        self.invoke(args=["--prepare"], lines=["old.example.test", "", ""])
+        (self.source / "VERSION").write_text("0.1.2")
+        self.assertIn("Enter for old.example.test", self.invoke(args=["--prepare"], lines=["", "", "", ""]))
+
+    def test_partner_center_follows_the_corrected_tenant(self):
+        corrected = "20000000-0000-0000-0000-000000000001"
+        other = "20000000-0000-0000-0000-000000000002"
+        out = self.invoke(lines=QUESTIONS + ["6", corrected], ok=False)
+        self.assertIn("Partner Center now uses the same tenant ID", out)
+        self.assertNotIn("PARTNER_CENTER_TENANT_ID", json.loads(self.draft().read_bytes())["answers"])
+        again = [corrected if value == TENANT else value for value in REPEAT]
+        again[4] = other
+        self.invoke(lines=["", *again, "install"], block="build", ok=False)
+        self.assertEqual(self.env.read_text().count(other), 2)
+
+    def test_unwritable_draft_does_not_stop_setup(self):
+        self.setup.mkdir(mode=0o700)
+        (self.setup / (hashlib.sha256(str(self.root).encode()).hexdigest() + ".json")).mkdir()
+        out = self.invoke(lines=QUESTIONS + ["install"], block="build", ok=False)
+        self.assertEqual(out.count("Answers cannot be saved"), 1)
+        self.assertIn("STYRIMP_HOSTNAME='console.example.test'", self.env.read_text())
+
+    def test_busy_default_port_is_explained_first(self):
+        out = self.invoke(lines=QUESTIONS[:2] + ["", "8080"] + QUESTIONS[2:] + ["cancel"], block="port80")
+        self.assertLess(out.index("Port 80 is unavailable"), out.index("HTTP port (required): "))
+        self.assertIn("cancel deletes the saved answers", out)
 
     def test_config_ignores_draft(self):
         self.invoke(args=["--prepare"], lines=["old.example.test", "", ""])
@@ -313,7 +340,9 @@ Path.lstat = different_owner
             out = self.invoke(args=args, lines=lines, ok=ok)
             self.assertNotIn("earlier answers", out)
             self.assertNotIn("old.example.test", out)
-            self.assertEqual(draft.stat().st_mtime_ns, before)
+            # An installation takes over. Everything else leaves the draft alone.
+            self.assertEqual(args == AUTO or draft.stat().st_mtime_ns == before, True)
+        self.assertFalse(draft.exists())
         self.assertIn("STYRIMP_HOSTNAME='console.example.test'", self.env.read_text())
         self.invoke("uninstall", lines=["uninstall"])
         self.assertFalse(draft.exists())
@@ -450,7 +479,7 @@ Path.lstat = different_owner
         out = self.invoke(lines=["tenant", corrected], block="700016")
         self.assertIn("Saved tenant ID " + TENANT, out)
         self.assertIn(f"AZURE_AD_TENANT_ID='{corrected}'", self.env.read_text())
-        self.assertIn(f"PARTNER_CENTER_TENANT_ID='{TENANT}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_TENANT_ID='{corrected}'", self.env.read_text())
 
     def test_retained_bootstrap_secret(self):
         self.invoke(args=AUTO)

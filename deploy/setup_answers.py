@@ -11,11 +11,10 @@ import questions as q
 
 DIRECTORY = Path("/var/lib/styrimp-setup")
 OWNER = 0
-# New questions stay in memory unless explicitly added here.
+# New questions stay in memory unless explicitly added here. Expiry dates belong to a secret that is typed again.
 ALLOWED = {q.HOST, q.HTTPS, q.HTTP, q.EXTERNAL, q.MODE, q.CERT, q.PRIVATE, q.PFX,
-           q.TENANT, q.CLIENT, "PARTNER_CENTER_TENANT_ID", q.PARTNER, q.PORTAL,
-           "AZURE_AD_CLIENT_SECRET_EXPIRY", "PARTNER_CENTER_CLIENT_SECRET_EXPIRY",
-           "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY", "DEVICES_PROVIDER_WRITES_ENABLED",
+           q.TENANT, q.CLIENT, q.PARTNER_TENANT, q.PARTNER, q.PORTAL,
+           "DEVICES_PROVIDER_WRITES_ENABLED",
            "BACKGROUND_JOBS_ENABLED", "UPDATE_REPOSITORY"}
 
 
@@ -26,6 +25,7 @@ class Draft:
         self.path = DIRECTORY / (hashlib.sha256(self.root.encode()).hexdigest() + ".json")
         self.pending = self.path.with_name(self.path.name + ".new")
         self.answers = {}
+        self.failed = False
 
     def available(self, create=False):
         if create and not os.path.lexists(DIRECTORY):
@@ -44,20 +44,27 @@ class Draft:
         return self.available() and any(os.path.lexists(p) for p in (self.path, self.pending))
 
     def discard(self):
-        if self.path and self.exists():
-            self.path.unlink(missing_ok=True)
-            self.pending.unlink(missing_ok=True)
-            certificate.sync(DIRECTORY)
+        try:
+            if self.path and self.exists():
+                self.path.unlink(missing_ok=True)
+                self.pending.unlink(missing_ok=True)
+                certificate.sync(DIRECTORY)
+        except OSError:
+            print(f"Could not remove the saved answers in {DIRECTORY}. They hold no secrets.")
         self.answers.clear()
 
-    def encode(self, answers):
-        data = dict(root=self.root, version=self.version, answers=answers)
+    def encode(self, answers, version=None):
+        data = dict(root=self.root, version=version or self.version, answers=answers)
         # Detect damage even if a changed answer still parses as valid JSON.
         data["checksum"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
         return json.dumps(data, sort_keys=True).encode()
 
     def start(self, prepare):
-        if not self.available(create=True):
+        try:
+            available = self.available(create=True)
+        except OSError:
+            available = False
+        if not available:
             print("Starting fresh. Answers cannot be saved for this session.")
             self.path = None
             return
@@ -65,8 +72,8 @@ class Draft:
             print("Setup saves the addresses for installation. No app credentials needed.")
         else:
             print("Setup saves each non-secret answer. You can interrupt setup and return later.")
-            print("Secrets are never saved. Enter them again on each run. A custom encryption key or")
-            print("GitHub token goes in at the summary.")
+            print("Secrets and their expiry dates are not saved. Enter them again on each run.")
+            print("A custom encryption key or GitHub token goes in at the summary.")
         if not os.path.lexists(self.path):
             return
         try:
@@ -75,14 +82,15 @@ class Draft:
                     or info.st_nlink != 1 or info.st_size > 65536):
                 raise ValueError
             raw = self.path.read_bytes()
-            answers = json.loads(raw)["answers"]
+            data = json.loads(raw)
+            answers, version = data["answers"], data["version"]
             if (not isinstance(answers, dict) or q.HOST not in answers or not answers.keys() <= ALLOWED
                     or any(not isinstance(v, str) or not v.isprintable() or "'" in v for v in answers.values())
-                    or raw != self.encode(answers)):
+                    or raw != self.encode(answers, version)):
                 raise ValueError
             saved = datetime.fromtimestamp(info.st_mtime, timezone.utc)
         except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
-            print("Earlier answers are unsafe, damaged or from another version. Starting fresh.")
+            print("Earlier answers are unsafe or damaged. Starting fresh.")
             return
         print(f"Found earlier answers saved on {saved:%Y-%m-%d at %H:%M:%S UTC}.")
         print("Press Enter at each question to keep the suggested value.")
@@ -99,4 +107,13 @@ class Draft:
         if self.path is None or key not in ALLOWED:
             return
         self.answers[key] = value
-        certificate.replace(self.path, self.encode(self.answers))
+        # The copy follows the sign-in tenant. Only a deliberately different value is worth keeping.
+        if self.answers.get(q.PARTNER_TENANT) == self.answers.get(q.TENANT):
+            self.answers.pop(q.PARTNER_TENANT, None)
+        if self.failed:
+            return
+        try:
+            certificate.replace(self.path, self.encode(self.answers))
+        except OSError:
+            self.failed = True
+            print("Answers cannot be saved. Check free disk space. You can continue, but after an interruption setup asks again.")

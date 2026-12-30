@@ -423,9 +423,8 @@ def install(args):
                     excluded.append(str(Path(path).resolve().relative_to(SOURCE)))
             save_answers(answers, version, excluded)
             previous = "configuration"
-        if draft:
-            # Also cover a power loss between publishing the journal and removing the draft.
-            draft.discard()
+        # Also after --prepare followed by an unattended run, and after a power loss at this point.
+        Draft(ROOT).discard()
         if previous == "build":
             certificate.replace(JOURNAL / "phase", b"build")
         if bundle:

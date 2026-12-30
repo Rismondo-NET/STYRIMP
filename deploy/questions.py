@@ -27,6 +27,7 @@ KEY = "CLIENT_SECRETS_ENCRYPTION_KEY"
 TENANT = "AZURE_AD_TENANT_ID"
 CLIENT = "AZURE_AD_CLIENT_ID"
 PARTNER = "PARTNER_CENTER_CLIENT_ID"
+PARTNER_TENANT = "PARTNER_CENTER_TENANT_ID"
 CERT = "STYRIMP_TLS_CERT_FILE"
 PRIVATE = "STYRIMP_TLS_KEY_FILE"
 PFX = "STYRIMP_TLS_PFX_FILE"
@@ -258,6 +259,11 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None):
         default = a.get(key, default)
     value = None if edit else a.get(key)
     previous = None
+    if value is None and default and not edit and not unattended and key in (HTTPS, HTTP):
+        busy = validate(key, default, a)
+        if busy:
+            print(busy)
+            previous, default, defaults = default, "", []
     while True:
         if value is None and not unattended:
             print(reason)
@@ -321,6 +327,9 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None):
             error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
         if not error:
             changed = edit and key.endswith("_CLIENT_SECRET") and value != a.get(key)
+            if key == TENANT and edit and a.get(PARTNER_TENANT) == a.get(TENANT) != value:
+                a[PARTNER_TENANT] = value
+                print("STYRIMP - Partner Center now uses the same tenant ID.")
             a[key] = value
             if draft:
                 draft.remember(key, value)
@@ -473,6 +482,8 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None):
                 raise Problem(message)
             print("Invalid certificate.", message)
             invalid = True
+        if draft and not unattended:
+            print("cancel deletes the saved answers. To continue later press Ctrl+C instead.")
         action = "install" if unattended else input("Type install to continue, an item number to edit it, or cancel: ").lower().strip()
         # Enter alone must not throw away everything that was typed.
         while not unattended and not action:
@@ -488,6 +499,8 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None):
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
             ask(key, a, False, True, draft=draft)
+            if key == PORTAL and a[PORTAL] and not a[PORTAL_SECRET]:
+                ask(PORTAL_SECRET, a, False, True, draft=draft)
             if key == HOST:
                 guest.check_dns(a[HOST])
             if key == MODE:

@@ -90,11 +90,11 @@ Where each part belongs:
 
 | Question | Value |
 | --- | --- |
-| STYRIMP - Partner Center tenant ID | **Directory (tenant) ID** from step 4. The installer proposes the tenant of STYRIMP - MSP. Keep it |
 | STYRIMP - Partner Center client ID | The **App ID** from step 2. It equals **Application (client) ID** in Entra |
 | STYRIMP - Partner Center secret | The **Key** from step 2 |
 | STYRIMP - Partner Center expiry | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
-| Device changes (under **Advanced settings**) | `false`. Turn them on later in **Settings > General**, only when STYRIMP may change real devices |
+
+Setup uses the tenant of STYRIMP - MSP and leaves device changes off. Both are listed in the summary. Turn device changes on later in **Settings > General**, only when STYRIMP may change real devices.
 
 **Later.** Open **Settings > App registrations > STYRIMP - Partner Center**.
 
