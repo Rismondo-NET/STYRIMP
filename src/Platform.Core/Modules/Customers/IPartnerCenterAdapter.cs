@@ -35,6 +35,9 @@ public sealed class PartnerCenterCustomerResult
     public bool IsTransientError { get; init; }
     /// <summary>Partner Center refused the integration app itself (401, 403 or a failed sign-in), so waiting will not help.</summary>
     public bool IsCredentialRejected { get; init; }
+    /// <summary>Partner Center asked to wait before the next request. <see cref="RetryAfter"/> then holds the bounded waiting time in seconds.</summary>
+    public bool IsThrottled { get; init; }
+    public string? RetryAfter { get; init; }
 }
 
 public sealed class PartnerCenterDeviceBatchResult

@@ -65,8 +65,7 @@ public static class DeviceOperationRoutes
                     catch (PartnerCenterDeviceGroupOperationException ex) { return JsonError(ex.StatusCode, ex.ErrorCode, ex.Message); }
                     catch (PartnerCenterApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                     {
-                        if (ex.RetryAfter != null) context.Response.Headers.RetryAfter = ex.RetryAfter;
-                        return JsonError(429, "PROVIDER_THROTTLED", "Partner Center is busy. Try again later.");
+                        return JsonError(429, "PROVIDER_THROTTLED", PartnerCenterBusy.Answer(context, ex));
                     }
                     catch (Exception ex) when (PartnerCenterFailure.Is(ex, token))
                     {

@@ -27,6 +27,7 @@ TOKEN = r"[A-Za-z0-9_]{1,512}"
 NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
 INSTALLED = VERSION + r"(?:-dev\.[0-9a-f]{7,40})?"
+STAFF_PREPARATION = "0.4.19"
 ARCHIVE_LIMIT = 512 << 20
 TREE_LIMIT = 1 << 30
 MAX_FILES = 25000
@@ -286,12 +287,17 @@ class GitHub:
 
     def latest(self, installed):
         require(re.fullmatch(INSTALLED, installed), "version")
+        # A refreshed helper on an older installation can read both archive names.
+        # It must still offer the preparation release before the sign-in change.
+        needs_preparation = newer(STAFF_PREPARATION, installed)
         best = None
         for page in range(1, 6):
             releases = self.metadata(f"/releases?per_page=100&page={page}")
             require(isinstance(releases, list) and len(releases) <= 100, "source")
             for release in releases:
                 item = candidate(release, self.token)
+                if item and needs_preparation and newer(item["version"], STAFF_PREPARATION):
+                    continue
                 if item and newer(item["version"], best["version"] if best else installed):
                     best = item
             if len(releases) < 100:
