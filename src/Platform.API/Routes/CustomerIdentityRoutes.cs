@@ -50,7 +50,7 @@ internal static class CustomerIdentityRoutes
         {
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
                 return message(403, "Only partner administrators can review sign-in requests.");
-            return Results.Ok(await db.CustomerIdentities.AsNoTracking().Where(i => i.CustomerId == customerId)
+            return Results.Ok(await SignInAccounts.Identities(db).AsNoTracking().Where(i => i.CustomerId == customerId)
                 .OrderByDescending(i => i.RequestedAt).Select(i => new
                 {
                     i.Id, i.UserId, i.ObjectId, i.DisplayName, i.Email, status = i.Status.ToString(), i.Role, i.MayRequestChanges, revision = CustomerIdentityService.DecisionRevision(i.DecidedAt),

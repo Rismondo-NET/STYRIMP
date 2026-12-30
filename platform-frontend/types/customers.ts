@@ -41,6 +41,9 @@ export type CustomerSummary = {
 }
 
 export type CustomerProvisionedUser = {
+  accountSource?: "guest" | "customer" | null
+  guestSuspended?: boolean | null
+  approvalStatus?: string | null
   userId: string
   entraOid: string
   displayName: string

@@ -134,29 +134,54 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             })
             .ToDictionaryAsync(item => item.UserId, item => item.Role, cancellationToken);
 
-        foreach (var identity in await dbContext.CustomerIdentities.Where(i => i.CustomerId == customerId &&
-            i.UserId != null && (i.GuestKey == null || i.GuestBlocked)).Select(i => new { i.UserId, i.Role }).ToListAsync(cancellationToken))
-            roleLookup[identity.UserId!.Value] = identity.Role ?? string.Empty;
-
         var updatesEnabled = await dbContext.NotificationSettings.Select(s => s.CustomerEnabled).SingleAsync(cancellationToken);
-        var users = await dbContext.Users
-            .Where(user => user.CustomerId == customerId)
-            .OrderBy(user => user.DisplayName)
-            .Select(user => new CustomerProvisionedUser
-            {
-                UserId = user.Id,
-                EntraOid = user.EntraOid,
-                DisplayName = user.DisplayName,
-                Email = user.Email,
-                HasContactEmail = NotificationAddress.IsValid(user.ContactEmail),
-                RequestUpdatesEnabled = updatesEnabled,
-                Role = string.Empty
-            })
-            .ToListAsync(cancellationToken);
+        // Read a guest transfer and its user key in one snapshot, including returns to guest sign-in.
+        var rows = await (from u in dbContext.Users
+                          join i in dbContext.CustomerIdentities on u.Id equals i.UserId into linked
+                          from i in linked.DefaultIfEmpty()
+                          where u.CustomerId == customerId
+                          orderby u.DisplayName, u.Id
+                          select new
+                          {
+                              u.Id, u.HomeTenantId, u.EntraOid, u.DisplayName, u.Email, u.ContactEmail, u.GuestSuspendedAt,
+                              Identity = i == null ? null : new
+                              {
+                                  i.CustomerId, i.TenantId, i.ObjectId, i.GuestKey, i.GuestBlocked, i.GuestHomeTenant, i.Status, i.Role
+                              }
+                          }).ToListAsync(cancellationToken);
 
-        foreach (var user in users)
+        var users = new List<CustomerProvisionedUser>();
+        foreach (var row in rows)
         {
-            user.Role = roleLookup.GetValueOrDefault(user.UserId, string.Empty);
+            var user = new CustomerProvisionedUser
+            {
+                UserId = row.Id, EntraOid = row.EntraOid, DisplayName = row.DisplayName, Email = row.Email,
+                HasContactEmail = NotificationAddress.IsValid(row.ContactEmail), RequestUpdatesEnabled = updatesEnabled,
+                Role = roleLookup.GetValueOrDefault(row.Id, string.Empty)
+            };
+            var identity = row.Identity;
+            if (!Guid.TryParse(customer.TenantId, out var tenant) || tenant == Guid.Empty ||
+                !Guid.TryParse(row.HomeTenantId, out var home) || home != tenant ||
+                identity != null && (identity.CustomerId != customerId || identity.TenantId != tenant))
+            {
+                users.Add(new CustomerProvisionedUser { UserId = row.Id, DisplayName = "Unknown" });
+                continue;
+            }
+            users.Add(user);
+            if (identity == null || identity.GuestKey != null && !identity.GuestBlocked)
+            {
+                if (identity == null || identity.GuestKey == row.EntraOid && identity.GuestHomeTenant == row.HomeTenantId)
+                {
+                    user.AccountSource = "guest";
+                    user.GuestSuspended = row.GuestSuspendedAt != null;
+                }
+            }
+            else if (Guid.TryParse(row.EntraOid, out var oid) && oid == identity.ObjectId)
+            {
+                user.Role = identity.Role ?? string.Empty;
+                user.AccountSource = "customer";
+                user.ApprovalStatus = identity.Status.ToString();
+            }
         }
 
         var syncSummary = await BuildSyncSummaryAsync(customerId, cancellationToken);

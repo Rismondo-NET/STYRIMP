@@ -64,14 +64,14 @@ type Props<T> = {
   opened?: string
 }
 
-export function CopyValue({ value, label }: { value: string; label: string }) {
+export function CopyValue({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const [message, setMessage] = useState("")
   useEffect(() => {
     if (!message) return
     const timer = setTimeout(() => setMessage(""), 3000)
     return () => clearTimeout(timer)
   }, [message])
-  return <button type="button" className={styles.copy} aria-label={`Copy ${label}`} onClick={async () => {
+  return <button type="button" className={showLabel ? `${styles.copy} summary-link` : styles.copy} aria-label={`Copy ${label}`} onClick={async () => {
     try {
       await navigator.clipboard.writeText(value)
       setMessage("Copied")
@@ -79,7 +79,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
       setMessage("Could not copy. Select the text and copy it manually.")
     }
   }}>
-    <Copy size={15} /><span role="status">{message}</span>
+    <Copy size={15} />{showLabel && `Copy ${label}`}<span role="status">{message}</span>
   </button>
 }
 

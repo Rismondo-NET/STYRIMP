@@ -34,8 +34,11 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
 
 - GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
   customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
-  `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. The two attention routes also supply
-  `oldestPendingAt` per customer only to administrators (otherwise null).
+  `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. Optional `clientId` and `appProblem` describe the customer app. Problems are `storage` (no app and no encrypted storage), `missing` or `unreadable`, otherwise null. An installation app can be configured even without encrypted storage.
+  The switch counts all approved and pending links by customer ID, including those with a different tenant. The server checks the approved count again before applying the change. Guest totals, request lists, pending dates and activity require matching tenant IDs by GUID value, so the lists can contain fewer accounts than the totals.
+
+  Each customer can include `hasCustomerAccounts` (at least one approved identity with matching tenant), `hasGuestAccounts` (at least one unsuspended guest with matching home tenant), nullable `lastSignInSeen` (latest customer sign-in attempt including requests) and `lastRequestSeen` (latest request with a successful creation audit event). Both times require the customer and tenant to match. Neither identifies the app, proves portal access or verifies administrator consent.
+  Both attention routes supply `oldestPendingAt` and optional `signInUnavailable` (active customer with sign-in enabled and no readable app) per customer to administrators. Other viewers get null and false respectively.
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
   during a recovery pause return 409. Disabling preserves decisions and guest blocks.
@@ -259,7 +262,7 @@ the number of grants removed during that run. A database trigger clears the gran
 approved and suspended states, including when an older server revokes access.
 Remove all grants and close open requests before downgrading.
 The down migration refuses otherwise and drops closed request history if allowed to proceed.
-Version 0.4.14 does not read the new table.
+Versions before 0.4.18 do not read the new table.
 
 ## Customer portal modules
 
@@ -377,7 +380,7 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/picker` | Same roles. Up to 50 choices (`id`, `name`, `tenantId`, `status`) ordered by name then ID in `{ items, total, counts, nextCursor }`. Optional literal `search` by name or tenant ID (256 characters), `mode` (picker, or commands for words in the name), `cursor`. Invalid or repeated parameters and mismatched cursors return 400. |
 | GET | `/api/v1/admin/customers/directory` | Exact `Partner.Admin`. All compact choices for certificate scopes and customer sign-in settings. |
 | GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
-| GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name and oldest pending access request time, or 404. |
+| GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name, oldest pending access request time and optional `signInUnavailable`, or 404. |
 | GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
@@ -848,7 +851,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 | POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
-| GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |
+| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
 | POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
 
