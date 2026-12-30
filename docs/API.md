@@ -107,16 +107,16 @@ sign-ins leave it unchanged. Reapproval preserves the current contact address. E
 
 Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
 GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
-`lastSignInAt`, `decidedAt` and `guestBlocked`. POST to `/{identityId}/{action}` under this path with
+`lastSignInAt`, `decidedAt`, `guestBlocked`, `mayRequestChanges` and `revision`. POST to `/{identityId}/{action}` under this path with
 `expectedState` copied from the list. Include optional `expectedRevision` from the cross-customer list
-to reject intervening decisions even when the status stayed the same. Success returns 204. Invalid input returns 400 and a stale or
+to reject intervening decisions even when the status stayed the same. It is required together with `mayRequestChanges`, see [Change requests](#change-requests). Success returns 204. Invalid input returns 400 and a stale or
 unavailable change returns 409. Reload the list before trying again.
 
 | Action | Expected state | Additional fields |
 | --- | --- | --- |
-| `approve` | Pending | `role`, optional `guestId` of an existing user of this customer |
+| `approve` | Pending | `role`, optional `guestId` of an existing user of this customer, optional `mayRequestChanges` |
 | `reject` | Pending | |
-| `change-role` | Approved | `role` |
+| `change-role` | Approved | `role`, optional `mayRequestChanges` |
 | `suspend` | Approved | |
 | `reactivate` | Suspended | |
 | `revoke` | Approved or Suspended | |
