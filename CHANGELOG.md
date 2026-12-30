@@ -2,6 +2,14 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.16 · 30.12.2026
+
+### New
+
+- **All three app registrations on one page.** **Settings > App registrations** (before: Client secrets) shows STYRIMP - MSP, STYRIMP - Partner Center and STYRIMP - Customer Portal with what each one does, its client ID, where its secret comes from, when it expires and when it last worked. Apps you already have keep their names in Entra.
+- **Expiry dates for secrets from the installation.** Record or correct the date without changing the secret. Reminders start 30 days before. The installer asks for the dates and refuses nothing if you leave them empty.
+- **A complete guide for each app.** From the first click in Entra to safe replacement of a secret and recovery over SSH, with diagrams. Start with [Register the apps](docs/APP-REGISTRATION.md).
+
 ## 0.4.15 · 30.12.2026
 
 ### New
