@@ -85,6 +85,9 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
     assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px inventory overflow")
   }
+  // The planner of due subscriptions has its own columns. Back to the ordinary list.
+  await visit(page)
+  await count(50)
   await button("Columns")
   await change('select[aria-label="Add column"]', "billing")
   await click('[aria-label="Move up Billing"]')

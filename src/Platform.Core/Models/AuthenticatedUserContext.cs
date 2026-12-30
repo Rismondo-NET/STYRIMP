@@ -119,8 +119,12 @@ public sealed record RenewalSummary(DateOnly Date, int Seats, string State, stri
     public bool ConfirmCancellation { get; init; }
 }
 
+public sealed record RenewalPlan(int? SeatsLastMonth, Guid? OpenRequestId, bool Stale, string? UnavailableReason, DateTimeOffset? SyncedAt);
+
 public class LicenseSubscriptionSummaryItem
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RenewalPlan? RenewalPlan { get; init; }
     public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }
@@ -190,8 +194,12 @@ public sealed record LicenseVerification(string State, DateTimeOffset? ReadAt = 
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool ChecksAgain = false);
 
+public sealed record VisibleLicenseChange(string Observed, DateTimeOffset ReadAt);
+
 public class LicenseCommerceActionSummary
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public VisibleLicenseChange? AlreadyVisible { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LicenseVerification? Verification { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

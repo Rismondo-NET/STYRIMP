@@ -1,13 +1,18 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
+import { useAnswerTime } from "@/lib/server-clock"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import type { OwnershipItem } from "./catalog"
 import { lookupSubscriptions, type SubscriptionSender } from "./subscription-lookup"
 
-type Page = ServerPage<Item> & { current: number }
+/** `returnWindow` comes with the filter "Return window open": the sync the rows belong to, whether it was recent enough, and the server time. */
+type Page = ServerPage<Item> & { current: number; syncedAt?: string | null; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null; readAt?: string | null } }
 type Ownership = { items: OwnershipItem[]; total: number; hasAzurePlan: boolean }
 const defaultSort = { key: "default", descending: false }
+/** Rows of two syncs must not be listed together. */
+const generation = (page: Page) => page.syncedAt ?? page.returnWindow?.syncedAt ?? ""
+const newest = (page: Page) => ({ returnWindow: page.returnWindow, syncedAt: page.syncedAt })
 
 function useRead<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
@@ -28,7 +33,8 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   draftIds: string[], synced?: string | null, send: SubscriptionSender = fetch) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" })
-  const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list })
+  const [serverTime, read] = useAnswerTime(send)
+  const server = useServerPages<Item, Page>(base + "/page", query.toString(), read, { enabled: !!base && list, generation, newest })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()
   if (server.denied && current !== undefined) setCurrent(undefined)
@@ -43,17 +49,21 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   }, [synced])
   const scope = JSON.stringify([base, synced])
   const ownership = useRead<Ownership>(base && !list ? scope : null, async signal => {
-    const response = await send(base + "/ownership", { cache: "no-store", signal })
+    const response = await read(base + "/ownership", { cache: "no-store", signal })
     if (!response.ok) throw new Error()
     const result = await response.json()
     if (!Array.isArray(result?.items)) throw new Error()
     return result
   })
-  const lookup = useRead(base && draftIds.length ? scope + JSON.stringify(draftIds) : null,
-    signal => lookupSubscriptions(base!, draftIds, send, signal))
+  // A live page can see a sync before the header does. Keep that time across filters.
+  const [inventoryAt, setInventoryAt] = useState(0)
+  const latest = Math.max(inventoryAt, Date.parse(server.page?.syncedAt ?? "") || 0)
+  if (latest > inventoryAt) setInventoryAt(latest)
+  const lookup = useRead(base && draftIds.length ? JSON.stringify([base, Math.max(latest, Date.parse(synced ?? "") || 0), draftIds]) : null,
+    signal => lookupSubscriptions(base!, draftIds, read, signal))
   return {
     server: { ...server, nextCursor: server.page?.nextCursor ?? null },
     order: { sort, change: (next?: InventorySort) => setSort(next ?? defaultSort) },
-    current, ownership, lookup,
+    current, ownership, lookup, serverTime,
   }
 }

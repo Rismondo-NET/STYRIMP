@@ -18,6 +18,8 @@ public sealed partial class LicenseCommerceService
         [JsonNumberHandling(JsonNumberHandling.Strict)]
         public long? ExpectedTotal { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RequestedChange? RequestedChange { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public LicenseVerification? Verification { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RenewalOffer? RenewalOffer { get; init; }
@@ -99,16 +101,16 @@ public sealed partial class LicenseCommerceService
             _ => false
         };
 
-    // Existing requests lock the action first. Suspension only locks the customer
-    // (FOR NO KEY UPDATE), so it can finish while a decision waits on another writer.
+    // Requests outside the sync workflow still lock the action first. Suspension
+    // can finish while a decision on one of those requests waits on another writer.
     // FOR SHARE blocks that status change until the request and its audit commit.
-    private async Task<string> LockActiveCustomerAsync(Guid customerId, CancellationToken token)
+    private async Task<Customer> LockActiveCustomerAsync(Guid customerId, CancellationToken token)
     {
         var customer = await dbContext.Customers.FromSql($"SELECT * FROM customers WHERE id = {customerId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(token) ?? throw new KeyNotFoundException();
         if (customer.Status != "active")
             throw new LicenseRequestRejectedException("Requests are unavailable for this customer.", isForbidden: true);
-        return customer.LicensesCommerceMode;
+        return customer;
     }
 
     public async Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input,
@@ -148,9 +150,11 @@ public sealed partial class LicenseCommerceService
         if (shared && buy && title == null)
             throw new LicenseRequestRejectedException("The offer could not be verified. Check the catalogue and try again.");
         await using var tx = shared ? null : await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        if (await LockActiveCustomerAsync(customerId, cancellationToken) != mode)
+        var customer = await LockActiveCustomerAsync(customerId, cancellationToken);
+        if (customer.LicensesCommerceMode != mode)
             throw new LicenseRequestRejectedException("Request settings changed. Reload the page and try again.");
 
+        RequestedChange? change = null;
         long? expectedTotal = null;
         RenewalOffer? renewalOffer = null;
         RenewalSnapshot? renewal = null;
@@ -168,25 +172,28 @@ public sealed partial class LicenseCommerceService
             if (input.ActionType == "change_quantity")
                 expectedTotal = input.RequestedQuantity ?? (long?)subscription!.Quantity + input.RequestedSeatDelta;
             if (!string.IsNullOrWhiteSpace(subscription!.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
-            var id = subscription.PartnerCenterSubscriptionId.ToLowerInvariant();
-            var conflict = await OpenLicenseRequests(customerId).AnyAsync(a =>
-                a.PartnerCenterSubscriptionId!.ToLower() == id && (input.AtRenewal || a.RenewalDate != null), cancellationToken);
+            var open = await OpenLicenseRequests(customerId).Where(a => input.AtRenewal || a.RenewalDate != null)
+                .Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(cancellationToken);
             now = (clock ?? TimeProvider.System).GetUtcNow();
-            if (conflict)
+            if (open.Contains(subscription.PartnerCenterSubscriptionId, PartnerCenterAdapter.SubscriptionIdComparer.Instance))
                 throw new LicenseRequestRejectedException("This subscription already has an open request. Check Orders before requesting another change.");
+            change = RequestedChange.Capture(customer, subscription, input, expectedTotal, now);
             if (input.AtRenewal)
             {
-                var sync = await dbContext.Customers.Where(c => c.Id == customerId)
-                    .Select(c => c.LicensesLastSyncSuccessAt).SingleAsync(cancellationToken);
+                var check = CheckRenewal(subscription, customer.LicensesLastSyncSuccessAt, now, customer.PartnerCenterId, customer.TenantId);
+                if (check.Issue != null) throw new LicenseRequestRejectedException(actor.IsPartnerUser ? check.Issue : CustomerRenewalIssue);
+                if (!RequestedChange.Consistent(subscription, input.TargetOfferId, input.TargetSkuId, input.TermDuration, input.BillingPlan))
+                    throw new LicenseRequestRejectedException("The offer or SKU changed. Remove the draft and add the subscription again.");
                 if (input.ActionType == "change_quantity") renewalOffer = RenewalOffer.From(subscription);
                 confirmCancellation = input.ActionType == "cancel" && subscription.AutoRenewEnabled == false;
-                renewal = RenewalWorkflow.Fresh(sync, now) ? RenewalSnapshot.Read(subscription, input.ActionType == "cancel") : null;
+                renewal = RenewalSnapshot.Read(subscription, input.ActionType == "cancel");
                 RenewalRequestPolicy.Validate(input.ActionType, input.RequestedQuantity, input.RequestedSeatDelta,
                     subscription.Quantity ?? 0, input.RenewalDate, renewal, now, false);
             }
         }
         var metadata = new RequestMetadata
         {
+            RequestedChange = change,
             CommerceMode = mode,
             ExpectedTotal = expectedTotal,
             RenewalOffer = renewalOffer,
@@ -201,7 +208,10 @@ public sealed partial class LicenseCommerceService
         };
         var status = LicenseRequestPolicy.InitialStatus(mode);
         if (status == "approved")
+        {
+            if (change != null) metadata.RequestedChange = change with { ApprovedAt = now };
             metadata.Decisions.Add(new("approve", now, null, "Customer self-service setting", false, null));
+        }
 
         if (renewal != null) status = status == "approved" ? "renewal_approved" : "renewal_pending";
         var action = new LicenseCommerceAction
@@ -253,10 +263,12 @@ public sealed partial class LicenseCommerceService
         AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken)
         => ReadActionsAsync(customerId, actor, azure, null, cancellationToken);
 
-    private async Task<(HashSet<Guid> Unconfirmed, HashSet<Guid> ConfirmCancellation)> RenewalChecksAsync(IEnumerable<LicenseCommerceAction> requests, CancellationToken token)
+    private async Task<(HashSet<Guid> Unconfirmed, HashSet<Guid> ConfirmCancellation, Dictionary<Guid, VisibleLicenseChange> Visible)>
+        RequestChecksAsync(IEnumerable<LicenseCommerceAction> requests, AuthenticatedUserContext actor, CancellationToken token)
     {
+        var visible = await VisibleChangesAsync(requests, actor, token);
         var open = requests.Where(a => a.Status is "renewal_pending" or "renewal_approved").ToDictionary(a => a.Id);
-        if (open.Count == 0) return ([], []);
+        if (open.Count == 0) return ([], [], visible);
         var ids = open.Keys.ToArray();
         var rows = await (from a in dbContext.LicenseCommerceActions.AsNoTracking()
                           join c in dbContext.Customers on a.CustomerId equals c.Id
@@ -281,7 +293,7 @@ public sealed partial class LicenseCommerceService
             else if (action.ActionType == "cancel" && row.Item?.AutoRenewEnabled == false)
                 confirmCancellation.Add(action.Id);
         }
-        return (unconfirmed, confirmCancellation);
+        return (unconfirmed, confirmCancellation, visible);
     }
 
     private async Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ReadActionsAsync(Guid customerId,
@@ -301,9 +313,10 @@ public sealed partial class LicenseCommerceService
                 creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
-        var checks = await RenewalChecksAsync(rows.Select(r => r.action), cancellationToken);
+        var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, cancellationToken);
         return rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.title,
-            !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id))).ToArray();
+            !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id),
+            checks.Visible.GetValueOrDefault(row.action.Id))).ToArray();
     }
 
     public async Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId,
@@ -333,14 +346,15 @@ public sealed partial class LicenseCommerceService
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
 
-        var checks = await RenewalChecksAsync(rows.Select(r => r.action), cancellationToken);
+        var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, cancellationToken);
         var items = new List<PartnerRequestSummary>();
         var finishedCount = 0;
         foreach (var row in rows)
         {
             if (finished.Contains(row.action.Status) && ++finishedCount > limit && row.action.Id != requestId) continue;
             var item = ToSummary<PartnerRequestSummary>(row.action, actor, row.creator, row.title,
-                !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id));
+                !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id),
+                checks.Visible.GetValueOrDefault(row.action.Id));
             item.CustomerName = row.Name;
             items.Add(item);
         }
@@ -348,19 +362,29 @@ public sealed partial class LicenseCommerceService
     }
 
     public async Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId,
-        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken)
+        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null)
     {
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        // Sync locks the customer before recording drift on open renewals.
-        var renewal = await RenewalWorkflow.Open(dbContext).AnyAsync(a => a.CustomerId == customerId && a.Id == actionId, cancellationToken);
-        if (renewal) await LockActiveCustomerAsync(customerId, cancellationToken);
+        // Sync holds the customer lock when it records renewal drift or an observed change.
+        var customerFirst = await dbContext.LicenseCommerceActions.AnyAsync(a => a.CustomerId == customerId && a.Id == actionId &&
+            (a.Status == "renewal_pending" || a.Status == "renewal_approved" ||
+             a.Metadata != null && EF.Functions.JsonExists(a.Metadata, "requestedChange")), cancellationToken);
+        if (customerFirst) await LockActiveCustomerAsync(customerId, cancellationToken);
         var locked = dbContext.LicenseCommerceActions.FromSql($"""
             SELECT * FROM license_commerce_actions WHERE customer_id = {customerId} AND id = {actionId} FOR UPDATE
             """);
         locked = LicenseRequestPolicy.VisibleRequests(locked, actor.CanOpenAzure, azure);
         var action = await locked.SingleOrDefaultAsync(cancellationToken) ?? throw new KeyNotFoundException();
-        if (!renewal) await LockActiveCustomerAsync(customerId, cancellationToken);
+        if (!customerFirst) await LockActiveCustomerAsync(customerId, cancellationToken);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
+        if (decision == "complete" && hintReadAt is { } seen)
+        {
+            var evidence = (await EvidenceForAsync([action], cancellationToken)).SingleOrDefault();
+            if (!LicenseRequestPolicy.IsAdmin(actor) || evidence?.Data.RequestedChange?.MatchedSince is not { } first ||
+                seen < first || !RenewalWorkflow.Fresh(seen, now) ||
+                evidence.Evaluate(now, evidence.Customer.LicensesLastSyncSuccessAt).Hint is not { } hint || seen > hint.ReadAt)
+                throw new RequestConflictException(action.Status);
+        }
         var confirmCancellation = false;
         if (action.Status is "renewal_pending" or "renewal_approved")
         {
@@ -400,6 +424,13 @@ public sealed partial class LicenseCommerceService
             return null;
         }
 
+        if (decision == "approve" && metadata.RequestedChange != null)
+        {
+            var evidence = (await EvidenceForAsync([action], cancellationToken)).SingleOrDefault();
+            metadata.RequestedChange = evidence != null &&
+                evidence.Evaluate(now, evidence.Customer.LicensesLastSyncSuccessAt).Change is { } change
+                ? change with { ApprovedAt = now } : null;
+        }
         var previous = action.Status;
         var name = await dbContext.Users.Where(u => u.Id == actor.UserId).Select(u => u.DisplayName).SingleAsync(cancellationToken);
         metadata.Decisions.Add(new(decision, now, actor.UserId, name, actor.IsPartnerUser, note));
@@ -463,7 +494,7 @@ public sealed partial class LicenseCommerceService
     }
 
     private T ToSummary<T>(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator, string? subscriptionTitle = null,
-        bool confirmed = true, DateTimeOffset? sync = null, bool confirmCancellation = false)
+        bool confirmed = true, DateTimeOffset? sync = null, bool confirmCancellation = false, VisibleLicenseChange? visible = null)
         where T : LicenseCommerceActionSummary, new()
     {
         var metadata = RequestMetadata.ForDisplay(item.Metadata);
@@ -489,6 +520,7 @@ public sealed partial class LicenseCommerceService
         var hideCreator = !actor.IsPartnerUser && creator is not null && creator.CustomerId != item.CustomerId;
         return new()
         {
+            AlreadyVisible = visible,
             Verification = LicenseRequestPolicy.IsAdmin(actor) ? check : null,
             ConfirmedByMicrosoft = !actor.IsPartnerUser && check?.State == "confirmed" ? true : null,
             Renewal = renewal,

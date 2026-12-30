@@ -143,10 +143,10 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             else if (action.RenewalDate <= today)
             {
                 if (Day(sync) < action.RenewalDate) continue;
-                result = Outcome(action, expected, offer, item, sync);
+                result = RenewalWorkflow.Outcome(action, expected, offer, item, sync);
                 // Seen active well after the renewal, so a later end belongs to something else.
                 if (check is { State: "differs", Observed: "Still active" or "Renewed", ReadAt: { } seen } &&
-                    Day(seen) > action.RenewalDate.Value.AddDays(2) && result.State is "pending" or "confirmed")
+                    RenewalWorkflow.ActiveTooLate(action.RenewalDate, seen) && result.State is "pending" or "confirmed")
                     result = new("uncheckable", sync, result.Observed, "The subscription was still active after the renewal. Check its history in Partner Center.");
             }
             else
@@ -154,7 +154,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
 
             if (result == check || JsonNode.Parse(action.Metadata ?? "{}") is not JsonObject metadata) continue;
             // Keep the evidence and its date. Rotate failed detail attempts behind other reads.
-            if (previous == "differs" && !corrected && (result.State == "pending" && result is { MatchesAtLastCheck: false, Observed: not Ended } ||
+            if (previous == "differs" && !corrected && (result.State == "pending" && result is { MatchesAtLastCheck: false, Observed: not RenewalWorkflow.Ended } ||
                 result is { State: "uncheckable", Observed: not "Deleted" }))
             {
                 if (action.RenewalDate is null || action.RenewalDate <= today) continue;
@@ -212,8 +212,6 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
         }, expected);
     }
 
-    private const string Ended = "Ended, waiting for deletion";
-
     private static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.UtcDateTime);
 
     internal static LicenseVerification Scheduled(LicenseCommerceAction action, long? expected, RenewalOffer? offer,
@@ -250,36 +248,5 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
         return matches
             ? new("pending", readAt, observed, "STYRIMP will check again until renewal.", expected, MatchesAtLastCheck: true)
             : new("differs", readAt, observed, "Check the scheduled action and offer in Partner Center.", expected);
-    }
-
-    internal static LicenseVerification Outcome(LicenseCommerceAction action, long? expected, RenewalOffer? offer,
-        LicenseSubscription? item, DateTimeOffset sync)
-    {
-        var target = action.RenewalDate!.Value;
-        var unclear = new LicenseVerification(Day(sync) <= target ? "pending" : "uncheckable", sync,
-            Reason: "Check the subscription history in Partner Center.", ExpectedTotal: expected, ChecksAgain: Day(sync) > target);
-        if (Day(sync) < target || item == null || item.LastSeenAt != sync) return unclear;
-        var cancel = action.ActionType == "cancel";
-        var status = item.Status?.Trim().ToLowerInvariant();
-        if (cancel && status == "active" && Day(sync) > target)
-            return new("differs", sync, "Still active", "Check the cancellation in Partner Center.");
-        // Weeks later another seat count can come from a change made in Partner Center.
-        var late = !cancel && Day(sync) > target.AddDays(7) && item.Quantity != expected;
-        if (!cancel && !late && status == "active" && Day(sync) > target && item.Quantity is > 0 && item.Quantity != expected)
-            return new("differs", sync, $"{item.Quantity} seats", "Check the seat count in Partner Center.", expected);
-        if (!SubscriptionDates.TryCommitment(item, out var start, out var end) || end == null) return unclear;
-        if (cancel && Day(end.Value) == target.AddDays(-1) && (start == null || start == action.RenewalCommitmentStart))
-        {
-            if (status == "deleted") return new("confirmed", sync, "Deleted");
-            if (status is "disabled" or "expired")
-                return new("pending", sync, Ended, "STYRIMP will check the next license sync.");
-        }
-        if (status != "active" || start == null || Day(start.Value) != target || start > sync || Day(end.Value) < Day(sync))
-            return unclear;
-        if (cancel) return new("differs", sync, "Renewed", "Check the renewal in Partner Center.");
-        if (offer == null || RenewalOffer.From(item) is not { } actual || item.Quantity is not > 0 || late) return unclear;
-        return new(offer == actual && item.Quantity == expected ? "confirmed" : "differs", sync,
-            $"{item.Quantity} seats", offer != actual ? "Check the product, term and billing cycle in Partner Center."
-                : item.Quantity != expected ? "Check the seat count in Partner Center." : null, expected);
     }
 }

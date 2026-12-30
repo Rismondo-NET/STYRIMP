@@ -158,7 +158,7 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
   <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. If the last sync is older than 48 hours, STYRIMP asks for a sync instead of showing a window.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
@@ -277,6 +277,25 @@ A customer adds a product or a change to the cart and submits it. It appears in 
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
 </picture>
 
+### Plan upcoming renewals
+
+In the partner console, open **Licenses > Subscriptions > Add filter > Term end** and choose
+30, 60 or 90 days. **Columns** lets you arrange the planner. **End of term** shows the
+scheduled action and check time for visible rows. Each check covers up to 50 subscriptions.
+Narrow the search for more. **Not checked** means a reading expired or the check was
+skipped. Choose **Check again** to refresh the visible rows. If Microsoft asks you to
+wait, the button becomes available when the wait ends. Check **Unknown** in Partner Center.
+
+**Seats last month** shows active seats, including trials, from the last complete sync
+in the previous calendar month. It does not measure usage. **Not recorded** means no
+reliable count was saved.
+
+Follow **View open request** to Orders, or choose **Record renewal request** to review
+the renewal date and current seats. Enter a lower total or choose **Cancellation**.
+Only submitting records a request. Closing the dialog leaves the cart untouched.
+Sync licenses first if the subscription was missing from the last successful sync or
+that sync is over 48 hours old. Suspended customers show the open request status only.
+
 ### Reduce seats or end a subscription at renewal
 
 In **Licenses > Subscriptions**, choose **Request change** on the subscription. In the
@@ -295,8 +314,8 @@ For cancellation at renewal, set the end of term to **Cancel** in Partner Center
 Switching off auto-renew alone can move an eligible subscription to a paid
 [extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
 Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
-there is no monthly plan. The drawer may show **Cancels at term end** for up to
-24 hours before Microsoft switches to the paid term.
+there is no monthly plan. The drawer shows **Cancels at term end** only when
+Microsoft reports an explicit cancellation.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
@@ -306,6 +325,16 @@ to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carrie
 **Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
+
+### Check an approved license change
+
+In **Orders**, open a request marked **Already visible**. **Partner Center already shows
+this change** means a sync after approval found the requested seat count or status.
+Check the value and time before you choose **Mark completed**. For a renewal, the hint
+appears only after the term ends. Add a note if the request needs review.
+
+STYRIMP never marks a request completed for you. If the hint is missing, check Partner
+Center before making a change. The last sync may be too old or the evidence unclear.
 
 ### Check a completed license change
 

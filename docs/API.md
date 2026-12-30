@@ -1052,8 +1052,9 @@ and nullable `reason` explaining an unavailable choice. The renewal date is the 
 inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
 seat subscription with a known auto-renew setting, a product, SKU and availability in
 the offer ID, license billing, a known commitment start and end, a future renewal date
-and a successful license sync within 48 hours. The last stored end alone cannot confirm
-a term. With auto-renew off, only cancellation is available. In that case
+and a successful license sync within 48 hours that included the subscription. The row's
+`lastSeenAt` must match that sync. The last stored end alone cannot confirm a term.
+With auto-renew off, only cancellation is available. In that case
 `renewalRequest` has `possible: false`, the date and optional `cancellationPossible: true`.
 Seat reductions require `possible: true`.
 
@@ -1061,7 +1062,10 @@ For license `change_quantity` (reduce the total to at least one) or `cancel`, su
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
 an immediate request. An open request on that subscription prevents a renewal request.
 An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
-increases at renewal and unsupported actions return 400.
+increases at renewal and unsupported actions return 400. Under the subscription lock the
+server rechecks freshness and consistency of the subscription, customer, offer, product
+and SKU identifiers. Supplied target offer, SKU, term and billing cycle must match the
+current subscription. A mismatch returns 400.
 
 The stored statuses `renewal_pending` and `renewal_approved` count under waiting and approved
 in Orders. Approval moves the former to the latter. Self-service starts approved.
@@ -1079,6 +1083,32 @@ Completion records manual scheduling in Partner Center and returns `executed` wi
 `completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
 No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
 key, includes it automatically when exporting renewals and preserves their stored statuses.
+
+**Approved license changes**
+
+Partner administrators may receive `alreadyVisible` with `observed` (seat count or status)
+and `readAt` (UTC) on an approved request to change seats, cancel, suspend or reactivate.
+The request must record the starting and expected values.
+The last license sync before approval must still show the starting value.
+A complete license sync after approval must show
+the change on that subscription within the same commitment. At renewal, only the outcome
+described below counts. A scheduled action is insufficient.
+
+The server checks the latest inventory on each read. It omits the field after a failed
+sync, after 48 hours, or while the customer, licenses or sync is off. Ambiguous matches,
+competing requests and a value that was reached and lost also rule out a hint.
+There is no hint for purchases, Azure or older requests without a starting value.
+Every successful sync since creation must have checked the request. An earlier completion
+on the subscription must have been confirmed no later than the starting sync. An
+immediate change that could not be checked no longer counts when it was completed more
+than seven days before that sync. Two requests
+for the same renewal cannot both claim its outcome.
+
+The `complete` decision still requires `Partner.Admin`. Orders sends the optional
+`hintReadAt` (UTC) from `alreadyVisible.readAt` when completing from a hint. The server
+checks again under lock. A newer read showing the same change is accepted. Missing or
+changed evidence and a second completion return 409. Omit `hintReadAt` for ordinary
+manual completion. The hint never completes a request or sends mail.
 
 **Checking completed license changes**
 
@@ -1262,7 +1292,7 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 - Admin license console page: `/msp/licenses`
 - Customer license page: `/licenses`
 - Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. Orders appears with either Licenses or Azure enabled. With only Azure enabled, Orders reads the Azure actions list alone. Existing `/azure#requests` links still open the Azure request list. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
-- `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
+- `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below. The value `window` selects active subscriptions from the last complete sync of customers whose sync is at most 48 hours old and whose stored `cancellation_allowed_until_date` is still ahead (see the return window filter under Subscription pages). The same rule applies to the export: only rows that the customer's last complete sync saw, and no date is read for a stale customer. It also requires the exact role `Partner.Admin` and answers 403 otherwise.
 - `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
 - Admin customer proxies:
   - `/api/v1/admin/customers/{id}/licenses/catalog`
@@ -1291,8 +1321,8 @@ These GET routes read the local inventory only. Append each suffix to
 or `/api/v1/customers/{customerId}/licenses/subscriptions` (customer scope and Licenses access).
 All three apply the same Azure visibility as the full subscription list.
 
-- `/page` returns `{ items, total, counts, current, nextCursor }` with up to 50 ordinary subscription
-  summaries. `current` counts all subscriptions except deleted and unlisted ones before filtering.
+- `/page` returns `{ items, total, counts, current, syncedAt, nextCursor }` with up to 50 ordinary subscription
+  summaries. `syncedAt` is the last successful license sync (UTC) or null, also when no row matches. `current` counts all subscriptions except deleted and unlisted ones before filtering.
   `counts` gives `all`, `active`, `suspended` and `deleted` after search and renewal filtering.
   `total` is the count for the selected status. The filters match the partner CSV above, with
   `status=active` by default. Search takes at most 256 characters without control characters.
@@ -1303,6 +1333,35 @@ All three apply the same Azure visibility as the full subscription list.
   comes before "Plan 9". Pass the opaque `nextCursor` as `cursor`
   with the same customer, audience, access, filters and order. A null cursor ends the list.
   Restart from the first page after a 400 for an expired or mismatched cursor.
+  Only the admin page with `renewal=30`, `60` or `90` adds optional `renewalPlan` to each item.
+  Partner administrators keep the planner when the customer's Licenses module is off.
+  `seatsLastMonth` counts active seats including trials in the previous Vienna calendar month's
+  last complete inventory observation. It does not measure usage. Missing, unreadable or
+  departed rows give null. `openRequestId` is the newest open license request for that
+  customer and subscription, or null. Suspended customers have no link and show the open
+  request status in `unavailableReason`. Optional `syncedAt` is the latest successful sync
+  (UTC). `stale` flags a missing sync, one over 48 hours old or a row with a different
+  `lastSeenAt`. Check `unavailableReason` for customer, date or identifier problems alongside
+  `renewalRequest`. The list makes no provider calls. Visible planner rows use the cached
+  admin `reducible-seats` read below, up to 50 attempts per run, two at a time. Readings
+  expire two minutes after `readAt`. A new sync or **Check again** starts a fresh run.
+  A 429 stops the run. Its `Retry-After` applies across planner views, the drawer and the
+  cart. Skipped and expired readings show **Not checked**. Failed checks show **Unknown**.
+  `renewal=window` is the return window filter for the partner route only; the customer route answers 400.
+  It requires the exact role `Partner.Admin` (spelled exactly, casing included); any other role answers 403.
+  It lists every active subscription, Azure plans and legacy subscriptions included, whose stored
+  `cancellationAllowedUntilDate` is later than now, nearest deadline first. A missing, malformed or past
+  date, a status other than active and a subscription without a stored date are left out. The date is
+  never derived. Only the rows of the customer's last complete successful sync count, and only if that
+  sync is at most 48 hours old (a sync in the future does not count), otherwise the list is empty and
+  no date is read. The filter looks at freshness only: a suspended customer or one with automatic sync
+  off still lists its windows when its last sync is fresh, unlike the Attention summary. Only this
+  filter adds the optional `returnWindow` `{ syncNeeded, syncedAt, readAt }`, where `syncNeeded` is true
+  for old data and `readAt` is the server time of the answer. Clients count time from `readAt`, not from their own clock. They stop showing a window at its
+  deadline and after `syncedAt` plus 48 hours, and a read that meets pages of two different `syncedAt` starts again from the first page.
+  The deadline says until when Microsoft allows a cancellation or seat reduction. It does not say how
+  many seats can be returned. Read that with `/reducible-seats`. Deadlines are ordered with their
+  fractional seconds, so a cursor never skips or repeats rows that differ by less than a second.
 - `/lookup?id=…&id=…` accepts 1–50 Partner Center subscription IDs and returns an array of
   visible matching summaries, independent of the current list filters. A failed read leaves
   the saved requests unchecked.
@@ -1353,6 +1412,11 @@ at the displayed times and cannot establish billed charges.
 - `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires Partner.Admin.
 
 Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
+
+The cart and ordinary subscription drawer refresh once at expiry while the tab is visible.
+After that, an expired reading shows **Not checked** until the tab regains focus, becomes
+visible again or the reduction changes. The response `Date` sets the reference time for
+`readAt` and return windows. A 409 notice expires two minutes after receipt.
 
 Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. Neither the subscription list nor the auto-renew flag establishes the end-of-term action. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
 
@@ -1684,6 +1748,7 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for a customer that is not active, has no Licenses module or has automatic license sync off. Otherwise it is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. It has to be at most 48 hours old. If it is older, `syncNeeded` is true, `closing` is empty, no date is read and `count` is an upper bound: the number of active subscriptions whose stored deadline falls on a day that could still be open. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
 

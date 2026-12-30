@@ -94,7 +94,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
         var item = new LicenseSubscription { LastSeenAt = Now, Status = "active", OfferId = offer, TermDuration = term,
             BillingCycle = cycle, Quantity = seats, CommitmentEndAt = Now.AddYears(1).AddDays(-2),
             RawPayload = """{"commitmentStartDate":"2026-03-25","commitmentEndDate":"2027-03-24"}""" };
-        string Check() => LicenseVerificationJob.Outcome(action, 4, original, item, Now).State;
+        string Check() => RenewalWorkflow.Outcome(action, 4, original, item, Now).State;
         Assert.Equal(state, Check());
         item.RawPayload = """{"commitmentStartDate":"2026-03-26","commitmentEndDate":"2027-03-24"}""";
         // Another start cannot confirm the renewal. A wrong seat count is still a difference.
@@ -110,7 +110,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
         Assert.Null(RenewalOffer.From(item));
         var action = new LicenseCommerceAction { ActionType = "change_quantity", RenewalDate = new(2026, 3, 25) };
         var expected = new RenewalOffer("ORIGINAL", "1", "P1Y", "MONTHLY");
-        Assert.Equal("uncheckable", LicenseVerificationJob.Outcome(action, 4, expected, item, Now).State);
+        Assert.Equal("uncheckable", RenewalWorkflow.Outcome(action, 4, expected, item, Now).State);
     }
 
     [Fact]
@@ -656,7 +656,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
         foreach (var (days, state) in new[] { (1, "differs"), (90, "uncheckable") })
         {
             item.LastSeenAt = Now.AddDays(days);
-            Assert.Equal(state, LicenseVerificationJob.Outcome(action, 4, new("PRODUCT", "1", "P1Y", "MONTHLY"), item, item.LastSeenAt).State);
+            Assert.Equal(state, RenewalWorkflow.Outcome(action, 4, new("PRODUCT", "1", "P1Y", "MONTHLY"), item, item.LastSeenAt).State);
         }
     }
 

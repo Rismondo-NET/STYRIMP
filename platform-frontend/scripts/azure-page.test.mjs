@@ -42,6 +42,7 @@ const table = component("licenses/RequestsTable", {
   "@/components/ui/search": component("ui/search", ui),
   "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
   "@/lib/renewal-requests": renewals,
+  "@/lib/server-clock": { useServerNow: () => Date.now() },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
   "./catalog": { findCatalogOfferByAction: () => null },
@@ -240,6 +241,16 @@ test("a decision counts only while the request is unchanged and the right remain
     { ...row, customerId: "b" }]) assert.equal(table.stillOpen([now], row, "delete"), false)
   assert.equal(table.stillOpen([], row, "delete"), false)
   assert.equal(table.stillOpen([row], row, "complete"), false)
+})
+
+test("completion survives a newer matching read but closes if Orders loses the evidence", () => {
+  const request = { id: "seats", customerId: "a", status: "approved", canComplete: true, updatedAt: "2026-12-19T08:13:00Z" }
+  const visible = { ...request, alreadyVisible: { observed: "14 seats", readAt: "2026-12-19T09:00:00Z" } }
+  assert.ok(table.stillOpen([visible], visible, "complete"))
+  assert.ok(!table.stillOpen([request], visible, "complete"))
+  const next = { ...visible, alreadyVisible: { ...visible.alreadyVisible, readAt: "2026-12-19T10:00:00Z" } }
+  assert.ok(table.stillOpen([next], visible, "complete"))
+  assert.ok(!table.stillOpen([{ ...next, alreadyVisible: { ...next.alreadyVisible, observed: "15 seats" } }], visible, "complete"))
 })
 
 test("unknown filters in the address fall back to the open requests", async () => {

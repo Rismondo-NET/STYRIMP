@@ -182,7 +182,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             {
                 Id = Guid.NewGuid(), CustomerId = user.Customer.Id, PartnerCenterSubscriptionId = "item", Status = "active",
                 Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY",
-                TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = DateTimeOffset.UtcNow,
+                TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = user.Customer.LicensesLastSyncSuccessAt!.Value,
+                CommitmentEndAt = new DateTimeOffset(date.AddDays(-1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
                 RawPayload = JsonSerializer.Serialize(new { billingType = "license", commitmentStartDate = date.AddMonths(-12),
                     commitmentEndDate = date.AddDays(-1) })
             });

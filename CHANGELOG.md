@@ -6,6 +6,8 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Renewal planner.** Partner administrators can filter Subscriptions by the next 30, 60 or 90 days, compare active seats with last month, check scheduled changes and open requests, and record a renewal request.
+- **Approved license changes.** Orders shows staff when Partner Center already shows the requested seat count or status. Staff check the value and time before marking the request completed.
 - **Completed license changes.** Orders checks completed requests against Partner Center. Staff can compare the observed value with the request and see differences in Overview. Completion stays manual.
 - **End of term.** Partner administrators can open a subscription to check the scheduled action and returnable seats. Both portals now show auto-renew off without assuming the subscription will stop. You can request cancellation at renewal even with auto-renew off. Orders shows when the schedule last matched. After renewal, STYRIMP waits for a sync showing the requested new term or deletion of the original term. It keeps checking disabled and expired subscriptions. A subscription still active the day after a scheduled cancellation appears in Overview until a check matches. Renewal reminders stop when licenses or license sync is off.
 - **First installation.** Run `sudo ./deploy/install.sh --prepare` to check the VM and print the exact Web addresses for app registration. Setup then asks only for the address, the certificate and the two apps, and fills in the usual defaults. If it is interrupted, run it again to keep your non-secret answers or start over.
@@ -18,6 +20,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
+- **Return windows.** Overview names subscriptions whose cancellation window closes within 48 hours, nearest first, with the deadline in Vienna time and the time of the last sync. **Licenses > Subscriptions** has the filter **Return window open** for all open windows. Neither says how many seats can be returned: prepare a change to read that from Microsoft. Data older than 48 hours asks for a sync instead. Partner administrators only. The update changes no stored data.
 - **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
 
 ### Changed

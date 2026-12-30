@@ -185,6 +185,60 @@ export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
   },
 ]
 
+/** Return windows around the fixed preview time: closing soon, later, far ahead, over, and subscriptions that give none. */
+export const windowSubscriptions: LicenseSubscriptionSummaryItem[] = [
+  ["window-standard", "Microsoft 365 Business Standard", "active", iso(5), 12],
+  ["window-exchange", "Exchange Online (Plan 1)", "active", iso(30), 40],
+  ["window-teams", "Teams Premium", "active", iso(24 * 5), 8],
+  ["window-closed", "Microsoft 365 Apps for business", "active", iso(-3), 25],
+  ["window-suspended", "Project Plan 3", "suspended", iso(4), 3],
+  ["window-deleted", "Visio Plan 2", "deleted", iso(6), 2],
+  ["window-unknown", "Defender for Business", "active", undefined, 14],
+].map(([id, friendlyName, status, until, quantity]) => ({
+  ...previewSubscriptions[0], id: id as string, partnerCenterSubscriptionId: `pc-${id}`, friendlyName: friendlyName as string,
+  skuPartNumber: (friendlyName as string).toUpperCase().replace(/[^A-Z0-9]+/g, "_"), status: status as string, quantity: quantity as number,
+  cancellationAllowedUntilDate: until as string | undefined, termEnd: iso(24 * 300),
+  renewalRequest: { possible: false, date: null, reason: null },
+}))
+
+/** The return windows that the alert summary of one customer reports in the preview, read at the preview time. */
+export function previewReturnWindows(state?: string | null) {
+  if (state === "windows") return { syncNeeded: false, count: 2, syncedAt: "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z",
+    closing: [{ id: "pc-window-standard", until: iso(5), name: "Microsoft 365 Business Standard" }, { id: "pc-window-exchange", until: iso(30), name: "Exchange Online (Plan 1)" }] }
+  if (state === "windows-stale") return { syncNeeded: true, count: 2, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z", closing: [] }
+  return null
+}
+
+/**
+ * Answers of the subscription list for the window filter, with a phase that the browser check changes:
+ * "fresh" lists the open windows, "failed" answers 503 and "stale" says that the sync is too old to tell.
+ */
+export function windowPagesPreview() {
+  let phase = "fresh"
+  let listening = false
+  return async (path: string, init?: RequestInit) => {
+    // Only the browser calls this, so the listener is added on the first read and never while the page renders on the server.
+    if (!listening) {
+      listening = true
+      window.addEventListener("preview-window-phase", event => { phase = (event as CustomEvent<string>).detail })
+    }
+    await Promise.resolve()
+    init?.signal?.throwIfAborted()
+    performance.mark(`${path}#${phase}`)
+    const { pathname } = new URL(path, location.origin)
+    if (pathname.endsWith("/lookup")) return Response.json([])
+    if (phase === "failed") return new Response(null, { status: 503 })
+    const now = Date.UTC(2026, 3, 20, 18)
+    // One window closes a few seconds after the answer, to watch a row leave the list by itself.
+    const closing = { ...windowSubscriptions[0], id: "window-closing", partnerCenterSubscriptionId: "pc-window-closing", friendlyName: "Closing soon", cancellationAllowedUntilDate: "2026-04-20T18:00:06Z" }
+    const open = phase === "stale" ? [] : [...windowSubscriptions, closing].filter(item => item.status === "active" && Date.parse(item.cancellationAllowedUntilDate ?? "") > now)
+      .sort((a, b) => Date.parse(a.cancellationAllowedUntilDate!) - Date.parse(b.cancellationAllowedUntilDate!))
+    return Response.json({ items: open, total: open.length, current: windowSubscriptions.length, counts: { all: open.length, active: open.length, suspended: 0, deleted: 0 }, nextCursor: null,
+      returnWindow: phase === "stale" ? { syncNeeded: true, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z" }
+        : { syncNeeded: false, syncedAt: "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z" } })
+  }
+}
+
 export const inventorySubscriptions = Array.from({ length: 125 }, (_, index) => ({
   ...previewSubscriptions[0],
   id: `inventory-${index}`,
@@ -289,6 +343,9 @@ export const previewActions: LicenseCommerceActionSummary[] = [
 
 /** Requests at renewal in every state the console shows. */
 export const renewalActions: LicenseCommerceActionSummary[] = [
+  { id: "visible-seats", customerId: "cust-1", partnerCenterSubscriptionId: "pc-sub-sketch", actionType: "change_quantity", status: "approved",
+    productTitle: "Fictional Sketch", requestedQuantity: 14, decidedAt: iso(-3), decidedByDisplayName: "Robin Admin",
+    createdAt: iso(-4), updatedAt: iso(-3), providerWriteAttempted: false, alreadyVisible: { observed: "14 seats", readAt: new Date(Date.now() - 3_600_000).toISOString() } },
   { id: "renewal-1", customerId: "cust-1", partnerCenterSubscriptionId: "pc-sub-business-premium", actionType: "change_quantity", status: "renewal_pending",
     productTitle: "Microsoft 365 Business Premium", requestedQuantity: 60, requestedSeatDelta: -8, targetOfferId: "CFQ7TTC0LH18", targetSkuId: "MICROSOFT_365_BUSINESS_PREMIUM",
     confirmationNote: "Eight people left the company in March.", providerWriteAttempted: false, createdByDisplayName: "Ava Richter", createdByEmail: "ava.richter@contoso.example",
@@ -512,9 +569,23 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
   }
 }
 
+export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: LicenseCommerceActionSummary[], active: boolean) {
+  const request = actions.find(action => action.partnerCenterSubscriptionId === item.partnerCenterSubscriptionId &&
+    !["executed", "rejected", "cancelled", "failed"].includes(action.status))
+  const seats = item.id === "sub-business-premium" ? 63 : item.id === "sub-e3" ? 204 : null
+  const date = item.renewalRequest?.date
+  const termEnd = date ? new Date(Date.parse(date + "T00:00:00Z") - 86_400_000).toISOString() : item.termEnd
+  const stale = item.id === "sub-studio"
+  return { ...item, termEnd, lastSeenAt: stale ? iso(-60) : item.lastSeenAt,
+    renewalPlan: { seatsLastMonth: seats, openRequestId: active ? request?.id ?? null : null, stale,
+      unavailableReason: active ? null : request ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer." } }
+}
+
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {
-    endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+    readAt: iso(0), endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
   }
+  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: { state: "change", quantity: 64 }, reported: true, total: 0, windows: [] }
+  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: { state: "renew" }, reported: true, total: 0, windows: [] }
   return { reported: true, total: 0, windows: [] }
 }

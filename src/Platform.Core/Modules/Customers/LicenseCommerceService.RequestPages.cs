@@ -111,11 +111,12 @@ public sealed partial class LicenseCommerceService
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                                   .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
                           }).ToListAsync(token);
-        var checks = await RenewalChecksAsync(rows.Select(r => r.action), token);
+        var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
             var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title,
-                !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id));
+                !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id),
+                checks.Visible.GetValueOrDefault(r.action.Id));
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });
@@ -191,6 +192,7 @@ public sealed partial class LicenseCommerceService
         "status" => LicenseRequestPolicy.WaitingStates.Contains(row.Status) ? "pending_approval" : row.Status,
         "created" => row.CreatedAt.ToString("O"),
         "updated" => row.UpdatedAt.ToString("O"),
+        "actions" when row.AlreadyVisible != null && row.CanComplete => "Mark completed",
         "actions" when row.Renewal != null && row.CanComplete => "Check schedule in Partner Center",
         "actions" => row.CanDecide ? row.Renewal?.State is "needs_review" or "unconfirmed" ? "Reject" : "Approve or reject" : row.CanComplete ? "Order" : row.CanCancel ? "Withdraw" : "",
         _ => throw new ArgumentException("Unknown column.")
