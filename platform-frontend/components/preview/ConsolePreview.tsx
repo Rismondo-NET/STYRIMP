@@ -23,7 +23,7 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, registrationRequest, groups } from "./fixtures"
 import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
@@ -204,7 +204,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
           : state === "catalog-error" && !retriedCatalog ? null : previewCatalog}
-        previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
+        previewFavourites={previewFavourites(`${audience}:${selectedCustomer}`, state)} previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
         shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" /> : null}
         error={state === "error" ? "License data could not be loaded." : null}
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
