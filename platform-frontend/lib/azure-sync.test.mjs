@@ -1,28 +1,33 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { emptyResult, fromLastSuccess, kinds, retryText } from "./azure-sync.ts"
+import { emptyResult, groupFailures, kinds, noUsageHeading, retryLines, retryText, storedFigures } from "./azure-sync.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 
 const states = ["permission", "signin", "temporary", "invalid", "storing", "unknown"]
 const links = ["app-registrations", "permission-guide", "region-settings", "failure-guide"]
+const when = value => "at " + value
 
 test("a sync that worked without usage is told apart from one that never worked and from one with figures", () => {
   assert.equal(emptyResult(syncDemo("nousage")), "reported-none")
   assert.equal(emptyResult(syncDemo("never")), "never")
   assert.equal(emptyResult(syncDemo("ok")), null)
-  assert.equal(emptyResult({ ...syncDemo("permission"), months: [] }), "reported-none")
 })
 
-test("only months of a failed period are marked as the last good figures", () => {
-  assert.deepEqual(["2026-12", "2026-11"].map(m => fromLastSuccess(syncDemo("temporary"), m)), [true, false])
-  assert.deepEqual(["2026-12", "2026-11"].map(m => fromLastSuccess(syncDemo("permission"), m)), [true, true])
-  assert.deepEqual(["2026-12", "2026-11"].map(m => fromLastSuccess(syncDemo("ok"), m)), [false, false])
-  assert.deepEqual(["2026-12", "2026-11"].map(m => fromLastSuccess(syncDemo("off"), m)), [false, false])
-  // An older API names no period: every row is marked.
-  assert.equal(fromLastSuccess({ ...syncDemo("stale") }, "2026-11"), true)
+test("an empty success followed by a failure keeps its success time and carries no failure of its own", () => {
+  const status = syncDemo("nousage-failed")
+  assert.equal(emptyResult(status), "reported-none")
+  assert.equal(status.state, "failed")
+  assert.ok(status.lastSuccessAt)
+  const heading = noUsageHeading(status.lastSuccessAt, when)
+  assert.equal(heading, `The last successful sync on at ${status.lastSuccessAt} returned no usage.`)
+  assert.doesNotMatch(heading, /last sync succeeded/i)
+  assert.match(storedFigures, /^These are the last stored figures\./)
+  assert.doesNotMatch(storedFigures, /\d{4}|last successful/)
+  assert.equal(syncDemo("nousage").failedPeriods.length, 0)
+  assert.equal(syncDemo("nousage").problem, null)
 })
 
-test("every failure state names its kind, one step with a known link, the retry rule and a support line of constants", () => {
+test("every failure state names its kind, one step with a known link and a support line of constants", () => {
   for (const state of states) {
     const { failedPeriods } = syncDemo(state)
     assert.ok(failedPeriods.length, state)
@@ -31,19 +36,36 @@ test("every failure state names its kind, one step with a known link, the retry 
       assert.ok(p.nextStep && links.includes(p.link), state)
       assert.equal(p.needsAction, state !== "temporary")
       assert.match(p.diagnostic, /^STYRIMP [0-9A-Za-z.+-]+; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=\d+$/)
+      assert.equal("month" in p || "retry" in p, false)
     }
   }
 })
 
-test("retry text says that STYRIMP retries by itself, and when", () => {
-  const when = value => "at " + value
-  const daily = retryText({ retry: "daily", nextAttemptAt: "2026-12-27T03:00:00Z" }, when)
-  assert.match(daily, /tries again by itself once a day\. Next attempt at 2026-12-27T03:00:00Z\./)
-  assert.match(daily, /Sync now/)
-  assert.match(retryText({ retry: "backoff", nextAttemptAt: null }, when), /5 minutes up to 4 hours\. At the latest at the daily run, 03:00 UTC\./)
+test("periods with the same code share one explanation and keep one support line each", () => {
+  const both = groupFailures(syncDemo("permission").failedPeriods)
+  assert.equal(both.length, 1)
+  assert.deepEqual(both[0].map(p => p.period), ["current", "last"])
+  assert.equal(new Set(both[0].map(p => p.diagnostic)).size, 2)
+  assert.equal(groupFailures(syncDemo("invalid").failedPeriods).length, 2)
+  assert.equal(groupFailures(syncDemo("temporary").failedPeriods).length, 1)
 })
 
-test("the access kind is never the label of a result without an error", () => {
-  assert.equal(syncDemo("nousage").failedPeriods.length, 0)
-  assert.equal(syncDemo("nousage").problem, null)
+test("retry text says that STYRIMP tries again by itself and names the time, nothing about pauses", () => {
+  const item = { period: "current", category: "access", nextAttemptAt: "2026-12-27T03:00:00Z" }
+  assert.equal(retryText(item, when), "STYRIMP tries again by itself. Next attempt at 2026-12-27T03:00:00Z.")
+  assert.equal(retryText({ ...item, nextAttemptAt: null }, when), "STYRIMP tries again by itself.")
+  assert.doesNotMatch(retryText(item, when), /minutes|hours|once a day|at once/)
+  const other = { ...item, period: "last", nextAttemptAt: "2026-12-26T07:00:00Z" }
+  assert.deepEqual(retryLines([item, { ...item, period: "last" }], when).length, 1)
+  assert.deepEqual(retryLines([item, other], when), [
+    "Current billing period: STYRIMP tries again by itself. Next attempt at 2026-12-27T03:00:00Z.",
+    "Previous billing period: STYRIMP tries again by itself. Next attempt at 2026-12-26T07:00:00Z.",
+  ])
+})
+
+test("an older API shows the message and the next attempt as before and keeps the periods apart", () => {
+  const old = syncDemo("permission").failedPeriods.map(({ period, problem, stage, reason, message, nextAttemptAt }) => ({ period, problem, stage, reason, message, nextAttemptAt }))
+  assert.equal(groupFailures(old).length, 2)
+  assert.equal(retryText(old[0], when), "Next attempt at 2026-12-27T03:00:00Z.")
+  assert.equal(retryText({ ...old[0], nextAttemptAt: null }, when), "")
 })

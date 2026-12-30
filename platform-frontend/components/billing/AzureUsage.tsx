@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { billing, count, date, month } from "@/lib/billing"
 import { buildLinks } from "@/lib/navigation"
 import { sourceLink } from "@/lib/source"
-import { emptyResult, fromLastSuccess, kinds, retryText, type SyncStatus } from "@/lib/azure-sync"
+import { emptyResult, groupFailures, kinds, noUsageHeading, periodName, retryLines, storedFigures, type FailedPeriod, type SyncStatus } from "@/lib/azure-sync"
 import styles from "../azure/Costs.module.css"
 
 const path = billing + "/azure-costs/sync"
@@ -18,19 +18,20 @@ const stages: Record<string, string> = {
 }
 export type { SyncStatus }
 
-function SupportLine({ line }: { line: string }) {
+function SupportLine({ line, period }: { line: string; period?: string }) {
   const [copied, setCopied] = useState("")
   async function copy() {
     try { await navigator.clipboard.writeText(line); setCopied("Copied.") } catch { setCopied("Select the line and copy it manually.") }
   }
   return <div className={styles.support}>
-    <span className={styles.line}>Support line<code>{line}</code></span>
+    <span className={styles.line}>Support line{period && ` · ${period}`}<code>{line}</code></span>
     <Button variant="outline" onClick={() => void copy()}>Copy line</Button>
     <span role="status">{copied}</span>
   </div>
 }
 
-function Failure({ item, preview }: { item: NonNullable<SyncStatus["failedPeriods"]>[number]; preview?: boolean }) {
+function Failure({ group, preview }: { group: FailedPeriod[]; preview?: boolean }) {
+  const item = group[0]
   const links = buildLinks({ variant: "admin", roles: [], preview })
   const targets: Record<string, [string, string]> = {
     "permission-guide": [guide + "#entra-administrator", "Open the permission steps"],
@@ -40,12 +41,12 @@ function Failure({ item, preview }: { item: NonNullable<SyncStatus["failedPeriod
   }
   const target = item.link ? targets[item.link] : undefined
   return <li>
-    <strong>{item.period === "last" ? "Previous billing period" : "Current billing period"} · {stages[item.stage] ?? stages.unknown}</strong>
+    <strong>{group.length > 1 ? "Both billing periods" : periodName(item.period)} · {stages[item.stage] ?? stages.unknown}</strong>
     <span>{item.category ? kinds[item.category] + ". " : ""}{item.message}</span>
     {item.nextStep && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
       {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
-    {item.retry && <span>{retryText(item, value => date(value, true))}</span>}
-    {item.diagnostic && <SupportLine line={item.diagnostic} />}
+    {retryLines(group, value => date(value, true)).map(line => <span key={line}>{line}</span>)}
+    {group.map(p => p.diagnostic && <SupportLine key={p.period} period={group.length > 1 ? periodName(p.period) : undefined} line={p.diagnostic} />)}
   </li>
 }
 
@@ -118,7 +119,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       </div>
       {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.failedPeriods?.length ? <>
         Azure usage could not be updated. Stored estimates are unchanged for the affected period.
-        <ul className={styles.failures}>{status.failedPeriods.map(p => <Failure key={p.period} item={p} preview={preview} />)}</ul></> : status.message}</div>}
+        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} preview={preview} />)}</ul></> : status.message}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
@@ -127,15 +128,15 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       {!status.enabled && <p>Sync is off. Existing estimates stay available.</p>}
       <section><h2>Monthly snapshots</h2>
         {status.months.length > 0 && status.problem && status.enabled && <p className="notice-banner notice-banner-info">
-          These are the last good figures{status.lastSuccessAt ? `. The last successful sync was ${date(status.lastSuccessAt, true)}` : ""}. The newest attempt failed, and STYRIMP did not change the figures of the affected period. Each row shows when it was last updated.</p>}
+          {storedFigures}</p>}
         {!status.months.length ? <div className="empty-panel" role="status">{emptyResult(status) === "reported-none" ? <>
-          <strong>The last sync succeeded on {date(status.lastSuccessAt!, true)}. Microsoft reported no usage.</strong>
+          <strong>{noUsageHeading(status.lastSuccessAt!, value => date(value, true))}</strong>
           <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.nextAttemptAt ? `STYRIMP asks again ${date(status.nextAttemptAt, true)}.` : ""}</p></> :
           "No usage yet. No sync has succeeded, so there are no estimates to show."}</div> :
           <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
             <thead><tr><th>Month</th><th>Data through</th><th>Updated (Vienna time)</th><th>Lines</th><th>Unknown customers</th></tr></thead>
             <tbody>{status.months.map(m => <tr key={m.month}>
-              <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}{fromLastSuccess(status, m.month) && <small>From the last successful sync</small>}</td>
+              <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}</td>
               <td data-label="Data through">{date(m.dataThrough)}</td>
               <td data-label="Updated (Vienna time)">{date(m.syncedAt, true)}</td>
               <td data-label="Lines">{count(m.lineCount)}</td>

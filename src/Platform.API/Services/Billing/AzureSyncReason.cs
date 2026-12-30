@@ -14,7 +14,7 @@ internal static class AzureSyncReason
         ["operation-answer"] = ("operation", "Microsoft's status answer could not be read."),
         ["manifest-link"] = ("manifest", "Microsoft finished the export without a usable link to its file list."),
         ["manifest-answer"] = ("manifest", "The file list of the export is incomplete or could not be read."),
-        ["manifest-tenant"] = ("manifest", "The export belongs to a different partner tenant than the one in Settings."),
+        ["manifest-tenant"] = ("manifest", "The export names a different partner tenant than the one configured for STYRIMP - Partner Center."),
         ["manifest-format"] = ("manifest", "The export uses a file format that STYRIMP does not support."),
         ["manifest-files"] = ("manifest", "The file list has too many files, wrong names or a wrong count."),
         ["manifest-storage"] = ("manifest", "The download address is not a Microsoft storage address."),
@@ -41,8 +41,9 @@ internal static class AzureSyncReason
     /// <summary>
     /// What the administrator can do. Category: "access", "unavailable", "verify", "local" or "unknown".
     /// Link: "app-registrations", "permission-guide", "region-settings" or "failure-guide", resolved by the console.
+    /// Every step names what the code observed and nothing it cannot see.
     /// </summary>
-    internal sealed record Guidance(string Category, bool NeedsAction, string Step, string Link, string Retry);
+    internal sealed record Guidance(string Category, bool NeedsAction, string Step, string Link);
 
     private const string Report = "Copy the support line below and send it to support.";
 
@@ -50,26 +51,29 @@ internal static class AzureSyncReason
     {
         var (_, reason, _) = Describe(problem);
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
-        if (reason is "manifest-expired" or "download-refused" or "download-interrupted")
-            return Wait("unavailable", "Microsoft storage or the file list did not answer in time.", "backoff");
-        if (reason == "manifest-tenant")
-            return new("verify", true, "Compare the partner tenant ID in the settings of STYRIMP - Partner Center with your partner tenant. STYRIMP cannot see which tenant created the export.", "app-registrations", "backoff");
-        if (reason == "row-currency")
-            return new("verify", true, "Compare the partner billing currency in Settings > Region with the currency in your Partner Center billing.", "region-settings", "backoff");
-        return code switch
+        return reason switch
         {
-            "permission" => new("access", true, "Open STYRIMP - Partner Center in App registrations. Check that the application permission PartnerBilling.Read.All is added and that a tenant administrator granted consent. STYRIMP cannot see which of the two Microsoft refused.", "permission-guide", "daily"),
-            "signin" => new("access", true, "Open Settings > App registrations. Check the secret of STYRIMP - Partner Center, its expiry date and the tenant and client ID.", "app-registrations", "daily"),
-            "rejected" => new("access", true, "Check the partner billing currency in Settings > Region. Ask the CSP administrator whether this partner account has Azure usage billing in the public cloud. STYRIMP cannot see which of them applies.", "region-settings", "backoff"),
-            "currency" => new("verify", true, "Check the partner billing currency in Settings > Region, then choose Sync now.", "region-settings", "backoff"),
-            "storing" => new("local", true, "Check the free disk space and the database of this installation, then choose Sync now.", "failure-guide", "backoff"),
-            "temporary" => Wait("unavailable", "Microsoft billing did not answer, or asked STYRIMP to slow down.", "backoff"),
-            "expired" or "failed" => Wait("unavailable", "Microsoft could not complete this export.", "backoff"),
-            "invalid" when reason != null => new("verify", true, "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. " + Report, "failure-guide", "backoff"),
-            _ => new("unknown", true, "STYRIMP does not know the cause. " + Report, "failure-guide", "backoff")
+            "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410, so the export is no longer there. STYRIMP asks for a new one."),
+            "download-refused" => Wait("Microsoft storage answered the download with 403 or 410. STYRIMP asks for a new export with a new access link."),
+            "download-interrupted" => Wait("The transfer from Microsoft storage was interrupted or the storage answered with an error."),
+            "manifest-tenant" => new("verify", true, "The export names a different partner tenant than the one configured for STYRIMP - Partner Center. Compare the partner tenant ID there with your partner tenant, then choose Sync now.", "app-registrations"),
+            "row-currency" => new("verify", true, "The usage lines use a different currency than the partner billing currency in Settings > Region. Compare it with the billing currency of your partner account, then choose Sync now.", "region-settings"),
+            _ => code switch
+            {
+                "permission" => new("access", true, "Microsoft refused the request (HTTP 401 or 403). The usual things to check are the application permission PartnerBilling.Read.All on STYRIMP - Partner Center in App registrations and the administrator consent for it. STYRIMP does not see the reason Microsoft gave. Then choose Sync now.", "permission-guide"),
+                "signin" => new("access", true, "STYRIMP - Partner Center could not sign in. Open Settings > App registrations and check its secret, the expiry date and the tenant and client ID. Then choose Sync now.", "app-registrations"),
+                "rejected" => new("unknown", true, "Microsoft did not accept the usage request (HTTP 400). STYRIMP does not know why. Check the partner billing currency in Settings > Region and whether this partner account is eligible for Azure usage billing in the public cloud, which only your CSP administrator can confirm.", "region-settings"),
+                "currency" => new("verify", true, "Check the partner billing currency in Settings > Region, then choose Sync now.", "region-settings"),
+                "storing" => new("local", true, "Check the free disk space and the database of this installation, then choose Sync now.", "failure-guide"),
+                "temporary" => Wait("Microsoft billing did not answer, answered with an error or asked STYRIMP to slow down."),
+                "expired" => Wait("Microsoft answered 404 or 410 for the export, or it stayed open for more than six hours. STYRIMP asks for a new one."),
+                "failed" => Wait("Microsoft reported that it could not prepare the export."),
+                "invalid" when reason != null => new("verify", true, "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. " + Report, "failure-guide"),
+                _ => new("unknown", true, "STYRIMP does not know the cause. " + Report, "failure-guide")
+            }
         };
-        static Guidance Wait(string category, string what, string retry) =>
-            new(category, false, what + " No action is needed. If it stays for more than a day, copy the support line below and send it to support.", "failure-guide", retry);
+        static Guidance Wait(string what) =>
+            new("unavailable", false, what + " No action is needed. If it stays for more than a day, copy the support line below and send it to support.", "failure-guide");
     }
 
     /// <summary>
@@ -82,7 +86,7 @@ internal static class AzureSyncReason
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
         if (code == "unknown") (stage, reason) = ("unknown", null);
         var when = attempt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm'Z'", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
-        return string.Join("; ", $"STYRIMP {(version != null && System.Text.RegularExpressions.Regex.IsMatch(version, @"\A[0-9A-Za-z][0-9A-Za-z.+-]{0,31}\z") ? version : "unknown")}",
+        return string.Join("; ", $"STYRIMP {(version != null && System.Text.RegularExpressions.Regex.IsMatch(version, @"\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-[0-9A-Za-z.]{1,16})?\z") ? version : "unknown")}",
             "azure-sync", "period=" + (period is "current" or "last" ? period : "unknown"), "stage=" + stage,
             "code=" + code + (reason == null ? "" : ":" + reason), "attempt=" + when,
             "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture));

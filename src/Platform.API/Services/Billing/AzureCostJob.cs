@@ -143,6 +143,16 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
             .Append(Daily(started)).Min();
 
+    /// <summary>
+    /// When the job continues a failed period: at RetryAt, but the daily run at 03:00 UTC clears RetryAt, and never before
+    /// the waiting time Microsoft set. Null when neither is known.
+    /// </summary>
+    internal static DateTimeOffset? NextFor(DateTimeOffset? pollAt, DateTimeOffset? retryAt, DateTimeOffset now)
+    {
+        var retry = retryAt is { } at ? DateTimeOffset.Compare(at, Daily(now)) < 0 ? at : Daily(now) : (DateTimeOffset?)null;
+        return pollAt > retry ? pollAt : retry ?? pollAt;
+    }
+
     private static DateTimeOffset Daily(DateTimeOffset now)
     {
         var next = new DateTimeOffset(now.UtcDateTime.Date.AddHours(3), TimeSpan.Zero);

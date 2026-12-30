@@ -1,8 +1,7 @@
 export type FailedPeriod = {
   period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null
   /** The fields below are absent in answers of an older API. */
-  month?: string; category?: string; needsAction?: boolean; nextStep?: string; link?: string | null
-  retry?: "daily" | "backoff"; failureCount?: number; diagnostic?: string
+  category?: string; needsAction?: boolean; nextStep?: string; link?: string | null; failureCount?: number; diagnostic?: string
 }
 export type SyncStatus = {
   enabled: boolean; state: "off" | "never" | "waiting" | "running" | "ok" | "failed"; stale: boolean; problem: string | null; message: string | null
@@ -13,7 +12,7 @@ export type SyncStatus = {
 
 export const kinds: Record<string, string> = {
   access: "Access to Microsoft is missing or was refused",
-  unavailable: "Microsoft is temporarily unavailable or limiting requests",
+  unavailable: "Microsoft is unavailable, limiting requests or did not keep the export",
   verify: "STYRIMP could not verify the export",
   local: "STYRIMP could not save the usage",
   unknown: "The cause is not known",
@@ -25,16 +24,29 @@ export function emptyResult(status: SyncStatus): "reported-none" | "never" | nul
   return status.lastSuccessAt ? "reported-none" : "never"
 }
 
-/** Figures stay as stored when the newest attempt failed. Rows of an affected month say so. */
-export function fromLastSuccess(status: SyncStatus, month: string) {
-  if (!status.enabled || !status.problem) return false
-  const failed = status.failedPeriods
-  return !failed?.length || failed.some(p => p.month === month || p.month === undefined)
+/** Also true after a later failure, so the sentence names the last successful sync and never "the last sync". */
+export const noUsageHeading = (lastSuccessAt: string, when: (value: string) => string) => `The last successful sync on ${when(lastSuccessAt)} returned no usage.`
+export const storedFigures = "These are the last stored figures. A failed period leaves its stored figures unchanged. Each row shows when it was updated."
+
+export const periodName = (period: FailedPeriod["period"]) => period === "last" ? "Previous billing period" : "Current billing period"
+
+/** Periods that failed with the same code share one explanation. An older API names no category and stays one by one. */
+export function groupFailures(periods: FailedPeriod[]) {
+  const groups = new Map<string, FailedPeriod[]>()
+  for (const p of periods) {
+    const key = p.category ? `${p.problem}:${p.reason ?? ""}` : p.period
+    groups.set(key, [...(groups.get(key) ?? []), p])
+  }
+  return [...groups.values()]
 }
 
 export function retryText(period: FailedPeriod, when: (value: string) => string) {
-  const next = period.nextAttemptAt ? `Next attempt ${when(period.nextAttemptAt)}.` : "At the latest at the daily run, 03:00 UTC."
-  return period.retry === "daily"
-    ? `STYRIMP tries again by itself once a day. ${next} After you fixed it, choose Sync now to try at once.`
-    : `STYRIMP tries again by itself, with pauses that grow from 5 minutes up to 4 hours. ${next}`
+  const next = period.nextAttemptAt ? `Next attempt ${when(period.nextAttemptAt)}.` : ""
+  return period.category ? `STYRIMP tries again by itself. ${next}`.trim() : next
+}
+
+/** One sentence when the periods agree on the time, one per period when they differ. */
+export function retryLines(group: FailedPeriod[], when: (value: string) => string) {
+  if (group.every(p => p.nextAttemptAt === group[0].nextAttemptAt)) return [retryText(group[0], when)]
+  return group.map(p => `${periodName(p.period)}: ${retryText(p, when)}`)
 }

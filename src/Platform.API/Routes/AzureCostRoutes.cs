@@ -45,9 +45,8 @@ public static class AzureCostRoutes
                     var (stage, reason, message) = AzureSyncReason.Describe(x.Problem!);
                     var guide = AzureSyncReason.Guide(x.Problem!);
                     return new { x.Period, problem = AzureSyncReason.Code(x.Problem!), stage, reason, message,
-                        nextAttemptAt = x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt,
-                        month = Regions.Month.AddMonths(x.Period == "last" ? -1 : 0).ToString("yyyy-MM", CultureInfo.InvariantCulture),
-                        category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link, retry = guide.Retry,
+                        nextAttemptAt = AzureCostJob.NextFor(x.PollAt, x.RetryAt, DateTimeOffset.UtcNow),
+                        category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link,
                         failureCount = x.FailureCount,
                         diagnostic = AzureSyncReason.Diagnostic(config["STYRIMP_VERSION"], x.Period, x.Problem!, status.LastAttemptAt, x.FailureCount) };
                 }),

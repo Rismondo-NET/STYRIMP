@@ -9,7 +9,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Customer sign-in on the customer page.** The page of a customer shows whether people sign in with their own account, how many wait for approval, how many are approved, and when a sign-in or request was last seen. Turn it on or off there, copy the consent link and manage the people. **Settings > Customer sign-in** keeps the setup of the app.
 - **Guest or own account at a glance.** People, the customer drawer and the account menu show whether somebody uses a guest account in your tenant or the customer's own account.
 - **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
-- **Azure sync failures say what to do.** **Billing > Azure sync** tells missing access, a failed sign-in, an unavailable Microsoft and an export STYRIMP could not verify apart, names one next step with a link, says whether and when STYRIMP tries again, and offers a support line to copy. The last good figures stay visible with their date. A sync that worked but found no usage says so without claiming that there is none.
+- **Azure sync failures say what to do.** **Billing > Azure sync** tells missing access, a failed sign-in, an unavailable Microsoft and an export STYRIMP could not verify apart, names one next step with a link, shows when STYRIMP tries again by itself, and offers a support line to copy. A failed period leaves its stored figures unchanged. A sync that returned no usage says so without claiming that there is none.
 
 ### Changed
 

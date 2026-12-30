@@ -864,27 +864,45 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Theory]
-    [InlineData("permission", "access", true, "permission-guide", "daily")]
-    [InlineData("permission:manifest-refused", "access", true, "permission-guide", "daily")]
-    [InlineData("signin", "access", true, "app-registrations", "daily")]
-    [InlineData("rejected", "access", true, "region-settings", "backoff")]
-    [InlineData("currency", "verify", true, "region-settings", "backoff")]
-    [InlineData("currency:row-currency", "verify", true, "region-settings", "backoff")]
-    [InlineData("invalid:manifest-tenant", "verify", true, "app-registrations", "backoff")]
-    [InlineData("invalid:manifest-format", "verify", true, "failure-guide", "backoff")]
-    [InlineData("invalid:row-EntitlementId", "verify", true, "failure-guide", "backoff")]
-    [InlineData("invalid", "unknown", true, "failure-guide", "backoff")]
-    [InlineData("storing", "local", true, "failure-guide", "backoff")]
-    [InlineData("temporary", "unavailable", false, "failure-guide", "backoff")]
-    [InlineData("expired:manifest-expired", "unavailable", false, "failure-guide", "backoff")]
-    [InlineData("failed", "unavailable", false, "failure-guide", "backoff")]
-    [InlineData("temporary:download-interrupted", "unavailable", false, "failure-guide", "backoff")]
-    public void Every_failure_names_its_kind_one_next_step_and_when_it_retries(string problem, string category, bool needsAction, string link, string retry)
+    [InlineData("permission", "access", true, "permission-guide")]
+    [InlineData("permission:manifest-refused", "access", true, "permission-guide")]
+    [InlineData("signin", "access", true, "app-registrations")]
+    [InlineData("rejected", "unknown", true, "region-settings")]
+    [InlineData("currency", "verify", true, "region-settings")]
+    [InlineData("currency:row-currency", "verify", true, "region-settings")]
+    [InlineData("invalid:manifest-tenant", "verify", true, "app-registrations")]
+    [InlineData("invalid:manifest-format", "verify", true, "failure-guide")]
+    [InlineData("invalid:row-EntitlementId", "verify", true, "failure-guide")]
+    [InlineData("invalid", "unknown", true, "failure-guide")]
+    [InlineData("storing", "local", true, "failure-guide")]
+    [InlineData("temporary", "unavailable", false, "failure-guide")]
+    [InlineData("expired", "unavailable", false, "failure-guide")]
+    [InlineData("expired:manifest-expired", "unavailable", false, "failure-guide")]
+    [InlineData("expired:download-refused", "unavailable", false, "failure-guide")]
+    [InlineData("failed", "unavailable", false, "failure-guide")]
+    [InlineData("temporary:download-interrupted", "unavailable", false, "failure-guide")]
+    public void Every_failure_names_its_kind_and_one_next_step(string problem, string category, bool needsAction, string link)
     {
         var guide = AzureSyncReason.Guide(problem);
-        Assert.Equal((category, needsAction, link, retry), (guide.Category, guide.NeedsAction, guide.Link, guide.Retry));
+        Assert.Equal((category, needsAction, link), (guide.Category, guide.NeedsAction, guide.Link));
         Assert.Equal(needsAction, !guide.Step.Contains("No action is needed"));
-        Assert.Equal(guide.Category == "unknown", guide.Step.Contains("does not know"));
+    }
+
+    [Theory]
+    [InlineData("expired:download-refused", "403 or 410")]
+    [InlineData("expired:manifest-expired", "404 or 410")]
+    [InlineData("permission", "401 or 403")]
+    [InlineData("permission", "usual things to check")]
+    [InlineData("rejected", "HTTP 400")]
+    [InlineData("rejected", "STYRIMP does not know why")]
+    [InlineData("rejected", "currency")]
+    [InlineData("rejected", "eligible")]
+    [InlineData("invalid:manifest-tenant", "names a different partner tenant")]
+    public void Steps_name_what_the_code_observed(string problem, string text)
+    {
+        Assert.Contains(text, AzureSyncReason.Guide(problem).Step);
+        Assert.DoesNotContain("cannot see which", AzureSyncReason.Guide(problem).Step);
+        Assert.DoesNotContain("did not answer in time", AzureSyncReason.Guide(problem).Step);
     }
 
     [Fact]
@@ -898,12 +916,30 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             var guide = AzureSyncReason.Guide(problem);
             Assert.Contains(guide.Category, kinds);
             Assert.Contains(guide.Link, links);
-            Assert.Contains(guide.Retry, new[] { "daily", "backoff" });
             Assert.False(string.IsNullOrWhiteSpace(guide.Step));
         }
-        // Access is never guessed from anything but a refusal or a failed sign-in.
-        Assert.All(AzureSyncReason.Reasons.Select(x => AzureSyncReason.Guide("invalid:" + x)),
-            x => Assert.NotEqual("access", x.Category));
+        // Access is named only for a refusal or a failed sign-in, never for a rejected request or a bad export.
+        Assert.All(AzureSyncReason.Reasons.Select(x => AzureSyncReason.Guide("invalid:" + x)), x => Assert.NotEqual("access", x.Category));
+        Assert.NotEqual("access", AzureSyncReason.Guide("rejected").Category);
+    }
+
+    [Fact]
+    public void Next_attempt_follows_the_job_before_and_after_the_daily_run_and_never_precedes_microsofts_wait()
+    {
+        static DateTimeOffset At(int day, int hour, int minute = 0) => new(2026, 12, day, hour, minute, 0, TimeSpan.Zero);
+        // Before 03:00 UTC a longer pause ends at the daily run, which clears it.
+        Assert.Equal(At(26, 3), AzureCostJob.NextFor(null, At(26, 6), At(26, 1)));
+        // After 03:00 UTC the next daily run is tomorrow.
+        Assert.Equal(At(27, 3), AzureCostJob.NextFor(null, At(28, 9), At(26, 5)));
+        // A shorter pause still counts.
+        Assert.Equal(At(26, 8), AzureCostJob.NextFor(null, At(26, 8), At(26, 5)));
+        // Microsoft's waiting time survives the daily run, also when it is far later.
+        Assert.Equal(At(26, 20), AzureCostJob.NextFor(At(26, 20), At(26, 8), At(26, 5)));
+        Assert.Equal(At(28, 12), AzureCostJob.NextFor(At(28, 12), At(26, 6), At(26, 1)));
+        // A waiting time that is earlier than the pause changes nothing.
+        Assert.Equal(At(26, 8), AzureCostJob.NextFor(At(26, 6), At(26, 8), At(26, 5)));
+        Assert.Equal(At(26, 6), AzureCostJob.NextFor(At(26, 6), null, At(26, 5)));
+        Assert.Null(AzureCostJob.NextFor(null, null, At(26, 5)));
     }
 
     [Fact]
@@ -931,6 +967,10 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.DoesNotContain("http", line);
         }
         Assert.Contains("STYRIMP unknown;", AzureSyncReason.Diagnostic(hostile, "last", "failed", at, 1));
+        foreach (var version in new[] { "0.4", "1.2.3.4", "01.2.3", "1.2.3+x", "1.2.3-", "1.2.3-" + new string('a', 17), "v1.2.3", "1.2.3\n", "1.2.3-a b", "" })
+            Assert.StartsWith("STYRIMP unknown;", AzureSyncReason.Diagnostic(version, "last", "failed", at, 1));
+        foreach (var version in new[] { "0.4.18", "10.0.0", "0.4.18-rc1", "1.2.3-beta.2" })
+            Assert.StartsWith($"STYRIMP {version};", AzureSyncReason.Diagnostic(version, "last", "failed", at, 1));
         Assert.Contains("code=unknown;", AzureSyncReason.Diagnostic("1.0", "last", hostile, at, 1));
         // A reason that is not on the fixed list is dropped, not echoed.
         Assert.Contains("stage=unknown; code=invalid; attempt", AzureSyncReason.Diagnostic("1.0", "last", "invalid:row-" + hostile, at, 1));
@@ -988,7 +1028,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.Equal(failure != "unavailable", x.GetProperty("needsAction").GetBoolean());
             Assert.Matches(@"\ASTYRIMP unknown; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
                 x.GetProperty("diagnostic").GetString());
-            Assert.Matches(@"\A\d{4}-\d\d\z", x.GetProperty("month").GetString());
+            Assert.False(x.TryGetProperty("month", out _) || x.TryGetProperty("retry", out _));
             Assert.Equal(1, x.GetProperty("failureCount").GetInt32());
         });
         var text = after.GetRawText();

@@ -58,48 +58,46 @@ stored estimates. It leaves Entra consent in place.
 | Waiting for first sync or queued | Allow a worker cycle. Check background jobs if it stays queued. |
 | Syncing | Wait for Microsoft to prepare the export. An interrupted operation resumes automatically. |
 | Up to date | Check the snapshot date and data cutoff for the selected month. |
-| Sync failed, missing permission | Recheck the app ID, Application permission and tenant consent above. Retry after consent takes effect. |
-| Refused sign-in | Verify the partner tenant, integration client ID and current secret. Correct expired credentials and retry. |
-| Not eligible or request not accepted | Check the partner billing currency. Confirm partner type, usage billing and public cloud with the CSP administrator. Consent alone cannot make an account eligible. |
-| No data | Check the partner currency and whether usage exists. A period with no available data can be a successful response. Check again after the next update. |
-| Throttled or temporarily unavailable | Wait for the next attempt. The worker backs off and respects Microsoft's retry interval. |
-| File list | Microsoft finished the export, but its description could not be used: wrong tenant, unknown file format, wrong file count or no Microsoft storage address. Check the partner tenant in Settings. Report the shown reason if it recurs. |
-| Download or File check | A usage file arrived incomplete or damaged. An interrupted transfer continues with the same export at the next attempt. Expired access or a damaged file leads to a new export. Allow the storage addresses in [outgoing connections](INSTALL.md). |
-| Usage lines | One line has a missing or unusable value. The whole period is refused so that no amount is lost silently. Report the shown field name. |
-| Saving | Check the free disk space and the database. |
+| Sync failed | See [When a sync fails](#when-a-sync-fails). |
 | Kept earlier data | The replacement was empty, ended earlier or contained fewer lines for the preceding month. Review the date before using the estimate. |
 | Out of date | Check for a failed or disabled sync. A report warns after 48 hours without a complete successful sync or when the earlier snapshot was kept. |
 
 ## When a sync fails
 
-Each failed period on **Billing > Azure sync** shows four things: the kind of failure, what STYRIMP
-knows about the cause, **one next step** with a link, and whether and when STYRIMP tries again.
-The kind comes from the step that stopped. STYRIMP names a cause only where it saw it.
+Each failed period on **Billing > Azure sync** shows the kind of failure, what STYRIMP observed,
+**one next step** with a link, and the time of the next attempt. STYRIMP names only what it saw.
+When both periods fail with the same code, the page explains it once and keeps one support line
+for each period.
 
-| Kind | Meaning | Next step | Retries by itself |
-| --- | --- | --- | --- |
-| Access to Microsoft is missing or was refused | The app could not sign in, or Microsoft refused the request or the file list. STYRIMP cannot see whether the permission or the consent is missing. | [Entra administrator](#entra-administrator) for a refusal. **Settings > App registrations** for a failed sign-in. **Settings > Region** and your CSP administrator when Microsoft did not accept the request. | Once a day at 03:00 UTC, or at once with **Sync now** after the fix. |
-| Microsoft is temporarily unavailable or limiting requests | Microsoft billing or its storage did not answer, the export expired or Microsoft could not prepare it. | None. | Yes, with pauses from 5 minutes up to 4 hours. Microsoft's own waiting time is respected. |
-| STYRIMP could not verify the export | The format, the file count, a file or a usage line did not match what STYRIMP accepts, or the currency differs. The whole period is refused. | Currency: **Settings > Region**. Other tenant: the partner tenant in the app settings. Everything else: send the support line. | Yes, with the same pauses. A changed Microsoft format will not fix itself. |
-| STYRIMP could not save the usage | Disk or database problem on this installation. | Check free disk space and the database, then **Sync now**. | Yes. |
-| The cause is not known | An unexpected error. | Send the support line. | Yes. |
+| Kind | What STYRIMP observed | Next step |
+| --- | --- | --- |
+| Access to Microsoft is missing or was refused | The app could not sign in, or Microsoft answered 401 or 403 to the request or to the file list. | Refusal: check the permission `PartnerBilling.Read.All` and its consent under [Entra administrator](#entra-administrator). These are the usual causes. STYRIMP does not see the reason Microsoft gave. Sign-in: check the secret, its expiry and the IDs under **Settings > App registrations**. |
+| Microsoft is unavailable, limiting requests or did not keep the export | No answer, an error, a request to slow down, a 404 or 410 for the export, a 403 or 410 from storage, or an interrupted transfer. | None. STYRIMP asks again, with a new export where needed. If it stays for more than a day, send the support line. |
+| STYRIMP could not verify the export | The format, the file count, a file or a usage line did not match what STYRIMP accepts, the export names another partner tenant than the configured one, or the currency differs. The whole period is refused. | Currency: **Settings > Region**. Another tenant: compare the partner tenant ID of STYRIMP - Partner Center in **Settings > App registrations**. Everything else: send the support line. |
+| STYRIMP could not save the usage | Disk or database problem on this installation. | Check free disk space and the database. |
+| The cause is not known | Microsoft did not accept the request (HTTP 400), or an unexpected error. | For a rejected request: check the partner billing currency in **Settings > Region** and ask your CSP administrator whether the partner account is eligible for Azure usage billing in the public cloud. Otherwise send the support line. |
 
-A failed run never changes a snapshot. The last good figures stay in **Monthly snapshots**
-with their date. Rows of an affected month say **From the last successful sync**.
-**Next attempt** shows the time of the next try.
+STYRIMP tries again by itself, and the page shows the time. That time is when the job continues the
+period: the pause after the failure, but not later than the daily run at 03:00 UTC, and never before
+a waiting time that Microsoft set. After you fixed the cause, **Sync now** asks again earlier, but it
+also waits for a waiting time that Microsoft set.
 
-**The sync worked, but Microsoft reported no usage.** The page then says that the last sync
-succeeded, when, and that Microsoft reported no usage. This is not proof that there is none:
-STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned
-nothing for another reason. STYRIMP draws no conclusion about permissions from an empty
-answer. A refusal by Microsoft appears as a failure. Compare with Azure usage in Partner Center.
+A failed period leaves its snapshot unchanged. **Monthly snapshots** keep the last stored figures,
+and each row shows when it was updated.
+
+**The sync worked, but Microsoft reported no usage.** The page then says that the last successful
+sync on a date returned no usage, also when a later attempt failed. This is not proof that there
+is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned
+nothing for another reason, and draws no conclusion about permissions from it. A refusal by
+Microsoft appears as a failure. Compare with Azure usage in Partner Center.
 
 **Support line.** Each failure shows one line to copy, for example
 `STYRIMP 0.4.18; azure-sync; period=last; stage=manifest; code=invalid:manifest-format; attempt=2026-12-26T03:08Z; failures=3`.
-It holds only the product version, the period, the stage, the fixed code, the time of the
-newest attempt in UTC (the time of the failure itself is not stored per period) and the number of failures of this
-period in a row. It never holds anything that Microsoft sent, an address, a tenant, customer or
-operation ID, a token or an amount.
+It holds only the product version (in the form `1.2.3`, optionally with a short suffix such as
+`-rc1`, otherwise `unknown`), the period, the stage, the fixed code, the time of the newest attempt
+in UTC (STYRIMP does not store the time of each period's failure) and the number of failures of this period in a row.
+It never holds anything that Microsoft sent, an address, a tenant, customer or operation ID, a
+token or an amount.
 
 ## Reading the numbers
 
