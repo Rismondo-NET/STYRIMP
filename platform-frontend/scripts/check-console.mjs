@@ -22,6 +22,7 @@ import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
 import { checkFavourites } from "./check-favourites.mjs"
+import { checkSecurityChecks } from "./check-security-checks.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -303,6 +304,7 @@ await withPreview(async newTab => {
   await checkSeatComparison(other)
   await checkFavourites(other)
   await checkPartnerInvoices(other)
+  await checkSecurityChecks(other)
   await checkAccounting(other)
   await checkQuotations(other)
   await checkDiscovery(other)

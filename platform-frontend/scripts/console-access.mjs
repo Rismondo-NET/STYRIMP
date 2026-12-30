@@ -55,7 +55,7 @@ function answer(request, response) {
   if (url.pathname === `/api/v1/admin/billing/customers/${customer}`) return send(503, {})
   if (url.pathname === "/api/v1/admin/billing/lists") return send(200, { uploads: [], countries: [], month: "2026-01" })
   if (url.pathname === "/api/v1/admin/client-secrets") return send(200, { credentials: [], rotationEnabled: false, revision: "test" })
-  if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
+  if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|security-checks|billing\/settings)$/.test(url.pathname))
     return send(503, {})
   if (state.moduleReadFailed && url.pathname === `/api/v1/customers/${customer}/modules`) return send(503, {})
   if (url.pathname.endsWith("/modules")) return send(200, [...Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })),
@@ -159,7 +159,7 @@ test("a guest suspension explains the refusal from either portal and after sign-
   }
 })
 
-const adminPages = ["overview", "orders", "change-requests", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
+const adminPages = ["overview", "orders", "change-requests", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "security-checks", "updates"].map(page => "settings/" + page)]
 for (const path of adminPages) test(`a partner whose role was removed opens /msp/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
   const page = await get(`/msp/${path}`)
