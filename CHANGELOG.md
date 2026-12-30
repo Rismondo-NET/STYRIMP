@@ -16,6 +16,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Before updating**, check that MSP and Partner Center use the same partner directory. If you changed the MSP app, [reload the installed services](docs/APP-MSP.md#change-the-msp-app-on-the-installed-version) before signing in again. Existing sessions must prove membership. Removing an old customer link requires a new staff sign-in.
 - **Restore and rollback.** Use the installed restore script. A restored database can still restart after a failed update with the same MSP app and tenant. It still needs a staff check for the next update if the backup predates the switch.
 - **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0421-or-later). Rolling back to 0.4.19 or 0.4.20 reopens guest sign-in.
+- **Check manifest sorts its findings.** The result says what blocks sign-in, shows the `acct` staff check on its own for the MSP app and lists everything that works today as recommendations. OpenID Connect permissions, an additional address or the implicit grant no longer count as faults.
 
 ## 0.4.20 · 30.12.2026
 

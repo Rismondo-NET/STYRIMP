@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus } from "@/types/client-secrets"
-import { checkManifest, graphScopes, manifestLimit, oversized, roles, type Report } from "@/lib/client-secrets/manifest"
+import { checkManifest, graphScopes, manifestLimit, oversized, roles, summarize, type Report } from "@/lib/client-secrets/manifest"
 import styles from "./RegistrationGuide.module.css"
 
 type Props = {
@@ -37,7 +37,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
   if (partner) return [register,
     { title: "Check app-only access", content: <>
       <p>App management registers the web app. Keep its generated settings. STYRIMP needs no redirect, exposed scope, app roles, delegated permissions or Entra consent for Partner Center.</p>
-      <p>Only for Azure costs, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator grants consent in the partner directory.</p>
+      <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator grants consent in the partner directory.</p>
       <Value label="Optional application permission" value="PartnerBilling.Read.All" />
     </> },
     { title: "Enter the key in STYRIMP", content: <>
@@ -123,12 +123,7 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
       if (current === pending.current) setReport({ rows: [], error: "Cannot read this file. Download the manifest again." })
     }
   }
-  const rows = report && !report.error ? report.rows : []
-  const matches = rows.filter(row => row.status === "Matches")
-  const count = (status: string) => rows.filter(row => row.status === status).length
-  const [changes, separate, hints] = groups.map(([status]) => count(status))
-  const summary = [`${changes || "No"} ${changes === 1 ? "change" : "changes"} needed`, separate && `${separate} to check separately`,
-    hints && `${hints} ${hints === 1 ? "hint" : "hints"}`].filter(Boolean).join(" · ")
+  const result = report && !report.error ? summarize(report, app.key) : undefined
   return <div className={styles.checker}>
     <div className={styles.body}>
       <p>In Entra ID &gt; App registrations, open the app’s Manifest and download Microsoft Graph JSON. The check runs here in your browser. Nothing is sent or saved. It compares configuration only and cannot verify access.</p>
@@ -148,22 +143,22 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
       <div role="status">
         {report?.warning && <p className="notice-banner notice-banner-warning">{report.warning}</p>}
         {report?.error ? <p className="field-error-text">{report.error}</p>
-          : report ? <h4>{summary}</h4> : <p className={styles.empty}>The result appears here after you paste or choose a manifest.</p>}
+          : result ? <h4>{result.headline}</h4> : <p className={styles.empty}>The result appears here after you paste or choose a manifest.</p>}
       </div>
-      {groups.map(([status, title]) => {
-        const found = rows.filter(row => row.status === status)
-        return !!found.length && <section key={status}>
-          <h4 className={status === "Needs a change" ? "field-error-text" : undefined}>{title}</h4>
-          <dl className={styles.findings}>{found.map(row => <div key={row.name + row.detail}><dt>{row.name}</dt><dd>{row.detail}</dd></div>)}</dl>
-        </section>
-      })}
-      {!!matches.length && <details><summary>{matches.length} {matches.length === 1 ? "setting matches" : "settings match"}</summary>
-        <ul>{matches.map(row => <li key={row.name}>{row.name}</li>)}</ul></details>}
+      {result?.groups.map(group => <section key={group.level} data-level={group.level} aria-label={group.title}>
+        <h4 className={group.level === "blocks" ? styles.blocks : undefined}>{group.title} · {group.rows.length}</h4>
+        <p className={styles.intro}>{group.intro}</p>
+        <dl className={styles.findings}>{group.rows.map(row => <div key={row.name + row.detail}><dt>{row.name}</dt><dd>{row.detail}</dd></div>)}</dl>
+      </section>)}
+      {!!result?.separate.length && <section aria-label="Check separately">
+        <h4>Check separately</h4>
+        <dl className={styles.findings}>{result.separate.map(row => <div key={row.name + row.detail}><dt>{row.name}</dt><dd>{row.detail}</dd></div>)}</dl>
+      </section>}
+      {!!result?.matches.length && <details><summary>{result.matches.length} {result.matches.length === 1 ? "setting matches" : "settings match"}</summary>
+        <ul>{result.matches.map(row => <li key={row.name}>{row.name}</li>)}</ul></details>}
     </div>
   </div>
 }
-
-const groups = [["Needs a change", "Needs a change"], ["Check separately", "Check separately"], ["Hint", "Hints"]] as const
 
 export default function RegistrationGuide(props: Props) {
   const [view, setView] = useState<"guide" | "check">()

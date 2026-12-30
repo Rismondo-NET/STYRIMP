@@ -9,16 +9,27 @@ export const graphScopes = {
   offline_access: "7427e0e9-2fba-42fe-b0c0-848c9e6a8182", // Public Microsoft permission ID, gitleaks:allow
 }
 const graph = "00000003-0000-0000-c000-000000000000"
+const azureAdGraph = "00000002-0000-0000-c000-000000000000" // Windows Azure Active Directory, Microsoft Learn: Azure AD Graph permissions
 const billing = "7c3e1994-38ff-4412-a99b-9369f6bb7706"
 const billingDelegated = "8804798e-5934-4e30-8ce3-ef88257cecd4"
 const userRead = "e1fe6dd8-ba31-4d61-89e7-88639da4683d"
+const userInvite = "63dd7cd9-b489-4adf-a28c-ac38b9a0f962" // Delegated User.Invite.All, Microsoft Graph permissions reference
 const auth = "Authentication > Web"
 const permissions = "API permissions"
 export const oversized = "The manifest exceeds 1 MiB. Choose a smaller JSON file."
 const download = "Open Entra ID > App registrations > your app > Manifest and download the Microsoft Graph JSON."
+const others = " Check other uses of this app before you change it."
 
-type Row = { status: "Matches" | "Needs a change" | "Check separately" | "Hint"; name: string; detail: string }
-export type Report = { error?: string; warning?: string; rows: Row[] }
+/**
+ * Where a finding belongs. "blocks" and "staff" (the acct claim of the MSP app) are what makes sign-in fail.
+ * "review" is the customer app listing permissions every customer would grant. "recommended" is advice.
+ * "separate" is what a manifest cannot show.
+ */
+export type Level = "blocks" | "staff" | "review" | "recommended" | "matches" | "separate"
+/** `unchecked` names what a finding depends on and the manifest cannot show. The headline then never promises success. */
+export type Row = { level: Level; name: string; detail: string; unchecked?: string }
+/** `incomplete` lists what could not be compared. The result is then never an all-clear. */
+export type Report = { error?: string; warning?: string; incomplete?: string[]; rows: Row[] }
 type Fields = Record<string, unknown>
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value)
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -59,6 +70,19 @@ function addressIssue(value: unknown, expected: string[]) {
   return "Different host or port"
 }
 
+const extraAddress: Record<string, string> = {
+  "Wildcard": "A wildcard accepts more sign-in responses than STYRIMP needs.",
+  "HTTP instead of HTTPS": "An http address is not encrypted.",
+  "Trailing slash": "STYRIMP uses the address without the final slash.",
+  "Invalid address": "An entry is not an address.",
+}
+
+// Entra matches a callback address exactly. This finds an entry that looks like it, only to say that it does not count.
+function resembles(address: unknown, uri: string) {
+  const plain = (value: string) => value.replace(/^https?:\/\//i, "").toLowerCase()
+  return typeof address === "string" && address !== uri && plain(address).startsWith(plain(uri).split("/")[0].replace(/:\d+$/, ""))
+}
+
 export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" | "clientId">, redirects: string[]): Report {
   const rows: Row[] = []
   if (text.length > manifestLimit || new TextEncoder().encode(text).length > manifestLimit) return { rows, error: oversized }
@@ -70,102 +94,225 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     return { rows, warning, error: "This is the older Azure AD Graph format. " + download }
   if (!("appId" in m || "signInAudience" in m || "api" in m || "web" in m)) return { rows, warning, error: download }
 
-  function rule(name: string, matches: boolean, problem: string, where: string) {
-    rows.push({ name, status: matches ? "Matches" : "Needs a change", detail: matches ? "" : problem + " · " + where })
+  const incomplete: string[] = []
+  const add = (level: Level, name: string, detail: string, unchecked?: string) => { rows.push({ level, name, detail, ...(unchecked && { unchecked }) }) }
+  /** A setting that matches is listed as such, otherwise it lands in the given group. */
+  function rule(level: Level, name: string, matches: boolean, problem: string) {
+    if (matches) add("matches", name, "")
+    else add(level, name, problem)
   }
-  function note(name: string, detail: string, status: "Hint" | "Check separately" = "Check separately") {
-    rows.push({ name, detail, status })
-  }
+  const claimEntries = (token: string) => objects(object(m.optionalClaims) && m.optionalClaims[token])
+  const hasProperty = (item: Fields, property: string) => array(item.additionalProperties).includes(property)
   const id = guid(m.appId)
   const customer = app.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
   const partner = app.key === "PARTNER_CENTER_CLIENT_SECRET"
   const audience = ["AzureADMyOrg", "AzureADMultipleOrgs", "AzureADandPersonalMicrosoftAccount", "PersonalMicrosoftAccount"]
     .find(value => value === m.signInAudience) || "Missing or unknown"
-  if (app.clientId || !id) rule("Application ID", !!id && id === app.clientId?.toLowerCase(),
-    (id || "Missing or invalid") + ". Expected " + (app.clientId || "a client ID") + ". Check the selected app.", "Overview")
-  else note("Application ID", "No client ID saved yet. Compare Overview with Settings > Customer sign-in.")
+  if (app.clientId) rule("blocks", "Application ID", !!id && id === app.clientId.toLowerCase(),
+    "The Application (client) ID in this file is not the one saved in STYRIMP (" + app.clientId +
+    "). You may have downloaded another app’s manifest. Compare Overview.")
+  else {
+    incomplete.push("client ID could not be compared")
+    add("separate", "Application ID", "No client ID is saved, so the file could not be compared with the app in STYRIMP. " +
+      (customer ? "Customer sign-in stays off until the app is saved in Settings > Customer sign-in. Compare Overview there." : "Compare Overview with the card in Settings > App registrations."))
+  }
   const access = objects(m.requiredResourceAccess).flatMap(resource =>
     objects(resource.resourceAccess).map(item => ({ resource: guid(resource.resourceAppId), id: guid(item.id), type: item.type })))
   const requested = (resource: string, permission: string, type: string) => !!resource && !!permission &&
     access.some(item => item.resource === resource && item.id === permission && item.type === type)
   if (partner) {
-    note("Account type", audience + ". Keep the account type created by Partner Center. Verify the App ID under App management.")
+    add("separate", "Account type", audience + ". Keep the account type created by Partner Center. Verify the App ID under App management.")
     if (access.some(item => item.id === billing || item.id === billingDelegated))
-      rule("PartnerBilling.Read.All", requested(graph, billing, "Role"), "Wrong API or type. Choose Microsoft Graph > Application for Azure costs.", permissions)
-    else note("Azure costs", "PartnerBilling.Read.All is absent. Add Microsoft Graph > Application in API permissions only for Azure costs.", "Hint")
-    note("Partner Center access", "Check the web app and key in App management. No delegated permission or redirect is required.")
+      rule("recommended", "PartnerBilling.Read.All", requested(graph, billing, "Role"),
+        "Only Azure usage and the Microsoft invoice import are affected: they cannot be read with this entry. Partner Center licenses and devices keep working. Choose Microsoft Graph > Application permissions in " + permissions + "." + others)
+    else add("separate", "Azure usage and invoices", "PartnerBilling.Read.All is absent. Add Microsoft Graph > Application in API permissions only for Azure usage or the Microsoft invoice import.")
+    add("separate", "Partner Center access", "Check the web app and key in App management. No delegated permission or redirect is required.")
   } else {
-    const expected = customer ? "AzureADMultipleOrgs" : "AzureADMyOrg"
-    rule("Account type", audience === expected, audience + ". Expected " + expected + ".", "Manifest > signInAudience")
+    // customer: the code signs in at the /organizations endpoint and refuses personal accounts itself.
+    // MSP: the code signs in at the partner directory's own endpoint and checks the directory of every sign-in.
+    const ok = customer ? audience === "AzureADMultipleOrgs" : audience === "AzureADMyOrg"
+    // Microsoft: apps that support both personal accounts and Entra ID cannot use optional claims, and STYRIMP needs acct.
+    const works = !customer && audience === "AzureADMultipleOrgs"
+    const personalToo = audience === "AzureADandPersonalMicrosoftAccount"
+    if (ok) add("matches", "Account type", "")
+    else if (works) add("recommended", "Account type",
+      "This app also accepts accounts of other directories. STYRIMP signs in at your partner directory and checks the directory of every sign-in, so this is no fault. Choose single tenant." + others)
+    else if (personalToo) add("blocks", "Account type",
+      "This app accepts personal Microsoft accounts together with work or school accounts. Microsoft does not support optional claims for such apps, and STYRIMP needs the acct claim. " +
+      (customer ? "Choose work or school accounts in any organizational directory (multitenant)." : "Choose single tenant.") + " In Manifest, signInAudience.")
+    else add("blocks", "Account type", audience + ". " + (customer
+      ? "Customers sign in from their own directories. Choose work or school accounts in any organizational directory (multitenant)."
+      : "Staff sign in at the partner directory. Choose single tenant.") + " In Manifest, signInAudience.")
     const web = object(m.web) ? m.web : {}
     const addresses = array(web.redirectUris)
-    if (!redirects.length) note("Web redirects", "Console address unavailable. Check Settings > General.")
-    for (const uri of redirects) rule(uri, addresses.includes(uri), "Missing Web address. Add the exact address above.", auth)
-    const extras = new Set(addresses.filter(uri => !redirects.includes(uri as string)).map(uri => addressIssue(uri, redirects)))
-    for (const reason of extras) {
-      if (reason === "Different host or port" || reason === "Different path or suffix" || reason === "Trailing slash" && redirects.every(uri => addresses.includes(uri)))
-        note("Extra Web address", reason + ". Review other uses before removing it in Authentication > Web.", "Hint")
-      else rule("Web redirect", false, reason + ". Use the exact HTTPS callback without a wildcard or final slash.", auth)
+    const platforms = [m.spa, m.publicClient].flatMap(platform => object(platform) ? array(platform.redirectUris) : [])
+    // Without the expected addresses nothing can be called missing or additional.
+    if (!redirects.length) incomplete.push("callback addresses not checked")
+    if (!redirects.length) add("separate", "Web redirects", "Console address unavailable. The callback and additional addresses were not checked. Check Settings > General, then check the manifest again.")
+    for (const uri of redirects) {
+      if (addresses.includes(uri)) { add("matches", uri, ""); continue }
+      add("blocks", uri, "Required callback address is missing. Add exactly this address in " + auth + "." +
+        (addresses.some(address => resembles(address, uri)) ? " A similar address is listed, but Entra compares exactly, so it does not count." : "") +
+        (platforms.includes(uri) ? " It is listed under another platform, which does not work for this sign-in." : ""))
     }
-    if ([m.spa, m.publicClient].some(platform => object(platform) && array(platform.redirectUris).length))
-      if (customer) rule("Other platforms", false, "SPA or public client addresses are present. They work without the secret. Remove them. Every customer consents to this app.", "Authentication")
-      else note("Other platforms", "SPA or public client addresses are present. STYRIMP uses Authentication > Web.", "Hint")
+    for (const reason of new Set(!redirects.length ? [] : addresses.filter(uri => !redirects.includes(uri as string)).map(uri => addressIssue(uri, redirects))))
+      add("recommended", "Additional address", reason + ". " + (extraAddress[reason] ?? "STYRIMP does not use it.") +
+        " It does not replace a required callback. Remove it in " + auth + " if nothing else uses it." + others)
+    if (platforms.length) add("recommended", "SPA and mobile addresses",
+      "Addresses under Single-page application or Mobile and desktop are present. STYRIMP signs in under Web with its secret. " +
+      (customer ? "Remove them: every customer consents to this app, and these platforms work without the secret." : "STYRIMP does not need them.") + others)
     const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
     const off = (flag: unknown) => flag == null || flag === false
-    rule("Implicit grant", off(implicit.enableAccessTokenIssuance) && off(implicit.enableIdTokenIssuance),
-      "Enabled or invalid. Clear both implicit grant boxes.", "Authentication")
-    rule("Public client flows", off(m.isFallbackPublicClient), "Enabled or invalid. Set Allow public client flows to No.", "Authentication")
+    rule("recommended", "Implicit grant", off(implicit.enableAccessTokenIssuance) && off(implicit.enableIdTokenIssuance),
+      "Access or ID tokens are issued straight from the sign-in page. STYRIMP uses the code flow and does not need it. Clear both boxes in Authentication." + others)
+    rule("recommended", "Public client flows", off(m.isFallbackPublicClient),
+      "Allow public client flows is Yes. It permits flows without a secret, such as device code. STYRIMP does not need it. Set it to No in Authentication." + others)
     const api = object(m.api) ? m.api : {}
     const version = api.requestedAccessTokenVersion
-    rule("Access token version", customer ? version === 2 : version == null || version === 1 || version === 2,
-      (version == null ? "Default" : version === 1 ? "Version 1" : "Invalid version") + ". Expected " + (customer ? "2" : "null, 1 or 2") + ".", "Manifest > api.requestedAccessTokenVersion")
+    const versionText = version == null ? "Default (version 1)" : version === 1 ? "Version 1" : version === 2 ? "Version 2" : "An invalid version"
+    rule("blocks", "Access token version", customer ? version === 2 : version == null || version === 1 || version === 2,
+      versionText + ". " + (customer ? "STYRIMP refuses customer tokens that are not version 2.0. In Manifest, set api.requestedAccessTokenVersion to 2."
+        : "Leave it at null, 1 or 2. In Manifest, check api.requestedAccessTokenVersion."))
     const uri = "api://" + (app.clientId || id)
-    rule("Application ID URI", !!(app.clientId || id) && array(m.identifierUris).includes(uri),
-      "Missing or different. Use " + (app.clientId || id ? uri : "api:// followed by the client ID") + ".", "Expose an API")
+    rule("blocks", "Application ID URI", !!(app.clientId || id) && array(m.identifierUris).includes(uri),
+      "Missing. STYRIMP asks Entra for " + (app.clientId || id ? uri + "/access_as_user" : "api:// followed by the client ID and /access_as_user") +
+      ". In Expose an API, set the Application ID URI to " + (app.clientId || id ? uri : "api:// followed by the client ID") + ".")
     const scopes = objects(api.oauth2PermissionScopes).filter(scope => scope.value === "access_as_user")
     const scope = scopes[0]
-    rule("access_as_user", scopes.length === 1 && !!guid(scope.id) && scope.isEnabled === true && scope.type === "Admin",
-      (!scope ? "Missing" : scopes.length > 1 ? "Duplicate" : scope.isEnabled !== true ? "Disabled" : scope.type !== "Admin" ? "Wrong consent type" : "Invalid scope ID") +
-      ". Use one enabled access_as_user scope with Admins only.", "Expose an API")
-    const claims = objects(object(m.optionalClaims) && m.optionalClaims.accessToken).map(item => item.name)
+    const scopeUsable = scopes.length === 1 && !!guid(scope.id) && scope.isEnabled === true
+    rule("blocks", "access_as_user", scopeUsable,
+      (!scope ? "Missing" : scopes.length > 1 ? "Duplicate" : scope.isEnabled !== true ? "Disabled" : "Invalid scope ID") +
+      ". STYRIMP asks for this scope at every sign-in. In Expose an API, keep one enabled scope named access_as_user.")
+    if (scopeUsable) rule("recommended", "Who can consent to access_as_user", scope?.type === "Admin",
+      "Admins and users. Sign-in does not need it to be Admins only, but Admins only keeps the consent with administrators, as the guide says." + others)
+    const accessClaims = claimEntries("accessToken")
+    const claims = accessClaims.map(item => item.name)
     if (customer) {
-      for (const claim of ["acct", "amr", "email", "idtyp"]) {
-        if (claim === "email" && !claims.includes(claim)) note("email", "Optional address missing. Add email in Manifest > optionalClaims.accessToken for updates.", "Hint")
-        else rule(claim === "idtyp" ? "No idtyp claim" : claim, claims.includes(claim) === (claim !== "idtyp"),
-          claim === "idtyp" ? "Present. Remove idtyp from user tokens." : "Missing. Add " + claim + ".", "Manifest > optionalClaims.accessToken")
-      }
+      const place = " In Manifest, optionalClaims.accessToken."
+      rule("blocks", "acct", claims.includes("acct"), "Missing. Customer sign-in needs acct too: without it STYRIMP cannot tell a member of the customer’s directory from an outside account and refuses the sign-in. Add acct." + place)
+      rule("blocks", "amr", claims.includes("amr"), "Missing. Without it STYRIMP cannot see multifactor authentication and refuses the sign-in. Add amr." + place)
+      // Microsoft: idtyp reaches user tokens only with include_user_token. Without it, it marks app-only tokens.
+      rule("blocks", "No idtyp in user tokens", !accessClaims.some(item => item.name === "idtyp" && hasProperty(item, "include_user_token")),
+        "idtyp is set to appear in user tokens (include_user_token). STYRIMP refuses tokens that carry idtyp. Remove idtyp or its include_user_token property." + place)
+      rule("recommended", "email", claims.includes("email"), "Missing. STYRIMP uses it only as the address for updates. Add email." + place)
     } else {
-      rule("acct", claims.filter(name => name === "acct").length === 1,
-        "Add acct exactly once to the access token for the staff check.", "Token configuration > Add optional claim > Access")
+      const acct = claims.filter(name => name === "acct").length
+      if (acct === 1) add("matches", "acct", "")
+      else if (!acct) add("staff", "acct claim missing", "Not in the access token. Staff sign-in is refused without it. Open Token configuration > Add optional claim, " +
+        "select Access, choose acct and select Add. Then sign out of STYRIMP and sign in again.")
+      else add("staff", "acct claim listed twice", "STYRIMP needs exactly one acct value. If Entra issues two, staff sign-in is refused. " +
+        "Remove the duplicate in Manifest > optionalClaims.accessToken, then sign out of STYRIMP and sign in again.")
+      // Microsoft: emit_as_roles drops the assigned app roles from the roles claim. With token version 1, use_guid changes aud.
+      const grouped = typeof m.groupMembershipClaims === "string" && m.groupMembershipClaims !== "None"
+      if (grouped && accessClaims.some(item => item.name === "groups" && hasProperty(item, "emit_as_roles")))
+        add("blocks", "Groups as roles", "The access token is set to emit groups as roles (emit_as_roles). Then the assigned app roles are not in the roles claim and STYRIMP refuses staff. " +
+          "Remove emit_as_roles from the groups claim in Manifest > optionalClaims.accessToken.")
+      if ((version == null || version === 1) && accessClaims.some(item => item.name === "aud" && hasProperty(item, "use_guid")))
+        add("blocks", "Audience format", "The aud claim is set to use the client ID (use_guid) on token version 1. STYRIMP expects api://<client ID> for version 1. " +
+          "Remove use_guid from aud in Manifest > optionalClaims.accessToken, or set api.requestedAccessTokenVersion to 2.")
       const entries = objects(m.appRoles)
-      for (const name of roles) {
-        const matches = entries.filter(role => role.value === name)
-        const members = array(matches[0]?.allowedMemberTypes)
-        rule(name, matches.length === 1 && matches[0].isEnabled === true && members.length === 1 && members[0] === "User",
-          (!matches.length ? "Missing or different spelling" : matches.length > 1 ? "Duplicate" : matches[0].isEnabled !== true ? "Disabled" : "Wrong member types") +
-          ". Enable this exact value for Users/Groups only.", "App roles")
+      const find = (name: string) => entries.filter(role => role.value === name)
+      const usable = (name: string) => {
+        const found = find(name)
+        return found.length === 1 && found[0].isEnabled === true && array(found[0].allowedMemberTypes).includes("User")
       }
+      const problem = (name: string) => {
+        const found = find(name)
+        return !found.length ? "Missing or different spelling" : found.length > 1 ? "Duplicate" : found[0].isEnabled !== true ? "Disabled" : "Not for Users/Groups"
+      }
+      const forUsers = (name: string) => find(name).length === 1 && array(find(name)[0].allowedMemberTypes).includes("User")
+      const admin = find("Partner.Admin")
+      if (!forUsers("Partner.Admin") && !forUsers("Partner.DeviceOperator"))
+        add("blocks", "Staff roles", "Neither Partner.Admin nor Partner.DeviceOperator can be assigned to people: each is missing, duplicated or allowed only for applications. " +
+          "STYRIMP refuses anyone without one of them, so nobody can sign in to the partner console. In App roles, create them for Users/Groups. Values are case-sensitive.")
+      else {
+        if (usable("Partner.Admin")) add("matches", "Partner.Admin", "")
+        else if (admin.length === 1 && !forUsers("Partner.Admin")) add("blocks", "Partner.Admin", "Allowed only for applications. No administrator can be assigned. In App roles, set Allowed member types to Users/Groups.")
+        else if (admin.length === 1) add("recommended", "Partner.Admin", "Disabled. Microsoft keeps a disabled role in the tokens of people already assigned, so they can still sign in, but nobody new can be assigned. " +
+          "In App roles, enable it so administrators can be assigned." + others, "assignments not checked")
+        else add("blocks", "Partner.Admin", problem("Partner.Admin") + ". Without this exact role nobody can sign in as administrator. In App roles, create it for Users/Groups. Values are case-sensitive.")
+        rule("recommended", "Partner.DeviceOperator", usable("Partner.DeviceOperator"),
+          problem("Partner.DeviceOperator") + ". Only people with this role use it, so administrators are not affected. In App roles, create it for Users/Groups to assign it.")
+      }
+      if (roles.some(name => array(find(name)[0]?.allowedMemberTypes).some(type => type !== "User")))
+        add("recommended", "App role member types", "A STYRIMP role is also allowed for applications. Only users and groups need it. Set Allowed member types to Users/Groups." + others)
+      if (entries.some(role => typeof role.value === "string" && role.value.startsWith("Customer.")))
+        add("recommended", "Customer app roles", "Roles named Customer.* are no longer used by STYRIMP. Customers get their role in STYRIMP." + others)
       if (entries.some(role => typeof role.value === "string" && !roles.includes(role.value) && roles.some(name => name.toLowerCase() === String(role.value).toLowerCase())))
-        note("App role spelling", "Another role differs from a STYRIMP role only in upper and lower case. STYRIMP refuses people assigned to it.", "Hint")
+        add("recommended", "App role spelling", "Another role differs from a STYRIMP role only in upper and lower case. STYRIMP refuses people assigned to it.")
     }
-    for (const [name, permission] of Object.entries(graphScopes))
-      rule("Microsoft Graph · " + name, requested(graph, permission, "Scope"), "Missing or wrong type. Add " + name + " as Delegated.", permissions)
-    rule("My APIs · access_as_user", requested(id, guid(scope?.id), "Scope"),
-      "Missing or different scope ID, API or type. Choose this app’s delegated access_as_user.", permissions)
+    // Microsoft documents these four as scopes that need no admin consent. STYRIMP requests them in the sign-in request itself.
+    const missingScopes = Object.entries(graphScopes).filter(([, permission]) => !requested(graph, permission, "Scope")).map(([name]) => name)
+    if (missingScopes.length) add("recommended", "OpenID Connect permissions",
+      "Not listed as Delegated: " + missingScopes.join(", ") + ". STYRIMP requests all four when people sign in and when it renews the session, so a missing entry alone is no fault. " +
+      "The code needs openid, profile and offline_access. email is optional. Listing them only makes admin consent predictable: an administrator grants it once where people may not consent themselves. Add them in " + permissions + " > Microsoft Graph > Delegated.")
+    else add("matches", "OpenID Connect permissions", "")
+    // Grant admin consent covers only listed permissions. An existing grant keeps working when the entry is removed later.
+    if (scopeUsable) {
+      if (requested(id, guid(scope?.id), "Scope")) add("matches", "My APIs · access_as_user", "")
+      else add("recommended", "My APIs · access_as_user",
+        "Not listed as Delegated, or listed with a different scope ID. An existing consent keeps working, but Grant admin consent cannot grant a permission that is not listed, " +
+        "and whether people can consent themselves depends on your directory’s settings. In " + permissions + " > Add a permission > My APIs, choose this app and its delegated access_as_user, grant admin consent and verify the grant.", "consent not checked")
+    }
     if (access.some(item => item.resource === graph && item.id === userRead))
-      note("User.Read", "STYRIMP does not use this permission. Check with other owners before removing it in API permissions.", "Hint")
-    note("Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin for your account and a role for each staff member under Enterprise apps > Users and groups.")
+      add("recommended", "User.Read", "STYRIMP does not use this permission: profile data comes from the sign-in claims. Review it with the app’s owner instead of removing it at once. " +
+        "Removing the entry does not revoke consent already granted: check Enterprise apps > Permissions.")
+    add("separate", "Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin for your account and a role for each staff member under Enterprise apps > Users and groups.")
   }
   // Consent grants everything the app lists, for the customer app in every customer directory.
+  const own = access.find(item => item.resource === id && item.type === "Scope" && item.id === guid(objects(object(m.api) ? m.api.oauth2PermissionScopes : []).find(scope => scope.value === "access_as_user")?.id))
   const expected = (item: typeof access[number]) => item.resource === graph && (item.type === "Scope"
       ? Object.values(graphScopes).includes(item.id) || item.id === userRead : partner && item.id === billing)
-    || !partner && !!id && item.resource === id && item.type === "Scope"
-  const extra = access.filter(item => !expected(item) && !(partner && item.id === billingDelegated))
+    || !partner && !!own && item === own
+  const unused = access.filter(item => !expected(item) && !(partner && (item.id === billing || item.id === billingDelegated)))
+  // The Partner Center app gets entries for other APIs from App management. They are not a finding.
+  const managed = partner ? unused.filter(item => item.resource !== graph) : []
+  const extra = unused.filter(item => !managed.includes(item))
+  // Only the resource whose ID Microsoft documents is described as legacy. For every other API the origin is not known.
+  const legacy = managed.filter(item => item.resource === azureAdGraph)
+  if (legacy.length) add("separate", "Legacy Azure AD Graph entries", "Entries for the legacy Azure AD Graph (Windows Azure Active Directory) usually come with the web app from App management. " +
+    "STYRIMP signs in with its key and uses none of them. Leave them to the app’s owner and do not replace them with Microsoft Graph permissions.")
+  if (managed.length > legacy.length) add("separate", "Entries for other APIs", "Entries for other APIs are listed and their origin is not known. STYRIMP signs in with its key and uses none of them. " +
+    "Ask the app’s owner what they are for before you change anything. Do not replace them with Microsoft Graph permissions.")
   const applications = extra.filter(item => item.type !== "Scope").length
   const total = extra.length + " not used by STYRIMP" + (applications ? ", " + applications + " of them not delegated" : "")
-  if (extra.length && (customer || !partner && applications))
-    rule("Extra permissions", false, total + ". Remove them. Consent would grant them too" + (customer ? " in every customer directory." : "."), permissions)
-  else if (extra.length) note("Extra permissions", total + ". Ask the owners of other integrations before removing them in API permissions.", "Hint")
-  note("Consent and expiry", "Verify grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
-  return { rows, warning }
+  const invite = extra.some(item => item.resource === graph && item.id === userInvite) ? " They include User.Invite.All." : ""
+  const otherApis = !customer && !partner && extra.some(item => item.resource !== graph) ? " Entries for other APIs, such as the Partner Center user_impersonation permissions, are not used by sign-in either." : ""
+  if (extra.length) add(customer ? "review" : "recommended", "Extra permissions", customer
+    ? total + "." + invite + " Every customer administrator who consents grants everything this app lists, in the customer’s own directory. Remove these entries. " +
+      "Removing an entry does not revoke a grant already given: in each customer directory, check Enterprise apps > Permissions."
+    : total + "." + invite + otherApis + " " + (!partner && applications ? "Consent in the partner directory would grant them too. " : "") +
+      "Review them with the app’s owner instead of removing them at once. Removing an entry does not revoke consent already granted: check Enterprise apps > Permissions.")
+  add("separate", "Consent and expiry", "Verify grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
+  return { rows, warning, ...(incomplete.length && { incomplete }) }
+}
+
+const groupTitles = (partner: boolean): Record<"blocks" | "staff" | "review" | "recommended", { title: string; intro: string }> => ({
+  blocks: { title: partner ? "Blocks access" : "Blocks sign-in", intro: partner ? "Access fails while these are set this way." : "Sign-in fails while these are set this way. Fix them first." },
+  staff: { title: "Staff check", intro: "STYRIMP proves that staff are members of your partner directory, not guests, with the acct claim. In this version staff sign-in is refused without it, with the message that staff membership could not be verified." },
+  review: { title: "Review before customers consent", intro: "These do not stop sign-in. They matter because the customer app is consented to in every customer directory." },
+  recommended: { title: "Recommended", intro: "None of these is a fault of the manifest by itself. Changing them is tidier or safer. Check other uses of the app before you remove something." },
+})
+
+/** What the person sees: one headline by result and the findings in groups. */
+export function summarize(report: Report, key: string) {
+  const partner = key === "PARTNER_CENTER_CLIENT_SECRET"
+  const of = (level: Level) => report.rows.filter(row => row.level === level)
+  const [blocks, staff, review, recommended] = [of("blocks"), of("staff"), of("review"), of("recommended")]
+  const noun = partner ? "access" : "sign-in"
+  const staffText = staff.map(row => row.name).join(", ")
+  const incomplete = report.incomplete ?? []
+  // One rule: only a complete result without consent-dependent findings may say nothing is wrong. Otherwise it says what was not checked.
+  const caveats = [...incomplete, ...new Set(report.rows.map(row => row.unchecked).filter((text): text is string => !!text))]
+  const lead = blocks.length ? blocks.length + (blocks.length === 1 ? " setting blocks " : " settings block ") + noun
+    : staff.length ? "Staff check: " + staffText : incomplete.length ? "Incomplete check" : "Nothing in this manifest blocks " + noun
+  const count = (list: Row[], one: string, many: string) => list.length + (list.length === 1 ? one : many)
+  const headline = [lead, blocks.length && staff.length ? staffText : "", ...caveats,
+    review.length ? count(review, " item to review first", " items to review first") : "",
+    recommended.length ? count(recommended, " recommendation", " recommendations") : "No recommendations"].filter(Boolean).join(" · ")
+  const titles = groupTitles(partner)
+  const groups = ([["blocks", blocks], ["staff", staff], ["review", review], ["recommended", recommended]] as const)
+    .filter(([, list]) => list.length)
+    .map(([level, list]) => ({ level, ...titles[level], rows: list }))
+  return { headline, groups, matches: of("matches"), separate: of("separate") }
 }
