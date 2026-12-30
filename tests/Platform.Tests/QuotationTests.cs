@@ -186,7 +186,7 @@ public sealed class QuotationTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Equal(HttpStatusCode.Conflict, (await s.Click(sent, "withdraw")).StatusCode);
         // Staff are told why nothing is listed, not that there are no quotations.
         var list = await s.Admin.GetAsync(s.Staff, Token);
-        Assert.Equal(HttpStatusCode.Conflict, list.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
         Assert.Contains("suspended", await list.Content.ReadAsStringAsync(Token));
     }
 

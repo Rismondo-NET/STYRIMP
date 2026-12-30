@@ -1919,7 +1919,7 @@ Admin and a mode that allows license requests. Responses use `no-store`.
 
 | Method and suffix | Audience | Behaviour |
 | --- | --- | --- |
-| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. Staff get 409 for a suspended customer. |
+| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. Staff get 403 for a suspended customer. |
 | GET `/{id}/pdf` | Both | Download the frozen version with number, version, validity and totals by billing period excluding VAT. |
 | POST | Staff | Same input and 128 KiB limit as the estimate PDF below. Save a draft at current selling prices. An unavailable price rejects the whole quotation and identifies the product and SKU. |
 | POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft in today's billing currency and recalculate validity from today. |

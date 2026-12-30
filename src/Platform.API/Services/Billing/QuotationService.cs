@@ -72,8 +72,9 @@ internal sealed class QuotationService(PlatformDbContext db, EstimateService est
     {
         var today = SubscriptionDates.LocalDate(Now());
         // Staff must not read an empty list as "there are none". A suspended customer cannot sign in at all.
+        // The page clears its rows, details and editor on a 403.
         if (staff && await db.Customers.AnyAsync(c => c.Id == customerId && c.Status != "active", token))
-            throw new BillingError("Quotations are unavailable while this customer is suspended.", 409);
+            throw new BillingError("Quotations are unavailable while this customer is suspended.", 403);
         var search = query["search"].ToString().Trim().ToLowerInvariant();
         if (search.Length > 100 || search.Any(char.IsControl)) throw new BillingError("Search with up to 100 characters.");
         var rows = Visible(customerId, staff);
