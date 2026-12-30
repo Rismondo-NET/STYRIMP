@@ -461,7 +461,9 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
     [InlineData("uncheckable", 1, false)]
     [InlineData("uncheckable", 1, true, 8)]
     [InlineData("differs", 1, false, 8)]
-    public async Task Only_a_settled_completion_leaves_room_for_the_next_hint(string state, int hoursEarlier, bool visible, int daysAgo = 0)
+    [InlineData("confirmed", -1, false, 8)]
+    [InlineData("uncheckable", 1, false, 8, true)]
+    public async Task Only_a_settled_completion_leaves_room_for_the_next_hint(string state, int hoursEarlier, bool visible, int daysAgo = 0, bool checksAgain = false)
     {
         var guid = Guid.NewGuid();
         var test = await Start(Item(id: guid.ToString()));
@@ -479,7 +481,7 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
                 CustomerId = test.Id, PartnerCenterSubscriptionId = guid.ToString("N"), ActionType = "change_quantity",
                 Status = "executed", RequestedQuantity = 8, ExecutedAt = completed, UpdatedAt = completed, CreatedAt = completed,
                 Metadata = JsonSerializer.Serialize(new { expectedTotal = 8, verification = new
-                    { state, readAt = sync.AddHours(-hoursEarlier), observed = "8 seats", expectedTotal = 8 } })
+                    { state, readAt = sync.AddHours(-hoursEarlier), observed = "8 seats", expectedTotal = 8, checksAgain } })
             });
             return await db.SaveChangesAsync(Token);
         });

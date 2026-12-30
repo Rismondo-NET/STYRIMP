@@ -115,7 +115,14 @@ public sealed partial class PartnerCenterAdapter(
     public sealed class SubscriptionIdComparer : IEqualityComparer<string>
     {
         public static readonly SubscriptionIdComparer Instance = new();
-        private static string Key(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id;
+        // The formats that differ only in punctuation. The request history is filtered by the same rule in SQL.
+        private static readonly string[] Formats = ["D", "N", "B", "P"];
+        private static string Key(string id)
+        {
+            foreach (var format in Formats)
+                if (Guid.TryParseExact(id, format, out var guid)) return guid.ToString();
+            return id;
+        }
         public bool Equals(string? x, string? y) => x == null || y == null ? x == y
             : string.Equals(Key(x), Key(y), StringComparison.OrdinalIgnoreCase);
         public int GetHashCode(string id) => StringComparer.OrdinalIgnoreCase.GetHashCode(Key(id));

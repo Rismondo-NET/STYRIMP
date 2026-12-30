@@ -134,9 +134,11 @@ public sealed partial class LicenseCommerceService
     {
         if (other.Id == action.Id) return false;
         if (other.Status != "executed" || other.RenewalDate != null && other.RenewalDate == action.RenewalDate) return true;
-        var check = VerificationData(other, started).Check;
-        // A change made long before the starting inventory is in it, even when nobody could check it.
-        if (other.RenewalDate == null && check?.State is null or "uncheckable" && other.ExecutedAt < started.AddDays(-7)) return false;
+        // Validate the record as it is stored. A confirmation read after the start must stay one, and is compared below.
+        var check = VerificationData(other, DateTimeOffset.MaxValue).Check;
+        // A change made long before the starting inventory is in it, even when nobody can check it any more.
+        if (other.RenewalDate == null && check is null or { State: "uncheckable", ChecksAgain: false } &&
+            other.ExecutedAt < started.AddDays(-7)) return false;
         return check is not { State: "confirmed", ReadAt: { } read } || read > started;
     }
 
