@@ -68,6 +68,9 @@ public class CustomerListItem
 
 public class CustomerProvisionedUser
 {
+    public string? AccountSource { get; set; }
+    public bool? GuestSuspended { get; set; }
+    public string? ApprovalStatus { get; set; }
     public Guid UserId { get; init; }
     public string EntraOid { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;

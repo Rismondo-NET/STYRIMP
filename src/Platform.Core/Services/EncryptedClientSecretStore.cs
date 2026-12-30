@@ -85,9 +85,11 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 
     internal Guid? InstallationId => InstallationApp().Id;
 
+    public Guid? ReadCustomerId() => Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId;
+
     public Guid? CustomerId()
     {
-        try { return Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId; }
+        try { return ReadCustomerId(); }
         catch (ClientSecretException) { return null; }
     }
 

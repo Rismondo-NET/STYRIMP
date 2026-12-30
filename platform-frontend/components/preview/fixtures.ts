@@ -27,8 +27,8 @@ export const softwareCustomers = switcherPreviewCustomers.slice(0, 5)
 
 export const customerUsers: Record<string, CustomerProvisionedUser[]> = {
   "cust-1": [
-    { userId: "preview-user", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000002", displayName: "Ava Richter", email: "ava@contoso.example", role: "Customer.DeviceOperator" },
-    { userId: "preview-user-2", hasContactEmail: false, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000004", displayName: "Noah Fischer", email: "noah@contoso.example", role: "Customer.Viewer" },
+    { userId: "preview-user", accountSource: "customer", approvalStatus: "Approved", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000002", displayName: "Ava Richter", email: "ava@contoso.example", role: "Customer.DeviceOperator" },
+    { userId: "preview-user-2", accountSource: "guest", guestSuspended: true, hasContactEmail: false, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000004", displayName: "Noah Fischer", email: "noah@contoso.example", role: "Customer.Viewer" },
   ],
   "cust-preview-2": [
     { userId: "preview-user-3", hasContactEmail: true, requestUpdatesEnabled: true, entraOid: "00000000-0000-0000-0000-000000000005", displayName: "Mia Weber", email: "mia@fabrikam.example", role: "Customer.Viewer" },

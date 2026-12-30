@@ -5,7 +5,7 @@ import type { CustomerListItem } from "@/types/customers"
 import InventoryUpdate from "@/components/InventoryUpdate"
 import { ChevronRight, CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { accessAttention } from "@/lib/overview-attention"
-import type { SignInCustomer } from "@/lib/access-requests"
+import type { CustomerAccessSummary } from "@/lib/access-requests"
 import { OverviewAttention } from "@/components/AttentionList"
 import PortalShell from "@/components/PortalShell"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
@@ -28,7 +28,7 @@ type Props = Omit<OverviewInput, "audience" | "links" | "canRequest" | "canOrder
   setup?: Setup | null
   partnerCustomer?: CustomerListItem
   updatesUnavailable?: boolean
-  access?: Pick<SignInCustomer, "id" | "name" | "oldestPendingAt"> | null
+  access?: CustomerAccessSummary | null
   softwareFixture?: SoftwareStatus
 }
 

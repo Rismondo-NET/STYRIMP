@@ -126,17 +126,23 @@ export function recoveryAttention(links: { recovery: string }, paused: boolean |
 
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null }, scope: NavigationInput, readAt?: string): AttentionItem[] {
-  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin") || !customer.oldestPendingAt) return []
+export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean }, scope: NavigationInput, readAt?: string): AttentionItem[] {
+  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin")) return []
+  const issues: AttentionItem[] = customer.signInUnavailable ? [{
+    id: customer.id + ":customer-app", state: "error", customer: customer.name,
+    text: "Customer sign-in is on but STYRIMP - Customer Portal is missing or unreadable.",
+    action: "Check app registration", href: buildLinks(scope).customerSignIn,
+  }] : []
+  if (!customer.oldestPendingAt) return issues
   const time = Date.parse(customer.oldestPendingAt)
   const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
   const age = minutes < 1 ? "less than a minute" : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`
-  return [{ id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
+  return [...issues, { id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
     customer: customer.name, text: `Oldest access request received ${age} ago.`,
     href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
 }
 
-export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null })[] }, scope: NavigationInput): AttentionSnapshot {
+export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")

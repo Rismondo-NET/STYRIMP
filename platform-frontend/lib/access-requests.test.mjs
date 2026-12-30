@@ -16,6 +16,8 @@ test("consent uses only a known tenant and configured app", () => {
   const tenant = "00000000-0000-0000-0000-000000000001"
   const app = "00000000-0000-0000-0000-000000000002"
   assert.equal(consentAddress(tenant, app), `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${app}`)
+  for (const old of [`{${tenant}}`, `(${tenant})`, tenant.replaceAll("-", ""), ` ${tenant} `]) assert.equal(consentAddress(old, app), consentAddress(tenant, app))
+  for (const bad of [`{${tenant}`, `(${tenant}}`, `${tenant}/x`, tenant.slice(1)]) assert.equal(consentAddress(bad, app), null)
   assert.equal(consentAddress(undefined, app), null)
   assert.equal(consentAddress(tenant, null), null)
   assert.equal(consentAddress("common", app), null)
@@ -58,4 +60,40 @@ test("the web proxy applies settings protection to the list, switches and decisi
     "customers/example/identities/identity/approve", "customers/example/identities/identity/return-to-guest"]) {
     assert.equal(settingsLimit("https://example.test/api/v1/admin/" + path), 4096)
   }
+})
+
+test("only administrators see an app outage, alongside exactly one pending alert", () => {
+  const scope = { variant: "admin", roles: ["Partner.Admin"] }
+  const outage = { ...customer, signInUnavailable: true }
+  assert.equal(accessAttention(outage, scope).length, 2)
+  assert.equal(accessAttention({ ...outage, oldestPendingAt: null }, scope)[0].action, "Check app registration")
+  assert.deepEqual(accessAttention({ ...customer, oldestPendingAt: null }, scope), [])
+  for (const role of ["Partner.DeviceOperator", "Customer.Admin", "Customer.Viewer", "Customer.DeviceOperator", "Customer.LicenseManager", "Customer.BillingReader"]) {
+    assert.deepEqual(accessAttention(outage, { ...scope, roles: [role] }), [])
+  }
+})
+
+test("the session method follows the sign-in and home tenant, with no guess for missing tenant data", async () => {
+  const { accountMethod } = await import("./account-method.ts")
+  const partner = "aaaaaaaa-0000-0000-0000-000000000001"
+  const home = "bbbbbbbb-0000-0000-0000-000000000002"
+  assert.equal(accountMethod(true, "customer", home, partner), "Your organisation's account")
+  assert.equal(accountMethod(false, "customer", home, partner), "Guest of your provider")
+  assert.equal(accountMethod(false, null, home, partner), "Signed in as staff")
+  assert.equal(accountMethod(false, null, partner, partner), "Signed in as staff")
+  assert.equal(accountMethod(false, "customer", partner.toUpperCase(), partner), undefined)
+  assert.equal(accountMethod(false, "customer", "", partner), undefined)
+  assert.equal(accountMethod(false, "customer", home), undefined)
+})
+
+test("an open confirmation follows only the facts relevant to this customer and app", async () => {
+  const { confirmationChanged } = await import("./access-requests.ts")
+  const before = { ...customer, approved: 1, paused: false, enabled: true }
+  const changed = (fields, clientId = "app") => confirmationChanged(before, "app", { clientId, customers: [
+    { ...before, id: "another" }, { ...before, ...fields },
+  ] })
+  for (const change of [{ approved: 2 }, { enabled: false }, { paused: true }, { status: "suspended" }, { id: "gone" }])
+    assert.equal(changed(change), true)
+  assert.equal(changed({}, "replacement"), true)
+  assert.equal(changed({ pending: 2 }), false)
 })

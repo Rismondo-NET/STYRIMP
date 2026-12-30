@@ -195,9 +195,17 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ### Recommended customer sign-in
 
-1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). In **Settings > Customer sign-in**, open the customer and **turn on sign-in**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
-2. Copy the consent link and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
-3. Choose **Review access requests**. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
+1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
+2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
+3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
+
+**Administrator consent** reads **Not verified**. STYRIMP cannot verify tenant-wide consent from a returned link, a request or a sign-in. **Last sign-in attempt seen** includes people who authenticated to request access, even if they could not enter the portal. **Successful portal sign-in** reads **Not recorded**. STYRIMP cannot tell whether an attempt resulted in portal access. **Last request seen** shows when a recorded request was created. A restored restriction alone does not count as a request. Both times are historical, in Vienna time. They may belong to an earlier app because the records have no app ID.
+
+The switch, the pending total, request lists and activity dates include only accounts of this customer's own tenant. In **People**, a provisioned account with a conflicting tenant appears as **Unknown**. Check the tenant and account link before changing access.
+
+**People** lists provisioned accounts separately, even when they share an email address. **MSP guest** uses your directory and **Customer account** uses the customer’s own organisation. **Suspended in STYRIMP** means the portal blocks that guest locally. The customer drawer lists only sources with approved customer accounts or unsuspended guests. **Unknown** means STYRIMP cannot establish the source. Check pending requests under **Manage access**. The account menu shows how the current session signed in when known.
+
+If Overview reports a missing or unreadable app, check **Settings > Customer sign-in**. You can still turn off sign-in for a customer while you resolve the problem.
 
 ### Older guest option
 
@@ -209,7 +217,7 @@ For existing guest access, customer staff sign in to the staff app as guests of 
 
 **Settings > Customer sign-in > New guests** must be on before a new guest signs in for the first time. It is off in a new installation. While it is off, a customer role in Entra alone gives no new guest access. Turn it off again once your guests have signed in. They keep their access.
 
-To stop one guest, open **Settings > Customer sign-in** and choose the guest count beside the customer.
+To stop one guest, open the customer and choose **Guests** under **Customer sign-in**.
 Check the guest’s object ID, choose **Suspend guest** and confirm. Their next request is refused, even in
 an open session. Open requests stay in place and request emails stop. Device operations the guest already started continue. Nothing changes in Entra, for the
 customer or for other people. **Reinstate guest** lifts only this suspension once the customer is active

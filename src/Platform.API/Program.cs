@@ -1113,7 +1113,7 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
 app.MapGet("/api/admin/customers/{customerId:guid}", async (Guid customerId, HttpContext context, ICustomerAdminService customerAdminService, CancellationToken cancellationToken) =>
 {
     var requestContext = context.GetRequiredResolvedRequestContext();
-    if (!HasPartnerRole(requestContext.Roles))
+    if (!requestContext.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
     {
         return JsonMessage(StatusCodes.Status403Forbidden, "You do not have access to the partner console.");
     }
