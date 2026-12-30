@@ -21,12 +21,18 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
             // The staff table only records profile changes, not each sign-in.
             if (!Guid.TryParse(tenant, out var partner) || partner == Guid.Empty)
                 throw new ClientSecretException("APP_CHECK_UNAVAILABLE", "Check the MSP directory before reviewing the replacement.");
-            var profiles = await IdentityAccessService.StaffProfiles(db, partner.ToString())
+            var home = partner.ToString();
+            var eligible = IdentityAccessService.StaffProfiles(db, home);
+            var profiles = await db.Users.Where(u => u.HomeTenantId == home)
                 .OrderBy(u => u.DisplayName).ThenBy(u => u.Email)
-                .Select(u => new { u.EntraOid, u.DisplayName, u.Email }).ToListAsync(token);
-            return new(0, Staff: profiles.Count, LegacyStaff: profiles.Where(u => !Guid.TryParse(u.EntraOid, out _))
+                .Select(u => new { u.EntraOid, u.DisplayName, u.Email, Eligible = eligible.Any(p => p.Id == u.Id) })
+                .ToListAsync(token);
+            string[] LegacyNames(bool allowed) => profiles
+                .Where(u => u.Eligible == allowed && !Guid.TryParse(u.EntraOid, out _))
                 .Select(u => !string.IsNullOrWhiteSpace(u.DisplayName) ? u.DisplayName :
-                    !string.IsNullOrWhiteSpace(u.Email) ? u.Email : "Unnamed staff account").ToArray());
+                    !string.IsNullOrWhiteSpace(u.Email) ? u.Email : "Unnamed staff account").ToArray();
+            return new(0, Staff: profiles.Count(u => u.Eligible), LegacyStaff: LegacyNames(true),
+                RestrictedLegacyStaff: LegacyNames(false));
         }
         if (key == ClientSecretKeys.Customer)
             return new(await db.Customers.CountAsync(c => c.PortalSignInEnabled, token),

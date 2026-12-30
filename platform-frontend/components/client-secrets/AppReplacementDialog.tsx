@@ -150,11 +150,16 @@ export default function AppReplacementDialog({ preview, app, revision, redirects
           </div></details>}
           {pending && <p>Waiting for an administrator to sign in by {formatDateTime(pending)}. Otherwise STYRIMP returns to the previous app.</p>}
           {impact && (staff ? <>
-            <p>All {impact.staff ?? "known"} staff accounts must sign in again. Assign each person a role on the {previous ? "previous" : "new"} app. Customers stay signed in.</p>
+            <p>All {impact.staff ?? "known"} staff accounts must sign in again. Assign roles only to staff who should keep access. Customers stay signed in.</p>
             {impact.legacyStaff?.length ? <details open>
               <summary>Staff still using the old sign-in ID ({impact.legacyStaff.length})</summary>
               <p>Ask these people to sign in once before switching to keep their saved views and favourites. Review the impact again after they sign in.</p>
               <ul>{impact.legacyStaff.map((name, index) => <li key={index}>{name}</li>)}</ul>
+            </details> : null}
+            {impact.restrictedLegacyStaff?.length ? <details open>
+              <summary>Restricted or customer-linked records ({impact.restrictedLegacyStaff.length})</summary>
+              <p>Check Entra assignments. Members with a staff role on the {previous ? "previous" : "new"} app get a new staff record after the switch. The old restriction does not carry over.</p>
+              <ul>{impact.restrictedLegacyStaff.map((name, index) => <li key={index}>{name}</li>)}</ul>
             </details> : null}
             <p>Sign-ins in the last 90 days · {impact.recentSignIns ?? "Not recorded"}</p>
             <p>Sign in once with the {previous ? "previous" : "new"} app. This checks your role and membership without creating a session. The trial tests only {window.location.host}.</p>

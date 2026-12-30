@@ -50,6 +50,12 @@ public sealed class ClientSecretCommandTests
         await Binding(0, $"{next:D}/{active.Generation:D}");
         await service.ClearAppAsync(ClientSecretKeys.AzureAd, "Restore", token);
         await Binding(0, $"{initial:D}/{fixture.Store.Msp().Generation:D}");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "msp-app.pending.json"), "broken", token);
+        await Binding(1, "");
+        Assert.True(UpdateGuard.MspBusy(services));
+        await service.GetMetadataAsync(token);
+        await Binding(0, $"{initial:D}/{fixture.Store.Msp().Generation:D}");
+        Assert.False(UpdateGuard.MspBusy(services));
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, EncryptedClientSecretStore.MspFile), "broken", token);
         await Binding(1, "");
     }

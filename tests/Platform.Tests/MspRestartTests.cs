@@ -40,10 +40,10 @@ public sealed class MspRestartTests : IAsyncLifetime
     private ClientSecretRotationService Service(PlatformDbContext db, IClientSecretRotationAudit? audit = null) =>
         new(files.Store, files.Validator, audit ?? new ClientSecretRotationAudit(new AuditService(db), db), new MspChecks(), clock);
 
-    private Task<bool> Start(string version = "0.4.20", bool restore = false) => host.UseDatabaseAsync(async db =>
+    private Task<bool> Start(string version = "0.4.20", bool restore = false, TextWriter? warnings = null) => host.UseDatabaseAsync(async db =>
     {
         if (!await StaffCutover.StartAsync(db, new AuditService(db), files.Store, Service(db), Tenant, Tenant,
-            restore, restore, version)) return false;
+            restore, restore, version, warnings)) return false;
         return await db.Access.RunAsync(restore ? "stage" : "migrate", token: Token);
     });
 
@@ -173,6 +173,53 @@ public sealed class MspRestartTests : IAsyncLifetime
             Assert.Equal(1, await db.AuditEvents.CountAsync(e => e.TargetId == active.Generation && e.Action == "staff_membership.confirmed", Token));
             return true;
         });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Interrupted_first_preparation_can_defer_recovery_only_on_a_proven_restart(bool damaged)
+    {
+        // Interrupt after the journal is durable but before the first app file is published.
+        files.Audit.FailPhase = "prepare";
+        await Assert.ThrowsAsync<ClientSecretException>(() => host.UseDatabaseAsync(async db =>
+        {
+            var service = Service(db, files.Audit);
+            var revision = (await service.GetMetadataAsync(Token)).Credentials[0].Revision!.Value;
+            return await service.ChangeAppAsync(Key, "prepare", revision, user, Token, next,
+                "synthetic-secret", clock.Now.AddDays(40), objectId: actor);
+        }));
+        var journal = Path.Combine(files.Root, "msp-app.pending.json");
+        var published = Path.Combine(files.Root, EncryptedClientSecretStore.MspFile);
+        Assert.True(File.Exists(journal));
+        Assert.False(File.Exists(published));
+        if (damaged) await File.WriteAllTextAsync(journal, "synthetic-damaged-content", Token);
+        var pending = await File.ReadAllBytesAsync(journal, Token);
+        Assert.False(await Start());
+        await MarkInstallation();
+        using var warnings = new StringWriter();
+        using (damaged ? null : File.Open(Path.Combine(files.Root, "client-secrets.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(await Start(warnings: warnings));
+            Assert.False(await Start("update-trial"));
+        }
+        Assert.Equal("MSP app recovery is pending. Check the credential volume and audit database. The API will retry.",
+            warnings.ToString().Trim());
+        Assert.Equal(pending, await File.ReadAllBytesAsync(journal, Token));
+        Assert.False(File.Exists(published));
+        Assert.Equal(initial, files.Store.Msp().ClientId);
+        Assert.Equal("bootstrap-sign-in", files.Store.GetCurrent(Key).Value);
+        Assert.False(await host.UseDatabaseAsync(db => StaffCutover.ReadyAsync(db, next.ToString(), Tenant)));
+        Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.Action == "client_secret.success", Token)));
+        if (!damaged)
+        {
+            // The watcher retries the same operation once the lock becomes available.
+            await host.UseDatabaseAsync(async db => { await Service(db).RecoverMspAsync(Token); return true; });
+            Assert.False(File.Exists(journal));
+            Assert.False(File.Exists(published));
+            Assert.Equal(initial, files.Store.Msp().ClientId);
+            Assert.True(await Start("update-trial"));
+        }
     }
 
     [Fact]

@@ -16,7 +16,7 @@ internal static class StaffCutover
 
     internal static async Task<bool> StartAsync(PlatformDbContext db, IAuditService audit,
         EncryptedClientSecretStore store, ClientSecretRotationService rotation, string tenantId,
-        string? partnerTenantId, bool stagedRestore, bool restoreCredentials, string? version)
+        string? partnerTenantId, bool stagedRestore, bool restoreCredentials, string? version, TextWriter? warnings = null)
     {
         if (stagedRestore && restoreCredentials)
             await rotation.RecoverMspAsync(CancellationToken.None, restored: true);
@@ -29,13 +29,22 @@ internal static class StaffCutover
             return await RestartAsync(db, tenantId, partnerTenantId, version, null);
         }
 
-        if (!await MigrateAsync(db, audit, active.ClientId.ToString(), tenantId, partnerTenantId, stagedRestore,
-            version, active.Generation == Guid.Empty ? null : active.Generation)) return false;
-        // A crash can leave a published switch waiting for its audit transaction. Reconcile
-        // before opening the API, even when no administrator is able to sign in yet.
-        if (!stagedRestore && Installed(version))
-            await rotation.RecoverMspAsync(CancellationToken.None);
-        return true;
+        Guid? generation = active.Generation == Guid.Empty ? null : active.Generation;
+        if (!stagedRestore && (active.ConfirmBy.HasValue || store.MspJournalPending()))
+        {
+            // Only an already migrated installation can defer recovery. Never promote a
+            // pending payload, create proof or let a trial image take this restart path.
+            if (!await RestartAsync(db, tenantId, partnerTenantId, version, active.ClientId, generation)) return false;
+            try { await rotation.RecoverMspAsync(CancellationToken.None); }
+            catch (Exception ex) when (ex is ClientSecretException or IOException or UnauthorizedAccessException)
+            {
+                (warnings ?? Console.Error).WriteLine("MSP app recovery is pending. Check the credential volume and audit database. The API will retry.");
+            }
+            return true;
+        }
+
+        return await MigrateAsync(db, audit, active.ClientId.ToString(), tenantId, partnerTenantId,
+            stagedRestore, version, generation);
     }
 
     private static bool Installed(string? version) =>
@@ -53,7 +62,7 @@ internal static class StaffCutover
             SELECT coalesce(current_setting('styrimp.restored_msp', true), '') AS "Value"
             """).SingleAsync();
         if (app.HasValue && restored == Binding(app.Value, tenant, generation)) return true;
-        if (app.HasValue && !generation.HasValue) return false;
+        if (app.HasValue && !generation.HasValue) return await RecordedAsync(db, app.Value, tenant, null);
         var parts = restored.Split('/');
         if (parts.Length is 2 or 3 && parts[1] == tenant.ToString() &&
             Guid.TryParseExact(parts[0], "D", out var previous) && previous != Guid.Empty &&

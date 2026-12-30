@@ -88,6 +88,13 @@ public sealed partial class EncryptedClientSecretStore
             entry?.Generation ?? Guid.Empty, entry?.ActivatedAt, entry?.ConfirmBy);
     }
 
+    // An unreadable journal also needs recovery. Its contents are never an active app.
+    public bool MspJournalPending()
+    {
+        try { return ReadAppPending(true) != null; }
+        catch (ClientSecretException) { return true; }
+    }
+
     internal AppSnapshot ReadApps(bool msp = false)
     {
         var snapshot = ReadEncrypted<AppSnapshot>(msp ? MspFile : AppFile, false);

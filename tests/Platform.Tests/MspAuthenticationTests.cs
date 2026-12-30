@@ -199,7 +199,7 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
     }
 
     [Fact]
-    public async Task Impact_names_only_eligible_staff_who_still_use_an_old_key()
+    public async Task Impact_separates_restricted_and_customer_linked_staff_with_old_keys()
     {
         var subject = "legacy-" + Guid.NewGuid();
         var legacy = await SeedAsync(subject);
@@ -213,17 +213,29 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         var name = "Staff " + Guid.NewGuid();
         await db.UseDatabaseAsync(async d =>
         {
-            foreach (var id in new[] { current, outside, suspended, linked })
+            foreach (var id in new[] { current, outside })
                 (await d.Users.SingleAsync(u => u.Id == id, Token)).DisplayName = "Excluded " + name;
             (await d.Users.SingleAsync(u => u.Id == legacy, Token)).DisplayName = name;
-            (await d.Users.SingleAsync(u => u.Id == suspended, Token)).GuestSuspendedAt = DateTimeOffset.UtcNow;
-            (await d.Users.SingleAsync(u => u.Id == linked, Token)).CustomerId = customer.Id;
+            var restricted = await d.Users.SingleAsync(u => u.Id == suspended, Token);
+            restricted.GuestSuspendedAt = DateTimeOffset.UtcNow;
+            restricted.DisplayName = "Suspended " + name;
+            var customerLink = await d.Users.SingleAsync(u => u.Id == linked, Token);
+            customerLink.CustomerId = customer.Id;
+            customerLink.DisplayName = "Linked " + name;
             await d.SaveChangesAsync(Token);
             var checks = new AppReplacementChecks(d, null!, storage.Configuration, db.Factory.Services);
             var impact = await checks.ImpactAsync(ClientSecretKeys.AzureAd, Token);
             Assert.Contains(name, impact.LegacyStaff!);
             Assert.DoesNotContain(subject, impact.LegacyStaff!);
             Assert.DoesNotContain("Excluded " + name, impact.LegacyStaff!);
+            Assert.DoesNotContain("Linked " + name, impact.LegacyStaff!);
+            Assert.DoesNotContain("Suspended " + name, impact.LegacyStaff!);
+            Assert.Contains("Linked " + name, impact.RestrictedLegacyStaff!);
+            Assert.Contains("Suspended " + name, impact.RestrictedLegacyStaff!);
+            Assert.DoesNotContain("Excluded " + name, impact.RestrictedLegacyStaff!);
+            Assert.DoesNotContain(name, impact.RestrictedLegacyStaff!);
+            Assert.DoesNotContain(restricted.EntraOid, impact.RestrictedLegacyStaff!);
+            Assert.DoesNotContain(customerLink.EntraOid, impact.RestrictedLegacyStaff!);
             return true;
         });
     }

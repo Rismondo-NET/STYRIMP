@@ -13,8 +13,9 @@ public static class ClientSecretCommand
             // The installed updater reads the same activation as the API, including after a return.
             if (args is ["--client-secrets", "staff-binding"])
             {
-                var activation = services.GetRequiredService<EncryptedClientSecretStore>().Msp();
-                if (activation.ClientId == Guid.Empty || activation.ConfirmBy.HasValue) return 1;
+                var store = services.GetRequiredService<EncryptedClientSecretStore>();
+                var activation = store.Msp();
+                if (activation.ClientId == Guid.Empty || activation.ConfirmBy.HasValue || store.MspJournalPending()) return 1;
                 Console.WriteLine(activation.Generation == Guid.Empty ? "installation" : $"{activation.ClientId:D}/{activation.Generation:D}");
                 return 0;
             }

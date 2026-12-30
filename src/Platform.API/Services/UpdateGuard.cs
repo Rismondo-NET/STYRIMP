@@ -56,7 +56,11 @@ internal sealed class UpdateGuard(UpdateExchange exchange, GeneralSettingsExchan
 
     internal static bool MspBusy(IServiceProvider services)
     {
-        try { return services.GetRequiredService<EncryptedClientSecretStore>().Msp().ConfirmBy.HasValue; }
+        try
+        {
+            var store = services.GetRequiredService<EncryptedClientSecretStore>();
+            return store.Msp().ConfirmBy.HasValue || store.MspJournalPending();
+        }
         catch (ClientSecretException) { return true; }
     }
 

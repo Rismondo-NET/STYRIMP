@@ -4,6 +4,7 @@ export type AppImpact = {
   customers: number
   staff?: number | null
   legacyStaff?: string[] | null
+  restrictedLegacyStaff?: string[] | null
   recentSignIns?: number | null
   approved?: number | null
   deviceOperations?: number | null
