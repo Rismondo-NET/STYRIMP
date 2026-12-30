@@ -127,14 +127,14 @@ internal static class AccountingReader
 
     internal static async Task<InvoicePdf?> DownloadAsync(IAccountingReader reader, Guid customerId,
         IReadOnlyList<AccountingLink> links, string id, long version, Func<DateTimeOffset> utcNow, TimeSpan maxAge,
-        DateTimeOffset? lastGoodRead, CancellationToken token)
+        DateTimeOffset? lastGoodRead, CancellationToken token, Func<Task<bool>>? stillLinked = null)
     {
         var number = Resolve(customerId, links);
         if (number == null) return null;
         var account = await ReadAsync(reader, customerId, links, utcNow, maxAge, lastGoodRead, token);
         if (account.RetryAfter is { } delay) throw new TryLater(delay);
         if (account.Invoices?.Any(x => x.Invoice.Id == id && x.Invoice.Version == version && x.Invoice.HasDocument) != true
-            || Resolve(customerId, links) != number) return null;
+            || Resolve(customerId, links) != number || stillLinked != null && !await stillLinked()) return null;
         try
         {
             var file = await reader.OpenAsync(number, id, version, token);

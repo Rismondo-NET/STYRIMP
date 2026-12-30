@@ -2,6 +2,13 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.19 · unreleased
+
+### New
+
+- **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. Microsoft invoices stay separate.
+- **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
+
 ## 0.4.18 · 30.12.2026
 
 ### New

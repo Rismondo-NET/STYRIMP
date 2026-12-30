@@ -1221,6 +1221,15 @@ The script leaves staff and Partner Center IDs, encryption and session signing k
 uploads and the matching `styrimp-env-<stamp>.env`. Keep the archive and its key
 together in restricted backups; both are required.
 
+The optional [accounting connection](ACCOUNTING.md) stores its write-only token
+in `accounting-token.json` in the same encrypted archive. The address, switches
+and customer links are in the database. Pause accounting edits while backing up.
+Restore the matching database, credential archive and key together. Restore
+checks the encrypted file if present. An archive without it removes the token.
+A missing, unreadable or mismatched token prevents invoice reads. Verify the
+address and links before resuming access. Replace or remove the token in
+**Settings > Accounting**.
+
 When restoring credentials or moving hosts, securely restore the matching
 `CLIENT_SECRETS_ENCRYPTION_KEY` from the environment backup into the root-readable
 environment file before running the following command.

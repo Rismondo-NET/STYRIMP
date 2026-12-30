@@ -16,6 +16,7 @@ public static class ClientSecretCommand
                 candidate.ReadPending();
                 candidate.Read(true);
                 candidate.ReadPending(true);
+                services.GetRequiredService<AccountingTokenStore>().CheckArchive();
                 Console.WriteLine("The encrypted client secrets can be read.");
                 return 0;
             }

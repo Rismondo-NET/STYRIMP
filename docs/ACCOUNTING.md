@@ -1,8 +1,48 @@
-# Building a read-only accounting bridge
+# Customer invoices from an accounting system
 
-**STYRIMP cannot connect yet.** The [OpenAPI contract](accounting-interface.openapi.yaml)
-uses a fictional server. These four GET operations cover customer invoices and credit
-notes. Microsoft partner invoices stay separate. There are no payment or write operations.
+STYRIMP can read invoices, credit notes, open balances and PDFs from a service
+that implements the [accounting interface](accounting-interface.openapi.yaml).
+The service remains the source of the figures. STYRIMP issues no invoices, takes
+no payments and sends no changes. **Microsoft invoices** show what Microsoft
+charges the partner and stay separate.
+
+## Set up the connection
+
+Accounting starts off on new installations and upgrades. A partner administrator
+can set it up in **Settings > Accounting**.
+
+1. Enter one HTTPS address, including the port if needed. Leave out paths and
+   sign-in details. Turn on **Allow private address** only for a trusted private
+   service. The address check applies to every connection.
+2. Enter a read-only bearer token, turn on **Read customer invoices** and choose
+   **Save settings**. The token is write-only and encrypted in the client secret
+   volume. Changing the address requires a new token. Removing the token turns
+   off the connection. Revoke the old token at the service too.
+3. Choose **Check connection**. This reads only the interface version, source
+   and time zone, at most once a minute. It cannot verify a customer number.
+4. Search the customer list, open the customer and check the tenant ID. Enter
+   the exact number from the service, including leading zeros. Choose **Link
+   number**. Each number can belong to one customer only. Before switching to a
+   different system, unlink the old numbers and verify the new ones there.
+5. Check **Billing > Customer invoices** for the selected customer. To grant
+   portal access, turn on **Invoices** in that customer’s **Portal access**.
+   It starts off. Customer administrators and billing readers then see
+   **Billing > Invoices**. Customer administrators can turn it off again in
+   **Portal modules**.
+
+The list shows the open amount separately for each currency. An empty list means
+the service confirmed there are no invoices. A failed read shows the last good
+read time when available and leaves amounts unknown. STYRIMP keeps a successful
+result in memory for up to 30 seconds. The last good time is also in memory.
+Changing settings or links clears both. No invoices or PDFs are saved to disk.
+A download checks the current link, list and document version again and records
+an audit event before sending the attachment.
+
+## Building a bridge
+
+The example server is fictional. Tests use synthetic data, PostgreSQL and a
+local HTTP handler. No live accounting system, vendor integration or real
+credential has been tested.
 
 Serve the paths at one HTTPS origin with bearer authentication. Avoid redirects and cookies.
 Use the exact linked customer number, including leading zeros. Never infer a customer
@@ -25,6 +65,7 @@ from a name or email. Encode each identifier as one path segment.
    and leaving only letters, digits and `-._~` unescaped. Ignore any suggested filename
    from the source.
 
+Observation times must be no more than 15 minutes old and cannot be in the future.
 Each response has a 10-second deadline. JSON bodies are limited to 2 MiB each.
 Return an error for missing or uncertain data. For temporary limits send
 `Retry-After` with HTTP 429 or 503. An incomplete, stale or inconsistent read

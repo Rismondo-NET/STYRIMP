@@ -207,7 +207,7 @@ export function buildOverview(input: OverviewInput): Overview {
   const standing = topics.filter((item) => item.topic === "Autopilot" ? views.devices : views.licenses)
   if (!standing.length) standing.push({ topic: "Billing", ...(input.billingEnabled
     ? { headline: "Open Billing", href: links.billing, proof: "Estimated recurring charges", state: "neutral" as const }
-    : input.moduleError ? unavailable : off("Billing", "costs", "azure-costs")) })
+    : input.moduleError ? unavailable : off("Billing", "costs", "azure-costs", "invoices")) })
 
   const now = input.readAt ? Date.parse(input.readAt) : Date.now()
   const dueKeys = (filter: "ending" | "renewing") => inactive || input.subscriptions.error ? [] :

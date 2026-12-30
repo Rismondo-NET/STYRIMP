@@ -81,6 +81,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     customer: withQuery(paths.customer, customer),
     settings: admin ? paths.settings : preview ? "/preview/customer-modules" : "/settings/modules",
     clientSecrets: preview ? "/preview/client-secrets" : `${ADMIN_PREFIX}/settings/client-secrets`,
+    accounting: preview ? "/preview/accounting" : `${ADMIN_PREFIX}/settings/accounting`,
     flytimp: preview ? "/preview/flytimp" : `${ADMIN_PREFIX}/settings/flytimp`,
     general: preview ? "/preview/general" : `${ADMIN_PREFIX}/settings/general`,
     region: preview ? "/preview/region" : `${ADMIN_PREFIX}/settings/region`,
@@ -97,7 +98,7 @@ export function buildConsoleLinks(input: NavigationInput) {
   const links = buildLinks(input)
   const customerId = input.customerId ?? input.unavailableId
   if (input.variant === "admin" && customerId) {
-    for (const key of ["customers", "settings", "customerSignIn", "recovery", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
+    for (const key of ["customers", "settings", "customerSignIn", "recovery", "accounting", "flytimp", "clientSecrets", "priceLists", "markup", "general", "region", "notifications", "updates", "backups", "api", "certificate"] as const)
       links[key] = withQuery(links[key], { customerId })
   }
   return links
