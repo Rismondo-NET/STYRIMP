@@ -53,13 +53,14 @@ function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; ba
 export type PortalBilling = { licenseBilling: boolean; azureBilling: boolean; invoices: boolean }
 
 export function BillingTabs({ tab = "licenses", admin = true, access }: {
-  tab?: "licenses" | "azure" | "usage" | "invoices" | "customer-invoices"; admin?: boolean; access?: PortalBilling
+  tab?: "licenses" | "quotations" | "azure" | "usage" | "invoices" | "customer-invoices"; admin?: boolean; access?: PortalBilling
 }) {
   const params = useSearchParams()
   const kept = new URLSearchParams([...params].filter(([key]) => ["customerId", "month", "subscriptionId"].includes(key))).toString()
   const base = kept ? `?${kept}&` : "?"
   return <nav className="autopilot-workspace-tabs link-tabs" aria-label="Billing">
     {(admin || access?.licenseBilling) && <a href={base + "tab=licenses"} aria-current={tab === "licenses" ? "page" : undefined}>Licenses</a>}
+    {admin && <a href={base + "tab=quotations"} aria-current={tab === "quotations" ? "page" : undefined}>Quotations</a>}
     {(admin || access?.azureBilling) && <a href={base + "tab=azure"} aria-current={tab === "azure" ? "page" : undefined}>Azure</a>}
     {(admin || access?.invoices) && <a href={base + "tab=customer-invoices"} aria-current={tab === "customer-invoices" ? "page" : undefined}>{admin ? "Customer invoices" : "Invoices"}</a>}
     {admin && <a href={base + "tab=usage"} aria-current={tab === "usage" ? "page" : undefined}>Azure sync</a>}

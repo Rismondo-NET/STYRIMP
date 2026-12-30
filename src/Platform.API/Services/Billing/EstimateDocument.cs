@@ -22,7 +22,7 @@ internal sealed record EstimateLine(string Name, string Term, string Cycle, int 
 }
 
 internal sealed record EstimateDocument(string Customer, DateOnly Created, int ValidDays, DateOnly Month,
-    string Currency, EstimateLine[] Lines, string? Note)
+    string Currency, EstimateLine[] Lines, string? Note, string? Quotation = null)
 {
     internal DateOnly ValidUntil => Created.AddDays(ValidDays);
     internal RecurringTotal[] Totals => Lines.GroupBy(l => l.Cycle)

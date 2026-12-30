@@ -193,6 +193,7 @@ builder.Services.AddHttpClient<AzureBillingClient>().RemoveAllLoggers()
 builder.Services.AddScoped<AzureCostJob>();
 builder.Services.AddScoped<PartnerInvoiceJob>();
 builder.Services.AddScoped<EstimateService>();
+builder.Services.AddScoped<QuotationService>();
 builder.Services.AddScoped<ILicenseOfferChecker, LicenseOfferChecker>();
 builder.Services.Configure<LicenseOptions>(options =>
 {
@@ -907,6 +908,7 @@ app.MapRequestRoutes(HasPartnerRole, JsonMessage);
 app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
+app.MapQuotationRoutes();
 app.MapAzureCostRoutes();
 app.MapPartnerInvoiceRoutes();
 app.MapAccountingRoutes(JsonError);

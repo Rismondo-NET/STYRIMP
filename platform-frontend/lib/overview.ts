@@ -22,6 +22,7 @@ export type OverviewInput = {
   disabledModules?: string[]
   autopilotEnabled?: boolean
   billingEnabled?: boolean
+  pricesEnabled?: boolean
   /** The shell shows Change requests. Not used for the figures. */
   changesEnabled?: boolean
   /** Areas the role includes. An area outside it is left out, not reported as turned off. */

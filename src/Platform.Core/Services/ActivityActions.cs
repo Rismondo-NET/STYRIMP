@@ -79,6 +79,17 @@ public static class ActivityActions
         ["licenses.exported"] = new("licenses", ActivityAudience.Partner, "Exported subscriptions."),
         ["licenses.requests.exported"] = new("licenses", ActivityAudience.Administrator, "Exported requests."),
 
+        ["quotation.created"] = new("billing", ActivityAudience.Administrator, "Saved a quotation draft."),
+        ["quotation.edited"] = new("billing", ActivityAudience.Administrator, "Edited a quotation draft."),
+        ["quotation.revised"] = new("billing", ActivityAudience.Administrator, "Started a quotation revision."),
+        ["quotation.deleted"] = new("billing", ActivityAudience.Administrator, "Deleted a quotation version."),
+        ["quotation.sent"] = new("billing", ActivityAudience.Customer, "Sent a quotation."),
+        ["quotation.accepted"] = new("billing", ActivityAudience.Customer, "Accepted a quotation."),
+        ["quotation.declined"] = new("billing", ActivityAudience.Customer, "Declined a quotation."),
+        ["quotation.withdrawn"] = new("billing", ActivityAudience.Customer, "Withdrew a quotation."),
+        ["quotation.superseded"] = new("billing", ActivityAudience.Customer, "Replaced a quotation version."),
+        ["quotation.converted"] = new("billing", ActivityAudience.Customer, "Created requests from a quotation."),
+
         // Costs, markups and price lists are internal to the partner.
         ["billing.estimate.generated"] = new("billing", ActivityAudience.Partner, "Created an estimate PDF.", "billing"),
         ["billing.markup.changed"] = new("billing", ActivityAudience.Partner, "Changed the default markup.", "markup"),

@@ -452,7 +452,7 @@ Route notes:
 
 Both pages read local audit history. These GET requests neither write events nor call a provider.
 
-- `GET /api/v1/customers/{customerId}/activity` requires authentication and customer scope. A customer user reads only the history of the areas their role opens and that are enabled: devices, licenses and Azure requests. Turning off Azure also hides its past requests, including deleted ones. User accounts and roles are visible to `Customer.Admin`. Changes the partner makes to the account, modules, sync or request settings, markup and prices are never included. A suspension blocks the next request. Partner actors appear as **Your partner**. The actor filter searches this label too.
+- `GET /api/v1/customers/{customerId}/activity` requires authentication and customer scope. A customer user reads only the history of the enabled areas their role opens, including devices, licenses, Azure requests and published quotations. Turning off Azure also hides its past requests, including deleted ones. User accounts and roles are visible to `Customer.Admin`. Changes the partner makes to the account, modules, sync or request settings, markup and prices are never included. A suspension blocks the next request. Partner actors appear as **Your partner**. The actor filter searches this label too.
 - `GET /api/v1/admin/activity` requires `Partner.Admin` or `Partner.DeviceOperator`. Omit `customerId` for all customers and partner-wide activity. `Partner.DeviceOperator` reads device events only. Only the exact `Partner.Admin` role can see credential and general settings events.
 
 | Query parameter | Meaning |
@@ -1892,6 +1892,50 @@ places. Both months use the first configured markup in this order — customer A
 partner Azure, customer license, partner license. Without a markup, prices are null. Round to cents with midpoint ties away from zero. Each
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
+
+## License quotations
+
+For one customer use `/api/v1/admin/customers/{customerId}/quotations` (exact
+`Partner.Admin`) or `/api/v1/customers/{customerId}/quotations` (own active
+organisation, `prices` enabled, Viewer, LicenseManager or Admin). Only the
+customer route takes answers. It also requires `licenses`, LicenseManager or
+Admin and a mode that allows license requests. Responses use `no-store`.
+
+| Method and suffix | Audience | Behaviour |
+| --- | --- | --- |
+| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. |
+| GET `/{id}/pdf` | Both | Download the frozen version with number, version, validity and totals by billing period excluding VAT. |
+| POST | Staff | Same input and 128 KiB limit as the estimate PDF below. Save a draft at current selling prices. An unavailable price rejects the whole quotation and identifies the product and SKU. |
+| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft and recalculate validity from today. |
+| POST `/{id}/send` | Staff | Publish a valid draft to the portal when prices are enabled. Supersede a still-sent version, even if expired. An existing acceptance blocks sending. |
+| POST `/{id}/revise` | Staff | Start a new draft for the latest sent, declined or withdrawn version using current prices and 14 days of validity. The prior version stays visible. |
+| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
+| POST `/{id}/withdraw` | Staff | Withdraw a sent or accepted version before conversion. |
+| POST `/{id}/delete` | Staff | Require `confirm: true`. Delete one unconverted version, including a draft. Deletion never reopens an earlier answer. |
+| POST `/{id}/convert` | Staff | Create one local license request per line on an accepted, unexpired version without a newer draft. Check the offers and request mode first. A failure rolls back every request, its activity and the conversion. |
+
+Every POST to an existing version requires its last `updatedAt` in the JSON
+body. A stale change, repeated conversion or incompatible state returns 409.
+A missing or invisible version returns 404. Request mode `view_only` refuses
+conversion with 403. In `self_service` the local requests start approved,
+in `approval_required` they await approval. Each confirmation note contains
+only the quotation number, version and line number. No price is copied to
+a request. No order, provider write or email results from this workflow.
+
+POST returns the affected version, except deletion which returns `{ id }`.
+The version fields are `id`, `number`, `version`, `label`, `status`, `expired`,
+`replaced` (a declined version followed by another publication), `currency`,
+`priceListMonth`, `validUntil`, `note`, `answerNote`, `createdAt`, `sentAt`,
+`answeredAt`, `convertedAt`, `updatedAt`, `items` and `totals`. Each line has
+the estimate `item`, `name`, `unitPrice`, `total` and nullable `requestId`
+(staff only, null for customers). Totals have `billingCycle` and `amount`.
+Amounts are decimal strings in the quotation currency. Validity includes
+the whole final Vienna day. Expiry is derived and leaves the stored status
+intact. The expired filter groups expired sent, accepted and declined
+versions before conversion. The portal excludes drafts from all results,
+including counts, downloads and Activity. The Billing area of customer
+Activity includes only published events for visible versions. The target
+shows the quotation number and version while that version exists.
 
 ## Billing estimates
 

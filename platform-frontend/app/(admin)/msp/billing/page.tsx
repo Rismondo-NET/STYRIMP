@@ -1,3 +1,4 @@
+import Quotations from "@/components/billing/Quotations"
 import AccountingInvoices from "@/components/billing/AccountingInvoices"
 import AzureReport from "@/components/billing/AzureReport"
 import PartnerInvoicesPage from "@/components/billing/PartnerInvoicesPage"
@@ -24,10 +25,11 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   // Links from before the move to Settings.
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
   if (moved) redirect(`${ADMIN_PREFIX}/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
-  if (query.tab === "azure" || query.tab === "customer-invoices") {
+  if (query.tab === "quotations" || query.tab === "azure" || query.tab === "customer-invoices") {
     const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
     return <PortalShell variant="admin" active="billing" me={me} hasCustomers={hasCustomers} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>
-      {customer ? query.tab === "customer-invoices" ? <AccountingInvoices key={customer.id} admin customerId={customer.id} />
+      {customer ? query.tab === "quotations" ? <Quotations key={customer.id} staff customerId={customer.id} name={customer.name} userId={me.userId} />
+        : query.tab === "customer-invoices" ? <AccountingInvoices key={customer.id} admin customerId={customer.id} />
         : <AzureReport admin customerId={customer.id} query={query} /> :
         <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab={query.tab} />
           <CustomerUnavailable problem={problem} canAdd /></section>}

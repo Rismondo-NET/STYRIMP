@@ -78,6 +78,8 @@ public static class ActivityRoutes
             // Everyone reads only the history of the areas they can open.
             var visible = CustomerActions.Where(action => ActivityActions.All[action].Area switch
             {
+                "billing" => action.StartsWith("quotation.", StringComparison.Ordinal) && viewer.CanOpen("prices")
+                    && (!viewer.IsPartnerUser || viewer.Roles.Contains("Partner.Admin", StringComparer.Ordinal)),
                 "devices" => viewer.CanOpen("autopilot"),
                 "licenses" => viewer.CanOpen("licenses"),
                 "users" => (HasPartnerRole(viewer.Roles) && !viewer.IsDeviceOperatorOnly) || CustomerRoles.CanSeeUsers(viewer.Roles),
@@ -89,10 +91,14 @@ public static class ActivityRoutes
             var azureEvents = events.Where(e => RequestActions.Contains(e.Action) &&
                 (azure.Any(a => a.Id == e.TargetId && a.CustomerId == e.CustomerId) ||
                  recorded.Any(r => r.TargetId == e.TargetId && r.CustomerId == e.CustomerId)));
-            events = events.Where(e => visible.Contains(e.Action));
+            events = events.Where(e => visible.Contains(e.Action) &&
+                (!e.Action.StartsWith("quotation.") || db.Quotations.Any(q =>
+                    q.CustomerId == e.CustomerId && q.Id == e.TargetId && q.Status != "draft")));
             if (azureOnly) events = events.Concat(azureEvents);
             else if (!viewer.CanOpen("azure")) events = events.Where(e => !azureEvents.Any(a => a.Id == e.Id));
         }
+        if (audience == ActivityAudience.Partner)
+            events = events.Where(e => !e.Action.StartsWith("quotation."));
         if (viewer.IsDeviceOperatorOnly)
             events = events.Where(e => DeviceActions.Contains(e.Action));
         if (audience != ActivityAudience.Administrator)
@@ -173,6 +179,10 @@ public static class ActivityRoutes
                 .Where(u => u.Id == row.TargetId && u.CustomerId == row.CustomerId && u.CustomerId != null
                     && (!portal || u.HomeTenantId == viewer.HomeTenantId))
                 .Select(u => u.DisplayName).FirstOrDefault() : null
+            let quotation = row.Action.StartsWith("quotation.") ? db.Quotations
+                .Where(q => q.Id == row.TargetId && q.CustomerId == row.CustomerId && (!portal || q.Status != "draft"))
+                .Select(q => "Q-" + (q.Number < 100000 ? q.Number.ToString().PadLeft(6, '0') : q.Number.ToString()) + " v" + q.Version.ToString())
+                .FirstOrDefault() : null
             let count = row.Action.StartsWith("autopilot.") ? db.AutopilotBatches
                 .Where(b => b.Id == row.TargetId && b.CustomerId == row.CustomerId)
                 .Select(b => (int?)b.Total).FirstOrDefault() : null
@@ -181,7 +191,7 @@ public static class ActivityRoutes
                 row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
-                Target = request.Label ?? targetUser ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
+                Target = request.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
             };
         if (search.Length != 0)
             visibleRows = visibleRows.Where(row => row.Actor.ToLower().Contains(search) ||

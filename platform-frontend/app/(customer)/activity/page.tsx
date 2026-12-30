@@ -18,8 +18,8 @@ export default async function CustomerActivityRoute() {
 
   const open = visibleAreas({ variant: "customer", roles: me.roles, ...access }).length > 0
   return <PortalShell variant="customer" active="activity" me={me} title={open ? undefined : "Activity"}
-    licensesEnabled={access.licensesEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} changesEnabled={access.changesEnabled} autopilotEnabled={access.autopilotEnabled}>
-    {open ? <ActivityPage variant="customer" roles={me.roles} customerId={me.customerId}
+    licensesEnabled={access.licensesEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} pricesEnabled={access.pricesEnabled} changesEnabled={access.changesEnabled} autopilotEnabled={access.autopilotEnabled}>
+    {open ? <ActivityPage pricesEnabled={access.pricesEnabled} variant="customer" roles={me.roles} customerId={me.customerId}
       licensesEnabled={access.licensesEnabled} azureEnabled={access.azureEnabled} autopilotEnabled={access.autopilotEnabled} />
       : <div className="empty-panel">
         <p className="empty-panel-title">Activity is not available</p>

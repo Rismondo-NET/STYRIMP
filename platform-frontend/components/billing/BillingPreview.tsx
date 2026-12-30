@@ -1,3 +1,5 @@
+import Quotations from "./Quotations"
+import { sampleQuotations } from "../preview/quotations"
 import AccountingInvoices, { type Account } from "./AccountingInvoices"
 import AzureCosts from "../azure/AzureCosts"
 import AzureUsage, { BillingTabs } from "./AzureUsage"
@@ -77,7 +79,8 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    {query.tab === "customer-invoices" ? <AccountingInvoices admin customerId={customer?.id ?? "demo"} preview={sampleAccount(query.state)} /> :
+    {query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Fictional Signals"} preview={sampleQuotations(true)} /> :
+      query.tab === "customer-invoices" ? <AccountingInvoices admin customerId={customer?.id ?? "demo"} preview={sampleAccount(query.state)} /> :
       query.tab === "invoices" ? <PartnerInvoicesPage {...previewView(query)} /> :
       query.tab === "azure" ? <AzureCosts admin preview customerId={customer?.id} data={{ ...usage, portalVisible: customer?.azureEnabled }} /> :
       query.tab === "usage" ? <AzureUsage preview initial={syncDemo(query.state)} /> : <AdminBilling preview lists={lists} hasCustomers={customers.length > 0} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />}
