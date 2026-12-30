@@ -366,3 +366,62 @@ write_backup_set() {
     esac
   done
 }
+
+staff_query() {
+  compose exec -T postgres psql -XqAt -v ON_ERROR_STOP=1 -U "$(env_value POSTGRES_USER)" -d "$(env_value POSTGRES_DB)" \
+    -v tenant="$(env_value AZURE_AD_TENANT_ID)" -v client="$(env_value AZURE_AD_CLIENT_ID)" "$@" 2>/dev/null
+}
+
+sign_in_inventory() {
+  local result customers guests staff foreign app
+  app="$(compose exec -T api sh -c '
+    if [ -s "$CLIENT_SECRETS_ROOT/customer-app.json" ] || { [ -n "$CustomerPortal__ClientId" ] && [ -n "$CustomerPortal__ClientSecret" ]; }; then
+      echo yes
+    else echo no; fi' 2>/dev/null)" || app=unknown
+  case "$app" in yes|no) ;; *) app=unknown ;; esac
+  result="$(staff_query -v app="$app" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+WITH affected AS (
+  SELECT c.id, count(*) AS accounts
+  FROM customers c JOIN users u ON u.customer_id = c.id
+  WHERE c.status = 'active' AND u.guest_suspended_at IS NULL
+    AND c.tenant_id::uuid = u.home_tenant_id::uuid
+    AND NOT EXISTS (SELECT FROM customer_identities i WHERE i.user_id = u.id AND (i.guest_key IS NULL OR i.guest_blocked))
+    AND NOT EXISTS (SELECT FROM customer_identities i WHERE i.customer_id = c.id
+        AND i.tenant_id = c.tenant_id::uuid AND i.status = 'approved' AND c.portal_sign_in_enabled AND :'app' <> 'no')
+  GROUP BY c.id
+)
+SELECT count(*), coalesce(sum(accounts), 0),
+       (SELECT count(*) FROM users WHERE customer_id IS NULL),
+       (SELECT count(*) FROM users WHERE customer_id IS NULL AND home_tenant_id::uuid <> :'tenant'::uuid)
+FROM affected;
+COMMIT;
+SQL
+)" || return 1
+  [[ "$result" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]] || return 1
+  IFS='|' read -r customers guests staff foreign <<< "$result"
+  log "Customers relying on guest sign-in: $customers. Guest accounts: $guests. Customer app configured: $app."
+  log "Staff records: $staff. Outside the partner tenant: $foreign. These accounts lose access."
+  if [ "$staff" = "$foreign" ]; then warn "No staff record belongs to the partner tenant. Check administrator access before updating."; fi
+}
+
+check_staff_cutover() {
+  local proof
+  sign_in_inventory || warn "Customer and staff sign-in counts could not be checked."
+  proof="$(staff_query <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SELECT NOT EXISTS (SELECT FROM users WHERE customer_id IS NULL) OR EXISTS (
+  SELECT FROM audit_events WHERE result = 'success' AND (action = 'staff_membership.cutover'
+    OR (action = 'staff_membership.confirmed' AND created_at BETWEEN now() - interval '7 days' AND now()
+      AND lower(detail->>'clientId') = :'client'::uuid::text AND lower(detail->>'tenantId') = :'tenant'::uuid::text))
+);
+COMMIT;
+SQL
+)" || proof=
+  if [ "$proof" != t ]; then
+    warn "Staff membership could not be confirmed. From 0.4.18 or earlier, install 0.4.19 first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Add acct to access tokens in STYRIMP - MSP, sign in again as a Partner.Admin member and retry the update within seven days."
+    exit 42
+  fi
+}

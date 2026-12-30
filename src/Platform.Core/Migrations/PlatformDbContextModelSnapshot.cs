@@ -1296,6 +1296,37 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.LicenseFavourite", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("ProductId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("SkuId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sku_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.HasKey("UserId", "CustomerId", "ProductId", "SkuId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.ToTable("license_favourites");
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
                 {
                     b.Property<Guid>("CustomerId")
@@ -2386,6 +2417,21 @@ namespace Platform.Core.Migrations
                     b.HasOne("Platform.Core.Entities.Customer", null)
                         .WithMany()
                         .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.LicenseFavourite", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

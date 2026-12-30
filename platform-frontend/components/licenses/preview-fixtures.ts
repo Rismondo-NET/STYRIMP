@@ -1,5 +1,6 @@
 import { buildDraftFromCatalog, priceKey, selectedTerm, type CatalogTerm, type LicenseCatalog } from "./catalog"
 import type { PreviewPrices } from "./useOfferPrices"
+import { favouriteKey, type FavouriteRef, type FavouriteTransport } from "./favourites"
 import type { LicenseBasketDraft } from "@/components/licenses/LicenseWorkbench"
 import type { CustomerListItem, LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
@@ -458,6 +459,47 @@ export const previewPrices: PreviewPrices = selections => ({
     return { product, quantity, unitPrice }
   }),
 })
+
+// One list per customer and audience lives as long as the page, so a reload of the preview starts again.
+const previewFavouriteLists = new Map<string, Map<string, FavouriteRef>>()
+
+const previewTransports = new Map<string, FavouriteTransport>()
+
+/**
+ * Favourites without a server. The state picks an empty list, a list that cannot be read, saves that fail or saves that take a while.
+ * The same scope and state always give the same object, so a re-render never looks like another customer.
+ */
+export function previewFavourites(scope: string, state: string | null) {
+  const id = `${scope}|${state}`
+  let transport = previewTransports.get(id)
+  if (!transport) previewTransports.set(id, transport = createPreviewFavourites(scope, state))
+  return transport
+}
+
+function createPreviewFavourites(scope: string, state: string | null): FavouriteTransport {
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+  const list = () => {
+    let saved = previewFavouriteLists.get(scope)
+    if (!saved) {
+      const starter = state === "favourites-empty" ? [] : previewCatalog.items.filter(offer => ["Microsoft 365 E3", "Microsoft 365 Business Premium"].includes(offer.title))
+      previewFavouriteLists.set(scope, saved = new Map(starter.map(offer => [favouriteKey(offer), { productId: offer.productId, skuId: offer.skuId }])))
+    }
+    return saved
+  }
+  return {
+    async load(signal) {
+      await wait(150)
+      return signal.aborted || state === "favourites-error" ? null : [...list().values()]
+    },
+    async save(ref, favourite) {
+      await wait(state === "favourites-slow" ? 700 : 120)
+      if (state === "favourites-save-error") return { ok: false }
+      if (favourite) list().set(favouriteKey(ref), ref)
+      else list().delete(favouriteKey(ref))
+      return { ok: true }
+    },
+  }
+}
 
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {

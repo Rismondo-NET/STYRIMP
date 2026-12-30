@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.19 · unreleased
 
+### New
+
+- **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
+
 ### Prepare for the next update
 
 - **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.

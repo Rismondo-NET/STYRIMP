@@ -912,6 +912,8 @@ tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
 sudo ./deploy/update.sh
 ```
 
+If the release file ends in `.tgz`, use that name instead. The steps stay the same.
+
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
 combined with `--images`. Development releases such as `0.2.0-dev.abc1234` are supported

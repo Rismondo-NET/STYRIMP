@@ -48,16 +48,22 @@ old_version="$(env_value STYRIMP_VERSION)"
 for version in "$new_version" "$old_version"; do
   [[ "$version" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-dev\.[0-9a-f]{7,40})?$ ]] || die "Invalid release version."
 done
+# Also installed with the preparation release. Check only updates crossing this boundary.
+STAFF_CUTOVER_VERSION=0.4.20
 # As in updater.newer, a stable release follows development builds of the same version.
-python3 -I - "$new_version" "$old_version" <<'PYTHON' || die "Version $new_version is older than installed version $old_version. Choose the same or a newer release."
+cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
 import sys
 
 def order(version):
     base, suffix, _ = version.partition("-")
     return (*map(int, base.split(".")), not suffix)
 
-sys.exit(order(sys.argv[1]) < order(sys.argv[2]))
+new, old, boundary = map(order, sys.argv[1:])
+print("yes" if old < boundary <= new else "no")
+sys.exit(new < old)
 PYTHON
+)" || die "Version $new_version is older than installed version $old_version. Choose the same or a newer release."
+if [ "$cutover" = yes ]; then check_staff_cutover; fi
 if [ "$new_version" = "$old_version" ] && [ "${1:-}" != --force ]; then
   die "Version $new_version is already installed. Use --force to rebuild locally and restart it. This needs internet access."
 fi
