@@ -1919,13 +1919,13 @@ Admin and a mode that allows license requests. Responses use `no-store`.
 
 | Method and suffix | Audience | Behaviour |
 | --- | --- | --- |
-| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. |
+| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. Staff get 409 for a suspended customer. |
 | GET `/{id}/pdf` | Both | Download the frozen version with number, version, validity and totals by billing period excluding VAT. |
 | POST | Staff | Same input and 128 KiB limit as the estimate PDF below. Save a draft at current selling prices. An unavailable price rejects the whole quotation and identifies the product and SKU. |
-| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft and recalculate validity from today. |
+| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft in today's billing currency and recalculate validity from today. |
 | POST `/{id}/send` | Staff | Publish a valid draft to the portal when prices are enabled. Supersede a still-sent version, even if expired. An existing acceptance blocks sending. |
 | POST `/{id}/revise` | Staff | Start a new draft for the latest sent, declined or withdrawn version using current prices and 14 days of validity. The prior version stays visible. |
-| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
+| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters without control characters except line breaks and tabs. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
 | POST `/{id}/withdraw` | Staff | Withdraw a sent or accepted version before conversion. |
 | POST `/{id}/delete` | Staff | Require `confirm: true`. Delete one unconverted version, including a draft. Deletion never reopens an earlier answer. |
 | POST `/{id}/convert` | Staff | Create one local license request per line on an accepted, unexpired version without a newer draft. Check the offers and request mode first. A failure rolls back every request, its activity and the conversion. |

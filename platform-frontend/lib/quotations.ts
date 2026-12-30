@@ -19,6 +19,15 @@ export function quotationAmount(value: string, currency: string) {
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + "," + fraction.padEnd(2, "0") + " " + currency
 }
 
+const limited = /^\/api\/v1\/(?:admin\/)?customers\/[^/]+\/quotations(?:\/[^/]+\/([^/]+))?\/?$/i
+
+/** The largest body the API accepts for this address, or 0 when it is no quotation. */
+export function quotationLimit(pathname: string) {
+  const match = limited.exec(pathname)
+  if (!match) return 0
+  return !match[1] || match[1].toLowerCase() === "edit" ? 128 * 1024 : 8192
+}
+
 export function quotationPath(customerId: string, staff: boolean) {
   return "/api/v1/" + (staff ? "admin/" : "") + "customers/" + encodeURIComponent(customerId) + "/quotations"
 }

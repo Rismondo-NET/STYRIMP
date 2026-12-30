@@ -71,6 +71,9 @@ internal sealed class QuotationService(PlatformDbContext db, EstimateService est
     internal async Task<object> ListAsync(Guid customerId, bool staff, IQueryCollection query, CancellationToken token)
     {
         var today = SubscriptionDates.LocalDate(Now());
+        // Staff must not read an empty list as "there are none". A suspended customer cannot sign in at all.
+        if (staff && await db.Customers.AnyAsync(c => c.Id == customerId && c.Status != "active", token))
+            throw new BillingError("Quotations are unavailable while this customer is suspended.", 409);
         var search = query["search"].ToString().Trim().ToLowerInvariant();
         if (search.Length > 100 || search.Any(char.IsControl)) throw new BillingError("Search with up to 100 characters.");
         var rows = Visible(customerId, staff);
@@ -227,7 +230,7 @@ internal sealed class QuotationService(PlatformDbContext db, EstimateService est
                 if (family.Any(x => x.Version > q.Version && x.SentAt != null) ||
                     await Deleted().AnyAsync(x => x.Number == number && x.Version > q.Version && x.Published, token))
                     throw new BillingError("A newer version was sent. Check Quotations before answering.", 409);
-                if (change.Note?.Length > 500) throw new BillingError("Enter a note of at most 500 characters.");
+                EstimateService.CheckNote(change.Note);
                 q.Status = operation == "accept" ? "accepted" : "declined";
                 q.AnsweredAt = now;
                 q.AnsweredBy = user;
