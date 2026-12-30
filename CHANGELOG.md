@@ -2,13 +2,16 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.18 · next release
+## 0.4.18 · 30.12.2026
 
 ### New
 
+- **Guided app setup.** In Settings > App registrations, choose Show setup for installation-specific values, redirect addresses, permissions and consent steps.
+- **Check a manifest locally.** Paste Microsoft Graph JSON or choose a file to compare an app with STYRIMP. The browser sends and saves nothing. Consent, assignments and expiry still need a separate check.
 - **Customer sign-in on the customer page.** The page of a customer shows whether people sign in with their own account, how many wait for approval, how many are approved, and when a sign-in or request was last seen. Turn it on or off there, copy the consent link and manage the people. **Settings > Customer sign-in** keeps the setup of the app.
 - **Guest or own account at a glance.** People, the customer drawer and the account menu show whether somebody uses a guest account in your tenant or the customer's own account.
 - **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
+- **Azure sync failures say what to do.** **Billing > Azure sync** tells missing access, a failed sign-in, an unavailable Microsoft and an export STYRIMP could not verify apart, names one next step with a link, shows when STYRIMP tries again by itself, and offers a support line to copy. A failed period leaves its stored figures unchanged. A sync that returned no usage says so without claiming that there is none.
 - **Requests for people, licenses, mailboxes and groups.** Customers ask for a change in their Microsoft 365: give or take a license, add a person, block or allow sign-in, shared mailboxes with their members, and distribution groups with members and owners. Partner staff approve the request, make the change by hand in Microsoft's admin center, go through a short checklist and mark it as completed. STYRIMP changes nothing at Microsoft and needs no new permission.
 - **The right "May request changes".** Off for everybody. A partner administrator gives it to single people who sign in with the customer's own account, also together with the approval. The pages stay hidden until **Change requests** is turned on in the customer's portal permissions. When access is paused, for example after a restore, everybody loses the right. Give it again after opening access.
 - **Microsoft invoices in Billing.** STYRIMP can read the monthly invoices that Microsoft sends to you, with every line, and keeps them for 24 months. Off until a partner administrator turns it on. It uses the permission of the Azure cost sync.

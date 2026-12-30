@@ -25,6 +25,8 @@ Check the account type first. Without it nothing below works.
 
 ## Before you start
 
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+
 | You need | Why |
 | --- | --- |
 | The global admin account of the partner tenant | Only it opens **App management** |

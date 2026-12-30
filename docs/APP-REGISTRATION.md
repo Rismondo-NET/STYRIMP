@@ -84,6 +84,17 @@ The card also shows the client ID with **Open in Entra**, where the secret comes
   <img alt="Settings, App registrations with fictional data. Each app has a card. The card of STYRIMP - MSP shows tenant ID, client ID, redirect address, secret source, expiry date and the actions" src="images/app-registrations-light.png">
 </picture>
 
+## Check a manifest
+
+In **Settings > App registrations**, choose **Show setup** on an app to copy the values for this installation. The Web addresses include the console port and each configured external or customer host. Check missing host names in **Settings > General**. For Partner Center, keep the web app created by **App management** and its account type.
+
+1. Open **Entra ID > App registrations**, select the app by client ID and choose **Manifest**. Download the Microsoft Graph JSON. For an older Azure AD Graph file, download a fresh copy.
+2. On the matching STYRIMP card choose **Check manifest**. Paste the JSON or choose the file (up to 1 MiB). The browser checks it immediately without sending or storing it. Credential fields do not appear in results. Close the dialog to clear the comparison.
+3. Review **Needs a change** in Entra. **Matches** covers only the listed setting. A **Hint** can identify an address used by another integration. Ask its owners before removing it. **Extra permissions** counts permissions STYRIMP does not use. Remove them from the customer app, because each customer's consent grants everything the app lists. If the customer app has no saved ID yet, compare the ID yourself with **Overview**.
+4. **Check separately** covers facts outside the manifest. Verify the directory, consent, assignments, key expiry and actual sign-in or sync with the app’s guide. A manifest cannot establish that access works.
+
+Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft.com/entra/identity-platform/reference-microsoft-graph-app-manifest), the [older Azure AD Graph fields](https://learn.microsoft.com/entra/identity-platform/azure-active-directory-graph-app-manifest-deprecation) and [Graph permission IDs](https://learn.microsoft.com/graph/permissions-reference).
+
 ## Check list
 
 Before you install:

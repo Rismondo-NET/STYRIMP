@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react"
 import { sourceLink } from "@/lib/source"
 import { buildLinks } from "@/lib/navigation"
+import RegistrationGuide from "./RegistrationGuide"
 import CustomerAppDialog from "./CustomerAppDialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
@@ -58,8 +59,8 @@ function ApplicationId({ label, value, application }: { label: string; value: st
   </div>
 }
 
-export default function ClientSecretsPage({ initialStatus, request = fetch, preview = false, signedInAt, staffRedirects = [], portalRedirects = [] }: {
-  signedInAt?: string; staffRedirects?: string[]; portalRedirects?: string[]; initialStatus: ClientSecretsResponse; request?: typeof fetch; preview?: boolean }) {
+export default function ClientSecretsPage({ initialStatus, request = fetch, preview = false, signedInAt, missingHosts = [], staffRedirects = [], portalRedirects = [] }: {
+  signedInAt?: string; missingHosts?: string[]; staffRedirects?: string[]; portalRedirects?: string[]; initialStatus: ClientSecretsResponse; request?: typeof fetch; preview?: boolean }) {
   const router = useRouter()
   const cache = useQueryClient()
   function update(result: ClientSecretsResponse) {
@@ -191,6 +192,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </div>
         {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
+          <RegistrationGuide app={credential} redirects={redirects} missingHosts={missingHosts} general={links.general} customerSignIn={links.customerSignIn} />
           {customer && !unreadable && <a className="summary-link" href={links.customerSignIn + (preview && configured ? "?mode=ready" : "")}>{configured ? "Manage customer sign-in" : "Set up customer app"}</a>}
           {modes.map(mode => <Button key={mode} variant="outline" size="sm" disabled={formDisabled}
             onClick={() => { setNotice(null); setSecretIdWarning(false); setAction(mode); setSelectedKey(key) }}

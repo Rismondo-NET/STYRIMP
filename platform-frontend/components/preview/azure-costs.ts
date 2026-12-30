@@ -1,24 +1,46 @@
 import type { Usage } from "@/lib/azure-costs"
-import type { SyncStatus } from "@/components/billing/AzureUsage"
+import type { SyncStatus } from "@/lib/azure-sync"
 
 const snapshots = ["2026-12-22", "2026-11-30"].map((day, i) => ({
   month: day.slice(0, 7), dataThrough: day, syncedAt: i ? "2026-12-02T03:12:00Z" : "2026-12-23T03:08:00Z",
   lineCount: [28410, 35128][i], unmatchedCustomers: i, keptEarlierData: false,
 }))
 
+const permission = "Microsoft refused the request (HTTP 401 or 403). The usual things to check are the application permission PartnerBilling.Read.All on STYRIMP - Partner Center in App registrations and the administrator consent for it. STYRIMP does not see the reason Microsoft gave. Then choose Sync now."
+type Failure = NonNullable<SyncStatus["failedPeriods"]>[number]
+type Detail = Omit<Failure, "period" | "diagnostic" | "failureCount" | "nextAttemptAt">
+const failures: Record<string, Detail> = {
+  permission: { problem: "permission", stage: "request", reason: null, message: "Microsoft refused access to partner billing. Check the permission for STYRIMP - Partner Center.",
+    category: "access", needsAction: true, nextStep: permission, link: "permission-guide" },
+  signin: { problem: "signin", stage: "signin", reason: null, message: "STYRIMP - Partner Center could not sign in. Check its credentials.",
+    category: "access", needsAction: true, nextStep: "STYRIMP - Partner Center could not sign in. Open Settings > App registrations and check its secret, the expiry date and the tenant and client ID. Then choose Sync now.", link: "app-registrations" },
+  temporary: { problem: "temporary", stage: "connection", reason: null, message: "Microsoft billing is temporarily unavailable.",
+    category: "unavailable", needsAction: false, nextStep: "Microsoft billing did not answer, answered with an error or asked STYRIMP to slow down. No action is needed. If it stays for more than a day, copy the support line below and send it to support.", link: "failure-guide" },
+  verify: { problem: "invalid", stage: "manifest", reason: "manifest-format", message: "The export uses a file format that STYRIMP does not support.",
+    category: "verify", needsAction: true, nextStep: "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. Copy the support line below and send it to support.", link: "failure-guide" },
+  storing: { problem: "storing", stage: "storing", reason: null, message: "STYRIMP could not save the usage. Check the free disk space and the database.",
+    category: "local", needsAction: true, nextStep: "Check the free disk space and the database of this installation, then choose Sync now.", link: "failure-guide" },
+  unknown: { problem: "invalid", stage: "unknown", reason: null, message: "The usage export could not be verified.",
+    category: "unknown", needsAction: true, nextStep: "STYRIMP does not know the cause. Copy the support line below and send it to support.", link: "failure-guide" },
+}
+
 export function syncDemo(state?: string): SyncStatus {
-  const failed = state === "permission" || state === "stale" || state === "invalid"
+  const detail = state === "invalid" ? failures.verify : state === "nousage-failed" ? failures.temporary : state ? failures[state] : undefined
+  const failed = Boolean(detail) || state === "stale" || state === "nousage-failed"
+  const next = state === "permission" || state === "signin" ? "2026-12-27T03:00:00Z" : "2026-12-26T07:08:00Z"
+  const line = (period: "current" | "last", at: Detail): Failure => ({
+    ...at, period, nextAttemptAt: next, failureCount: 3,
+    diagnostic: `STYRIMP 0.4.18; azure-sync; period=${period}; stage=${at.stage}; code=${at.problem}${at.reason ? ":" + at.reason : ""}; attempt=2026-12-26T03:08Z; failures=3`,
+  })
   return {
-    enabled: state !== "off", state: failed ? "failed" : state === "off" || state === "running" ? state : "ok",
-    stale: failed, problem: failed ? state : null,
-    failedPeriods: state === "invalid" ? [
-      { period: "current", problem: "invalid", stage: "manifest", reason: "manifest-format", message: "The export uses a file format that STYRIMP does not support.", nextAttemptAt: "2026-12-26T07:08:00Z" },
-      { period: "last", problem: "invalid", stage: "rows", reason: "row-EntitlementId", message: "A usage line has a missing or unusable EntitlementId value.", nextAttemptAt: "2026-12-26T07:08:00Z" },
-    ] : [],
-    message: failed ? state === "permission" ? "Microsoft refused access to partner billing." : "Microsoft billing is temporarily unavailable." : null,
-    lastSuccessAt: snapshots[0].syncedAt, lastAttemptAt: failed ? "2026-12-26T03:08:00Z" : snapshots[0].syncedAt,
-    nextAttemptAt: state === "off" ? null : failed ? "2026-12-27T03:00:00Z" : "2026-12-24T03:00:00Z",
-    months: state === "empty" ? [] : snapshots.map((s, i) => ({ ...s, keptEarlierData: state === "stale" && i === 1 })),
+    enabled: state !== "off", state: failed ? "failed" : state === "off" || state === "running" ? state : state === "never" ? "never" : "ok",
+    stale: failed, problem: detail ? detail.problem : state === "stale" ? "temporary" : null,
+    failedPeriods: !detail ? [] : state === "invalid" ? [line("current", detail), line("last", { ...detail, stage: "rows", reason: "row-EntitlementId", message: "A usage line has a missing or unusable EntitlementId value." })]
+      : [line("current", detail), ...(state === "permission" || state === "signin" ? [line("last", detail)] : [])],
+    message: detail ? detail.message : state === "stale" ? "Microsoft billing is temporarily unavailable." : null,
+    lastSuccessAt: state === "never" ? null : snapshots[0].syncedAt, lastAttemptAt: failed ? "2026-12-26T03:08:00Z" : snapshots[0].syncedAt,
+    nextAttemptAt: state === "off" ? null : failed ? next : "2026-12-24T03:00:00Z",
+    months: state === "empty" || state === "never" || state === "nousage" || state === "nousage-failed" ? [] : snapshots.map((s, i) => ({ ...s, keptEarlierData: state === "stale" && i === 1 })),
   }
 }
 

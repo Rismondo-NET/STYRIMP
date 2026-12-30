@@ -31,7 +31,7 @@ function pageHarness(request, button = "Replace secret for STYRIMP - MSP", state
     require(name) {
       if (name === "@/lib/source") return require("../lib/source.ts")
       if (name === "@/lib/navigation") return require("../lib/navigation.ts")
-      if (name === "./CustomerAppDialog") return { __esModule: true, default: () => null }
+      if (name === "./CustomerAppDialog" || name === "./RegistrationGuide") return { __esModule: true, default: () => null }
       if (name === "@tanstack/react-query") return { useQueryClient: () => ({}) }
       if (name === "react") return {
         useState(initial) {

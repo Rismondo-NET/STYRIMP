@@ -24,11 +24,13 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+
 | You need | Why |
 | --- | --- |
 | The final DNS name of the console, and its HTTPS port if not 443 | The redirect address is built from it |
 | The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
-| The customer host name, if you use one and still have guests | Guests sign in there through this app |
+| The customer host name, if configured | Guests sign in there through this app |
 | A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
 
 ## Register the app
@@ -81,7 +83,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    People who sign in through STYRIMP - Customer Portal get their role in STYRIMP, not from these app roles.
 
-6. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Enter the first address from [Redirect addresses](#redirect-addresses) and choose **Configure**. Add the others the same way. Leave the implicit grant boxes unchecked.
+6. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Enter the first address from [Redirect addresses](#redirect-addresses) and choose **Configure**. Add the others the same way. Leave the implicit grant boxes unchecked and **Allow public client flows** set to **No**.
 
    You see each address under **Web**. Use **Web**, not **Single-page application**: the sign-in runs on the server and uses the secret. Source: [Add a redirect URI](https://learn.microsoft.com/entra/identity-platform/how-to-add-redirect-uri).
 
@@ -133,7 +135,7 @@ Register each address as **Web**. **Settings > App registrations** shows the exa
 | Console | `https://<console host>/api/auth/callback/azure-ad` |
 | Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
 | External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
-| Customer host name, if guests use it | `https://<customer host>/api/auth/callback/azure-ad` |
+| Customer host name, if configured | `https://<customer host>/api/auth/callback/azure-ad` |
 
 Nothing follows `azure-ad`, not even a slash.
 
