@@ -57,7 +57,7 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. Before inviting customers, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. For customers, we recommend the separate customer app below. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Optional customer organisation sign-in
 
@@ -97,7 +97,7 @@ Use a separate web app for accounts in any organisational directory. [Part 3 of 
 guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
 the redirect address for each console host, the token settings and the consent of the
 customer's administrator. Keep the existing staff and guest callback.
-Each customer also needs sign-in enabled and each user needs partner approval.
+Turn on sign-in for the customer before sending the consent link to their administrator. Each user still needs partner approval and a role.
 
 ### Permissions by feature
 

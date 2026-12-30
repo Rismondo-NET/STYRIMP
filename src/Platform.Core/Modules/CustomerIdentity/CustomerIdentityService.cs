@@ -70,11 +70,39 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         else if (identity.CustomerId != customer.Id) return null;
 
         identity.LastSignInAt = identity.UpdatedAt = now;
-        // A repeated sign-in changes nothing but the time, so it must not fill the activity list.
         if (first)
+        {
+            var recipients = await db.NotificationSettings.Where(s => s.Enabled)
+                .Select(s => s.Recipients).SingleOrDefaultAsync(token) ?? [];
+            // The customer lock serializes the limit. Each identity is one batch regardless of recipient count.
+            if (recipients.Length > 0)
+            {
+                var since = now.AddHours(-24);
+                var batches = await db.CustomerIdentities.CountAsync(i => i.CustomerId == customer.Id &&
+                    db.NotificationOutbox.Any(n => n.BatchId == i.Id && n.RequestId == null && n.CreatedAt > since), token);
+                if (batches >= 10) recipients = [];
+                db.NotificationOutbox.AddRange(NotificationDelivery.CreateBatch(recipients, identity.Id, now));
+            }
             await audit.WriteAsync(customer.Id, null, "customer_identity.requested", "customer_identity", identity.Id, "success",
-                new { status = identity.Status.ToString() }, token);
-        else await db.SaveChangesAsync(token);
+                new { status = identity.Status.ToString(), notificationCount = recipients.Length }, token);
+        }
+        else
+        {
+            var contact = NotificationAddress.IsValid(person.Email) ? person.Email : null;
+            var updated = identity.Status == IdentityState.Approved
+                ? await db.Users.SingleOrDefaultAsync(u => u.Id == identity.UserId && u.CustomerId == customer.Id &&
+                    u.HomeTenantId == person.TenantId.ToString() && u.EntraOid == person.ObjectId.ToString() &&
+                    u.ContactEmail != contact, token)
+                : null;
+            if (updated == null) await db.SaveChangesAsync(token);
+            else
+            {
+                updated.ContactEmail = contact;
+                updated.UpdatedAt = now;
+                await audit.WriteAsync(customer.Id, updated.Id, "user.updated", "User", updated.Id, "success",
+                    new { linkChanged = false, contactChanged = true }, token);
+            }
+        }
         await tx.CommitAsync(token);
         return identity;
     }
@@ -167,6 +195,9 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
             identity.GuestHomeTenant = user.HomeTenantId;
             identity.GuestBlocked = true;
         }
+        // Keep a linked guest's address if the request supplies no usable mailbox.
+        if (identity.UserId == null && NotificationAddress.IsValid(identity.Email))
+            user.ContactEmail = identity.Email;
         identity.UserId = user.Id;
         user.EntraOid = oid;
         user.HomeTenantId = tenant;

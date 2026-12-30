@@ -29,14 +29,107 @@ using static System.Net.HttpStatusCode;
 
 namespace Platform.Tests;
 
-public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixture<DatabaseFactory>, IDisposable
+public abstract class LocalCustomerAuthentication(DatabaseFactory database) : IDisposable
 {
-    private const string Staff = "00000000-0000-0000-0000-000000000002";
-    private const string Partner = "00000000-0000-0000-0000-000000000001";
-    private const string SignIn = "/api/v1/customer-sign-in";
-    private const string Me = "/api/v1/me";
-    private const string Settings = "/api/v1/admin/customer-sign-in";
+    protected readonly DatabaseFactory db = database;
+    protected const string Staff = "00000000-0000-0000-0000-000000000002";
+    protected const string Partner = "00000000-0000-0000-0000-000000000001";
+    protected const string SignIn = "/api/v1/customer-sign-in";
+    protected const string Me = "/api/v1/me";
+    protected const string Settings = "/api/v1/admin/customer-sign-in";
 
+    protected readonly string portal = Guid.NewGuid().ToString();
+    protected readonly string oid = Guid.NewGuid().ToString();
+    private readonly RSA rsa = RSA.Create(2048);
+    protected readonly Hold hold = new();
+    protected static CancellationToken Token => TestContext.Current.CancellationToken;
+    protected static string Issuer(string tid) => $"https://login.microsoftonline.com/{tid}/v2.0";
+    private RsaSecurityKey Key => new(rsa) { KeyId = "test" };
+    public void Dispose() => rsa.Dispose();
+
+    protected sealed class Hold : ICustomerAccessHold
+    {
+        internal bool Held;
+        public Task<bool> IsHeldAsync(CancellationToken token) => Task.FromResult(Held);
+    }
+
+    private protected WebApplicationFactory<Program> Create(ApiFactory factory, string? connection = null,
+        string? keyTenant = "{tenantid}", bool realHold = false, RotationFixture? storage = null) => factory.WithWebHostBuilder(builder =>
+    {
+        if (storage == null)
+        {
+            builder.UseSetting("CustomerPortal:ClientSecret", "synthetic");
+            builder.UseSetting("CustomerPortal:ClientId", portal);
+        }
+        builder.UseSetting("PartnerCenter:TenantId", Partner);
+        builder.ConfigureTestServices(services =>
+        {
+            if (storage != null)
+            {
+                services.AddSingleton(storage.Store);
+                services.AddSingleton<IClientSecretValidator>(storage.Validator);
+            }
+            if (connection != null)
+            {
+                services.AddSingleton(new AccessRecordStore(db.AccessDirectory));
+                services.RemoveAll<DbContextOptions<PlatformDbContext>>();
+                services.RemoveAll<IDbContextOptionsConfiguration<PlatformDbContext>>();
+                services.AddDbContext<PlatformDbContext>(o => o.UseNpgsql(connection));
+            }
+            services.RemoveAll<IPartnerCenterAdapter>();
+            services.AddSingleton((IPartnerCenterAdapter)(object)db.PartnerCenter);
+            if (!realHold)
+            {
+                services.RemoveAll<ICustomerAccessHold>();
+                services.AddSingleton<ICustomerAccessHold>(hold);
+            }
+            foreach (var scheme in new[] { "Bearer", CustomerAuthentication.Scheme })
+            {
+                var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(rsa.ExportParameters(false)) { KeyId = "test" });
+                if (keyTenant != null) jwk.AdditionalData["issuer"] = Issuer(keyTenant);
+                var metadata = new OpenIdConnectConfiguration
+                {
+                    Issuer = Issuer(scheme == "Bearer" ? Partner : "{tenantid}"),
+                    JsonWebKeySet = new JsonWebKeySet { Keys = { jwk } },
+                    SigningKeys = { jwk }
+                };
+                services.PostConfigure<JwtBearerOptions>(scheme, options =>
+                {
+                    options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+                    // The staff issuer validator has its own discovery client, separate from the bearer handler.
+                    if (scheme == "Bearer")
+                        options.TokenValidationParameters.ValidIssuer = metadata.Issuer;
+                });
+            }
+        });
+    });
+
+    protected string Jwt(string tid, Action<Dictionary<string, object>>? edit = null, bool signed = true, bool expired = false)
+    {
+        var claims = new Dictionary<string, object>
+        {
+            ["tid"] = tid, ["oid"] = oid, ["sub"] = oid, ["iss"] = Issuer(tid), ["aud"] = portal,
+            ["azp"] = portal, ["scp"] = CustomerToken.Scope, ["acct"] = "0", ["amr"] = new[] { "mfa" },
+            ["roles"] = new[] { "Partner.Admin" }, ["ver"] = "2.0", ["idp"] = Issuer(Partner)
+        };
+        edit?.Invoke(claims);
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Claims = claims, NotBefore = DateTime.UtcNow.AddHours(-2), Expires = DateTime.UtcNow.AddHours(expired ? -1 : 1),
+            SigningCredentials = signed ? new SigningCredentials(Key, SecurityAlgorithms.RsaSha256) : null
+        });
+    }
+
+    protected static HttpClient Client(WebApplicationFactory<Program> app, string jwt)
+    {
+        var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+        return client;
+    }
+}
+
+public sealed class CustomerAuthenticationTests(DatabaseFactory database) : LocalCustomerAuthentication(database), IClassFixture<DatabaseFactory>
+{
     [Fact]
     public async Task Admin_can_turn_off_without_an_app_but_cannot_enable_it()
     {
@@ -166,87 +259,6 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory db) : IClassFixt
             var row = result.GetProperty("customers")[0];
             Assert.Equal(client == admin, row.TryGetProperty("oldestPendingAt", out var date) && date.ValueKind == JsonValueKind.String);
         }
-    }
-
-    private readonly string portal = Guid.NewGuid().ToString();
-    private readonly string oid = Guid.NewGuid().ToString();
-    private readonly RSA rsa = RSA.Create(2048);
-    private readonly Hold hold = new();
-    private static CancellationToken Token => TestContext.Current.CancellationToken;
-    private static string Issuer(string tid) => $"https://login.microsoftonline.com/{tid}/v2.0";
-    private RsaSecurityKey Key => new(rsa) { KeyId = "test" };
-    public void Dispose() => rsa.Dispose();
-
-    private sealed class Hold : ICustomerAccessHold
-    {
-        internal bool Held;
-        public Task<bool> IsHeldAsync(CancellationToken token) => Task.FromResult(Held);
-    }
-
-    private WebApplicationFactory<Program> Create(ApiFactory factory, string? connection = null,
-        string? keyTenant = "{tenantid}", bool realHold = false) => factory.WithWebHostBuilder(builder =>
-    {
-        builder.UseSetting("CustomerPortal:ClientSecret", "synthetic");
-        builder.UseSetting("CustomerPortal:ClientId", portal);
-        builder.UseSetting("PartnerCenter:TenantId", Partner);
-        builder.ConfigureTestServices(services =>
-        {
-            if (connection != null)
-            {
-                services.AddSingleton(new AccessRecordStore(db.AccessDirectory));
-                services.RemoveAll<DbContextOptions<PlatformDbContext>>();
-                services.RemoveAll<IDbContextOptionsConfiguration<PlatformDbContext>>();
-                services.AddDbContext<PlatformDbContext>(o => o.UseNpgsql(connection));
-            }
-            services.RemoveAll<IPartnerCenterAdapter>();
-            services.AddSingleton((IPartnerCenterAdapter)(object)db.PartnerCenter);
-            if (!realHold)
-            {
-                services.RemoveAll<ICustomerAccessHold>();
-                services.AddSingleton<ICustomerAccessHold>(hold);
-            }
-            foreach (var scheme in new[] { "Bearer", CustomerAuthentication.Scheme })
-            {
-                var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(rsa.ExportParameters(false)) { KeyId = "test" });
-                if (keyTenant != null) jwk.AdditionalData["issuer"] = Issuer(keyTenant);
-                var metadata = new OpenIdConnectConfiguration
-                {
-                    Issuer = Issuer(scheme == "Bearer" ? Partner : "{tenantid}"),
-                    JsonWebKeySet = new JsonWebKeySet { Keys = { jwk } },
-                    SigningKeys = { jwk }
-                };
-                services.PostConfigure<JwtBearerOptions>(scheme, options =>
-                {
-                    options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
-                    // The staff issuer validator has its own discovery client, separate from the bearer handler.
-                    if (scheme == "Bearer")
-                        options.TokenValidationParameters.ValidIssuer = metadata.Issuer;
-                });
-            }
-        });
-    });
-
-    private string Jwt(string tid, Action<Dictionary<string, object>>? edit = null, bool signed = true, bool expired = false)
-    {
-        var claims = new Dictionary<string, object>
-        {
-            ["tid"] = tid, ["oid"] = oid, ["sub"] = oid, ["iss"] = Issuer(tid), ["aud"] = portal,
-            ["azp"] = portal, ["scp"] = CustomerToken.Scope, ["acct"] = "0", ["amr"] = new[] { "mfa" },
-            ["roles"] = new[] { "Partner.Admin" }, ["ver"] = "2.0", ["idp"] = Issuer(Partner)
-        };
-        edit?.Invoke(claims);
-        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
-        {
-            Claims = claims, NotBefore = DateTime.UtcNow.AddHours(-2), Expires = DateTime.UtcNow.AddHours(expired ? -1 : 1),
-            SigningCredentials = signed ? new SigningCredentials(Key, SecurityAlgorithms.RsaSha256) : null
-        });
-    }
-
-    private static HttpClient Client(WebApplicationFactory<Program> app, string jwt)
-    {
-        var client = app.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
-        return client;
     }
 
     [Fact]

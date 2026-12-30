@@ -57,7 +57,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 }
 
                 message = row.RequestId is Guid id ? await RequestMessageAsync(id, row, token)
-                    : TestMessage(ConsoleAddress());
+                    : await AccessOrTestMessageAsync(row.BatchId, token);
                 message = message.Branded(settings);
                 row.Status = "sending";
                 row.Attempts++;
@@ -183,6 +183,23 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         return new NotificationMessage(subject, new NotificationContent(kind, action,
             $"{customer} sent a request. Open it to see its status and the next step.", facts, "Open request",
             new Uri(ConsoleAddress(), $"{ConsolePrefix}/orders?customerId={request.CustomerId}&requestId={id}"),
+            "Sent by STYRIMP because this address is on the list in Settings > Notifications."));
+    }
+
+    private async Task<NotificationMessage> AccessOrTestMessageAsync(Guid batchId, CancellationToken token)
+    {
+        var request = await (from i in db.CustomerIdentities
+                             join c in db.Customers on i.CustomerId equals c.Id
+                             where i.Id == batchId
+                             select new { Customer = c.Name, i.DisplayName }).SingleOrDefaultAsync(token);
+        if (request == null) return TestMessage(ConsoleAddress());
+        var name = string.IsNullOrWhiteSpace(request.DisplayName) ? "Customer user" : OneLine(request.DisplayName);
+        if (name.Length > 80) name = name[..(char.IsHighSurrogate(name[79]) ? 79 : 80)];
+        return new NotificationMessage("New customer access request", new NotificationContent(
+            "Access request", "Review customer access", "Check the organisation and the person before assigning a role.",
+            [("Customer", OneLine(request.Customer)),
+             ("Name from the customer's directory", name)],
+            "Open Access requests", new Uri(ConsoleAddress(), $"{ConsolePrefix}/customers/access-requests?customerId=all"),
             "Sent by STYRIMP because this address is on the list in Settings > Notifications."));
     }
 

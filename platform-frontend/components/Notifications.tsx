@@ -225,7 +225,7 @@ function Editor({ initial, preview }: { initial: NotificationSettings; preview: 
                 checked={form.enabled} disabled={!!busy} onChange={event => change({ enabled: event.target.checked })} />
             </label>
           </div>
-          <p>Email these recipients when a customer submits a license or Azure request. Requests recorded by partner staff are excluded.</p>
+          <p>Email these recipients when someone requests portal access or a customer submits a license or Azure request. Requests recorded by partner staff are excluded.</p>
           <form onSubmit={event => { event.preventDefault(); addRecipient() }} noValidate>
             <label className="field-label" htmlFor="notification-recipient">Recipient email address</label>
             <div className={styles.add}>

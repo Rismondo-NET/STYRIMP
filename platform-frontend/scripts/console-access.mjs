@@ -1,7 +1,7 @@
 // Regression tests against the built console (npm run build) and a fake local API. No external service is called.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { generateKeyPairSync, sign } from "node:crypto"
+import { createHmac, generateKeyPairSync, sign } from "node:crypto"
 import { once } from "node:events"
 import { readdirSync, readFileSync } from "node:fs"
 import http from "node:http"
@@ -31,7 +31,7 @@ function answer(request, response) {
   if (state.hold) return state.hold(request, response)
   const send = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)) }
   if (url.pathname === "/health/ready") return send(200, { status: "ready", checks: { postgres: "ok", storage: "ok" } })
-  if (url.pathname === "/organizations/oauth2/v2.0/token") return send(200, state.exchange)
+  if (url.pathname === "/organizations/oauth2/v2.0/token") return state.refreshError ? send(401, state.refreshError) : send(200, state.exchange)
   if (url.pathname === "/common/discovery/v2.0/keys") return send(200, { keys: [state.key] })
   if (url.pathname.endsWith("/oauth2/v2.0/token")) return state.refreshError ? send(400, state.refreshError) : send(200, { access_token: `x.${Buffer.from(JSON.stringify(state.claims)).toString("base64url")}.x`, expires_in: 3600 })
   if (url.pathname === "/api/v1/customer-sign-in") return send(state.signInStatus ?? 200, { status: state.access, code: state.signInCode, reason: state.reason })
@@ -700,6 +700,15 @@ test("optional organisation login, portal access withdrawal and console separati
   assert.equal((await get("/signed-in?staff=1")).location, "/dashboard")
   state.partner = false
   state.roles = ["Customer.Viewer"]
+  const expired = "customer.session=" + await encode({ salt: "customer.session",
+    secret: createHmac("sha256", secret).update("customer:" + app.clientId).digest("base64url"),
+    token: { accessToken: "x." + part(identity) + ".x", refreshToken: "local", accessTokenExpiresAt: 1 } })
+  state.refreshError = { error: "invalid_client" }
+  calls.length = 0
+  assert.equal((await page("/dashboard", expired)).headers.get("location"), "/login")
+  assert.ok(calls.includes("POST /organizations/oauth2/v2.0/token"))
+  assert.match(await (await page("/login", expired)).text(), /Sign in with your organisation/)
+  state.refreshError = undefined
   assert.ok(cookie.length > 8192 && cookie.length < 12288)
   assert.equal((await page("/dashboard", cookie)).status, 200)
   for (const [status, code, error, text] of [[401, "mfa_required", "mfa", "multifactor authentication"],

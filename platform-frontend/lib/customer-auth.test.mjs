@@ -25,8 +25,8 @@ process.env.PLATFORM_API_URL = "http://api.test"
 
 // The only transport is this in-memory issuer and API. Run the installed Auth.js
 // authorization code path, including real sealed cookies and signed ID tokens.
-async function login({ tid = first, override = {}, status = "approved", missing, wrongKey = false, barrier, partner } = {}) {
-  const jar = new Map([["__Secure-authjs.session-token.0", "previous"], ["__Host-authjs.csrf-token", "x".repeat(150)]])
+async function login({ tid = first, override = {}, status = "approved", missing, wrongKey = false, barrier, partner,
+  jar = new Map([["__Secure-authjs.session-token.0", "previous"], ["__Host-authjs.csrf-token", "x".repeat(150)]]) } = {}) {
   if (partner) {
     jar.delete("__Secure-authjs.session-token.0")
     for (let i = 0; i < partner.length; i += 3936)
@@ -141,6 +141,41 @@ test("pending and refused sessions end at access expiry, API outage issues no se
   assert.equal(result.posts, 1)
   assert.ok(!result.token)
   assert.equal(await customerStatus("x", "GET", async () => { throw Error() }), "failed")
+})
+
+test("signing out before changing organisations clears all chunks and the next session has only the new account", async () => {
+  const prior = await login()
+  assert.equal((await (await prior.run("session")).json()).user.tid, first)
+  const { csrfToken } = await (await prior.run("csrf")).json()
+  await prior.run("signout", { csrfToken, callbackUrl: "/login" })
+  assert.equal(await (await prior.run("session")).json(), null)
+  assert.ok(![...prior.jar.keys()].some(key => key.includes("customer.session")))
+  const next = await login({ jar: prior.jar, tid: second, override: { name: "Fabrikam" } })
+  const session = await (await next.run("session")).json()
+  assert.equal(session.user.tid, second)
+  assert.equal(session.user.name, "Fabrikam")
+  assert.equal(session.accessToken, next.access)
+  assert.notEqual(session.accessToken, prior.access)
+})
+
+test("an invalid customer app secret ends the session at expiry, a temporary outage can recover", async t => {
+  let now = Date.now(), calls = 0
+  t.mock.method(Date, "now", () => now)
+  const token = { accessTokenExpiresAt: Date.now() + 30000, accessToken: mint({ tid: first, oid }), refreshToken: "secret-test" }
+  const refresh = (data, status) => customerConfig(app, true, async () => {
+    calls++
+    return Response.json(data, { status })
+  }).callbacks.jwt({ token })
+  assert.equal(await refresh({ error: "invalid_client" }, 401), token)
+  now = token.accessTokenExpiresAt - 1
+  assert.equal(await refresh({ error: "invalid_client" }, 401), token)
+  assert.equal(calls, 1)
+  now++
+  assert.equal(await refresh({ error: "invalid_client" }, 400), null)
+  assert.equal(calls, 2)
+  assert.equal((await refresh({ error: "temporarily_unavailable" }, 503)).error, "RefreshAccessTokenError")
+  const access = mint({ tid: first, oid, fresh: true })
+  assert.equal((await refresh({ access_token: access, expires_in: 3600 }, 200)).accessToken, access)
 })
 
 test("refresh distinguishes outage and rejection", async () => {

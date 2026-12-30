@@ -10,6 +10,8 @@ flowchart LR
   B --> C[Install<br>check, then guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
+  E --> F[Optional customer app<br>turn on sign-in, then send consent link]
+  F --> G[Review each request<br>assign a role in STYRIMP]
 ```
 
 ## 1. Prepare
@@ -40,7 +42,7 @@ Press Enter for every other question to keep its default. STYRIMP then creates t
 
 ## 2. Register two apps
 
-Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`.
+Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`. For customer access, we recommend a third app for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
@@ -178,7 +180,13 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ## 8. Let customer staff in
 
-Customer access is optional. If you have configured the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional), open **Settings > Customer sign-in** and open the intended customer. Copy the consent link and send it to the customer’s administrator. After consent, turn on sign-in for that customer. When someone requests access, choose **Review access requests**. Verify the customer and the person before approving a role. Adding the tenant alone grants nobody access.
+### Recommended customer sign-in
+
+1. Set up the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional). In **Settings > Customer sign-in**, open the customer and **turn on sign-in**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. If the tenant allows user consent, members may send requests before their administrator grants consent.
+2. Copy the consent link and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account.
+3. Choose **Review access requests**. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
+
+### Older guest option
 
 For existing guest access, customer staff sign in to the staff app as guests of your partner directory. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
 

@@ -63,7 +63,7 @@ public static class NotificationRoutes
         var settings = await db.NotificationSettings.AsNoTracking().SingleAsync(token);
         // Select whole batches before counting recipients. Tests never displace a request.
         IQueryable<Guid> Recent(bool test, int limit) => db.NotificationOutbox
-            .Where(x => x.Decision == null && (x.RequestId == null) == test).GroupBy(x => x.BatchId)
+            .Where(x => x.Decision == null && (x.RequestId == null && !db.CustomerIdentities.Any(i => i.Id == x.BatchId)) == test).GroupBy(x => x.BatchId)
             .OrderByDescending(g => g.Max(x => x.CreatedAt)).ThenByDescending(g => g.Key)
             .Select(g => g.Key).Take(limit);
         var requests = Recent(false, 5);
@@ -71,7 +71,7 @@ public static class NotificationRoutes
         var rows = await db.NotificationOutbox.Where(x => x.Decision == null &&
             (requests.Contains(x.BatchId) || tests.Contains(x.BatchId)))
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.BatchId).ThenByDescending(x => x.UpdatedAt)
-            .Select(x => new { x.BatchId, x.Status, x.UpdatedAt, x.UserErrorReason, Test = x.RequestId == null }).ToListAsync(token);
+            .Select(x => new { x.BatchId, x.Status, x.UpdatedAt, x.UserErrorReason, Test = tests.Contains(x.BatchId) }).ToListAsync(token);
         var deliveries = rows.GroupBy(x => x.BatchId).Select(batch =>
         {
             var sent = batch.Count(x => x.Status == "sent");

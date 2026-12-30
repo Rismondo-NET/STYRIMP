@@ -272,7 +272,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         </Panel>
       </div>
       <Panel wide title="People" note={<a className="summary-link" href={links.accessRequests}>Access requests</a>}>
-        {users.length === 0 ? <p className="table-secondary-text">Nobody has signed in yet. Users appear here after their first sign-in.</p>
+        {users.length === 0 ? <p className="table-secondary-text">No users yet. We recommend customer sign-in with an organisation account. Approve each person and assign a role in Access requests. Guests appear after their first sign-in.</p>
           : <SettingsInventory table="people" noun="people" label="Customer users" category="Last known role"
             rows={users.map(user => ({ ...user, id: user.userId }))} status={roleName}
             icon={<UserRound size={20} aria-hidden="true" />} secondary={user => user.email}
@@ -290,7 +290,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       footer={<><Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
         <Button variant={suspended ? "default" : "destructive"} disabled={busy} onClick={() => void change(suspended ? `/api/v1/admin/customers/${id}/reactivate` : `${base}/suspend`, "POST", undefined,
           suspended ? "Customer reactivated." : "Customer suspended.").then(() => setConfirming(false))}>{accessLabel}</Button></>}>
-      <p>{suspended ? "Users regain portal access according to their Entra roles and enabled modules."
+      <p>{suspended ? "Access depends on enabled modules and the role approved in STYRIMP. Guests use their Entra roles. Suspended users stay blocked."
         : "Users lose portal access immediately, including anyone already signed in. You can reactivate this customer here."}</p>
     </Modal> : null}
   </div>
