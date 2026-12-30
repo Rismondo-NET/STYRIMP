@@ -1,0 +1,15 @@
+.history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.history h2 { font-size: var(--font-size-heading-card); font-weight: var(--weight-semibold); }
+.history :is(h2, p) { margin: 0; }
+.history small, .selectors strong { display: block; }
+.history small, .selectors p { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.history td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.selectors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; }
+.selectors label, .selectors > div { display: grid; align-content: start; gap: 6px; }
+.selectors strong { color: var(--foreground); font-weight: var(--weight-semibold); }
+@media (min-width: 1151px) {
+  .history :is(td, th):not(:first-child) { text-align: right; white-space: nowrap; }
+}
+@media (max-width: 1150px) {
+  .history :global(.table-wrap) :global(.ui-table) tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

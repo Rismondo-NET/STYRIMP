@@ -17,6 +17,7 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     [InlineData("page")]
     [InlineData("lookup")]
     [InlineData("ownership")]
+    [InlineData("seat-comparison")]
     public void Subscription_reads_are_never_shared_with_device_operators(string operation)
     {
         foreach (var prefix in new[] { "", "admin/" })

@@ -553,6 +553,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/lookup",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/ownership",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/page",
+            "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/seat-comparison",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats",
             "GET /api/v1/customers/{customerId:guid}/modules",
             "GET /api/v1/customers/{customerId:guid}/ping",

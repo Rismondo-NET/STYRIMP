@@ -14,7 +14,9 @@ public sealed partial class LicenseCommerceService(
     IAuditService auditService,
     AzureInventoryService azureInventory,
     ILicenseOfferChecker offerChecker,
-    InventoryRefresh refresh) : ILicenseCommerceService
+    InventoryRefresh refresh,
+    Microsoft.Extensions.Logging.ILogger<LicenseCommerceService> logger,
+    TimeProvider? clock = null) : ILicenseCommerceService
 {
     public async Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default)
     {
@@ -93,6 +95,7 @@ public sealed partial class LicenseCommerceService(
             throw;
         }
 
+        var readAt = (clock ?? TimeProvider.System).GetUtcNow();
         await using var transaction = await LockCustomerAsync(customer, cancellationToken);
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
         if (customer.LicensesLastSyncAttemptAt > now)
@@ -167,13 +170,17 @@ public sealed partial class LicenseCommerceService(
 
         customer.LicensesLastSyncSuccessAt = now;
         customer.LicensesLastSyncStatus = "success";
+        var previousNote = customer.LicensesLastSyncError;
         customer.LicensesLastSyncError = null;
         customer.UpdatedAt = now;
-        if (!await InventoryRefresh.ShouldAuditAsync(dbContext, customerId, "licenses.sync", true, changed || missing.Length > 0, trigger, cancellationToken))
+        // Attach the first reading of the month to the existing sync event instead of auditing every refresh.
+        var firstSeatRead = await RecordSeatsAsync(customer, readAt, subscriptions.Select(s => existing[s.Id]), transaction, cancellationToken);
+        if (!firstSeatRead && previousNote == customer.LicensesLastSyncError && !await InventoryRefresh.ShouldAuditAsync(dbContext, customerId, "licenses.sync", true, changed || missing.Length > 0, trigger, cancellationToken))
             await dbContext.SaveChangesAsync(cancellationToken);
         else await auditService.WriteAsync(customer.Id, actor?.UserId, "licenses.sync.completed", "customer", customer.Id, "success", new
         {
             scheduled, trigger, subscriptionCount = subscriptions.Count,
+            firstSeatRead, seatHistoryNote = customer.LicensesLastSyncError,
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);

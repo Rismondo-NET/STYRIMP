@@ -1019,6 +1019,42 @@ All three apply the same Azure visibility as the full subscription list.
   `isAzurePlan` and include the summed `quantity` and subscription `count`. The name supports
   legacy offers without a SKU variant.
 
+### Compare monthly subscription seats
+
+- `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/seat-comparison` requires Partner.Admin.
+- `GET /api/v1/customers/{customerId}/licenses/subscriptions/seat-comparison` requires customer scope and Licenses access (Customer.Viewer, Customer.LicenseManager or Customer.Admin).
+
+Both read local history with `Cache-Control: no-store`. Omit the query to select the two
+latest available months. Supply both `?from=2026-03&to=2026-04` to select a different pair.
+Invalid, unavailable or unordered months and extra parameters return 400.
+
+The response contains `months` (ascending YYYY-MM), `before` and `after` readings, `rows`
+and a nullable `note` when the last successful sync could not save history. With one month
+only `after` is set. Without history both readings are null and the rows are empty.
+A reading contains `month`, `readAt` (UTC), `soFar` for the current Vienna month and
+`early` for a past reading more than three calendar days before month end.
+
+Each row contains `skuKey` (product and original SKU separated by a colon for partners, null for customers), `name`, `before`,
+`after` and `delta` (after minus before). Each side has `state` and `quantity`.
+Active subscriptions of one SKU are summed across terms. Azure plans and usage-based
+offers are excluded. A measured count is `present`, including zero. A missing active SKU
+in a complete read is `absent` with zero seats only if every active seat product was identified.
+Otherwise the missing SKU is unknown. Missing readings or quantities give
+`unknown` with null quantity and delta. Each unidentified active product gets its own
+row with a null key and both sides unknown.
+
+The latest complete eligible subscription sync in each Vienna month replaces that
+month's reading. Failed, superseded or duplicate-ID reads preserve previous history.
+The comparison covers 24 months, from the current Vienna month back through the preceding
+23 months. Future and unreadable months are omitted. On insertion, the previous reading
+within that window sets the retention cutoff 22 months before its month. Without such a
+reading, pruning waits. Later months are never deleted by an earlier sync.
+A stored timestamp more than an hour ahead of database time can be corrected by a new sync.
+A difference of more than an hour between the application and database clocks prevents
+a history write and leaves the existing readings intact. History starts with the first
+successful reading after installation or upgrade. These figures describe active seats
+at the displayed times and cannot establish billed charges.
+
 ### Seats available for reduction
 
 - `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.

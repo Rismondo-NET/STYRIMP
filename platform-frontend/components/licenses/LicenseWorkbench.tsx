@@ -7,6 +7,8 @@ import { reductionSize, seatNotice, type SeatReport } from "@/lib/reducible-seat
 import { useReducibleSeats } from "./useReducibleSeats"
 import { useLicenseCatalog } from "./liveCatalog"
 import { CatalogQuantityControl, countryName, LicenseShop } from "./LicenseShop"
+import { EmptyCard } from "./EmptyCard"
+import { SeatComparison, type PreviewComparison } from "./SeatComparison"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
 import { changeNotice, matchesRenewal, renewalFilters, type RenewalFilter } from "@/lib/subscription-dates"
@@ -20,7 +22,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ChevronDown, ListChecks, ShoppingCart } from "lucide-react"
+import { ChevronDown, ShoppingCart } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import { draftPriceKey, offerId, type LicenseCatalog } from "./catalog"
@@ -65,6 +67,7 @@ type LicenseWorkbenchProps = {
   tenantId: string
   commerceMode: string
   subscriptions?: LicenseSubscriptionSummaryItem[]
+  previewComparison?: PreviewComparison
   previewSender?: SubscriptionSender
   canManageActions: boolean
   userId: string
@@ -142,16 +145,6 @@ function buildDraftFromSubscription(item: LicenseSubscriptionSummaryItem): Licen
 
 function DraftMark({ draft }: { draft: LicenseBasketDraft }) {
   return <ProductMark title={[draft.title, draft.productTitle, draft.targetSkuId].join(" ")} category={draft.category} />
-}
-
-function EmptyCard({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div role="status" className="license-console-empty-card license-console-empty-card-with-icon">
-      <span className="license-empty-state-icon" aria-hidden="true"><ListChecks /></span>
-      <strong>{title}</strong>
-      <span>{children}</span>
-    </div>
-  )
 }
 
 function LicenseWorkbenchSkeleton({ activeTab }: { activeTab: TabKey }) {
@@ -332,6 +325,7 @@ export default function LicenseWorkbench({
   commerceMode,
   subscriptions = noSubscriptions,
   previewSender,
+  previewComparison,
   canManageActions,
   lastSyncAt,
   userId,
@@ -367,6 +361,7 @@ export default function LicenseWorkbench({
   const live = useLicenseCatalog(audience, catalogCustomerId)
   const catalog = catalogCustomerId ? live.catalog : previewCatalog
   const offers = catalog?.items
+  const [comparing, setComparing] = useState(false)
   const activeTab: TabKey = normalize(searchParams.get("tab")) === "subscriptions" ? "subscriptions" : "shop"
 
   const status = searchParams.get("status")
@@ -614,7 +609,7 @@ export default function LicenseWorkbench({
           </div>
         </div>
         <div className="autopilot-page-actions">
-          {customerExport && <details className="license-exports"
+          {customerExport && !(comparing && activeTab === "subscriptions") && <details className="license-exports"
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
             onKeyDown={event => {
               if (event.key !== "Escape" || !event.currentTarget.open) return
@@ -656,13 +651,22 @@ export default function LicenseWorkbench({
       </div>
       <div className="license-workspace-with-cart">
         <section id={`license-panel-${activeTab}`} role="tabpanel" aria-labelledby={`license-tab-${activeTab}`} className="autopilot-table-region">
-          {!isLoading && !error && activeTab === "subscriptions" ? <span className="sr-only" role="status">{page?.total ?? filteredSubscriptions.length} subscriptions</span> : null}
+          {!isLoading && !error && !comparing && activeTab === "subscriptions" ? <span className="sr-only" role="status">{page?.total ?? filteredSubscriptions.length} subscriptions</span> : null}
           {isLoading ? <LicenseWorkbenchSkeleton activeTab={activeTab} /> : <>
             {activeTab === "shop" ? renderShopTab() : null}
-            {activeTab === "subscriptions" ? renderSubscriptionsTab() : null}
+            {activeTab === "subscriptions" && <>
+              {(seatBase || previewComparison) && <div>
+                <Button variant="outline" aria-pressed={comparing} onClick={() => setComparing(!comparing)}>
+                  {comparing ? "Back to subscriptions" : "Compare months"}
+                </Button>
+              </div>}
+              {comparing && (seatBase || previewComparison)
+                ? <SeatComparison admin={audience === "admin"} key={JSON.stringify([seatBase, lastSyncAt])} base={seatBase} preview={previewComparison} />
+                : renderSubscriptionsTab()}
+            </>}
           </>}
         </section>
-        {effectiveCanManageActions && <aside id="request-cart" tabIndex={-1} className="license-request-cart" aria-labelledby="license-cart-title">
+        {effectiveCanManageActions && (!comparing || activeTab !== "subscriptions" || drafts.length > 0) && <aside id="request-cart" tabIndex={-1} className="license-request-cart" aria-labelledby="license-cart-title">
           <div className="license-cart-heading"><h2 id="license-cart-title">Request cart <span>({drafts.length})</span></h2></div>
           {checking && (pages.lookup.data === null
             ? <p role="alert">Could not check saved requests. <Button onClick={pages.lookup.retry}>Retry</Button></p>

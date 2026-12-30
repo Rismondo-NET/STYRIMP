@@ -9,15 +9,16 @@ public static partial class LicenseRoutes
 {
     private static void MapSubscriptionReads(IEndpointRouteBuilder app)
     {
-        foreach (var operation in new[] { "page", "lookup", "ownership" })
+        foreach (var operation in new[] { "page", "lookup", "ownership", "seat-comparison" })
         {
-            app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/subscriptions/" + operation,
+            var adminRoute = app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/subscriptions/" + operation,
                 (Guid customerId, HttpContext context, ILicenseCommerceService service, CancellationToken token) =>
                 {
                     if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
                         return Task.FromResult(Results.Json(new { message = "You do not have access to the partner console." }, statusCode: 403));
                     return ReadSubscriptionsAsync(customerId, true, operation, context, service, token);
                 }).RequireAuthorization();
+            if (operation == "seat-comparison") adminRoute.RequireModule("licenses");
             app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/" + operation,
                 (Guid customerId, HttpContext context, ILicenseCommerceService service, CancellationToken token) =>
                     ReadSubscriptionsAsync(customerId, false, operation, context, service, token))
@@ -39,6 +40,11 @@ public static partial class LicenseRoutes
                 var db = context.RequestServices.GetRequiredService<PlatformDbContext>();
                 if (!await db.Customers.AnyAsync(c => c.Id == customerId, token))
                     return Results.NotFound(new { message = "Customer not found. Choose another customer." });
+            }
+            if (operation == "seat-comparison")
+            {
+                return await CompareSeatsAsync(customerId, admin, query, context.RequestServices.GetRequiredService<PlatformDbContext>(),
+                    context.RequestServices.GetRequiredService<ILogger<SeatComparison>>(), token);
             }
             if (operation == "ownership")
                 return Results.Ok(await service.SubscriptionOwnershipAsync(customerId, azure, token));

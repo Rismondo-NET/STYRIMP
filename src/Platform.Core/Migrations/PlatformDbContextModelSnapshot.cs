@@ -1144,6 +1144,34 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
+                {
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<DateOnly>("Month")
+                        .HasColumnType("date")
+                        .HasColumnName("month");
+
+                    b.Property<short>("FormatVersion")
+                        .HasColumnType("smallint")
+                        .HasColumnName("format_version");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.Property<string>("Rows")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("rows");
+
+                    b.HasKey("CustomerId", "Month");
+
+                    b.ToTable("license_seat_observations");
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.LicenseSubscription", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1889,6 +1917,15 @@ namespace Platform.Core.Migrations
                         .HasForeignKey("CreatedByUserId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
+                {
                     b.HasOne("Platform.Core.Entities.Customer", null)
                         .WithMany()
                         .HasForeignKey("CustomerId")

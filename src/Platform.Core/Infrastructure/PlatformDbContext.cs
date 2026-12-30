@@ -52,6 +52,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<AutopilotDevice> AutopilotDevices => Set<AutopilotDevice>();
     public DbSet<AutopilotPartnerCenterDevice> AutopilotPartnerCenterDevices => Set<AutopilotPartnerCenterDevice>();
     public DbSet<LicenseSubscription> LicenseSubscriptions => Set<LicenseSubscription>();
+    public DbSet<LicenseSeatObservation> LicenseSeatObservations => Set<LicenseSeatObservation>();
     public DbSet<LicenseCommerceAction> LicenseCommerceActions => Set<LicenseCommerceAction>();
     public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
     public DbSet<NotificationDelivery> NotificationOutbox => Set<NotificationDelivery>();
@@ -263,6 +264,12 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
                 .IsUnique()
                 .HasDatabaseName("ix_autopilot_partner_center_devices_customer_id_partner_center_device_id");
             entity.HasIndex(e => e.HardwareHash).HasDatabaseName("ix_autopilot_partner_center_devices_hardware_hash");
+        });
+
+        modelBuilder.Entity<LicenseSeatObservation>(entity =>
+        {
+            entity.HasKey(e => new { e.CustomerId, e.Month });
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<LicenseSubscription>(entity =>

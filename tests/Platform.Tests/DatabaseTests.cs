@@ -569,6 +569,7 @@ public sealed class DatabaseTests(DatabaseFactory host) : IClassFixture<Database
         if (!olderFails)
         {
             Assert.Equal("superseded", (await older.Content.ReadFromJsonAsync<CustomerLicenseSubscriptionsSummary>(Token))!.Outcome);
+            Assert.Contains("new", await host.UseDatabaseAsync(db => db.LicenseSeatObservations.Where(s => s.CustomerId == customer.Customer.Id).Select(s => s.Rows).SingleAsync(Token)));
         }
     }
 
