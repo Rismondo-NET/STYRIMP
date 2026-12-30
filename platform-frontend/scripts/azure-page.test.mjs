@@ -1,4 +1,5 @@
 import { statusCategories } from "../lib/inventory-table.ts"
+import { syncDemo } from "../components/preview/azure-costs.ts"
 import * as azureSync from "../lib/azure-sync.ts"
 import * as billing from "../lib/billing.ts"
 import * as source from "../lib/source.ts"
@@ -375,6 +376,7 @@ test("the Azure sync page shows stored failures in every state and nothing stray
   const page = component("billing/AzureUsage", {
     "next/navigation": { useSearchParams: () => new URLSearchParams("tab=usage") },
     "@/components/ui/button": component("ui/button", ui),
+    "@/lib/server-clock": { useServerNow: () => Date.parse("2026-12-30T00:00:00Z") },
     "@/lib/billing": billing, "@/lib/navigation": navigation, "@/lib/source": source, "@/lib/azure-sync": azureSync,
     "../azure/Costs.module.css": {},
   }).default
@@ -389,5 +391,30 @@ test("the Azure sync page shows stored failures in every state and nothing stray
     assert.match(html, /Fixed text\..*with version 0\.4\.20/s)
     assert.equal(html.includes('role="alert"'), alert)
   }
-  assert.match(await draw({ ...base, state: "running", backgroundJobs: false }), /Next attempt<strong>Not scheduled/)
+  assert.match(await draw({ ...base, state: "running", backgroundJobs: false }), /Earliest next check<strong>Not scheduled/)
+  const partial = await draw(syncDemo("partial"))
+  assert.match(partial, /Current-month estimates are available/)
+  assert.match(partial, /href="\?tab=azure&amp;month=2026-12"/)
+  assert.match(partial, /Previous month.*Microsoft is preparing/s)
+  assert.doesNotMatch(partial, /Never|Last successful sync|24.12.2026/)
+  assert.match(await draw(syncDemo("invoice-first")), /reading Microsoft invoices first/)
+})
+
+test("only partner reports check for unfinished syncs and take the progress marker before loading figures", async () => {
+  const paths = []
+  const pending = syncDemo("partial")
+  const report = component("billing/AzureReport", {
+    "@/lib/azure-sync": azureSync, "@/lib/billing": billing,
+    "@/components/azure/AzureCosts": { default: "report" },
+    "@/lib/overview-loader": { loadOptionalJson: async path => {
+      paths.push(path)
+      return { data: path.endsWith("/sync") ? pending : {} }
+    } },
+  }).default
+  const input = { customerId: "own", query: { month: "2026-12" } }
+  assert.equal((await report({ ...input, admin: false })).props.watch, null)
+  assert.deepEqual(paths, ["/api/v1/customers/own/azure/costs?month=2026-12"])
+  paths.length = 0
+  assert.equal((await report({ ...input, admin: true })).props.watch, azureSync.reportWatch(pending))
+  assert.deepEqual(paths, ["/api/v1/admin/billing/azure-costs/sync", "/api/v1/admin/customers/own/azure/costs?month=2026-12"])
 })

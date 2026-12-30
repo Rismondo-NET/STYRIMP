@@ -63,10 +63,9 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
     public async Task RunAsync(CancellationToken token)
     {
         var now = DateTimeOffset.UtcNow;
-        var day = DateOnly.FromDateTime(now.UtcDateTime);
-        var snapshot = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
-        if (snapshot.LastMaintenance == null || snapshot.LastMaintenance < day) await Retain(now, token);
-        if (!snapshot.Enabled || snapshot.NextAttemptAt > now || snapshot.PollAt > now) return;
+        var (due, maintain) = await BillingSchedule.Check(db, invoices: true, now, token);
+        if (maintain) await Retain(now, token);
+        if (!due) return;
         await AzureCostJob.WithExportLock(db, async () =>
         {
             db.ChangeTracker.Clear();

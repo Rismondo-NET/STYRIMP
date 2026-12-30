@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
+import { useServerNow } from "@/lib/server-clock"
 import { useBusy } from "@/lib/busy"
 import { date } from "@/lib/billing"
 import { importRequest, invoices, syncLabels, type InvoiceSync } from "@/lib/partner-invoices"
@@ -31,11 +32,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
   useBusy(busy)
   const lastSuccess = useRef(initial?.lastSuccessAt)
   // The wait for Microsoft ends by itself, so the page has to notice the time passing.
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(timer)
-  }, [])
+  const now = useServerNow(undefined, [Date.parse(status?.pollAt ?? ""), Date.parse(status?.nextAttemptAt ?? "")])
   const field = useId()
 
   useEffect(() => {
@@ -88,7 +85,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     if (!status) return
     const enabled = !status.enabled
     void send(() => fetch(sync, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: status.revision, enabled }) }),
-      enabled ? "Import is on. The first check starts within a few minutes." : "Import is off. Invoices already imported stay available.",
+      enabled ? "Import is on. STYRIMP checks for due work every minute." : "Import is off. Invoices already imported stay available.",
       "Could not change the import. Try again.")
     if (preview) setStatus({ ...status, enabled, state: enabled ? "never" : "off", message: null, problem: null, nextAttemptAt: null })
   }
@@ -96,12 +93,14 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
   function check() {
     if (!status) return
     void send(() => fetch(sync + "/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: status.revision }) }),
-      "The check is queued. It starts on the next five-minute run.", "Could not start the check. Try again.")
+      "The check is queued. STYRIMP checks for due work every minute.", "Could not start the check. Try again.")
     if (preview) setStatus({ ...status, state: "waiting" })
   }
 
   const working = !status || busy || ["running", "waiting"].includes(status.state)
   const waitingUntil = status?.pollAt && Date.parse(status.pollAt) > now ? status.pollAt : null
+  const earliest = waitingUntil && (!status?.nextAttemptAt || Date.parse(waitingUntil) > Date.parse(status.nextAttemptAt))
+    ? waitingUntil : status?.nextAttemptAt
   const permission = !status?.enabled || status.problem === "permission" || status.problem === "signin"
   if (!status) return <p role="alert">The import status is unavailable. Reload the page to try again.</p>
   return <section className={styles.setup} aria-label="Import setup">
@@ -118,10 +117,11 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     <div className={costs.summary} role="status">
       <div>Status<strong>{syncLabels[status.state]}</strong></div>
       <div>Last successful import (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
-      <div>Next attempt<strong>{status.nextAttemptAt && status.enabled ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+      <div>Earliest next check<strong>{!status.enabled ? "Not scheduled"
+        : earliest && Date.parse(earliest) > now ? date(earliest, "seconds") : "Due now"}</strong></div>
     </div>
     {status.invoiceNumber && status.enabled && <p className="billing-note">Invoice {status.invoiceNumber} is being imported.</p>}
-    {waitingUntil && status.enabled && <p className="billing-note">Microsoft asked STYRIMP to wait until {date(waitingUntil, true)}. Check now is available after that.</p>}
+    {waitingUntil && status.enabled && <p className="billing-note">Microsoft asked STYRIMP to wait until {date(waitingUntil, "seconds")}. Check now is available after that.</p>}
     {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
     {permission && <div>
       <h2>Microsoft access</h2>
@@ -131,7 +131,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     {!status.enabled && <p>Import is off.{hasInvoices ? " Invoices already imported stay available." : ""}</p>}
     {importing && <ImportInvoice revision={status.revision} close={() => setImporting(false)} field={field} busy={busy}
       submit={body => send(() => fetch(sync + "/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-        `Invoice ${body.invoiceNumber} is queued. It starts on the next five-minute run.`, "Could not queue the invoice. Try again.")} />}
+        `Invoice ${body.invoiceNumber} is queued. STYRIMP checks for due work every minute.`, "Could not queue the invoice. Try again.")} />}
   </section>
 }
 

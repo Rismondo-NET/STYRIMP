@@ -298,8 +298,7 @@ if (hangfireServerEnabled)
 {
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
-    recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
-    recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
+    BillingSchedule.Register(recurringJobs);
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<LicenseVerificationJob>("license-request-verification",
         job => job.RunAsync(CancellationToken.None), Cron.Hourly(45), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });

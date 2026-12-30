@@ -2037,8 +2037,8 @@ updater, audit or database. No raw provider or host error is exposed.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `backgroundJobs`, `failedPeriods`, `months` |
-| PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
-| POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
+| PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Turning sync on queues a run after commit when background jobs are active. Repeating the same setting queues nothing. Disabling preserves snapshots and prevents in-flight publication. |
+| POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync or acknowledges an already queued request. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
 | GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer with `azure-costs` enabled and `Customer.BillingReader` or `Customer.Admin` |
 
@@ -2062,7 +2062,19 @@ an optional short suffix, otherwise `unknown`). The same fixed codes appear in t
 A refused download address has a code for its kind, such as `manifest-storage-national` or `manifest-storage-lookalike`.
 Provider answers, addresses and identifiers never do, and never appear in `diagnostic`.
 `backgroundJobs` is false while the background jobs of this installation are off. Nothing is retried then.
-While a manual request is queued, `nextAttemptAt` is its time.
+While a request is queued, `nextAttemptAt` is its time. During a run it can be a recovery
+deadline. The sync response also supports these optional progress fields for partner administrators.
+
+- `readAt` is the server time. `earliestCheckAt` is the earliest known future check in UTC,
+  null if already due, unknown or disabled. A worker can start later. Do not display elapsed
+  times as upcoming checks, including the times in `failedPeriods`.
+- `waitingForInvoices` is true when a saved Microsoft invoice operation blocks due usage.
+- `periods` is empty while disabled. Otherwise each entry has `period` (`current` or `last`),
+  `month` (YYYY-MM in UTC), `state` (`waiting`, `preparing`, `available`, `kept`, `empty` or
+  `failed`), nullable `startedAt` for an outstanding export and `hasSnapshot` for that month.
+  An outstanding operation is the last saved progress. It does not establish a percentage
+  or distinguish a provider wait from a download or import. Failure details stay in `failedPeriods`.
+  These fields describe the partner account. A particular customer's report can still be empty.
 A success with no `months` means that Microsoft reported no usage. It does not show that there is none.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
@@ -2070,7 +2082,7 @@ Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedC
 see problem codes and safe messages. Switch changes, manual requests, the first failure
 and recovery appear in Activity.
 
-Every five minutes a worker checks for due work. It requests current and previous unbilled
+Every minute a worker checks for due work. It requests current and previous unbilled
 usage from Graph at 03:00 UTC, resumes pending operations for up to six hours and backs off
 after failures. Each period publishes atomically after validation of all gzip JSON Lines
 parts (128 parts, 96 MB each, 512 MB compressed total, 256 MB expanded per part, 256 KB per
@@ -2641,7 +2653,9 @@ an ASCII letter or digit and contains up to 80 letters, digits, underscores or
 hyphens. Invalid input returns 400, an unknown invoice 404 and a stale revision
 409. A manual run also returns 409 during a provider delay, pending export,
 one-minute cooldown or when sync or background jobs are off. Refresh sync state
-after changes. A queued request runs on the next available five-minute tick.
+after changes. The worker checks every minute. A queued request runs on the next available
+tick. Automatic imports wait at least five minutes after saving an invoice before starting
+the next one. Microsoft delays and outstanding usage exports still take precedence.
 
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings

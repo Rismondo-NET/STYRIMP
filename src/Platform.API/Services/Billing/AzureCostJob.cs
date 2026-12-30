@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
@@ -23,15 +24,17 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             throw new SyncProblem("off");
     }
 
+    internal static IQueryable<PartnerInvoiceSync> BlockingInvoice(PlatformDbContext db, DateTimeOffset now) =>
+        db.Set<PartnerInvoiceSync>().Where(x => x.Enabled && x.OperationId != null && x.StartedAt > now.AddHours(-6));
+
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAsync(CancellationToken token)
     {
         var now = DateTimeOffset.UtcNow;
-        if (!await db.Set<AzureCostSync>().AnyAsync(x => x.Enabled && x.NextAttemptAt <= now, token)) return;
+        if (!(await BillingSchedule.Check(db, invoices: false, now, token)).Due) return;
         await WithExportLock(db, async () =>
         {
-            if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Enabled && x.OperationId != null &&
-                x.StartedAt > now.AddHours(-6), token)) await RunLocked(token);
+            if (!await BlockingInvoice(db, now).AnyAsync(token)) await RunLocked(token);
         }, token);
     }
 
@@ -63,11 +66,13 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
                     .SetProperty(x => x.RetryAt, (DateTimeOffset?)null), token);
             state.LastAttemptAt = now;
+            // Recovery after an interrupted worker, independent of the recurring check.
             state.NextAttemptAt = now.AddMinutes(5);
             state.RequestedAt = null;
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(token);
         }
+        using var timings = new RunTimings(logger);
         var started = now;
         client.CheckEnabled = () => Check(db, generation, token);
         var currency = await db.BillingSettings.Select(x => x.Currency).SingleAsync(token);
@@ -79,7 +84,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             {
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
                 if (op.Completed || op.PollAt > DateTimeOffset.UtcNow || op.RetryAt > DateTimeOffset.UtcNow) continue;
-                await Period(op, currency, generation, deadline, token);
+                await Period(op, currency, generation, deadline, timings, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
             // The job lock belongs to the connection. Without it another run may already work, so the next one continues.
@@ -169,20 +174,46 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         return next > now ? next : next.AddDays(1);
     }
 
-    private async Task Period(AzureCostOperation op, string currency, int generation, DateTimeOffset deadline, CancellationToken token)
+    // One entry per admitted run, including failed transfers. No provider text or identifiers.
+    private sealed class RunTimings(ILogger logger) : IDisposable
+    {
+        private readonly Stopwatch total = Stopwatch.StartNew();
+        internal readonly Stopwatch Requests = new(), Waiting = new(), Download = new(), Publish = new();
+        internal int Files;
+        internal long Bytes;
+
+        public void Dispose() => logger.LogInformation(
+            "Azure usage sync timings (ms) total={TotalMs} requests={RequestMs} pollWait={WaitMs} download={DownloadMs} publish={PublishMs} files={Files} bytes={Bytes}",
+            total.ElapsedMilliseconds, Requests.ElapsedMilliseconds, Waiting.ElapsedMilliseconds, Download.ElapsedMilliseconds,
+            Publish.ElapsedMilliseconds, Files, Bytes);
+    }
+
+    private async Task Period(AzureCostOperation op, string currency, int generation, DateTimeOffset deadline,
+        RunTimings timings, CancellationToken token)
     {
         while (true)
         {
             if (op.StartedAt < DateTimeOffset.UtcNow.AddHours(-6)) throw new SyncProblem("expired");
-            var result = await client.Step(op.Period, currency, op.OperationId, token);
+            timings.Requests.Start();
+            (string? Id, System.Text.Json.JsonElement? Manifest, TimeSpan? Delay) result;
+            try { result = await client.Step(op.Period, currency, op.OperationId, token); }
+            finally { timings.Requests.Stop(); }
             if (result.Id == null)
             {
                 var parts = new List<FileStream>();
                 try
                 {
-                    if (result.Manifest is { } manifest) await client.Download(manifest, parts, token);
+                    if (result.Manifest is { } manifest)
+                    {
+                        timings.Download.Start();
+                        try { timings.Bytes += await client.Download(manifest, parts, token); }
+                        finally { timings.Download.Stop(); }
+                        timings.Files += parts.Count;
+                    }
                     await client.CheckEnabled();
-                    await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token, op);
+                    timings.Publish.Start();
+                    try { await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token, op); }
+                    finally { timings.Publish.Stop(); }
                 }
                 finally { foreach (var part in parts) await part.DisposeAsync(); }
                 return;
@@ -194,7 +225,9 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             op.PollAt = DateTimeOffset.UtcNow + delay;
             await Save(op, generation, token);
             if (op.PollAt >= deadline) return;
-            await Task.Delay(delay, token);
+            timings.Waiting.Start();
+            try { await Task.Delay(delay, token); }
+            finally { timings.Waiting.Stop(); }
         }
     }
 

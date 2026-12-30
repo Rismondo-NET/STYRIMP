@@ -1,10 +1,12 @@
 "use client"
 
-import { useSearchParams } from "next/navigation"
+import { useEffect } from "react"
+import { reportWatch } from "@/lib/azure-sync"
+import { useRouter, useSearchParams } from "next/navigation"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
-import { date, money, month, percent } from "@/lib/billing"
+import { billing, date, money, month, percent } from "@/lib/billing"
 import { BillingTabs, type PortalBilling } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
 import { ADMIN_PREFIX } from "@/lib/navigation"
@@ -80,10 +82,29 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
   </>
 }
 
-export default function AzureCosts({ data, error, admin, preview, access, customerId }: {
-  data: Usage | null; error?: string | null; admin: boolean; preview?: boolean; access?: PortalBilling; customerId?: string
+export default function AzureCosts({ data, error, admin, preview, access, customerId, watch }: {
+  data: Usage | null; error?: string | null; admin: boolean; preview?: boolean; access?: PortalBilling; customerId?: string; watch?: string | null
 }) {
   const params = useSearchParams()
+  const router = useRouter()
+  useEffect(() => {
+    if (!admin || preview || !watch) return
+    const controller = new AbortController()
+    let reading = false
+    const timer = setInterval(async () => {
+      if (document.hidden || reading) return
+      reading = true
+      try {
+        const response = await fetch(billing + "/azure-costs/sync", { cache: "no-store", signal: controller.signal })
+        if (!response.ok) return
+        const next = reportWatch(await response.json())
+        if (!controller.signal.aborted && next !== watch) router.refresh()
+      } catch {
+        // Keep the readable snapshot and retry on the next check.
+      } finally { reading = false }
+    }, 15000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [admin, preview, router, watch])
   const without = (...keys: string[]) => "?" + new URLSearchParams([...params].filter(([key]) => !keys.includes(key)))
   return <div className={`portal-page-stack ${styles.page}`}>
     <h1 className="page-heading">Billing</h1>
@@ -93,6 +114,7 @@ export default function AzureCosts({ data, error, admin, preview, access, custom
         ? "Azure billing is visible to this customer." : "Azure billing is hidden from this customer."}</span>
       <a className="summary-link" href={`${preview ? "/preview" : ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customerId)}#portal-access`}>Manage portal access</a>
     </p>}
+    {admin && watch && <p role="status">Azure usage is updating. This report refreshes when new estimates are available.</p>}
     {!data ? <div className="empty-panel" role="alert"><p>{error ?? "Could not load Azure usage. Reload the page to try again."}</p>
         {params.has("subscriptionId") && <p><a className="summary-link" href={without("subscriptionId")}>Show all subscriptions{params.get("month") ? " for this month" : ""}</a></p>}
         {params.has("month") && <p><a className="summary-link" href={without("month", "subscriptionId")}>Show the latest month</a></p>}

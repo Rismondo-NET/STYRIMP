@@ -26,6 +26,10 @@ const failures: Record<string, Detail> = {
 
 export function syncDemo(state?: string): SyncStatus {
   const syncing = state === "syncing"
+  const partial = state === "partial"
+  const invoice = state === "invoice-first"
+  const first = state === "running" || invoice || partial || state === "never"
+  const empty = first && !partial || state === "empty" || state === "nousage" || state === "nousage-failed"
   const detail = state === "invalid" || syncing ? failures.verify : state === "nousage-failed" ? failures.temporary : state ? failures[state] : undefined
   const failed = Boolean(detail) || state === "stale" || state === "nousage-failed"
   const next = state === "permission" || state === "signin" ? "2026-12-27T03:00:00Z" : "2026-12-26T07:08:00Z"
@@ -34,14 +38,23 @@ export function syncDemo(state?: string): SyncStatus {
     diagnostic: `STYRIMP 0.4.20; azure-sync; period=${period}; stage=${at.stage}; code=${at.problem}${at.reason ? ":" + at.reason : ""}; attempt=2026-12-26T03:08Z; failures=3`,
   })
   return {
-    enabled: state !== "off", state: syncing ? "running" : failed ? "failed" : state === "off" || state === "running" ? state : state === "never" ? "never" : "ok",
+    waitingForInvoices: invoice,
+    periods: state === "off" ? [] : snapshots.map((s, i) => {
+      const preparing = partial && i === 1 || (state === "running" || syncing) && i === 0
+      return { period: i ? "last" : "current", month: s.month,
+        state: preparing ? "preparing" : partial ? "available" : first || syncing ? "waiting" :
+          failed && (!i || ["permission", "signin", "invalid"].includes(state ?? "")) ? "failed" :
+            state === "stale" ? "kept" : empty ? "empty" : "available",
+        startedAt: preparing ? "2026-12-23T03:08:00Z" : null, hasSnapshot: !empty && (!partial || !i) }
+    }),
+    enabled: state !== "off", state: invoice ? "waiting" : syncing || partial ? "running" : failed ? "failed" : state === "off" || state === "running" ? state : state === "never" ? "never" : "ok",
     stale: failed, problem: detail ? detail.problem : state === "stale" ? "temporary" : null,
     failedPeriods: !detail ? [] : state === "invalid" ? [line("current", detail), line("last", { ...detail, stage: "rows", reason: "row-EntitlementId", message: "A usage line has a missing or unusable EntitlementId value." })]
       : [line("current", detail), ...(state === "permission" || state === "signin" ? [line("last", detail)] : [])],
     message: detail ? detail.message : state === "stale" ? "Microsoft billing is temporarily unavailable." : null,
-    lastSuccessAt: state === "never" ? null : snapshots[0].syncedAt, lastAttemptAt: failed ? "2026-12-26T03:08:00Z" : snapshots[0].syncedAt,
+    lastSuccessAt: first ? null : snapshots[0].syncedAt, lastAttemptAt: failed ? "2026-12-26T03:08:00Z" : snapshots[0].syncedAt,
     nextAttemptAt: state === "off" ? null : failed ? next : "2026-12-24T03:00:00Z",
-    months: state === "empty" || state === "never" || state === "nousage" || state === "nousage-failed" ? [] : snapshots.map((s, i) => ({ ...s, keptEarlierData: state === "stale" && i === 1 })),
+    months: empty ? [] : partial ? snapshots.slice(0, 1) : snapshots.map((s, i) => ({ ...s, keptEarlierData: state === "stale" && i === 1 })),
   }
 }
 

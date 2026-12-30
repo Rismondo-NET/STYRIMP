@@ -42,21 +42,28 @@ Use only the permission named above for this feature.
 
 1. Check the partner currency in **Settings > Region** and enable background jobs in
    **Settings > General**. Allow the [outgoing connections](INSTALL.md) from the API.
-2. Open **Billing > Azure sync**, turn on **Sync Azure costs daily** and choose
-   **Sync now**. If the scheduled worker has already started, let it finish.
-3. Check **Last successful sync** and the dates and unknown customer counts in **Monthly
-   snapshots**. Choose a customer, then open **Billing > Azure**.
+2. Open **Billing > Azure sync** and turn on **Sync Azure costs daily**. This queues the
+   first sync if background jobs are active. Use **Sync now** for a later refresh.
+3. Check the current and previous month separately. When estimates are available, choose
+   **Open Azure report** or select a customer and open **Billing > Azure**. A partner report
+   opened during a sync refreshes when a new snapshot arrives. Check the dates and unknown
+   customer counts in **Monthly snapshots**.
 
-The worker checks for due work every five minutes. After both periods answer, the next
-daily check is at 03:00 UTC. Microsoft prepares the current and preceding months separately.
-One can update while the other fails. The page names the period, the step and the reason. Turning sync off stops new requests and keeps the
-stored estimates. It leaves Entra consent in place.
+The worker checks for due work every minute. After both periods answer, the next daily
+check is at 03:00 UTC. Microsoft prepares the two exports separately. A month can become
+available while the other is still pending or has failed. **Last successful sync** is the
+time both periods had answered. Until then, the first available snapshot has its own date.
+
+**Earliest next check** is the earliest known time STYRIMP can look again. A worker can
+start later. The page refreshes every 15 seconds while visible. A pending Microsoft invoice
+can hold up usage because STYRIMP reads one type of export at a time. Turning sync off stops new requests
+and keeps stored estimates and Entra consent in place.
 
 | Status or symptom | What to do |
 | --- | --- |
 | Off | Complete consent, then enable sync when ready. |
 | Waiting for first sync or queued | Allow a worker cycle. Check background jobs if it stays queued. |
-| Syncing | Wait for Microsoft to prepare the export. An interrupted operation resumes automatically. |
+| Syncing | Check which month is pending and when its export was requested. Preparation is the last saved step until the download and import finish. An interrupted operation resumes automatically. |
 | Up to date | Check the snapshot date and data cutoff for the selected month. |
 | Sync failed | See [When a sync fails](#when-a-sync-fails). |
 | Kept earlier data | The replacement was empty, ended earlier or contained fewer lines for the preceding month. Review the date before using the estimate. |
@@ -86,8 +93,13 @@ A failed period leaves its snapshot unchanged. **Monthly snapshots** keep the la
 and each row shows when it was updated.
 
 **While a sync is queued or running,** the last stored failures stay visible, each with its own time
-and version, until the new result replaces them. The Microsoft invoice import uses the same slot, so
-the page can also say that a sync is running while invoices are being read.
+and version, until the new result replaces them. The page explains when a pending Microsoft invoice has to finish first.
+
+**Timing information.** The API logs one timing summary per usage run. It gives elapsed
+milliseconds for requests, polling waits inside the worker, downloads, publication and
+the whole run, plus file counts and compressed bytes for completed downloads. Publication
+includes file checks, parsing and storage. Time between worker runs is outside these figures.
+The timing entry contains no identifiers, addresses, amounts or provider responses.
 
 **Where the files come from.** Microsoft names the download address in its answer to STYRIMP's own
 export. STYRIMP takes it only from there and accepts two kinds: a Microsoft storage account

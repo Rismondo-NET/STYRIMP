@@ -26,20 +26,60 @@ public static class AzureCostRoutes
         const string sync = "/billing/azure-costs/sync";
         admin.MapGet(sync, async (PlatformDbContext db, IConfiguration config, CancellationToken token) =>
         {
+            // Probe outside the snapshot transaction so a status read never holds the export slot.
+            var working = await Working(db, token);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
             var status = await db.Set<AzureCostSync>().AsNoTracking().SingleAsync(token);
             var months = await db.AzureCostSnapshots.AsNoTracking().OrderByDescending(x => x.Month).ToListAsync(token);
-            var working = await Working(db, token);
-            var pending = await Pending(db, token);
-            var delayed = await db.Set<AzureCostOperation>().AnyAsync(x => !x.Completed && x.PollAt > DateTimeOffset.UtcNow, token);
-            var failed = status.Enabled ? await db.Set<AzureCostOperation>().AsNoTracking().Where(x => !x.Completed && x.Problem != null)
-                .OrderBy(x => x.Period).ToListAsync(token) : [];
-            var stale = status.LastSuccessAt == null || status.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48);
+            var operations = await db.Set<AzureCostOperation>().AsNoTracking().OrderBy(x => x.Period).ToListAsync(token);
+            var now = DateTimeOffset.UtcNow;
+            var backgroundJobs = config.GetValue("Hangfire:ServerEnabled", true);
+            var invoice = status.Enabled && status.NextAttemptAt <= now
+                ? await AzureCostJob.BlockingInvoice(db, now).Select(x => new { x.StartedAt, x.NextAttemptAt, x.PollAt }).SingleOrDefaultAsync(token)
+                : null;
+            var pending = operations.Any(x => x.OperationId != null);
+            var delayed = operations.Any(x => !x.Completed && x.PollAt > now);
+            var failed = operations.Where(x => status.Enabled && !x.Completed && x.Problem != null);
+            var stale = status.LastSuccessAt == null || status.LastSuccessAt < now.AddHours(-48);
+            // While the worker owns the slot the saved five-minute deadline is only for crash recovery.
+            var running = working && invoice == null && (status.NextAttemptAt <= now || pending ||
+                status.LastAttemptAt != null && status.NextAttemptAt == status.LastAttemptAt.Value.AddMinutes(5));
+            var interrupted = status.LastAttemptAt != null &&
+                (status.LastSuccessAt == null || status.LastAttemptAt > status.LastSuccessAt);
+            var state = !status.Enabled ? "off" : invoice != null ? "waiting" : running ? "running" :
+                status.RequestedAt != null ? "waiting" : status.Problem != null ? "failed" : pending ? "running" :
+                delayed || interrupted ? "waiting" : status.LastAttemptAt == null ? "never" : "ok";
+            var earliest = running
+                ? operations.Where(x => !x.Completed).Select(x => AzureCostJob.NextFor(x.PollAt, x.RetryAt, now)).Min()
+                : status.NextAttemptAt;
+            if (invoice != null)
+            {
+                var check = invoice.PollAt > invoice.NextAttemptAt ? invoice.PollAt : invoice.NextAttemptAt ?? invoice.PollAt;
+                var expiry = invoice.StartedAt?.AddHours(6);
+                earliest = check > expiry ? expiry : check;
+            }
+            var current = new DateOnly(now.Year, now.Month, 1);
+            var finishedThisMonth = state == "ok" && status.LastSuccessAt is { } success &&
+                DateOnly.FromDateTime(success.UtcDateTime) >= current;
             return Results.Ok(new
             {
                 status.Enabled, status.LastAttemptAt, status.LastSuccessAt, status.NextAttemptAt,
-                status.Problem, message = status.UserErrorReason, stale, backgroundJobs = config.GetValue("Hangfire:ServerEnabled", true),
-                state = !status.Enabled ? "off" : working ? "running" : status.RequestedAt != null ? "waiting" :
-                    status.Problem != null ? "failed" : pending ? "running" : delayed ? "waiting" : status.LastAttemptAt == null ? "never" : "ok",
+                status.Problem, message = status.UserErrorReason, stale, backgroundJobs, state,
+                readAt = now, waitingForInvoices = invoice != null,
+                earliestCheckAt = status.Enabled && backgroundJobs && earliest > now ? earliest : null,
+                periods = operations.Where(_ => status.Enabled).Select(x =>
+                {
+                    var month = x.Period == "current" ? current : current.AddMonths(-1);
+                    var snapshot = months.FirstOrDefault(m => m.Month == month);
+                    // Completion flags are reset once both periods have answered. An empty answer
+                    // or a retained older snapshot must never be presented as a fresh estimate.
+                    var answered = status.RequestedAt == null && (x.Completed || finishedThisMonth);
+                    var phase = answered ? snapshot == null ? "empty" : snapshot.KeptEarlierData ? "kept" : "available" :
+                        x.Problem != null && x.RetryAt != null ? "failed" :
+                        x.OperationId != null ? "preparing" : "waiting";
+                    return new { x.Period, month = month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                        state = phase, startedAt = phase == "preparing" ? x.StartedAt : null, hasSnapshot = snapshot != null };
+                }),
                 failedPeriods = failed.Select(x =>
                 {
                     var (problem, failedAt, failedVersion) = AzureSyncReason.Read(x.Problem!);
@@ -47,7 +87,7 @@ public static class AzureCostRoutes
                     var guide = AzureSyncReason.Guide(problem);
                     // A queued request clears RetryAt as soon as the worker starts.
                     return new { x.Period, problem = AzureSyncReason.Code(problem), stage, reason, message,
-                        nextAttemptAt = AzureCostJob.NextFor(x.PollAt, status.RequestedAt ?? x.RetryAt, DateTimeOffset.UtcNow),
+                        nextAttemptAt = AzureCostJob.NextFor(x.PollAt, status.RequestedAt ?? x.RetryAt, now),
                         category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link,
                         failureCount = x.FailureCount, failedAt, failedVersion,
                         diagnostic = AzureSyncReason.Diagnostic(failedVersion, x.Period, problem, failedAt, x.FailureCount) };
@@ -56,7 +96,7 @@ public static class AzureCostRoutes
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })
             });
         });
-        admin.MapPut(sync, async (HttpContext http, PlatformDbContext db, IAuditService audit, CancellationToken token) =>
+        admin.MapPut(sync, async (HttpContext http, PlatformDbContext db, IAuditService audit, IConfiguration config, CancellationToken token) =>
         {
             var input = await http.Request.ReadFromJsonAsync<Switch>(token);
             if (input?.Enabled is not bool enabled) throw new BillingError("Choose whether to enable Azure costs sync.");
@@ -67,8 +107,8 @@ public static class AzureCostRoutes
             {
                 state.Enabled = enabled;
                 state.Generation++;
-                state.RequestedAt = null;
                 state.NextAttemptAt = enabled ? DateTimeOffset.UtcNow : null;
+                state.RequestedAt = config.GetValue("Hangfire:ServerEnabled", true) ? state.NextAttemptAt : null;
                 // PollAt stays, so switching off and on cannot skip Microsoft's waiting time.
                 await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
                     .SetProperty(x => x.OperationId, (string?)null).SetProperty(x => x.StartedAt, (DateTimeOffset?)null)
@@ -76,6 +116,7 @@ public static class AzureCostRoutes
                 await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
                     enabled ? "billing.azure_sync.enabled" : "billing.azure_sync.disabled", "azure_sync", null, "success", new { }, token);
                 await tx.CommitAsync(token);
+                if (state.RequestedAt != null) Enqueue(http);
             }
             return Results.Ok(new { enabled });
         });
@@ -85,15 +126,19 @@ public static class AzureCostRoutes
             await using var tx = await db.Database.BeginTransactionAsync(token);
             await AzureCostJob.Lock(db, token);
             var state = await db.Set<AzureCostSync>().SingleAsync(token);
-            if (!state.Enabled || await Working(db, token) || state.Problem == null && await Pending(db, token) || state.RequestedAt > DateTimeOffset.UtcNow.AddMinutes(-1) ||
-                state.LastAttemptAt > DateTimeOffset.UtcNow.AddMinutes(-1))
-                throw new BillingError("Enable sync and wait for any current request to finish. Try again in a minute.", 409);
+            if (!state.Enabled) throw new BillingError("Turn on Azure costs sync first.", 409);
             if (!config.GetValue("Hangfire:ServerEnabled", true)) throw new BillingError("Enable background jobs in Settings first.", 409);
+            // A second click can race the status refresh after enabling. Reuse the queued request.
+            if (state.RequestedAt != null) return Results.Accepted();
+            if (await Working(db, token) || state.Problem == null && await Pending(db, token))
+                throw new BillingError("A billing sync is already running. The status updates automatically.", 409);
+            if (state.LastAttemptAt > DateTimeOffset.UtcNow.AddMinutes(-1))
+                throw new BillingError("STYRIMP just checked Azure usage. Wait a minute before starting another sync.", 409);
             state.NextAttemptAt = state.RequestedAt = DateTimeOffset.UtcNow;
             await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
                 "billing.azure_sync.requested", "azure_sync", null, "success", new { }, token);
             await tx.CommitAsync(token);
-            http.RequestServices.GetRequiredService<IBackgroundJobClient>().Enqueue<AzureCostJob>(job => job.RunAsync(CancellationToken.None));
+            Enqueue(http);
             return Results.Accepted();
         });
         admin.MapGet("/customers/{customerId:guid}/azure/costs", (Guid customerId, string? month, string? subscriptionId, PlatformDbContext db, CancellationToken token) =>
@@ -103,6 +148,9 @@ public static class AzureCostRoutes
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure-costs")
             .AddEndpointFilter(BillingRoutes.HandleAsync);
     }
+
+    private static void Enqueue(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IBackgroundJobClient>().Enqueue<AzureCostJob>(job => job.RunAsync(CancellationToken.None));
 
     private sealed record Switch(bool? Enabled);
 

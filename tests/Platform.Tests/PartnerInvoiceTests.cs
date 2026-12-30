@@ -433,6 +433,11 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(Root + "/sync/run", new { revision = revision + 1 }, Token)).StatusCode);
         await Due();
         await Run(fake, adapter);
+        var published = await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync());
+        Assert.NotNull(published.LastSuccessAt);
+        Assert.Equal(published.LastSuccessAt.Value.AddMinutes(5), published.NextAttemptAt);
+        await Run(fake, adapter);
+        Assert.Equal(1, posts);
         var result = await admin.GetFromJsonAsync<JsonElement>(Root + "/TEST1", Token);
         Assert.Equal(3, result.GetProperty("lines").GetArrayLength());
         // Two separate 8.37 charges and a 1.00 credit give 15.74 before tax.

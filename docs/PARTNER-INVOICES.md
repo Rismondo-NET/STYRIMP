@@ -27,13 +27,14 @@ invoices is read from Partner Center with the same integration app.
    choose **Check now**.
 3. Check **Status**, **Last successful import** and the list. Open an invoice to see its lines.
 
-The worker checks for due work every five minutes. After a complete check the next one is
+The worker checks for due work every minute. After a complete check the next one is
 due at 04:00 UTC. The import shares one export slot with the Azure cost sync, so the two never
 run at the same time, and it waits while an Azure export is in progress.
 
 **First run.** STYRIMP reads the invoices of the current month and the 23 months before it,
 newest first, one invoice at a time. It asks Microsoft to prepare each file and waits as long
-as Microsoft asks. The history therefore fills in over several hours or days, not at once.
+as Microsoft asks. After saving an invoice, the worker waits at least five minutes before
+starting the next automatic import. The history can take hours or days to fill in.
 **Check now** is available again after a delay that Microsoft asked for has passed.
 
 Turning the import off stops new requests. Invoices already imported stay available and the
@@ -47,7 +48,7 @@ number and its issue date (DD.MM.YYYY) from Partner Center. The date must be wit
 separate documents with their own dates. STYRIMP refuses numbers it knows to be unsupported.
 An invoice that is not on Microsoft's list has no listed total to check against, so it stays
 **Not verified**. The next daily check imports it again with the listed total if the list shows
-it later. The request starts on the next five-minute run.
+it later. The worker checks for queued requests every minute.
 
 ## Reading the invoices
 

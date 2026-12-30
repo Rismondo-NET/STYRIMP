@@ -173,7 +173,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     internal long MaxFile { get; init; } = PriceListReader.MaxFile;
     internal long MaxTotal { get; init; } = 512L * 1024 * 1024;
 
-    internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
+    internal async Task<long> Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
         var tenant = IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin");
         var (names, host, sas) = await Read("manifest-answer", () => Task.FromResult(Files(manifest, tenant)));
@@ -217,6 +217,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             total += part.Length;
             part.Position = 0;
         }
+        return total;
     }
 
     // A broken connection, not a full disk or bad data. Its message can name the address, so it goes no further.
