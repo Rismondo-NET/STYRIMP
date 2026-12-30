@@ -91,6 +91,8 @@ function Steps({ steps, current, choose }: { steps: Step[]; current: number; cho
   useEffect(() => {
     section.current?.closest(".modal-content")?.scrollTo(0, 0)
     if (advanced.current) section.current?.querySelector("h4")?.focus({ preventScroll: true })
+    // In a low window the list scrolls with the content.
+    else if (document.activeElement?.hasAttribute("aria-current")) document.activeElement.scrollIntoView({ block: "nearest" })
     advanced.current = false
   }, [current])
   return <div className={styles.split}>

@@ -43,25 +43,36 @@ export async function checkManifestPrivacy(newTab) {
   assert.deepEqual(events, [], "Manifest input must stay local and silent")
 }
 
-/** Both dialogs of all three apps: 1040 px beside a step list, full screen below 801 px, nothing wider than its box. */
+/** Both dialogs of all three apps: 1040 px beside a step list, full screen up to 800 px, nothing wider than its box, every focused control visible. */
 export async function checkRegistrationDialogs({ evaluate, wait, send, visit, resize, scheme }) {
   const press = async (selector, key = "Enter") => {
     if (selector) await evaluate(`${selector}.focus()`)
-    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: key === "Enter" ? 13 : 27, ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}) })
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9 }[key], ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}) })
   }
   const box = expected => evaluate(`(() => {
     const card = document.querySelector(".modal-card").getBoundingClientRect(), footer = document.querySelector(".modal-footer").getBoundingClientRect()
     const wide = [...document.querySelectorAll(".modal-card, .modal-card *")].some(e => e.clientWidth && getComputedStyle(e).display !== "inline" && e.scrollWidth > e.clientWidth + 1)
-    return !wide && footer.bottom <= innerHeight + 1 && ${expected}
+    return !wide && (innerHeight <= 420 || footer.bottom <= innerHeight + 1) && ${expected}
   })()`)
   const headings = () => evaluate('[...document.querySelectorAll(".modal-content h4")].filter(e => e.getClientRects().length).length')
-  for (const [theme, width, height] of [["light", 1440, 900], ["dark", 1000, 600], ["dark", 690, 900], ["light", 390, 844]]) {
-    const large = width > 800, where = `${theme} ${width}: `
+  // The middle of the focused control must be on top, not under a bar or outside the scrolled part.
+  const seen = `(() => { const e = document.activeElement, r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, top = document.elementFromPoint(x, y)
+    return Boolean(e.closest(".modal-card") && top && (e.contains(top) || top.contains(e) && !top.matches(".modal-card, .modal-content, .modal-backdrop"))) })()`
+  async function tabThrough(where) {
+    const stops = await evaluate('[...document.querySelectorAll(".modal-card :is(button, a[href], input, textarea, summary)")].filter(e => e.getClientRects().length).length')
+    for (let i = 0; i <= stops; i++) {
+      await press("", "Tab")
+      assert.ok(await evaluate(seen), where + await evaluate('"hidden focus on " + (document.activeElement.getAttribute("aria-label") ?? (document.activeElement.innerText || document.activeElement.type))'))
+    }
+  }
+  for (const [theme, width, height] of [["light", 1440, 900], ["dark", 960, 540], ["light", 1000, 460], ["dark", 690, 900], ["light", 390, 844], ["dark", 320, 180]]) {
+    const large = width > 800 && height > 420, where = `${theme} ${width}x${height}: `
     const expected = large ? `card.width === Math.min(1040, innerWidth - 48) && card.height <= innerHeight * .85 + 1` : "card.width === innerWidth && card.height === innerHeight"
     await scheme(theme)
     await resize(width, height)
     await visit("client-secrets?state=configured")
     await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
+    await wait(`document.documentElement.dataset.theme === "${theme}"`)
     for (const app of ["MSP", "Customer Portal", "Partner Center"]) {
       const open = `document.querySelector('button[aria-label="Show setup for STYRIMP - ${app}"]')`
       await press(open)
@@ -70,7 +81,11 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
       const steps = await evaluate('document.querySelectorAll(".modal-card nav button").length')
       assert.equal(steps, app === "Partner Center" ? 3 : 6)
       assert.equal(await headings(), large ? 1 : steps, where + "one step beside the list, or all below each other")
+      if (app === "MSP") await tabThrough(where + "setup, ")
       if (large) {
+        await press('[...document.querySelectorAll(".modal-card nav button")].at(-1)')
+        await wait(`document.querySelector(".modal-card nav [aria-current=step]").innerText.startsWith("${steps}")`)
+        assert.ok(await evaluate(seen), where + "the chosen step stays visible in the list")
         await press('document.querySelectorAll(".modal-card nav button")[1]')
         await wait('document.querySelector(".modal-card nav [aria-current=step]").innerText.startsWith("2")')
         assert.ok(await evaluate('document.activeElement.getAttribute("aria-current") === "step"'), where + "the list keeps the focus")
@@ -83,6 +98,8 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
         document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })) })()`)
       await wait('document.querySelector(".modal-content [role=status]").innerText.includes("needed")')
       assert.ok(await box(expected), where + app + " check fits")
+      assert.equal(await evaluate('document.querySelector(".modal-content section h4").innerText'), "Needs a change")
+      if (app === "MSP") await tabThrough(where + "check, ")
       await press("", "Escape")
       await wait('!document.querySelector(".modal-card")')
       assert.ok(await evaluate(`document.activeElement === ${open}`), where + "focus returns to the button")

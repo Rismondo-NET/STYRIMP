@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
-- **App registration dialogs.** **Show setup** and **Check manifest** use the width of the screen. Setup lists its steps on the left and shows one at a time, with labels and values in fixed columns. The check groups its results into changes, separate checks and hints. Below 800 pixels both fill the screen.
+- **App registration dialogs.** **Show setup** and **Check manifest** are up to 1040 pixels wide. Setup lists its steps on the left and shows one at a time, with the values lined up beside their labels. The check groups its results into changes, separate checks and hints. Up to 800 pixels wide, or in a very low window, both fill the screen and show everything below each other.
 
 ## 0.4.19 · 30.12.2026
 

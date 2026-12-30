@@ -29,17 +29,25 @@
 /* The two large dialogs. The replacement forms keep the compact width above. */
 .wide.wide:global(.modal-card) { width: min(100%, 1040px); max-width: none; height: min(85dvh, 52rem); max-height: 85dvh; overflow: hidden; }
 .wide :global(.modal-content) { flex: 1; }
-@media (min-width: 801px) {
+@media (min-width: 801px) and (min-height: 421px) {
   .split, .wide .checker { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
   .wide .checker { grid-template-columns: 20rem minmax(0, 1fr); }
-  .steps, .wide .checker > :first-child { position: sticky; top: 0; }
   .body .other { display: none; }
   .split .body section { border-top: 0; padding-top: 0; }
   .wide .findings > div { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-3); }
 }
-@media (max-width: 800px) {
+/* Only where the whole list or form fits. Otherwise a focused field could stay below the visible part. */
+@media (min-width: 801px) and (min-height: 760px) {
+  .steps, .wide .checker > :first-child { position: sticky; top: 0; }
+}
+@media (max-width: 800px), (max-height: 420px) {
   .wide.wide:global(.modal-card) { position: fixed; inset: 0; width: auto; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
   .steps, .next { display: none; }
+}
+/* Very low windows, such as a phone on its side or a large zoom: the whole dialog scrolls, so its bars take no room from the content. */
+@media (max-height: 420px) {
+  .wide.wide:global(.modal-card) { display: block; overflow: auto; }
+  .wide.wide :global(.modal-content) { overflow: visible; }
 }
 @media (max-width: 540px) {
   .value { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
