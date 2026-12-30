@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.19 · unreleased
 
+### New
+
+- **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
+
 ### Fixed
 
 - **Partner Center asking to wait no longer keeps you waiting for hours.** A page you have open now waits at most 10 seconds in all for Partner Center to be ready, however many retries or pages it needs, and gives up after four minutes at the latest. When Partner Center asks for a longer pause, STYRIMP says so at once, for example "Partner Center is busy. Try again in about 2 minutes.", and sends nothing more before that time. This includes sign-in and adding a customer, which showed a general failure before. The buttons to try again stay locked and show the time until it passes. Automatic syncs and device operations behave as before.

@@ -1124,6 +1124,33 @@ The server also accepts separate product and SKU IDs, a combined
 `targetOfferId`. Numeric SKU padding is ignored. A lone ID that cannot
 identify both product and SKU is insufficient when the list is readable.
 
+**License favourites**
+
+- `GET|PUT|DELETE /api/v1/admin/customers/{customerId}/licenses/favourites` requires `Partner.Admin`. `Partner.DeviceOperator` alone is refused.
+- `GET|PUT|DELETE /api/v1/customers/{customerId}/licenses/favourites` requires customer scope and the `licenses` module. Every customer role that can read the catalogue can keep favourites.
+
+Both are exactly as open as the catalogue route beside them. They belong to the signed-in user and
+the customer in the path. The user is never part of a request, so nobody can read or change the favourites
+of another person, partner staff included. A body with any other field is refused with 400.
+Responses are `Cache-Control: no-store`.
+
+`GET` returns `{ items: [{ productId, skuId }] }` in the order they were added, limited to offers in the
+customer's current catalogue (the same read as `licenses/catalog`). An unreadable list returns the same 503.
+
+`PUT` adds one offer and `DELETE` removes one. Both take `{ "productId": "…", "skuId": "…" }` (JSON, 4 KB at most)
+in the catalogue's normalized form: the product ID in upper case, a numeric SKU ID without leading zeroes. Equivalent
+spellings are normalized and each ID has at most 64 characters. Both answer
+`{ productId, skuId, favourite }` with 200 and are idempotent, also for requests that arrive at the same time. An
+audit event is written only when a row really changed.
+
+- `PUT` returns 400 when the offer is not in the current catalogue, 503 when the catalogue cannot be read and 409
+  when the user already keeps 200 favourites for this customer. An offer that is already saved stays a success at the limit.
+- `DELETE` needs no catalogue. It also removes an offer that has left it, but an unknown customer still returns 404 and a suspended one 403.
+- All three return 403 without the right role, customer scope or module.
+
+A favourite whose offer leaves the catalogue stays stored, is not listed and counts toward the limit. It
+is listed again when the offer returns. Favourites are deleted with their user or customer.
+
 ### Read-only Partner Center discovery
 
 Read-only Partner Center catalog discovery is supported by the API and was live-proven with GET-only calls on 2026-04-24:

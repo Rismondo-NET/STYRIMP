@@ -6,6 +6,8 @@ import InventoryUpdate from "@/components/InventoryUpdate"
 import { reductionSize, seatNotice, type SeatReport } from "@/lib/reducible-seats"
 import { useReducibleSeats } from "./useReducibleSeats"
 import { useLicenseCatalog } from "./liveCatalog"
+import { favouritesPath, liveFavourites, type FavouriteTransport } from "./favourites"
+import { useFavourites } from "./useFavourites"
 import { CatalogQuantityControl, countryName, LicenseShop } from "./LicenseShop"
 import { EmptyCard } from "./EmptyCard"
 import { SeatComparison, type PreviewComparison } from "./SeatComparison"
@@ -99,6 +101,7 @@ type LicenseWorkbenchProps = {
   catalogCustomerId?: string | null
   priceCustomerId?: string | null
   previewCatalog?: LicenseCatalog | null
+  previewFavourites?: FavouriteTransport
   previewSeats?: (item: LicenseSubscriptionSummaryItem) => SeatReport
   previewPrices?: PreviewPrices
   onRetryPreview?: () => void
@@ -375,6 +378,7 @@ export default function LicenseWorkbench({
   catalogCustomerId,
   priceCustomerId,
   previewCatalog,
+  previewFavourites,
   previewSeats,
   previewPrices,
   onRetryPreview,
@@ -389,6 +393,9 @@ export default function LicenseWorkbench({
   const links = buildLinks({ variant: audience, customerId: exportCustomerId, roles: [], preview })
   const live = useLicenseCatalog(audience, catalogCustomerId)
   const catalog = catalogCustomerId ? live.catalog : previewCatalog
+  const favouriteTransport = useMemo(() => catalogCustomerId ? liveFavourites(favouritesPath(audience, catalogCustomerId)) : previewFavourites ?? null,
+    [audience, catalogCustomerId, previewFavourites])
+  const favourites = useFavourites(catalogCustomerId ? `${audience}:${catalogCustomerId}` : previewFavourites ? "preview" : null, favouriteTransport)
   const offers = catalog?.items
   const [comparing, setComparing] = useState(false)
   const activeTab: TabKey = normalize(searchParams.get("tab")) === "subscriptions" ? "subscriptions" : "shop"
@@ -624,7 +631,7 @@ export default function LicenseWorkbench({
     </div>
     return <>{shopNotice}{base && pages.ownership.data === null
       ? <p role="alert">Could not check which licenses you already have. <Button variant="outline" onClick={pages.ownership.retry}>Retry</Button></p> : null}<LicenseShop catalog={catalog} subscriptions={pages.ownership.data?.items ?? subscriptions} priceCustomerId={priceCustomerId} previewPrices={previewPrices}
-      canRequest={effectiveCanManageActions} disabled={Boolean(isSubmitting)} onAdd={addDraft} /></>
+      canRequest={effectiveCanManageActions} disabled={Boolean(isSubmitting)} onAdd={addDraft} favourites={favourites} /></>
   }
 
   function requestLabel(item: LicenseSubscriptionSummaryItem) {

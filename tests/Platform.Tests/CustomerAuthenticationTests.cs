@@ -713,6 +713,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         [
             "DELETE /api/v1/attention/silenced",
             "DELETE /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices",
+            "DELETE /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/me",
             "GET /api/modules",
             "GET /api/v1/attention/silenced",
@@ -742,6 +743,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus/{skuId}/availabilities",
+            "GET /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/lookup",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/ownership",
@@ -771,6 +773,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "POST /api/v1/customers/{customerId:guid}/licenses/actions/{actionId:guid}/cancel",
             "POST /api/v1/customers/{customerId:guid}/licenses/refresh",
             "PUT /api/v1/attention/silenced",
+            "PUT /api/v1/customers/{customerId:guid}/licenses/favourites",
             "PUT /api/v1/customers/{customerId:guid}/modules",
         ];
         Assert.Equal(expected, paths);
