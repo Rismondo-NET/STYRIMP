@@ -145,7 +145,17 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     await evaluate(`${button("Confirm changed request", 'document.querySelector("#request-cart")')}.click()`)
     await wait("!" + changed)
     assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
-    await empty()
+    await evaluate('performance.clearMarks()')
+    await evaluate(`${button("Review and submit", "document")}.click()`)
+    await wait('document.querySelector(".license-review-dialog[open]")')
+    const summary = await evaluate(text(".license-review-dialog"))
+    assert.ok(summary.includes("50 seats") && !summary.includes("68 seats"), summary)
+    assert.ok(summary.includes("Adds 10 seats to the current 50. This is requested for now, not for the renewal."), summary)
+    await evaluate(`${button("Submit for approval", 'document.querySelector(".license-review-dialog")')}.click()`)
+    await wait('performance.getEntriesByType("mark").some(m => m.name.startsWith("basket "))')
+    const increase = await sent()
+    assert.equal(increase.requestedQuantity, 60)
+    assert.equal("atRenewal" in increase || "renewalDate" in increase, false)
   }
 
   // Orders: the state, the date and the next step.

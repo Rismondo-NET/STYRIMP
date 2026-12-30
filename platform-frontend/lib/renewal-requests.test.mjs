@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { buildOverview } from "./overview.ts"
 import { storedAttention } from "./overview-attention.ts"
-import { draftChanges, draftSeen, renewalChoice, renewalDay, renewalFacts, renewalNextStep, renewalStateLabels } from "./renewal-requests.ts"
+import { draftChanges, draftSeen, seatChange, seenAfterEdit, renewalChoice, renewalDay, renewalFacts, renewalNextStep, renewalStateLabels } from "./renewal-requests.ts"
 import { requestBody, submitLicenseRequests } from "./license-requests.ts"
 
 const possible = { quantity: 10, renewalRequest: { possible: true, date: "2027-03-14", reason: null } }
@@ -168,4 +168,20 @@ test("a cancellation sends no number of seats, whatever the cart still holds", a
   assert.deepEqual(sent.map(item => Object.keys(item).filter(key => key.startsWith("requested"))), [[], []])
   // A seat change keeps its number.
   assert.equal(requestBody({ ...filled, actionType: "change_quantity" }).requestedQuantity, 68)
+})
+
+test("an edit while the subscription is loading keeps what the person had chosen", () => {
+  const cancel = { actionType: "cancel", requestedQuantity: "68", timing: "renewal" }
+  const draft = { ...cancel, seen: draftSeen(cancel, seatsItem()) }
+  const edited = { ...draft, confirmationNote: "As agreed" }
+  const kept = seenAfterEdit(draft, edited, undefined)
+  assert.deepEqual(kept, draft.seen)
+  assert.equal(draftChanges({ ...edited, seen: kept }, seatsItem({ renewalRequest: { possible: false, date: null, reason: null } })).length, 1)
+})
+
+test("the seat change is counted against the current inventory", () => {
+  assert.equal(seatChange("change_quantity", "60", seatsItem()), "Removes 8 of the current 68 seats.")
+  assert.equal(seatChange("change_quantity", "60", seatsItem({ quantity: 50 })), "Adds 10 seats to the current 50. This is requested for now, not for the renewal.")
+  assert.equal(seatChange("change_quantity", "50", seatsItem({ quantity: 50 })), null)
+  assert.equal(seatChange("cancel", "60", seatsItem()), null)
 })

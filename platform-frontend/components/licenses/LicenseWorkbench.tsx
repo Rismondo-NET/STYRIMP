@@ -30,7 +30,7 @@ import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, match
 import { ADMIN_PREFIX } from "@/lib/navigation"
 import { rememberOpener, returnFocus } from "@/lib/opener"
 import { DraftChanged, RenewalChoice } from "./RenewalChoice"
-import { draftChanges, draftSeen, renewalChoice, type DraftSeen } from "@/lib/renewal-requests"
+import { draftChanges, draftSeen, renewalChoice, seenAfterEdit, type DraftSeen } from "@/lib/renewal-requests"
 
 type CommerceMode = "view_only" | "approval_required" | "self_service"
 type NoticeTone = "success" | "info" | "error"
@@ -133,13 +133,17 @@ function isDraftQuantityEditable(draft: LicenseBasketDraft) {
   return draft.lineKind !== "new_azure_request"
 }
 
+function subscriptionSubtitle(item: LicenseSubscriptionSummaryItem) {
+  return `${item.isUsageBased ? "Billed by use" : `${formatNumber(item.quantity)} seats`} • ${item.billingCycle || item.termDuration || "Current subscription"}`
+}
+
 function buildDraftFromSubscription(item: LicenseSubscriptionSummaryItem): LicenseBasketDraft {
   const draft: LicenseBasketDraft = {
     id: `subscription-${item.id}`,
     source: "subscription",
     lineKind: "existing_subscription_change",
     title: item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId,
-    subtitle: `${item.isUsageBased ? "Billed by use" : `${formatNumber(item.quantity)} seats`} • ${item.billingCycle || item.termDuration || "Current subscription"}`,
+    subtitle: subscriptionSubtitle(item),
     actionType: isSuspendedStatus(item.status) ? "reactivate" : item.isUsageBased ? "suspend" : "change_quantity",
     partnerCenterSubscriptionId: item.partnerCenterSubscriptionId,
     requestedQuantity: item.quantity?.toString() || "",
@@ -223,7 +227,7 @@ function BasketEditor({ draft, item, audience, changes, price, timing, isSubmitt
           <DraftMark draft={draft} />
           <div>
             <h4>{draft.title}</h4>
-            <p>{draft.subtitle}</p>
+            <p>{item ? subscriptionSubtitle(item) : draft.subtitle}</p>
             {price.unit && <p>{price.unit}</p>}
           </div>
         </div>
@@ -501,8 +505,7 @@ export default function LicenseWorkbench({
     setDrafts((current) => current.map((draft) => {
       if (draft.id !== draftId) return draft
       const next = { ...draft, ...patch }
-      // The person's own edit is what they see now. A change from a refresh stays open until they confirm it.
-      return next.source !== "subscription" || draftChanges(draft, itemFor(draft)).length ? next : { ...next, seen: draftSeen(next, itemFor(next)) }
+      return next.source === "subscription" ? { ...next, seen: seenAfterEdit(draft, next, itemFor(draft)) } : next
     }))
   }
 

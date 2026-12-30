@@ -106,3 +106,19 @@ export function draftChanges(draft: Draft, item: Subscription | undefined) {
   } else if (now.timing === "renewal") reasons.push(`The request would now happen at renewal on ${renewalDay(now.date)}, not now.`)
   return reasons
 }
+
+/**
+ * What the person has seen after their own edit. A change from a refresh stays open until they confirm it, and while the
+ * subscription is still loading the earlier state is kept, so the edit cannot turn a renewal into an immediate request.
+ */
+export function seenAfterEdit(before: Draft, next: Draft, item: Subscription | undefined) {
+  return !item || draftChanges(before, item).length ? next.seen : draftSeen(next, item)
+}
+
+/** The seat change against the inventory as it is now. */
+export function seatChange(action: string, quantity: string, item: Subscription | undefined) {
+  const seats = Number(quantity), current = item?.quantity
+  if (action !== "change_quantity" || current == null || !Number.isInteger(seats) || seats < 1 || seats === current) return null
+  const count = Math.abs(seats - current), noun = count === 1 ? "seat" : "seats"
+  return seats > current ? `Adds ${count} ${noun} to the current ${current}. This is requested for now, not for the renewal.` : `Removes ${count} of the current ${current} seats.`
+}
