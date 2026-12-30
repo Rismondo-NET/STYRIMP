@@ -847,7 +847,7 @@ of archive retention. Check free space and the host service, then use
 
 Guest sign-in ends in 0.4.21. Customers who relied on it lose access until they
 sign in through their organisation and receive a role. People already approved
-with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md)
+with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md#before-updating-on-0419-or-0420)
 and set up the Customer Portal app before the maintenance window.
 
 1. **On 0.4.18 or earlier, install [0.4.20](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20) first.**
