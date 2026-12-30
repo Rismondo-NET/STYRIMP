@@ -51,13 +51,15 @@ function Steps({ app, redirects, missingHosts, general, customerSignIn }: Props)
         <Value label="Admin consent display name" value={"Use " + target} />
         <Value label="Admin consent description" value={"Sign in to " + target + " and call its API as the signed-in user"} />
       </section>
-      <section><h4>3 · {customer ? "Set access token claims" : "Create app roles"}</h4>
+      <section><h4>3 · {customer ? "Set access token claims" : "Set the staff claim and create app roles"}</h4>
         {customer ? <>
           <p>In Manifest, set api.requestedAccessTokenVersion to 2. Add these claims to optionalClaims.accessToken. Keep other claims except idtyp. Email is optional for updates. Approve roles in STYRIMP.</p>
           <Value label="Token version" value="2" />
           {["acct", "amr", "email"].map(value => <Value key={value} label="Access token claim" value={value} />)}
         </> : <>
-          <p>Leave the token version unchanged. In App roles, create each enabled role for Users/Groups only. Values are case-sensitive.</p>
+          <p>In Token configuration, choose Add optional claim, select Access and add acct. Leave the token version unchanged.</p>
+          <Value label="Access token claim" value="acct" />
+          <p>In App roles, create each enabled role for Users/Groups only. Values are case-sensitive.</p>
           {roles.map(value => <Value key={value} label={value.replace(".", " ").replace(/([a-z])([A-Z])/g, "$1 $2")} value={value} />)}
         </>}
       </section>
