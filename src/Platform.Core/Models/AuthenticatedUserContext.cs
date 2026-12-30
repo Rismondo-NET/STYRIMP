@@ -119,8 +119,12 @@ public sealed record RenewalSummary(DateOnly Date, int Seats, string State, stri
     public bool ConfirmCancellation { get; init; }
 }
 
+public sealed record RenewalPlan(int? SeatsLastMonth, Guid? OpenRequestId, bool Stale, string? UnavailableReason);
+
 public class LicenseSubscriptionSummaryItem
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RenewalPlan? RenewalPlan { get; init; }
     public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }

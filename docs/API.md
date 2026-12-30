@@ -1282,6 +1282,15 @@ All three apply the same Azure visibility as the full subscription list.
   comes before "Plan 9". Pass the opaque `nextCursor` as `cursor`
   with the same customer, audience, access, filters and order. A null cursor ends the list.
   Restart from the first page after a 400 for an expired or mismatched cursor.
+  Only the admin page with `renewal=30`, `60` or `90` adds optional `renewalPlan` to each item.
+  `seatsLastMonth` is the paid quantity for that subscription in the previous Vienna calendar
+  month's last complete inventory observation. A missing, unreadable or departed row gives null.
+  `openRequestId` is the newest open license request for that customer and subscription, or null.
+  `stale` flags a missing or outdated sync or row (over 48 hours), and `unavailableReason` explains
+  additional customer, date or identifier problems. Check these fields alongside `renewalRequest`.
+  The list makes no provider calls. Visible planner rows use the cached admin `reducible-seats`
+  read below, up to 50 per filtered view, two at a time. A 429 stops the run and its
+  `Retry-After` also applies to the next view.
 - `/lookup?id=…&id=…` accepts 1–50 Partner Center subscription IDs and returns an array of
   visible matching summaries, independent of the current list filters. A failed read leaves
   the saved requests unchecked.

@@ -117,7 +117,8 @@ public sealed partial class LicenseCommerceService
             .ThenBy(r => r.Id).Take(PageSize + 1).ToListAsync(token);
         var pageIds = keys.Take(PageSize).Select(k => k.Id).ToArray();
         var rows = await visible.Where(s => pageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, token);
-        var items = await SubscriptionSummariesAsync(filter.CustomerId, pageIds.Select(id => rows[id]), token);
+        var items = await SubscriptionSummariesAsync(filter.CustomerId, pageIds.Select(id => rows[id]), token,
+            planner: filter.Admin && filter.Partner && filter.Renewal is "30" or "60" or "90");
         await tx.CommitAsync(token);
         var last = keys.Count > PageSize ? keys[PageSize - 1] : null;
         return new(items, counts, current,

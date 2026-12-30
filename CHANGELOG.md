@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Renewal planner.** Partner administrators can filter Subscriptions by the next 30, 60 or 90 days, compare paid seats with last month, check scheduled changes and open requests, and record a renewal request.
 - **First installation.** Run `sudo ./deploy/install.sh --prepare` to check the VM and print the exact Web addresses for app registration. Setup then asks only for the address, the certificate and the two apps, and fills in the usual defaults. If it is interrupted, run it again to keep your non-secret answers or start over.
 - **Completed license changes.** Orders checks completed requests against Partner Center. Staff can compare the observed value with the request and see differences in Overview. Completion stays manual.
 - **End of term.** Partner administrators can open a subscription to check the scheduled action and returnable seats. Both portals now show auto-renew off without assuming the subscription will stop. You can request cancellation at renewal even with auto-renew off. Orders shows when the schedule last matched. Customers see confirmation only after a sync shows the requested new term or deletion of the original term. Differences stay in Overview until a check matches. Renewal reminders stop when licenses or license sync is off.

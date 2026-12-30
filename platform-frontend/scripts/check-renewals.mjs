@@ -249,3 +249,73 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   await wait('document.querySelector("#attention")')
   assert.ok(!(await evaluate(text("main"))).includes("renewal request"), "customers get no renewal alerts")
 }
+
+// Exercise only the fictional console. The preview records would-be submissions as performance marks.
+export async function checkRenewalPlanner({ visit, resize, scheme, evaluate, wait }) {
+  const row = name => `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("${name}"))`
+  const plan = name => `[...${row(name)}.querySelectorAll('button')].find(b => b.innerText === "Record renewal request")`
+  const dialog = 'document.querySelector(".license-review-dialog[open]")'
+  const sent = 'performance.getEntriesByType("mark").filter(m => m.name.startsWith("basket "))'
+  const path = "admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60"
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    await visit(path)
+    await evaluate(`localStorage.removeItem("styrimp-theme"); document.documentElement.removeAttribute("data-theme")`)
+    for (const width of [1440, 690, 390]) {
+      await resize(width)
+      await wait(row("Business Premium"))
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+      const body = await evaluate('document.querySelector("tbody").innerText')
+      for (const label of ["Renews with changes (64 seats)", "Checked 20.04.2026", "Extended service term", "Not recorded", "Unknown", "Out of date"])
+        assert.ok(body.includes(label), label + " at " + width)
+      assert.ok(await evaluate(`${row("Business Premium")}.innerText.includes("63")`))
+      assert.ok(await evaluate(`${row("Microsoft 365 E3")}.querySelector("a").href.includes("customerId=cust-1&requestId=action-1")`))
+      assert.equal(await evaluate(`!!${plan("Microsoft 365 E3")} || !!${plan("Fictional Studio")}`), false)
+      assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"))
+      await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText.startsWith("Columns ")).click()')
+      await wait('document.querySelector("dialog[open]")?.ariaLabel === "Edit columns"')
+      const columns = await evaluate('document.querySelector("dialog[open] article").innerText')
+      for (const label of ["End of term", "Seats last month", "Open request"]) assert.ok(columns.includes(label))
+      await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+      await wait('!document.querySelector("dialog[open]")')
+      await evaluate(`${row("Business Premium")}.querySelector('[aria-haspopup=dialog]').click()`)
+      await wait('document.querySelector("dialog[open]")?.innerText.includes("Seats last month")')
+      await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+      await wait('!document.querySelector("dialog[open]")')
+      await evaluate(`${plan("Business Premium")}.click()`)
+      await wait(dialog)
+      assert.ok(await evaluate(dialog + '.innerText.includes("At renewal on 09.05.2026")'))
+      assert.equal(await evaluate(dialog + '.querySelector("input").value'), "68")
+      assert.equal(await evaluate(dialog + '.querySelector("select").value'), "change_quantity")
+      assert.ok(await evaluate(dialog + '.querySelector(".modal-footer .ui-button-default").disabled'))
+      assert.ok(await evaluate(dialog + '.scrollWidth <= ' + dialog + '.clientWidth'))
+      await evaluate(dialog + '.querySelector(".modal-footer button").click()')
+      await wait("!" + dialog)
+      assert.equal(await evaluate(sent + ".length"), 0)
+    }
+  }
+  await evaluate(`${plan("Business Premium")}.click()`)
+  await wait(dialog)
+  await evaluate(`(() => {
+    const field = ${dialog}.querySelector("input")
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "61")
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
+  await evaluate(dialog + '.querySelector(".modal-footer .ui-button-default").click()')
+  await wait(sent + ".length === 1")
+  const [request] = JSON.parse(await evaluate(sent + "[0].name.slice(7)"))
+  assert.equal(request.atRenewal, true)
+  assert.equal(request.renewalDate, "2026-05-09")
+  assert.equal(request.requestedQuantity, 61)
+  await wait(`${row("Business Premium")}.innerText.includes("View open request")`)
+  assert.equal(await evaluate(`!!${plan("Business Premium")}`), false)
+  await visit(path + "&mode=view_only")
+  await wait(row("Business Premium"))
+  assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("Requests are unavailable")'))
+  assert.equal(await evaluate(`!!${plan("Business Premium")}`), false)
+  await visit("customer-licenses?tab=subscriptions&renewal=30")
+  await wait(row("Business Premium"))
+  assert.doesNotMatch(await evaluate('document.querySelector("main").innerText'), /End of term|Seats last month|Record renewal request|View open request/)
+  await resize(1440)
+  await scheme("light")
+}

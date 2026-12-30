@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { SeatReader, type SeatAnswer, type SeatReport } from "@/lib/reducible-seats"
 
-async function readSeats(path: string, id: string, signal: AbortSignal): Promise<SeatAnswer> {
+export async function readSeats(path: string, id: string, signal: AbortSignal): Promise<SeatAnswer> {
   try {
     const response = await fetch(path, { signal, cache: "no-store" })
     if (response.status === 409) return { report: { reported: false, total: null, windows: [], renewalInProgress: true } }
-    if (!response.ok) return { report: null, retryAfter: response.headers.get("retry-after") }
+    if (!response.ok) return { report: null, throttled: response.status === 429, retryAfter: response.headers.get("retry-after") }
     const data = await response.json()
     return { report: data?.subscriptionId === id && Array.isArray(data.windows) ? data : null }
   } catch {

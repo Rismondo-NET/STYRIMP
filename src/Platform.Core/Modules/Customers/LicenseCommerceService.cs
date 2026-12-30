@@ -35,22 +35,32 @@ public sealed partial class LicenseCommerceService(
             a.Status != "executed" && a.Status != "cancelled" && a.Status != "rejected" && a.Status != "failed");
 
     private async Task<LicenseSubscriptionSummaryItem[]> SubscriptionSummariesAsync(Guid customerId,
-        IEnumerable<LicenseSubscription> items, CancellationToken token)
+        IEnumerable<LicenseSubscription> items, CancellationToken token, bool planner = false)
     {
         var customer = await dbContext.Customers.Where(c => c.Id == customerId)
-            .Select(c => new { c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
-        var blocked = (await OpenLicenseRequests(customerId).Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(token))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(c => new { c.Status, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
+        var open = (await OpenLicenseRequests(customerId).Select(a => new { a.PartnerCenterSubscriptionId, a.Id, a.CreatedAt })
+            .ToListAsync(token)).ToLookup(a => a.PartnerCenterSubscriptionId!, StringComparer.OrdinalIgnoreCase);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
-        return items.Select(item => SubscriptionSummary(item, RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt,
-            now, blocked.Contains(item.PartnerCenterSubscriptionId), customer.LicensesCommerceMode))).ToArray();
+        var history = planner ? await LastMonthAsync(customerId, now, token) : null;
+        return items.Select(item =>
+        {
+            var requests = open[item.PartnerCenterSubscriptionId];
+            var option = RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt, now, requests.Any(), customer.LicensesCommerceMode);
+            var plan = planner ? new RenewalPlan(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
+                requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id,
+                !RenewalWorkflow.Fresh(customer.LicensesLastSyncSuccessAt, now) || !RenewalWorkflow.Fresh(item.LastSeenAt, now),
+                PlanningIssue(item, customer.Status)) : null;
+            return SubscriptionSummary(item, option, plan);
+        }).ToArray();
     }
 
-    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option)
+    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option, RenewalPlan? plan)
     {
         var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
         return new LicenseSubscriptionSummaryItem
         {
+            RenewalPlan = plan,
             RenewalRequest = option,
             TermEnd = dates.TermEnd,
             NoEndDate = dates.NoEndDate,

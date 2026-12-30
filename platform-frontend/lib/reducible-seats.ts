@@ -22,7 +22,7 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
-export type SeatAnswer = { report: SeatReport | null; retryAfter?: string | null }
+export type SeatAnswer = { report: SeatReport | null; throttled?: boolean; retryAfter?: string | null }
 
 const cacheTime = 120_000, retryDelay = 15_000, automaticRetries = 3, longestTimer = 2 ** 31 - 1
 
