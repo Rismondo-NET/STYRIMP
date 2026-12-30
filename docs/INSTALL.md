@@ -232,7 +232,7 @@ generated the encryption key, this file holds its only copy.
    name. Never bypass a trust warning or export the CA private key.
 
    ```bash
-   ROOT=/opt/styrimp
+   ROOT="${ROOT:-/opt/styrimp}"
    sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```

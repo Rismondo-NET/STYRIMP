@@ -1222,6 +1222,8 @@ def cleanup_imports():
     def test_docker_package_umask(self):
         body = (DEPLOY / "install-docker.sh").read_text().split("  local os_id")[0]
         self.assertIn("umask 022", body)
+        # Rocky, AlmaLinux and RHEL packages leave the service stopped, and install.sh calls only this function.
+        self.assertRegex((DEPLOY / "install-docker.sh").read_text(), r"  esac\n  start_docker\n}")
 
     def test_docker_script_repeats_the_test_after_host_changes(self):
         tools = self.base / "docker-tools"

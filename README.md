@@ -47,7 +47,7 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, and a DNS name with a certificate. A Linux system container also works, see [part 1](docs/GETTING-STARTED.md#1-prepare). Never install STYRIMP on the hypervisor itself.
 
-1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`.
+1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`. If `sudo` or another tool is missing, see [part 1](docs/GETTING-STARTED.md#1-prepare).
 
    ```bash
    sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
