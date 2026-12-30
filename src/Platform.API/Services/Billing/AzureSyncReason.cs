@@ -28,11 +28,11 @@ internal static class AzureSyncReason
         ["manifest-storage-azure"] = ("manifest", Elsewhere),
         ["manifest-storage-microsoft"] = ("manifest", Elsewhere),
         ["manifest-storage-ip"] = ("manifest", "The download address is a number instead of a storage name."),
-        ["manifest-storage-name"] = ("manifest", "The download address has a name without a domain."),
+        ["manifest-storage-name"] = ("manifest", "The download address has no complete server name."),
         ["manifest-storage-dot"] = ("manifest", "The download address ends with a dot."),
-        ["manifest-storage-lookalike"] = ("manifest", "The download address only looks like Microsoft storage and belongs to another domain."),
+        ["manifest-storage-lookalike"] = ("manifest", "The download address contains the name of Microsoft storage but ends in another domain."),
         ["manifest-storage-nested"] = ("manifest", "The download address leads to another server that names a storage address in its path."),
-        ["manifest-storage-cdn"] = ("manifest", "The download address belongs to Azure Front Door or Azure CDN, not to a storage account."),
+        ["manifest-storage-cdn"] = ("manifest", "The download address belongs to Azure Front Door or Azure CDN in a form that STYRIMP does not accept."),
         ["manifest-storage-service"] = ("manifest", "The download address belongs to an Azure service other than storage."),
         ["manifest-storage-national"] = ("manifest", "The download address belongs to a Microsoft cloud for a government or for China."),
         ["manifest-storage-office"] = ("manifest", "The download address belongs to Microsoft 365, not to a storage account."),
@@ -75,6 +75,7 @@ internal static class AzureSyncReason
         if (address.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6) return "manifest-storage-ip";
         if (host.EndsWith('.')) return "manifest-storage-dot";
         if (!host.Contains('.')) return "manifest-storage-name";
+        host = "." + host;
         foreach (var (reason, domains) in Refused)
             if (domains.Any(x => host.EndsWith("." + x, StringComparison.OrdinalIgnoreCase))) return reason;
         if (StorageDomains.Any(x => host.Contains(x + ".", StringComparison.OrdinalIgnoreCase))) return "manifest-storage-lookalike";
@@ -133,19 +134,40 @@ internal static class AzureSyncReason
     /// <summary>
     /// One line for support. It holds only the version, constants of this file and numbers.
     /// Everything else is replaced, so nothing from Microsoft, a customer or a setting can enter it.
-    /// "result=earlier" marks a failure from before the last start or of unknown time: another version may have caused it.
+    /// Version and attempt are those of the failure itself, or "unknown" when an older version stored it.
     /// </summary>
-    internal static string Diagnostic(string? version, string period, string problem, DateTimeOffset? attempt, int failures, bool earlier = false)
+    internal static string Diagnostic(string? version, string period, string problem, DateTimeOffset? attempt, int failures)
     {
         var (stage, reason, _) = Describe(problem);
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
         if (code == "unknown") (stage, reason) = ("unknown", null);
         var when = attempt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm'Z'", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
-        return string.Join("; ", $"STYRIMP {(version != null && System.Text.RegularExpressions.Regex.IsMatch(version, @"\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-[0-9A-Za-z.]{1,16})?\z") ? version : "unknown")}",
+        return string.Join("; ", $"STYRIMP {(Version(version) ?? "unknown")}",
             "azure-sync", "period=" + (period is "current" or "last" ? period : "unknown"), "stage=" + stage,
             "code=" + code + (reason == null ? "" : ":" + reason), "attempt=" + when,
-            "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture)) +
-            (earlier ? "; result=earlier" : "");
+            "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static string? Version(string? version) => version != null && System.Text.RegularExpressions.Regex.IsMatch(version,
+        @"\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-[0-9A-Za-z.]{1,16})?\z") ? version : null;
+
+    private const string Minute = "yyyy-MM-dd'T'HH:mm'Z'";
+
+    /// <summary>
+    /// A stored failure keeps its own time and version: "code:reason@time@version". Without a reason the colon stays, so an
+    /// older version still reads the code.
+    /// </summary>
+    internal static string Stamp(string problem, DateTimeOffset at, string? version) =>
+        problem + (problem.Contains(':') ? "@" : ":@") +
+        at.UtcDateTime.ToString(Minute, System.Globalization.CultureInfo.InvariantCulture) + "@" + Version(version);
+
+    internal static (string Problem, DateTimeOffset? At, string? Version) Read(string stored)
+    {
+        var parts = stored.Split('@');
+        if (parts.Length != 3) return (parts[0].TrimEnd(':'), null, null);
+        DateTimeOffset? at = DateTimeOffset.TryParseExact(parts[1], Minute, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var time) ? time : null;
+        return (parts[0].TrimEnd(':'), at, Version(parts[2]));
     }
 
     /// <summary>Every fixed reason, for tests that cover each one.</summary>

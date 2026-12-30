@@ -9,7 +9,7 @@ using Platform.Core.Services;
 namespace Platform.API.Services.Billing;
 
 internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient client, IAuditService audit,
-    ILogger<AzureCostJob> logger)
+    ILogger<AzureCostJob> logger, IConfiguration? config = null)
 {
     /// <summary>Shortest pause between two requests for one export, whatever Microsoft answers.</summary>
     internal TimeSpan MinimumDelay { get; init; } = TimeSpan.FromSeconds(5);
@@ -98,13 +98,13 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 db.ChangeTracker.Clear();
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
                 op.FailureCount++;
-                op.Problem = stored;
                 if (problem.Code != "temporary") op.OperationId = null;
                 if (op.OperationId == null) op.StartedAt = null;
                 var failedAt = DateTimeOffset.UtcNow;
+                op.Problem = AzureSyncReason.Stamp(stored, failedAt, config?["STYRIMP_VERSION"]);
                 op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
-                    failedAt + Pause(op.FailureCount);
+                    failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
                 // Stored first, so it also counts when the switch changed meanwhile.
                 if (problem.Shared && op.PollAt is { } poll)
                     await db.Set<AzureCostOperation>().Where(x => x.PollAt == null || x.PollAt < poll)
@@ -125,6 +125,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var issue = pending.Where(x => x.Problem != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
         if (issue != null)
         {
+            issue = AzureSyncReason.Read(issue).Problem;
             var (_, reason, message) = AzureSyncReason.Describe(issue);
             status.Problem = AzureSyncReason.Code(issue);
             status.UserErrorReason = status.Problem is "invalid" or "storing" || reason != null ? message + " " + AzureSyncReason.Unchanged : message;
@@ -151,17 +152,6 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     internal static DateTimeOffset NextAttempt(IEnumerable<AzureCostOperation> pending, DateTimeOffset started, DateTimeOffset now) =>
         pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
             .Append(Daily(started)).Min();
-
-    private static TimeSpan Pause(int failures) => TimeSpan.FromMinutes(Math.Min(240, 5 << Math.Clamp(failures - 1, 0, 6)));
-
-    /// <summary>
-    /// When a period failed, worked out from the pause that began then. Null once a new attempt has cleared the pause,
-    /// so an old failure never gets the time of a newer attempt.
-    /// </summary>
-    internal static DateTimeOffset? FailedAt(AzureCostOperation op, DateTimeOffset? lastAttempt) =>
-        op.RetryAt is not { } retry || op.Problem == null ? null :
-        AzureSyncReason.Code(op.Problem) is not ("permission" or "signin") ? retry - Pause(op.FailureCount) :
-        lastAttempt is { } last && Daily(last) == retry ? last : null;
 
     /// <summary>
     /// When the job continues a failed period: at RetryAt, but the daily run at 03:00 UTC clears RetryAt, and never before

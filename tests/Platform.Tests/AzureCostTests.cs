@@ -69,7 +69,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         using var cache = new PartnerCenterTokenCache();
         using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
         var logger = logging.CreateLogger<AzureCostJob>();
-        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger) { MinimumDelay = pause }.RunAsync(Token);
+        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
         return true;
     });
 
@@ -936,7 +936,19 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://store.z123.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://store.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://marker.microsoft.com/usage", "sig=marker", "manifest-storage-microsoft")]
-    [InlineData("https://marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://export-a1b2c3d4e5f6a7b8.z01.azurefd.net/usage", "sig=marker", null)]
+    [InlineData("https://export.azurefd.net/usage/", "?sig=marker", null)]
+    [InlineData("https://export.azurefd.net/usage", "sp=r&sig=", "manifest-access")]
+    [InlineData("https://export.azurefd.net/usage", "sp=r&nosig=marker", "manifest-access")]
+    [InlineData("https://export.azurefd.net/usage", null, "manifest-access")]
+    [InlineData("http://export.azurefd.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://export.azurefd.net:8443/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://a.marker.z01.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://a.marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://-marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://export.azurefd.net.example.org/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://export-azurefd.net/usage", "sig=marker", "manifest-storage-net")]
     [InlineData("https://marker.azureedge.net/usage", "sig=marker", "manifest-storage-cdn")]
     [InlineData("https://marker.trafficmanager.net/usage", "sig=marker", "manifest-storage-service")]
     [InlineData("https://marker.blob.core.chinacloudapi.cn/usage", "sig=marker", "manifest-storage-national")]
@@ -1041,55 +1053,97 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Fact]
-    public void Failure_time_comes_from_its_own_pause_and_is_unknown_once_a_new_attempt_began()
+    public void Stored_failure_keeps_its_own_time_and_version_and_older_rows_stay_readable()
     {
-        var failed = new DateTimeOffset(2026, 12, 26, 5, 8, 0, TimeSpan.Zero);
-        AzureCostOperation Op(string? problem, int count, DateTimeOffset? retry) =>
-            new() { Period = "last", Problem = problem, FailureCount = count, RetryAt = retry };
-        foreach (var (count, minutes) in new[] { (1, 5), (2, 10), (6, 160), (7, 240), (14, 240) })
-            Assert.Equal(failed, AzureCostJob.FailedAt(Op("invalid:manifest-storage", count, failed.AddMinutes(minutes)), failed.AddHours(9)));
-        var daily = new DateTimeOffset(2026, 12, 27, 3, 0, 0, TimeSpan.Zero);
-        Assert.Equal(failed, AzureCostJob.FailedAt(Op("permission", 3, daily), failed));
-        Assert.Null(AzureCostJob.FailedAt(Op("permission", 3, daily), failed.AddDays(2)));
-        Assert.Null(AzureCostJob.FailedAt(Op("invalid", 3, null), failed));
-        Assert.Null(AzureCostJob.FailedAt(Op(null, 0, daily), failed));
+        var at = new DateTimeOffset(2026, 12, 26, 5, 8, 31, TimeSpan.FromHours(2));
+        var minute = new DateTimeOffset(2026, 12, 26, 3, 8, 0, TimeSpan.Zero);
+        foreach (var problem in new[] { "permission", "invalid", "invalid:manifest-storage-cdn", "temporary:download-interrupted" })
+        {
+            var stored = AzureSyncReason.Stamp(problem, at, "0.4.20");
+            Assert.Equal((problem, minute, "0.4.20"), AzureSyncReason.Read(stored));
+            Assert.Equal((problem, null, null), AzureSyncReason.Read(problem));
+            // The way versions up to 0.4.19 read the code.
+            Assert.Equal(problem.Split(':')[0], stored.Split(':', 2)[0]);
+        }
+        Assert.Equal("permission:@2026-12-26T03:08Z@", AzureSyncReason.Stamp("permission", at, "https://marker"));
+        Assert.Null(AzureSyncReason.Read("permission:@2026-12-26T03:08Z@https://marker").Version);
+        Assert.Null(AzureSyncReason.Read("permission:@marker@0.4.20").At);
     }
 
     [Fact]
-    public async Task Running_sync_never_gives_an_old_failure_its_own_time_or_version()
+    public async Task Each_failure_keeps_its_time_while_another_period_or_job_runs()
     {
         var admin = await Start();
-        using var broken = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)));
-        await Run(broken);
-        var failed = (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray().ToList();
-        Assert.Equal(2, failed.Count);
-        Assert.All(failed, x =>
+        async Task<List<JsonElement>> Failed() => (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray().ToList();
+        var calls = 0;
+        List<JsonElement> between = [];
+        using var fake = new Fake(async _ =>
         {
-            Assert.False(x.GetProperty("earlier").GetBoolean());
-            Assert.InRange(x.GetProperty("failedAt").GetDateTimeOffset(), DateTimeOffset.UtcNow.AddMinutes(-2), DateTimeOffset.UtcNow.AddSeconds(5));
-            Assert.EndsWith("failures=1", x.GetProperty("diagnostic").GetString());
-        });
-        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.RequestedAt, DateTimeOffset.UtcNow).SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
-        JsonElement? during = null;
-        using var next = new Fake(async _ =>
-        {
-            during ??= await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+            // The first period has failed and is stored, the second one is asking.
+            if (++calls == 2) between = await Failed();
             return new(HttpStatusCode.BadRequest);
         });
-        await Run(next);
-        Assert.Equal("running", during!.Value.GetProperty("state").GetString());
-        Assert.All(during.Value.GetProperty("failedPeriods").EnumerateArray(), x =>
+        await Run(fake);
+        Assert.Equal("current", Assert.Single(between).GetProperty("period").GetString());
+        Assert.NotEqual(JsonValueKind.Null, between[0].GetProperty("failedAt").ValueKind);
+        Assert.Equal("0.4.20", between[0].GetProperty("failedVersion").GetString());
+        // An older failure keeps its own time and version through a new request, a switch cycle and a wait set by Microsoft.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().Where(x => x.Period == "last").ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Problem, "permission:@2026-12-26T03:08Z@0.4.19").SetProperty(x => x.PollAt, DateTimeOffset.UtcNow.AddHours(5))));
+        foreach (var enabled in new[] { false, true })
+            (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Run(fake);
+        Assert.Equal(3, calls);
+        var last = (await Failed()).Single(x => x.GetProperty("period").GetString() == "last");
+        Assert.Equal("2026-12-26T03:08:00+00:00", last.GetProperty("failedAt").GetString());
+        Assert.StartsWith("STYRIMP 0.4.19; azure-sync; period=last; stage=request; code=permission; attempt=2026-12-26T03:08Z;", last.GetProperty("diagnostic").GetString());
+        // Stored before failures carried a time.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Problem, "invalid:manifest-storage")));
+        Assert.All(await Failed(), x =>
         {
-            Assert.True(x.GetProperty("earlier").GetBoolean());
-            Assert.Equal(JsonValueKind.Null, x.GetProperty("failedAt").ValueKind);
-            Assert.EndsWith("attempt=unknown; failures=1; result=earlier", x.GetProperty("diagnostic").GetString());
+            Assert.Equal((JsonValueKind.Null, "manifest-storage"), (x.GetProperty("failedAt").ValueKind, x.GetProperty("reason").GetString()));
+            Assert.StartsWith("STYRIMP unknown;", x.GetProperty("diagnostic").GetString());
         });
-        // A failure from before the process started may belong to another version.
-        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s
-            .SetProperty(x => x.RetryAt, DateTimeOffset.UtcNow.AddDays(-2))));
-        Assert.All((await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray(),
-            x => Assert.EndsWith("; result=earlier", x.GetProperty("diagnostic").GetString()));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task File_without_a_stated_length_is_limited_and_checked_by_its_checksum(bool cut, bool complete)
+    {
+        var admin = await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var period = "";
+        var hosts = new List<string>();
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                return Accepted(period);
+            }
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "succeeded", resourceLocation = new {
+                dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://export-a1b2c3d4e5f6a7b8.z01.azurefd.net/usage/v1",
+                sasToken = "sp=rl&sig=marker", blobCount = 1, blobs = new[] { new { name = "a.gz" } } } });
+            hosts.Add(request.RequestUri.Host);
+            Assert.Null(request.Headers.Authorization);
+            var bytes = Zip(Row(tenant, period == "current" ? 9 : 8, "4"));
+            var content = new StreamContent(new Unsized(cut ? bytes[..^2] : bytes));
+            Assert.Null(content.Headers.ContentLength);
+            return new(HttpStatusCode.OK) { Content = content };
+        });
+        await Run(fake);
+        Assert.NotEmpty(hosts);
+        Assert.All(hosts, x => Assert.Equal("export-a1b2c3d4e5f6a7b8.z01.azurefd.net", x));
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal(complete ? "ok" : "failed", status.GetProperty("state").GetString());
+        if (!complete) Assert.All(status.GetProperty("failedPeriods").EnumerateArray(), x => Assert.Equal("file-damaged", x.GetProperty("reason").GetString()));
+        Assert.DoesNotContain("azurefd", status.GetRawText());
+    }
+
+    private sealed class Unsized(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
     }
 
     [Fact]
@@ -1100,7 +1154,6 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             AzureSyncReason.Diagnostic("0.4.18", "last", "invalid:manifest-format", at, 3));
         Assert.Equal("STYRIMP 0.4.18; azure-sync; period=current; stage=request; code=permission; attempt=unknown; failures=0",
             AzureSyncReason.Diagnostic("0.4.18", "current", "permission", null, -4));
-        Assert.EndsWith("; attempt=unknown; failures=2; result=earlier", AzureSyncReason.Diagnostic("0.4.18", "current", "permission", null, 2, true));
         // Whatever arrives in any argument, only fixed words, the version pattern and numbers remain.
         const string hostile = "https://a.blob.core.windows.net/x?sig=sas-marker tenant 3f2a9c1e-0000-0000-0000-000000000000\nbearer-marker";
         foreach (var line in new[]
@@ -1177,7 +1230,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.Equal((category, link), (x.GetProperty("category").GetString(), x.GetProperty("link").GetString()));
             Assert.False(string.IsNullOrWhiteSpace(x.GetProperty("nextStep").GetString()));
             Assert.Equal(failure != "unavailable", x.GetProperty("needsAction").GetBoolean());
-            Assert.Matches(@"\ASTYRIMP unknown; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
+            Assert.Matches(@"\ASTYRIMP 0\.4\.20; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
                 x.GetProperty("diagnostic").GetString());
             Assert.False(x.TryGetProperty("month", out _) || x.TryGetProperty("retry", out _));
             Assert.Equal(1, x.GetProperty("failureCount").GetInt32());

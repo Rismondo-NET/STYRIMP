@@ -2,7 +2,7 @@ export type FailedPeriod = {
   period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null
   /** The fields below are absent in answers of an older API. */
   category?: string; needsAction?: boolean; nextStep?: string; link?: string | null; failureCount?: number; diagnostic?: string
-  failedAt?: string | null; earlier?: boolean
+  failedAt?: string | null; failedVersion?: string | null
 }
 export type SyncStatus = {
   enabled: boolean; state: "off" | "never" | "waiting" | "running" | "ok" | "failed"; stale: boolean; problem: string | null; message: string | null
@@ -31,13 +31,22 @@ export function emptyResult(status: SyncStatus): "reported-none" | "never" | nul
 export const noUsageHeading = (lastSuccessAt: string, when: (value: string) => string) => `The last successful sync on ${when(lastSuccessAt)} returned no usage.`
 export const storedFigures = "These are the last stored figures. A failed period leaves its stored figures unchanged. Each row shows when it was updated."
 
-export const earlierResult = "This result is from before STYRIMP last started, for example before an update. The next attempt shows whether it still applies."
+/** Stored failures stay visible while a sync is queued or running. Each names its own time and version, so none looks like the new result. */
+export function progress(status: SyncStatus) {
+  if (!status.enabled || !["running", "waiting"].includes(status.state)) return null
+  return `${status.state === "running" ? "A sync is running." : "A sync is queued."} Until it finishes, these are the last stored failures.`
+}
 
-/** While a sync is queued or running, the stored failure belongs to an attempt before it. */
-export function previousFailure(status: SyncStatus) {
-  if (!status.enabled || !status.message || !["running", "waiting"].includes(status.state)) return null
-  const messages = [...new Set(status.failedPeriods?.map(p => p.message) ?? [])]
-  return `${status.state === "running" ? "The sync is running." : "The sync is queued."} The attempt before it failed: ${(messages.length ? messages : [status.message]).join(" ")} This page shows the new result when the sync has finished.`
+export function failedText(period: FailedPeriod, when: (value: string) => string) {
+  if (period.failedAt === undefined) return ""
+  if (!period.failedAt) return "Stored by an older version of STYRIMP, so the time is not known."
+  return `Failed ${when(period.failedAt)}${period.failedVersion ? ` with version ${period.failedVersion}` : ""}.`
+}
+
+/** One sentence when the periods failed in the same minute, one per period when they differ. */
+export function failedLines(group: FailedPeriod[], when: (value: string) => string) {
+  const lines = group.map(p => failedText(p, when))
+  return (lines.every(line => line === lines[0]) ? lines.slice(0, 1) : lines.map((line, i) => `${periodName(group[i].period)}: ${line}`)).filter(Boolean)
 }
 
 export const periodName = (period: FailedPeriod["period"]) => period === "last" ? "Previous billing period" : "Current billing period"

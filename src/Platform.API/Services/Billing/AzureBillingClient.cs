@@ -137,6 +137,13 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         @"\A[a-z0-9]{3,24}\.(?:(?:blob|dfs)\.core\.windows\.net|z(?:[0-9]{2}|[1-9])\.(?:blob|dfs)\.storage\.azure\.net)\z",
         RegexOptions.CultureInvariant);
 
+    // Microsoft also delivers exports through Azure Front Door. Like a storage account, such a name does not show who owns it.
+    // What makes an address trustworthy is its source: the manifest of our own export, read from graph.microsoft.com with our
+    // token, as Microsoft documents. No other caller, setting or file can supply it. This pattern only limits where that may
+    // lead: one endpoint, at most one Front Door zone. The download carries no token of ours and follows no redirect.
+    private static readonly Regex FrontDoor = new(
+        @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:[a-z][0-9]{2}\.)?azurefd\.net\z", RegexOptions.CultureInvariant);
+
     private static (List<string> Names, Uri? Root, string Sas) Files(JsonElement manifest, Guid tenant)
     {
         if (manifest.GetProperty("partnerTenantId").GetGuid() != tenant) throw Invalid("manifest-tenant");
@@ -156,11 +163,14 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
         if (!manifest.TryGetProperty("rootDirectory", out var address) || !Uri.TryCreate(address.GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
             !host.IsDefaultPort || host.UserInfo != "" || host.Query != "" || host.Fragment != "") throw Invalid("manifest-address");
-        if (!Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host));
+        var frontDoor = FrontDoor.IsMatch(host.Host);
+        if (!frontDoor && !Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host));
         var sas = manifest.TryGetProperty("sasToken", out var key) ? key.GetString()?.TrimStart('?') ?? "" : "";
-        if (sas.Length == 0 || sas.Contains('#')) throw Invalid("manifest-access");
+        if (sas.Length == 0 || sas.Contains('#') || frontDoor && !Regex.IsMatch(sas, @"(?:\A|&)sig=[^&]")) throw Invalid("manifest-access");
         return (names, host, sas);
     }
+
+    private const long MaxTotal = 512L * 1024 * 1024;
 
     internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
@@ -177,8 +187,11 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
                 throw (int)response.StatusCode is 403 or 410
                     ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
                     : new SyncProblem("temporary", IntegrationGraphToken.Retry(response), reason: "download-interrupted");
-            if (response.Content.Headers.ContentLength is not long length || length is < 18 or > PriceListReader.MaxFile ||
-                (total += length) > 512L * 1024 * 1024) throw Invalid("file-size");
+            // A proxy may leave the length out. The limits then apply while reading, and the checksum at the end of each file
+            // shows whether it is complete.
+            var stated = response.Content.Headers.ContentLength;
+            var length = stated ?? Math.Min(PriceListReader.MaxFile, MaxTotal - total);
+            if (stated != null && length is < 18 or > PriceListReader.MaxFile || total + (stated ?? 0) > MaxTotal) throw Invalid("file-size");
             var options = new FileStreamOptions
             {
                 Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
@@ -201,7 +214,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
                 if (part.Position + n > length) throw Invalid("file-size");
                 await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
             }
-            if (part.Length != length) throw Invalid("file-size");
+            if (part.Length < 18 || stated != null && part.Length != length) throw Invalid("file-size");
+            total += part.Length;
             part.Position = 0;
         }
     }
