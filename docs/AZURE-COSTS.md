@@ -64,7 +64,7 @@ stored estimates. It leaves Entra consent in place.
 | No data | Check the partner currency and whether usage exists. A period with no available data can be a successful response. Check again after the next update. |
 | Throttled or temporarily unavailable | Wait for the next attempt. The worker backs off and respects Microsoft's retry interval. |
 | File list | Microsoft finished the export, but its description could not be used: wrong tenant, unknown file format, wrong file count or no Microsoft storage address. Check the partner tenant in Settings. Report the shown reason if it recurs. |
-| Download or File check | A usage file arrived incomplete or damaged. The next attempt requests a new export. Allow the storage addresses in [outgoing connections](INSTALL.md). |
+| Download or File check | A usage file arrived incomplete or damaged. An interrupted transfer continues with the same export at the next attempt. Expired access or a damaged file leads to a new export. Allow the storage addresses in [outgoing connections](INSTALL.md). |
 | Usage lines | One line has a missing or unusable value. The whole period is refused so that no amount is lost silently. Report the shown field name. |
 | Saving | Check the free disk space and the database. |
 | Kept earlier data | The replacement was empty, ended earlier or contained fewer lines for the preceding month. Review the date before using the estimate. |
