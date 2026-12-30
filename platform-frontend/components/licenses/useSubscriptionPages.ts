@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
@@ -35,12 +35,12 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   // Every answer brings the server's clock, so deadlines do not depend on the browser's. The header has whole seconds: count the
   // second as over, so a deadline ends early rather than late.
   const [serverTime, setServerTime] = useState<string>()
-  const read: SubscriptionSender = async (...request) => {
+  const read = useCallback<SubscriptionSender>(async (...request) => {
     const response = await send(...request)
     const date = Date.parse(response.headers.get("date") ?? "")
     if (Number.isFinite(date)) setServerTime(new Date(date + 999).toISOString())
     return response
-  }
+  }, [send])
   const server = useServerPages<Item, Page>(base + "/page", query.toString(), read, { enabled: !!base && list, generation, newest })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()
