@@ -320,6 +320,14 @@ making any further changes. Active operations refresh automatically every ten se
 | Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
 
+### Review security checks
+
+As a partner administrator, open **Settings > Security checks**. This reviews the installation and local customer access.
+It does not inspect Microsoft tenants. Choose a result or search for a check, then open a row for the evidence,
+time, scope and a link to the next step. **Not known** means the available records cannot answer the question.
+For example, a backup run older than 48 hours needs a fresh result. [Test a restore](#test-a-restore) separately.
+Reload after making changes to see the new results.
+
 ## If something does not work
 
 1. Run `sudo /opt/styrimp/current/deploy/status.sh`. If setup never finished, run `sudo ./deploy/status.sh` in the unpacked release folder. It names the part that is not ready and prints no secrets.

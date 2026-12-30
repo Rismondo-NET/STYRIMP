@@ -37,6 +37,7 @@ public sealed class StaffMembershipTests
     [InlineData("", "", StaffMembershipClass.Unknown)]
     [InlineData("0", "", StaffMembershipClass.Member)]
     [InlineData("0", Home, StaffMembershipClass.Member)]
+    [InlineData("0", Home + "," + Home, StaffMembershipClass.Unknown)]
     [InlineData("1", Home, StaffMembershipClass.Guest)]
     [InlineData("0,0", Home, StaffMembershipClass.Unknown)]
     [InlineData("0,1", "", StaffMembershipClass.Guest)]

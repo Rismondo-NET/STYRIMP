@@ -117,6 +117,25 @@ public sealed partial class EncryptedClientSecretStore
         FlushDirectory();
     }
 
+    // Reads the active credentials without completing a pending change. Null while one is open.
+    public ClientSecretsMetadata? ReadSettled(DateTimeOffset now, bool customer)
+    {
+        ClientSecretPayload original;
+        var unreadable = false;
+        try
+        {
+            if (ReadPending(customer) != null) return null;
+            original = Read(customer);
+        }
+        // An active replacement does not depend on the original file.
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { (original, unreadable) = (new(), true); }
+        AppSnapshot? apps = null;
+        try { apps = ReadAppPending() == null ? ReadApps() : null; }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
+        var result = Metadata(original, now, customer, unreadable);
+        return result with { Credentials = result.Credentials.Select(item => WithApp(item, original, apps, now)).ToArray() };
+    }
+
     internal ClientSecretMetadata WithApp(ClientSecretMetadata item, ClientSecretPayload original, AppSnapshot? snapshot, DateTimeOffset now)
     {
         if (item.Key == ClientSecretKeys.AzureAd) return item;
