@@ -250,6 +250,9 @@ all requests for that customer. Use the [change requests API](API.md#change-requ
 Enter the address and the requested change. Never include a password or other secret in a name,
 note or decision. A new request waits for partner review. Its author can withdraw it while pending.
 A rejection includes a reason. Approval alone changes nothing at Microsoft.
+If a check shows that an approved change cannot be made safely, reject the request and
+explain why. This frees the address or target for another request. Only confirm completion
+after verifying the result in Microsoft 365.
 
 Partner administrators should verify the tenant and addresses in Microsoft 365, check every
 safeguard for the requested change, make the change manually and verify the result before

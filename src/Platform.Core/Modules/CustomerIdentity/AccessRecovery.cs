@@ -139,6 +139,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
                 result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
+            var changeGrantsCleared = 0;
             var detected = result == RestoreResult.Hold && state.HeldAt == null;
             var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
@@ -165,7 +166,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
                 // A manual reopening without trustworthy evidence must never revive an extra grant.
                 if (staged || detected || !state.RecordApplied && file.Record == null)
-                    await db.CustomerIdentities.Where(i => i.MayRequestChanges)
+                    changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
                         .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
@@ -182,7 +183,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                         // An empty server's first record cannot account for people in an older backup.
                         if (!CanApply(source, state.Installation, source.Customers.Length == 0 && await db.Customers.AnyAsync(token))) continue;
                         applied = true;
-                        await Reconcile.Apply(db, state, source, token);
+                        changeGrantsCleared += await Reconcile.Apply(db, state, source, token);
                         state.RecordApplied = true;
                         if (source.Counter > state.Counter) state.NewGuests = false;
                         state.Counter = Math.Max(state.Counter, source.Counter);
@@ -227,10 +228,10 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 state.PendingWrite = true;
                 state.Written = file.Record?.Counter ?? 0;
             }
-            if (db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
+            if (changeGrantsCleared > 0 || db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
             {
                 var audit = new AuditService(db);
-                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, unmatched = state.Unmatched.Length };
+                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, changeGrantsCleared, unmatched = state.Unmatched.Length };
                 if (opening)
                     await audit.WriteAsync(openedCustomer, actor, "access.opened", "access", state.Installation, "success", detail, token);
                 else if (actor != null && action == "check" && !pause)

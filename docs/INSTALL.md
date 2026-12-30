@@ -646,6 +646,12 @@ to reinstate a guest if appropriate. Versions with guest suspension can read rec
 customer access when they encounter a record with guest suspensions. A database downgrade is blocked
 while a guest suspension remains.
 
+An older version cannot read an access record containing a **May request changes** grant
+and pauses customer access. Before going back, remove every such grant, including grants
+on suspended identities, and close every pending or approved change request. The database
+downgrade refuses to proceed until both conditions are met. Preserve a backup first because
+downgrading drops closed change request history.
+
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
 If prompted, check the record first. Compare each customer with your current records,
 including guest roles in Entra. Resolve differences, then confirm each review. Lift

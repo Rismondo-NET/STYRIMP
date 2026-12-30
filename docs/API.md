@@ -190,7 +190,9 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   a deleted key or an open request for the same target and action pair return 409.
 - POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
 - POST `A/decision` takes `{"action":"approve"}` or `{"action":"reject","reason":"..."}`
-  for pending requests. Rejection requires a nonblank reason up to 500 characters.
+  for pending requests. A partner administrator can also reject an approved request when
+  it cannot be fulfilled. Rejection requires a nonblank reason up to 500 characters, records
+  the latest decision and frees the target. The original approval remains in the audit history.
 - POST `A/complete` takes `{"confirmed":["tenant","...", "verified"]}` for approved requests.
   Supply exactly the distinct codes from that item's checklist, in any order. The audit event
   stores the confirmed codes. Staff must verify the facts manually.
@@ -252,7 +254,10 @@ pending and approved requests. The grant is a default-false flag on `customer_id
 Recovery reviews include the flag. The access record omits false, so old records still verify.
 An older server rejects a record containing a true grant as unreadable and pauses customer access.
 A staged restore or detected mismatch clears grants for explicit review. Reconciliation never adds
-a grant from the record alone. Remove all grants and close open requests before downgrading.
+a grant from the record alone. The recovery audit detail includes `changeGrantsCleared`,
+the number of grants removed during that run. A database trigger clears the grant outside
+approved and suspended states, including when an older server revokes access.
+Remove all grants and close open requests before downgrading.
 The down migration refuses otherwise and drops closed request history if allowed to proceed.
 Version 0.4.14 does not read the new table.
 

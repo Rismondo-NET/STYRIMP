@@ -70,6 +70,8 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
             Assert.Equal(Forbidden, (await client.GetAsync(path, Token)).StatusCode);
         }
         await Set(CustomerRoles.Viewer, true);
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(identity + "/change-role",
+            new { expectedState = "Approved", role = CustomerRoles.DeviceOperator }, Token)).StatusCode);
         var manifest = await client.GetFromJsonAsync<JsonElement[]>("/api/v1/modules", Token);
         Assert.True(Assert.Single(manifest!, m => m.GetProperty("key").GetString() == "change-requests")
             .GetProperty("enabled").GetBoolean());
@@ -88,6 +90,34 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal(OK, (await client.GetAsync(path, Token)).StatusCode);
         await Set(CustomerRoles.Viewer, false);
         Assert.Equal(Forbidden, (await client.GetAsync(path, Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Removal_committed_while_submission_waits_prevents_creation()
+    {
+        using var factory = new ApiFactory();
+        var (c, host) = await Setup(factory);
+        using var app = host;
+        using var staff = Admin(app);
+        using var client = Client(app, Jwt(c.TenantId));
+        await Approve(staff, client, c.Id, true);
+        await db.UseDatabaseAsync(async d =>
+        {
+            await using var tx = await d.Database.BeginTransactionAsync(Token);
+            await d.Database.ExecuteSqlAsync($"SELECT 1 FROM customers WHERE id = {c.Id} FOR NO KEY UPDATE", Token);
+            var identity = await d.CustomerIdentities.SingleAsync(i => i.CustomerId == c.Id, Token);
+            identity.MayRequestChanges = false;
+            await d.SaveChangesAsync(Token);
+            var submit = client.PostAsJsonAsync(Path(c.Id), new
+            {
+                clientKey = Guid.NewGuid(), kind = "enable_user", subjectAddress = "account@example.test"
+            }, Token);
+            await GuestSuspensionTests.WaitForLock(d, submit);
+            await tx.CommitAsync(Token);
+            Assert.Equal(Forbidden, (await submit).StatusCode);
+            Assert.False(await d.ChangeRequests.AnyAsync(r => r.CustomerId == c.Id, Token));
+            return true;
+        });
     }
 
     [Fact]
@@ -170,8 +200,18 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
             subjectAddress = "LIST@example.test", subjectName = "Shared", note = new string('x', 500) };
         Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, box with { note = box.note + "x" }, Token)).StatusCode);
         Assert.Equal(Conflict, (await client.PostAsJsonAsync(path, box, Token)).StatusCode);
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{StaffPath(c.Id)}/{id}/decision",
-            new { action = "reject", reason = "Use a shared mailbox." }, Token)).StatusCode);
+        var decision = $"{StaffPath(c.Id)}/{id}/decision";
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(decision, new { action = "approve" }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(decision, new { action = "reject" }, Token)).StatusCode);
+        var rejection = new { action = "reject", reason = "Use a shared mailbox." };
+        await db.UseDatabaseAsync(d => d.Customers.Where(x => x.Id == c.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "suspended"), Token));
+        var refused = await staff.PostAsJsonAsync(decision, rejection, Token);
+        Assert.Equal(Forbidden, refused.StatusCode);
+        Assert.Contains("This customer is suspended. Reactivate it before changing its requests.", await refused.Content.ReadAsStringAsync(Token));
+        await db.UseDatabaseAsync(d => d.Customers.Where(x => x.Id == c.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "active"), Token));
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(decision, rejection, Token)).StatusCode);
+        Assert.Equal(3, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.CustomerId == c.Id &&
+            e.TargetId == id && e.Action == "change_request.changed", Token)));
         Assert.Equal(OK, (await client.PostAsJsonAsync(path, box, Token)).StatusCode);
         foreach (var (reader, prefix) in new[] { (staff, $"{Queue}?customerId={c.Id}&"), (client, path + "?") })
         {
@@ -274,6 +314,32 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
 public sealed class ChangeRequestMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Legacy_revoke_clears_the_grant_before_reapproval()
+    {
+        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async d =>
+        {
+            var actor = await d.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(d, new Platform.Core.Services.AuditService(d), d.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(customer.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(customer.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            await d.Database.ExecuteSqlAsync($"""
+                UPDATE customer_identities SET status = 'revoked', role = NULL, decided_at = now(), updated_at = now()
+                WHERE id = {person.Id}
+                """, Token);
+            await d.Entry(person).ReloadAsync(Token);
+            Assert.False(person.MayRequestChanges);
+            Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Revoked, IdentityChange.AllowRequest, token: Token));
+            Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Admin", token: Token));
+            await d.Entry(person).ReloadAsync(Token);
+            Assert.False(person.MayRequestChanges);
+            return true;
+        });
+    }
 
     [Fact]
     public async Task Downgrade_refuses_each_grant_and_each_open_request()

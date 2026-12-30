@@ -78,6 +78,14 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.False(await Held());
     }
 
+    private async Task AssertClearedGrantAudit()
+    {
+        var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "access.paused")
+            .OrderByDescending(e => e.CreatedAt).Select(e => e.Detail).FirstAsync(Token));
+        using var json = System.Text.Json.JsonDocument.Parse(detail!);
+        Assert.Equal(1, json.RootElement.GetProperty("changeGrantsCleared").GetInt32());
+    }
+
     [Fact]
     public async Task Reconciliation_intersects_grants_and_treats_an_absent_flag_as_denial()
     {
@@ -102,11 +110,14 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
         Assert.True(await Run("pause"));
+        await AssertClearedGrantAudit();
         Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
     }
 
-    [Fact]
-    public async Task An_old_backup_cannot_restore_a_removed_extra_grant()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_old_backup_cannot_restore_a_removed_extra_grant(bool staged)
     {
         var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var tenant = Guid.Parse(customer.TenantId);
@@ -126,7 +137,10 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             await db.CustomerIdentities.Where(i => i.Id == person.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token);
             return await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token);
         });
-        Assert.True(await Held());
+        if (staged) Assert.True(await Run("stage"));
+        else Assert.True(await Held());
+        await AssertClearedGrantAudit();
+        if (staged) Assert.True(await Run("startup"));
         Assert.True(await Run("open"));
         Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == customer.Id && i.MayRequestChanges, Token)));
     }

@@ -188,7 +188,9 @@ internal static class ChangeRequestRoutes
             var token = http.RequestAborted;
             var user = http.GetRequiredResolvedRequestContext().UserId;
             await using var tx = await db.Database.BeginTransactionAsync(token);
-            if (!await Lock(db, customerId, http, action == "withdraw")) return Denied();
+            if (!await Lock(db, customerId, http, action == "withdraw"))
+                return action == "withdraw" ? Denied() :
+                    message(403, "This customer is suspended. Reactivate it before changing its requests.");
             var row = await db.ChangeRequests.SingleOrDefaultAsync(r => r.CustomerId == customerId && r.Id == id, token);
             if (row == null) return message(404, "Request not found. Refresh the list.");
             var now = DateTimeOffset.UtcNow;
@@ -201,7 +203,8 @@ internal static class ChangeRequestRoutes
                 case "delete" when row.Status is "pending" or "rejected" or "cancelled":
                     db.Remove(row);
                     break;
-                case "approve" or "reject" when row.Status == "pending":
+                case "approve" when row.Status == "pending":
+                case "reject" when row.Status is "pending" or "approved":
                     if (!Text(reason) || (action == "reject" ? string.IsNullOrWhiteSpace(reason) : reason != null))
                         return message(400, "Give a reason of up to 500 characters only when rejecting a request.");
                     row.Reason = reason?.Trim();

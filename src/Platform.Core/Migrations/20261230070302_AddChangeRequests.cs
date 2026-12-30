@@ -97,6 +97,19 @@ namespace Platform.Core.Migrations
                 columns: new[] { "customer_id", "target" },
                 unique: true,
                 filter: "status IN ('pending','approved')");
+
+            // Older servers revoke access without writing the new column.
+            migrationBuilder.Sql("""
+                CREATE FUNCTION public.clear_change_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.status NOT IN ('approved', 'suspended') THEN
+                        NEW.may_request_changes := false;
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER clear_change_grant BEFORE INSERT OR UPDATE ON public.customer_identities
+                    FOR EACH ROW EXECUTE FUNCTION public.clear_change_grant();
+                """);
         }
 
         /// <inheritdoc />
@@ -110,6 +123,8 @@ namespace Platform.Core.Migrations
                         RAISE EXCEPTION 'Close all open change requests and remove all change request grants before downgrading.';
                     END IF;
                 END $$;
+                DROP TRIGGER clear_change_grant ON public.customer_identities;
+                DROP FUNCTION public.clear_change_grant();
                 """);
 
             migrationBuilder.DropTable(

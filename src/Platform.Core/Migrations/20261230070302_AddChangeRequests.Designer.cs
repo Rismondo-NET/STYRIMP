@@ -12,7 +12,7 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261230062010_AddChangeRequests")]
+    [Migration("20261230070302_AddChangeRequests")]
     partial class AddChangeRequests
     {
         /// <inheritdoc />
