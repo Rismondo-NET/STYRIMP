@@ -14,7 +14,7 @@ const failures: Record<string, Detail> = {
     category: "access", needsAction: true, nextStep: permission, link: "permission-guide" },
   signin: { problem: "signin", stage: "signin", reason: null, message: "STYRIMP - Partner Center could not sign in. Check its credentials.",
     category: "access", needsAction: true, nextStep: "STYRIMP - Partner Center could not sign in. Open Settings > App registrations and check its secret, the expiry date and the tenant and client ID. Then choose Sync now.", link: "app-registrations" },
-  temporary: { problem: "temporary", stage: "connection", reason: null, message: "Microsoft billing is temporarily unavailable. The sync will retry.",
+  temporary: { problem: "temporary", stage: "connection", reason: null, message: "Microsoft billing is temporarily unavailable.",
     category: "unavailable", needsAction: false, nextStep: "Microsoft billing did not answer, answered with an error or asked STYRIMP to slow down. No action is needed. If it stays for more than a day, copy the support line below and send it to support.", link: "failure-guide" },
   verify: { problem: "invalid", stage: "manifest", reason: "manifest-format", message: "The export uses a file format that STYRIMP does not support.",
     category: "verify", needsAction: true, nextStep: "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. Copy the support line below and send it to support.", link: "failure-guide" },

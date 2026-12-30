@@ -43,7 +43,7 @@ function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; ba
   return <li>
     <strong>{group.length > 1 ? "Both billing periods" : periodName(item.period)} · {stages[item.stage] ?? stages.unknown}</strong>
     <span>{item.category ? kinds[item.category] + ". " : ""}{item.message}</span>
-    {item.nextStep && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
+    {item.nextStep && (item.needsAction || backgroundJobs !== false) && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
       {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
     {retryLines(group, value => date(value, true), backgroundJobs).map(line => <span key={line}>{line}</span>)}
     {group.map(p => p.diagnostic && <SupportLine key={p.period} period={group.length > 1 ? periodName(p.period) : undefined} line={p.diagnostic} />)}

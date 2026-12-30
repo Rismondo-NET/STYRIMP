@@ -19,9 +19,9 @@ internal static class AzureSyncReason
         ["manifest-files"] = ("manifest", "The file list has too many files, wrong names or a wrong count."),
         ["manifest-storage"] = ("manifest", "The download address is not a Microsoft storage address."),
         ["manifest-refused"] = ("manifest", "Microsoft refused access to the file list. Check the permission for STYRIMP - Partner Center."),
-        ["manifest-expired"] = ("manifest", "The file list expired before it was read. The sync will request a new export."),
-        ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired. The sync will request a new export."),
-        ["download-interrupted"] = ("download", "The download from Microsoft storage was interrupted. The sync will retry."),
+        ["manifest-expired"] = ("manifest", "The file list of the export was unavailable."),
+        ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired."),
+        ["download-interrupted"] = ("download", "The download from Microsoft storage was interrupted."),
         ["file-size"] = ("download", "A usage file has no size, is too large or arrived incomplete."),
         ["file-damaged"] = ("file", "A usage file is damaged."),
         ["file-limit"] = ("file", "The usage files are larger than STYRIMP accepts."),
@@ -53,8 +53,8 @@ internal static class AzureSyncReason
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
         return reason switch
         {
-            "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410. STYRIMP asks for a new one."),
-            "download-refused" => Wait("Microsoft storage answered the download with 403 or 410. STYRIMP asks for a new export with a new access link."),
+            "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410."),
+            "download-refused" => Wait("Microsoft storage answered the download with 403 or 410."),
             "download-interrupted" => Wait("The transfer from Microsoft storage was interrupted or the storage answered with an error."),
             "manifest-tenant" => new("verify", true, "The export names a different partner tenant than the one configured for STYRIMP - Partner Center. Compare the partner tenant ID there with your partner tenant, then choose Sync now.", "app-registrations"),
             "row-currency" => new("verify", true, "The usage lines use a different currency than the partner billing currency in Settings > Region. Compare it with the billing currency of your partner account, then choose Sync now.", "region-settings"),
@@ -66,7 +66,7 @@ internal static class AzureSyncReason
                 "currency" => new("verify", true, "Check the partner billing currency in Settings > Region, then choose Sync now.", "region-settings"),
                 "storing" => new("local", true, "Check the free disk space and the database of this installation, then choose Sync now.", "failure-guide"),
                 "temporary" => Wait("Microsoft billing did not answer, answered with an error or asked STYRIMP to slow down."),
-                "expired" => Wait("Microsoft answered 404 or 410 for the export, or it stayed open for more than six hours. STYRIMP asks for a new one."),
+                "expired" => Wait("Microsoft answered 404 or 410 for the export, or it stayed open for more than six hours."),
                 "failed" => Wait("Microsoft reported that it could not prepare the export."),
                 "invalid" when reason != null => new("verify", true, "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. " + Report, "failure-guide"),
                 _ => new("unknown", true, "STYRIMP does not know the cause. " + Report, "failure-guide")
@@ -112,9 +112,9 @@ internal static class AzureSyncReason
             "signin" => ("signin", null, "STYRIMP - Partner Center could not sign in. Check its credentials."),
             "currency" => ("storing", null, "Check the partner billing currency before syncing again."),
             "rejected" => ("request", null, "Microsoft did not accept the usage request. Check the partner billing currency and whether this partner account has Azure usage billing."),
-            "temporary" => ("connection", null, "Microsoft billing is temporarily unavailable. The sync will retry."),
-            "expired" => ("operation", null, "The export expired before it was complete. The sync will request a new one."),
-            "failed" => ("operation", null, "Microsoft could not prepare the export. The sync will request a new one."),
+            "temporary" => ("connection", null, "Microsoft billing is temporarily unavailable."),
+            "expired" => ("operation", null, "The export was not completed in time or is no longer available."),
+            "failed" => ("operation", null, "Microsoft could not prepare the export."),
             "storing" => ("storing", null, "STYRIMP could not save the usage. Check the free disk space and the database."),
             _ => ("unknown", null, "The usage export could not be verified.")
         };
