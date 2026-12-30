@@ -14,9 +14,10 @@ import { sourceLink } from "../lib/source.ts"
 
 let webPort, apiPort, web
 const tenant = "00000000-0000-4000-8000-000000000001", customer = "00000000-0000-4000-8000-0000000000aa"
+const person = "00000000-0000-4000-8000-0000000000bb"
 const secret = crypto.randomUUID()
 const fixtureApp = { clientId: crypto.randomUUID(), clientSecret: crypto.randomUUID() }
-const accessToken = roles => `x.${Buffer.from(JSON.stringify({ tid: tenant, oid: "o", acct: "0", roles })).toString("base64url")}.x`
+const accessToken = roles => `x.${Buffer.from(JSON.stringify({ tid: tenant, oid: person, acct: "0", roles })).toString("base64url")}.x`
 const calls = []
 let state, api, next
 
@@ -42,7 +43,7 @@ function answer(request, response) {
   if (url.pathname === "/api/auth/sync-login") state.callback = request.headers["x-styrimp-staff-callback"]
   if (url.pathname === "/api/auth/sync-login" && state.syncReady) return send(200, { userId: "u" })
   if (state.refusal) return send(403, { message: state.refusal })
-  if (url.pathname === "/api/me") return send(200, { userId: "u", customerId: state.partner ? null : customer, oid: "o", homeTenantId: tenant, displayName: "Test", email: null, roles: state.roles, mayRequestChanges: Boolean(state.changes),
+  if (url.pathname === "/api/me") return send(200, { userId: "u", customerId: state.partner ? null : customer, oid: person, homeTenantId: tenant, displayName: "Test", email: null, roles: state.roles, mayRequestChanges: Boolean(state.changes),
     customer: state.partner ? null : { id: customer, name: "Fictional", tenantId: tenant, status: "active", licensesSyncEnabled: false, licensesCommerceMode: "approval_required" } })
   if (url.pathname === "/api/v1/admin/customers/selection") {
     const id = url.searchParams.get("customerId")
@@ -84,7 +85,7 @@ async function get(path, options = {}) {
   const salt = staff ? (secure ? "__Secure-authjs.session-token" : "authjs.session-token") : (secure ? "__Host-customer.session" : "customer.session")
   const key = staff ? secret : createHmac("sha256", secret).update("customer:" + fixtureApp.clientId).digest("base64url")
   const cookie = await encode({ salt, secret: key, token: {
-    name: "Test", rawClaims: options.rawClaims, oid: "o", tid: tenant, roles: state.roles, accessToken: options.accessToken ?? accessToken(state.roles),
+    name: "Test", rawClaims: options.rawClaims, oid: person, tid: tenant, roles: state.roles, accessToken: options.accessToken ?? accessToken(state.roles),
     refreshToken: "local", accessTokenExpiresAt: options.expired ? 1 : Date.now() + 3_600_000 } })
   // http.request keeps the path exactly as written; fetch would normalise it first.
   return new Promise((resolve, reject) => {
@@ -190,7 +191,7 @@ for (const path of ["/api/v1/..%2F..%2Fhealth%2Fready", "/api/v1/%2e%2e%2f%2e%2e
 
 test("existing staff cookies and refreshes cannot replace a fresh sign-in", async () => {
   const roles = ["Partner.Admin"]
-  state = { partner: true, roles, claims: { roles, tid: tenant, acct: "0" }, modules: [], syncReady: true }
+  state = { partner: true, roles, claims: { roles, tid: tenant, oid: person, acct: "0" }, modules: [], syncReady: true }
   for (const expired of [false, true]) {
     calls.length = 0
     const response = await get("/signed-in", { expired, headers: { "x-styrimp-staff-callback": "1" } })
@@ -199,7 +200,7 @@ test("existing staff cookies and refreshes cannot replace a fresh sign-in", asyn
     assert.equal(state.callback, undefined)
   }
   for (const acct of [undefined, "1", "unknown", ["0", "0"]]) {
-    const payload = Buffer.from(JSON.stringify({ tid: tenant, roles, acct })).toString("base64url")
+    const payload = Buffer.from(JSON.stringify({ tid: tenant, oid: person, roles, acct })).toString("base64url")
     calls.length = 0
     const response = await get("/msp/overview", { accessToken: "x." + payload + ".x" })
     assert.match(response.location, /^\/msp\/login/)
@@ -207,8 +208,9 @@ test("existing staff cookies and refreshes cannot replace a fresh sign-in", asyn
   }
 })
 
-for (const claims of [{ roles: ["Customer.Viewer"] }, {}, { tid: tenant, roles: ["Partner.Admin"] },
-  { tid: tenant, roles: ["Partner.Admin"], acct: "1" }])
+for (const claims of [{ roles: ["Customer.Viewer"] }, {}, { tid: tenant, oid: person, roles: ["Partner.Admin"] },
+  { tid: tenant, oid: person, roles: ["Partner.Admin"], acct: "1" }, { tid: tenant, roles: ["Partner.Admin"], acct: "0" },
+  { tid: tenant, oid: "00000000-0000-4000-8000-0000000000cc", roles: ["Partner.Admin"], acct: "0" }])
   test(`a refreshed staff token with ${JSON.stringify(claims)} ends the session`, async () => {
     state = { partner: true, roles: ["Partner.Admin"], modules: [], claims }
     assert.equal(JSON.parse((await get("/api/auth/session", { expired: true })).body), null)
