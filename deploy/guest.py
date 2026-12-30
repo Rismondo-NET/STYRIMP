@@ -249,7 +249,7 @@ def inspect_release(path):
     return f"Cannot identify STYRIMP in {path}. Inspect the folder and move it outside the installation before retrying."
 
 
-def check(root, answers, install_docker, resume, check_only, unattended, built=False, bundle=None, version=None):
+def check(root, answers, install_docker, resume, check_only, unattended, built=False, bundle=None, version=None, prepare=False):
     blocked = []
 
     def report(ok, label, action, attention=False):
@@ -343,7 +343,7 @@ def check(root, answers, install_docker, resume, check_only, unattended, built=F
                f"Copy {bundle}.sha256 beside the bundle. " + hint, built)
     if (check_only or resume) and answers.get("STYRIMP_HOSTNAME"):
         check_dns(answers["STYRIMP_HOSTNAME"])
-    if check_only:
+    if check_only or prepare:
         hosts += tuple(MICROSOFT)
     if not hosts:
         return blocked, adding

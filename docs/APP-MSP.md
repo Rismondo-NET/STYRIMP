@@ -24,11 +24,13 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
 | --- | --- |
-| The final DNS name of the console, and its HTTPS port if not 443 | The redirect address is built from it |
+| The addresses from setup or the console | Sign-in needs an exact match, including any custom HTTPS port |
 | The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
 | The customer host name, if configured | Guests sign in there through this app |
 | A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
@@ -130,14 +132,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 ## Redirect addresses
 
-Register each address as **Web**. **Settings > App registrations** shows the exact list for your installation with copy buttons. Without a console yet, build them by hand:
-
-| Host | Address |
-| --- | --- |
-| Console | `https://<console host>/api/auth/callback/azure-ad` |
-| Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
-| External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
-| Customer host name, if configured | `https://<customer host>/api/auth/callback/azure-ad` |
+Register each address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
 
 Nothing follows `azure-ad`, not even a slash.
 

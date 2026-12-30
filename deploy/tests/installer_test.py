@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise real entry points in disposable directories with guest commands stubbed."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +26,12 @@ SECRET = "fixture_hidden_value"
 GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "internal", "bad", TENANT, CLIENT,
           SECRET, "", "", PARTNER, SECRET, "", "", "", "", SECRET, "", "", "", "3", "8080"]
 AUTO = ["--config", "answers", "--non-interactive"]
+PORTAL = "10000000-0000-0000-0000-000000000004"
+KEY = "A" * 43 + "="
+FIRST = ["console.example.test", "7443", "8080", "outside.example.test", "internal",
+         TENANT, CLIENT, SECRET, "02.03.2031", "", PARTNER, SECRET, "03.04.2031",
+         "", "false", "Example/Portal", SECRET, KEY, PORTAL, SECRET, "04.05.2031"]
+REPEAT = ["" if value not in (SECRET, KEY) else value for value in FIRST]
 
 
 class Installer(unittest.TestCase):
@@ -31,6 +40,7 @@ class Installer(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.root = self.base / "guest"
+        self.setup = self.base / "setup"
         self.env = self.root / "styrimp.env"
         self.private = self.root / ".updater"
         self.source = self.base / "source"
@@ -99,15 +109,211 @@ esac
         path.write_text("#!/bin/bash\nset -eu\n" + body)
         path.chmod(0o700)
 
-    def invoke(self, op="install", args=(), lines=(), ok=True, block="", root=None):
-        env = dict(PATH=f"{self.bin}:/usr/bin:/bin", STYRIMP_INSTALL_ROOT=str(self.root if root is None else root),
+    def environment(self, block="", root=None):
+        return dict(PATH=f"{self.bin}:/usr/bin:/bin", STYRIMP_INSTALL_ROOT=str(self.root if root is None else root),
                    BLOCK=block, UNITS=str(self.units), CALLS=str(self.calls), COLUMNS="80")
-        result = subprocess.run(["bash", self.source / "deploy" / (op + ".sh"), *args], env=env,
+
+    def invoke(self, op="install", args=(), lines=(), ok=True, block="", root=None):
+        result = subprocess.run(["bash", self.source / "deploy" / (op + ".sh"), *args], env=self.environment(block, root),
                                 cwd=self.base, input="".join(line + "\n" for line in lines), text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
         self.assertNotIn(SECRET, result.stdout)
+        self.assertNotIn(KEY, result.stdout)
         self.assertEqual(result.returncode == 0, ok, result.stdout)
         return result.stdout
+
+    def draft(self):
+        path, = self.setup.glob("*.json")
+        self.assertEqual(self.setup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.stat().st_uid, os.geteuid())
+        for file in self.setup.iterdir():
+            for value in (SECRET, KEY, "test-password"):
+                self.assertNotIn(value, file.read_text())
+        return path
+
+    def test_prepare(self):
+        self.invoke(args=["--check"])
+        self.assertFalse(self.setup.exists())
+        for extra in (["--check"], ["--non-interactive"], ["--config", "answers"]):
+            self.invoke(args=["--prepare", *extra], ok=False)
+        self.invoke(args=["--prepare"], block="root", ok=False)
+        self.assertFalse(self.setup.exists())
+        out = self.invoke(args=["--prepare"], lines=["https://wrong", "old.example.test", "", ""])
+        self.assertIn("full DNS name", out)
+        for label in ("Guest administrator", "login.microsoftonline.com", "STYRIMP - MSP",
+                      "STYRIMP - Partner Center", "STYRIMP - Customer Portal (optional)",
+                      "docs/APP-MSP.md", "docs/APP-PARTNER-CENTER.md", "docs/APP-CUSTOMER-PORTAL.md",
+                      "tenant ID", "client ID", "secret Value", "Secret ID", "expiry date"):
+            self.assertIn(label, out)
+        self.assertNotIn("Certificate mode", out)
+        self.assertNotIn("HTTP port (", out)
+        self.assertNotIn(":443/", out)
+        updated = self.invoke(args=["--prepare"], lines=["", FIRST[0], "8443", FIRST[1], FIRST[0], FIRST[3]])
+        self.assertIn("Enter for old.example.test", updated)
+        self.assertIn("Port 8443 is unavailable", updated)
+        self.assertIn("Use different names", updated)
+        sheet = updated.split("App registrations —")[-1]
+        self.assertNotIn("old.example.test", sheet)
+        for path in ("/api/auth/callback/azure-ad", "/api/customer-auth/callback/customer"):
+            self.assertIn("https://old.example.test" + path, out)
+            self.assertIn("https://console.example.test:7443" + path, sheet)
+            self.assertIn("https://outside.example.test" + path, sheet)
+        self.assertNotIn("token ", self.calls.read_text())
+        out = self.invoke(lines=["", "", "", FIRST[2], "", *FIRST[4:], "cancel"])
+        self.assertIn("Enter for console.example.test", out)
+        self.assertIn("Enter for 7443", out)
+        self.assertIn("Enter for outside.example.test", out)
+        self.assertIn("Console https://console.example.test:7443", out)
+        self.assertFalse(list(self.setup.iterdir()))
+        self.assertFalse(self.root.exists())
+
+    def interrupt_questions(self, lines, prompt, sig):
+        with subprocess.Popen(["bash", self.source / "deploy/install.sh"], cwd=self.base, env=self.environment(),
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            try:
+                child.stdin.write("".join(line + "\n" for line in lines).encode())
+                child.stdin.flush()
+                output = b""
+                while not output.endswith(prompt.encode()):
+                    self.assertTrue(select.select([child.stdout], [], [], 5)[0], output)
+                    chunk = os.read(child.stdout.fileno(), 8192)
+                    self.assertTrue(chunk, output)
+                    output += chunk
+                before = self.draft().read_bytes()
+                if sig:
+                    child.send_signal(sig)
+                output += child.communicate(timeout=5)[0]
+                self.assertEqual(child.returncode, -sig if sig in (signal.SIGKILL, signal.SIGHUP) else 130, output)
+                self.assertNotIn(SECRET.encode(), output)
+                self.assertNotIn(KEY.encode(), output)
+                self.assertEqual(self.draft().read_bytes(), before)
+                self.assertFalse(self.root.exists())
+                return json.loads(before)["answers"]
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_question_interruptions(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL, None):
+            for count, prompt, key, expected in (
+                (1, "HTTPS port (Enter for 443): ", "STYRIMP_HOSTNAME", FIRST[0]),
+                (11, "Partner Center secret (required): ", "PARTNER_CENTER_CLIENT_ID", PARTNER),
+                (20, "Customer Portal expiry (optional): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
+                (21, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY", FIRST[-1]),
+            ):
+                with self.subTest(signal=sig, prompt=prompt):
+                    answers = self.interrupt_questions(FIRST[:count], prompt, sig)
+                    self.assertEqual(answers[key], expected)
+                    self.assertFalse(any(k.endswith(("_SECRET", "_TOKEN", "_PASSWORD", "_KEY")) for k in answers))
+                    out = self.invoke(lines=["", *REPEAT[:count], *FIRST[count:], "cancel"])
+                    self.assertIn("Found earlier answers saved on", out)
+                    self.assertIn("Console https://console.example.test:7443", out)
+                    self.assertIn("Customer Portal expiry  04.05.2031", out)
+                    self.assertFalse(list(self.setup.iterdir()))
+
+    def test_resume_before_install(self):
+        self.invoke(lines=FIRST + ["1", "corrected.example.test"], ok=False)
+        self.assertEqual(json.loads(self.draft().read_bytes())["answers"]["STYRIMP_HOSTNAME"], "corrected.example.test")
+        out = self.invoke(lines=["", *REPEAT, "install"], block="build", ok=False)
+        self.assertRegex(out, r"saved on \d{4}-\d\d-\d\d at \d\d:\d\d:\d\d UTC")
+        for prompt in ("MSP secret (required)", "Partner Center secret (required)", "GitHub token (optional)",
+                       "Encryption key (optional)", "Customer Portal secret (optional)", "Enter for corrected.example.test",
+                       "Enter for 8080", "Enter for Example/Portal", "Enter for 02.03.2031", "Enter for " + PORTAL):
+            self.assertIn(prompt, out)
+        self.assertFalse(list(self.setup.iterdir()))
+        before = self.env.read_bytes()
+        self.assertIn(b"STYRIMP_PUBLIC_URL='https://corrected.example.test:7443'", before)
+        self.assertIn(b"BACKGROUND_JOBS_ENABLED='false'", before)
+        out = self.invoke()
+        self.assertIn("Resuming from build", out)
+        self.assertNotIn("Found earlier answers", out)
+        self.assertEqual(self.env.read_bytes(), before)
+
+    def test_start_over_and_uninstall_draft(self):
+        self.invoke(lines=FIRST, ok=False)
+        self.assertIn("unfinished none", self.invoke("status"))
+        out = self.invoke(args=["--prepare"], lines=["restart", "other.example.test", "", ""])
+        self.assertIn("Enter for guest.example.test", out)
+        self.assertNotIn("Enter for console.example.test", out)
+        self.assertEqual(len(json.loads(self.draft().read_bytes())["answers"]), 3)
+        second = self.base / "second"
+        out = self.invoke(args=["--prepare"], lines=["second.example.test", "", ""], root=second)
+        self.assertNotIn("Found earlier answers", out)
+        self.assertEqual(len(list(self.setup.iterdir())), 2)
+        self.invoke("uninstall", lines=["uninstall"], root=second)
+        self.assertIn("other.example.test", self.draft().read_text())
+        self.invoke("uninstall", lines=["cancel"])
+        self.assertTrue(self.draft().exists())
+        self.assertIn("No STYRIMP installation", self.invoke("uninstall", lines=["uninstall"]))
+        self.assertFalse(list(self.setup.iterdir()))
+        self.assertFalse(self.root.exists())
+
+    def test_untrusted_draft(self):
+        self.invoke(args=["--prepare"], lines=["old.example.test", "", ""])
+        draft = self.draft()
+        original = draft.read_bytes()
+        target = self.base / "target"
+        target.write_bytes(original)
+        target.chmod(0o600)
+        for case in ("symlink", "mode", "truncated", "unknown", "changed", "version", "owner"):
+            with self.subTest(case=case):
+                draft.unlink()
+                if case == "symlink":
+                    draft.symlink_to(target)
+                else:
+                    draft.write_bytes(original)
+                    draft.chmod(0o600)
+                if case == "mode":
+                    draft.chmod(0o640)
+                elif case == "truncated":
+                    draft.write_bytes(original[:18])
+                elif case == "unknown":
+                    data = json.loads(original)
+                    data["answers"]["AZURE_AD_CLIENT_SECRET"] = SECRET
+                    del data["checksum"]
+                    data["checksum"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+                    draft.write_text(json.dumps(data, sort_keys=True))
+                elif case == "changed":
+                    draft.write_bytes(original.replace(b"old.example", b"bad.example"))
+                elif case == "version":
+                    (self.source / "VERSION").write_text("0.1.2")
+                elif case == "owner":
+                    if os.geteuid() == 0:
+                        os.chown(draft, 1234, -1)
+                    else:
+                        # Simulate another file owner without requiring root in CI.
+                        with (self.source / "deploy/setup_answers.py").open("a") as script:
+                            script.write("""
+original_lstat = Path.lstat
+def different_owner(path):
+    info = original_lstat(path)
+    if path.suffix == ".json" and path.parent == DIRECTORY:
+        return os.stat_result((*info[:4], OWNER + 1, *info[5:]))
+    return info
+Path.lstat = different_owner
+""")
+                out = self.invoke(args=["--prepare"], lines=["fresh.example.test", "", ""])
+                self.assertIn("Starting fresh", out)
+                self.assertNotIn("Enter for old.example.test", out)
+                self.assertFalse(draft.is_symlink())
+                self.assertIn("fresh.example.test", self.draft().read_text())
+                self.assertEqual(target.read_bytes(), original)
+                (self.source / "VERSION").write_text("0.1.1")
+
+    def test_config_ignores_draft(self):
+        self.invoke(args=["--prepare"], lines=["old.example.test", "", ""])
+        draft = self.draft()
+        before = draft.stat().st_mtime_ns
+        for args, lines, ok in ((["--check"], [], True), (["--non-interactive"], [], False),
+                                (["--config", "answers"], ["", "", "", "internal"] + [""] * 9 + ["cancel"], True), (AUTO, [], True)):
+            out = self.invoke(args=args, lines=lines, ok=ok)
+            self.assertNotIn("earlier answers", out)
+            self.assertNotIn("old.example.test", out)
+            self.assertEqual(draft.stat().st_mtime_ns, before)
+        self.assertIn("STYRIMP_HOSTNAME='console.example.test'", self.env.read_text())
+        self.invoke("uninstall", lines=["uninstall"])
+        self.assertFalse(draft.exists())
 
     def test_expiry_dates(self):
         answers = self.base / "answers"
@@ -318,7 +524,7 @@ esac
         self.assertIn("complete GUID", out)
         self.assertIn("https://console.example.test:9443/api/auth/callback/azure-ad", out)
         self.assertIn("HTTP port  8080", out)
-        self.assertIn("No files", out)
+        self.assertIn("No installation changes made.", out)
         self.assertFalse(self.root.exists())
 
     def bundle(self):
@@ -452,7 +658,7 @@ def cleanup_imports():
         self.assertIn("download.docker.com", out)
         self.assertIn("docker.service", out)
         self.assertFalse(self.root.exists())
-        self.assertIn("Cancelled. No files, packages or services changed.", out)
+        self.assertIn("Cancelled. No installation changes made.", out)
 
     def test_guided_success(self):
         out = self.invoke(lines=GUIDED + ["install"])
@@ -495,7 +701,10 @@ def cleanup_imports():
         lines = GUIDED.copy()
         lines[10:10] = ["invalid'quote"]
         lines[6:7] = ["pfx", str(pfx), "wrong-password", "test-password"]
-        out = self.invoke(lines=lines + ["install"])
+        out = self.invoke(lines=lines[:10], ok=False)
+        self.assertIn(str(pfx), self.draft().read_text())
+        out += self.invoke(lines=["", "", "", "check again", "", "", "", "", "test-password", *lines[10:], "install"])
+        self.assertIn("PFX password (required)", out)
         self.assertIn("Remove single quotes", out)
         self.assertIn("Check certificate format", out)
         self.assertNotIn("test-password", out)
@@ -973,6 +1182,9 @@ def cleanup_imports():
             finally:
                 child.wait(timeout=5)
             self.assertTrue((self.base / "calls.done").exists())
+        before = self.env.read_bytes()
+        self.assertIn("Resuming from build", self.invoke(args=AUTO))
+        self.assertEqual(self.env.read_bytes(), before)
 
     def test_docker_package_umask(self):
         body = (DEPLOY / "install-docker.sh").read_text().split("  local os_id")[0]

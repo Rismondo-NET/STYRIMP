@@ -47,23 +47,24 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, and a DNS name with a certificate. Never install STYRIMP on the hypervisor itself.
 
-1. **Check the machine.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`. The check changes nothing. Fix every line that starts with `blocked`.
+1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`.
 
    ```bash
    sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
      tar -xzf styrimp-X.Y.Z.tar.gz &&
      cd styrimp-X.Y.Z &&
-     sudo ./deploy/install.sh --check
+     sudo ./deploy/install.sh --prepare
    ```
 
-2. **Register two apps.** One in Microsoft Entra ID for staff sign-in, one in Partner Center. [Register the apps](docs/APP-REGISTRATION.md) goes click by click. Customer sign-in uses a third app that you can add later in the console.
-3. **Install.** The guided setup asks for the address, the certificate and the values of the two apps. It shows a summary and changes nothing until you type `install`.
+   Fix any `blocked` checks. Enter the console DNS name, HTTPS port and, if you use one, a different external name. Setup saves these answers and prints a sheet for the app registrations. To correct an address, run `--prepare` again. If the VM needs Docker, add `--install-docker` here and in step 3. Docker installation waits for your approval in step 3.
+
+2. **Register two apps.** Follow [Register the apps](docs/APP-REGISTRATION.md). Copy the Web addresses under **STYRIMP - MSP** into Entra. Create **STYRIMP - Partner Center** in Partner Center. Keep the tenant ID, client IDs, secret values and expiry dates safe. You can add **STYRIMP - Customer Portal** later.
+3. **Install.** Keep the proposed addresses with Enter, supply the certificate and app details and review the summary. Type `install` to approve. If you get disconnected, run the command again. Setup remembers non-secret answers and asks for secrets again.
 
    ```bash
    sudo ./deploy/install.sh
    ```
 
-   If Docker is missing, use `sudo ./deploy/install.sh --install-docker`. It shows the packages and asks before it installs them.
 4. **Sign in** at the address setup prints. **Overview** then shows what is left to do, up to your first customer.
 
 [Getting started](docs/GETTING-STARTED.md) explains the same path with pictures and the usual errors.

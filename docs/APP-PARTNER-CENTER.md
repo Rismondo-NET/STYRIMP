@@ -25,6 +25,8 @@ Check the account type first. Without it nothing below works.
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). The sheet lists this app without a redirect URI. Create it in Partner Center.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |

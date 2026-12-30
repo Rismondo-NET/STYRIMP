@@ -3,6 +3,19 @@ from pathlib import Path
 
 
 def simulate(source, units):
+    with (source / "deploy/setup_answers.py").open("a") as script:
+        script.write(f"\nDIRECTORY = Path({str(units.parent / 'setup')!r})\nOWNER = os.geteuid()\n")
+        script.write("""
+def inspect_draft(event, args):
+    if event == "os.rename" and Path(args[1]).parent == DIRECTORY:
+        data = Path(args[0]).read_text()
+        assert not any(value in data for value in ("fixture_hidden_value", "corrected_secret",
+                                                    "test-password", "A" * 43 + "="))
+        assert not q.SECRET.intersection(json.loads(data)["answers"])
+
+import sys
+sys.addaudithook(inspect_draft)
+""")
     with (source / "deploy/guest.py").open("a") as script:
         script.write(f"\nSYSTEM = Path({str(units)!r})\n")
         script.write("""

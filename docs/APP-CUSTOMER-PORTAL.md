@@ -27,6 +27,8 @@ When it fails, only organisation sign-in stops. Staff and guests continue, so yo
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
@@ -178,14 +180,7 @@ Why the list looks like this:
 
 ## Redirect addresses
 
-Register each address as **Web**. **Settings > App registrations** shows the exact list for your installation with copy buttons.
-
-| Host | Address |
-| --- | --- |
-| Console | `https://<console host>/api/customer-auth/callback/customer` |
-| Console on a port other than 443 | `https://<console host>:<port>/api/customer-auth/callback/customer` |
-| External host name (application proxy) | `https://<external host>/api/customer-auth/callback/customer` |
-| Customer host name | `https://<customer host>/api/customer-auth/callback/customer` |
+Register each address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
 
 Keep the redirect addresses of STYRIMP - MSP as they are.
 

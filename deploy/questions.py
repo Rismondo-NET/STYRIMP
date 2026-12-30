@@ -1,4 +1,4 @@
-"""Guided setup. All answers and certificate material stay in memory until consent."""
+"""Guided setup. Secrets and certificate material stay in memory until consent."""
 import base64
 from datetime import datetime
 import getpass
@@ -99,19 +99,34 @@ def address(a):
     return "https://" + a[HOST] + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
 
 
-def redirects(a):
-    print("Web redirect URI for STYRIMP - MSP")
-    print(address(a) + "/api/auth/callback/azure-ad")
-    if a.get(EXTERNAL):
-        print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
-    if a.get(CUSTOMER):
-        print("https://" + a[CUSTOMER] + "/api/auth/callback/azure-ad")
-    if a.get(PORTAL) and a.get(PORTAL_SECRET):
-        print("STYRIMP - Customer Portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
-        if a.get(EXTERNAL):
-            print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
-        if a.get(CUSTOMER):
-            print("https://" + a[CUSTOMER] + "/api/customer-auth/callback/customer")
+def redirects(a, prepare=False):
+    origins = [address(a)] + ["https://" + a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k)]
+    if prepare:
+        print("\nSTYRIMP - MSP  |  docs/APP-MSP.md")
+    else:
+        print("Web redirect URI for STYRIMP - MSP")
+    for origin in origins:
+        print(origin + "/api/auth/callback/azure-ad")
+    if prepare:
+        print("\nSTYRIMP - Partner Center  |  docs/APP-PARTNER-CENTER.md")
+        print("No redirect URI needed. Use App management in Partner Center.")
+        print("\nSTYRIMP - Customer Portal (optional)  |  docs/APP-CUSTOMER-PORTAL.md")
+    if prepare or (a.get(PORTAL) and a.get(PORTAL_SECRET)):
+        if not prepare:
+            print("STYRIMP - Customer Portal redirect URI", end=" ")
+        for origin in origins:
+            print(origin + "/api/customer-auth/callback/customer")
+
+
+def prepare(a, draft):
+    for key in (HOST, HTTPS, EXTERNAL):
+        ask(key, a, False, draft=draft)
+    guest.check_dns(a[HOST])
+    print("\nApp registrations — copy each redirect URI into the matching app under Web.")
+    redirects(a, prepare=True)
+    print("\nBring back the partner tenant ID and each app's client ID,")
+    print("secret Value (Key in Partner Center) and expiry date (DD.MM.YYYY).")
+    print("Keep the Value private. The Secret ID will not work.")
 
 
 def relevant(key, a):
@@ -215,13 +230,15 @@ def validate(key, value, a):
         return "Use a base64-encoded 32-byte key."
 
 
-def ask(key, a, unattended, edit=False, correcting=False):
+def ask(key, a, unattended, edit=False, correcting=False, draft=None):
     label, reason, *defaults = FIELDS[key]
     default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
     if key == HOST and not unattended:
         default = guest.output("hostname", "-f") or ""
         if validate(HOST, default, a):
             default = ""
+    if draft and key not in SECRET:
+        default = draft.answers.get(key, default)
     if edit:
         default = a.get(key, default)
     value = None if edit else a.get(key)
@@ -236,6 +253,8 @@ def ask(key, a, unattended, edit=False, correcting=False):
                 prompt = label + " (Enter keeps it, none clears it): "
             elif edit and key in SECRET:
                 prompt = label + " (Enter keeps the current value): "
+            elif default and clearable and draft:
+                prompt = label + f" (Enter for {default}, none clears it): "
             elif default:
                 prompt = label + f" (Enter for {default}): "
             else:
@@ -254,10 +273,12 @@ def ask(key, a, unattended, edit=False, correcting=False):
             if correcting and not value:
                 value = None
                 continue
-            if edit and clearable and value.lower() == "none":
+            if clearable and (edit or (draft and default)) and value.lower() == "none":
                 a[key] = ""
                 if key == PORTAL_SECRET:
                     a[key + "_EXPIRY"] = ""
+                if draft:
+                    draft.remember(key + "_EXPIRY" if key == PORTAL_SECRET else key, "")
                 return
             if key in (CERT, PRIVATE, PASS, PFX) and value == "review":
                 a.setdefault(key, "")
@@ -276,7 +297,7 @@ def ask(key, a, unattended, edit=False, correcting=False):
             elif not defaults:
                 error = "A value is required."
             if key == PASS and not unattended and value.lower() == "change file":
-                ask(PFX, a, False, True)
+                ask(PFX, a, False, True, draft=draft)
                 value = None
                 continue
             if not error and key in (PRIVATE, PASS):
@@ -286,12 +307,16 @@ def ask(key, a, unattended, edit=False, correcting=False):
         if not error:
             changed = edit and key.endswith("_CLIENT_SECRET") and value != a.get(key)
             a[key] = value
+            if draft:
+                draft.remember(key, value)
             if changed:
                 date = key + "_EXPIRY"
                 if date in a:
                     a[date] = ""
+                    if draft:
+                        draft.remember(date, "")
                 if value:
-                    ask(date, a, False, edit=True)
+                    ask(date, a, False, edit=True, draft=draft)
             return True
         if unattended:
             raise Problem(f"{key} — {error}")
@@ -407,7 +432,7 @@ def review(a, root, version, adding, bundle=None):
     return keys
 
 
-def wizard(a, root, version, adding, unattended, bundle=None):
+def wizard(a, root, version, adding, unattended, bundle=None, draft=None):
     if unattended and not a.get(MODE):
         print("attention  No certificate mode supplied. Using internal TLS for labs. Browsers will warn.")
         a[MODE] = "internal"
@@ -415,7 +440,7 @@ def wizard(a, root, version, adding, unattended, bundle=None):
         if relevant(key, a):
             if key in SECTIONS and not unattended:
                 print("\n" + SECTIONS[key])
-            ask(key, a, unattended)
+            ask(key, a, unattended, draft=draft)
             if not unattended and (key == HTTPS or (key == EXTERNAL and a[key])):
                 redirects(a)
     guest.check_dns(a[HOST])
@@ -433,7 +458,7 @@ def wizard(a, root, version, adding, unattended, bundle=None):
         action = "install" if unattended else input("Type install to continue, an item number to edit it, or cancel: ").lower().strip()
         # Enter alone must not throw away everything that was typed.
         while not unattended and not action:
-            action = input("Nothing changed yet. Type install, an item number or cancel: ").lower().strip()
+            action = input("Type install, an item number or cancel: ").lower().strip()
         if action == "cancel":
             return False
         if action == "install" and not invalid:
@@ -444,10 +469,10 @@ def wizard(a, root, version, adding, unattended, bundle=None):
             continue
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
-            ask(key, a, False, True)
+            ask(key, a, False, True, draft=draft)
             if key == HOST:
                 guest.check_dns(a[HOST])
             if key == MODE:
                 for dependent in (CERT, PRIVATE, PFX, PASS):
                     if relevant(dependent, a) and dependent not in a:
-                        ask(dependent, a, False)
+                        ask(dependent, a, False, draft=draft)
