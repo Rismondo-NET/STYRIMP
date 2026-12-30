@@ -85,6 +85,9 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
     assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), width + "px inventory overflow")
   }
+  // The planner of due subscriptions has its own columns. Back to the ordinary list.
+  await visit(page)
+  await count(50)
   await button("Columns")
   await change('select[aria-label="Add column"]', "billing")
   await click('[aria-label="Move up Billing"]')
@@ -98,7 +101,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   // The widest a column may grow still leaves every other column in place.
   await resize(1280)
   const headers = 'document.querySelectorAll("thead th").length'
-  await wait('[...document.querySelectorAll("thead th")].some(th => th.innerText === "Renewal")')
+  await wait('[...document.querySelectorAll("thead th")].some(th => th.innerText === "Current term")')
   const before = await evaluate(headers)
   for (let i = 0; i < 40; i++) await evaluate(`document.querySelector("[role=separator]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))`)
   assert.equal(await evaluate(headers), before)
@@ -280,6 +283,35 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait('document.activeElement.matches("tbody button[aria-haspopup=dialog]")')
   assert.equal(await evaluate("scrollY"), beforeApproval)
   await wait('document.body.innerText.includes("150 of 2000 requests loaded")')
+  // A slow machine commits the refreshed rows long after the next frame. Position and focus follow the commit, not a timer.
+  await evaluate("window.frame = window.requestAnimationFrame; window.requestAnimationFrame = cb => { Promise.resolve().then(() => cb(performance.now())); return 0 }")
+  await send("Emulation.setCPUThrottlingRate", { rate: 20 })
+  await evaluate(entry(110) + '.scrollIntoView({block:"center"})')
+  await evaluate(entry(110) + '.closest("tr").querySelector("td:nth-child(4) button:last-child").focus()')
+  const beforeSlowApproval = await evaluate("scrollY")
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+  await wait('document.body.innerText.includes("Request approved.")')
+  await wait('document.activeElement.matches("tbody button[aria-haspopup=dialog]")')
+  await new Promise(resolve => setTimeout(resolve, 800))
+  await send("Emulation.setCPUThrottlingRate", { rate: 1 })
+  await evaluate("window.requestAnimationFrame = window.frame")
+  assert.equal(await evaluate("scrollY"), beforeSlowApproval)
+  assert.ok(await evaluate('document.activeElement.matches("tbody button[aria-haspopup=dialog]")'))
+  // A refused or conflicting decision keeps the focus on the row and the place on the page.
+  for (const [state, message] of [["decision-denied", "You can no longer change this request."], ["decision-conflict", "This request changed. Check its current status"]]) {
+    await visit("admin-orders?customerId=all&state=" + state)
+    await count(50)
+    await evaluate(entry(30) + '.scrollIntoView({block:"center"})')
+    await evaluate(entry(30) + '.closest("tr").querySelector("td:nth-child(4) button:last-child").focus()')
+    const before = await evaluate("scrollY")
+    assert.ok(before > 0)
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+    await wait(`document.body.innerText.includes("${message}")`)
+    await wait(`document.activeElement === ${entry(30)}`)
+    if (state === "decision-conflict") assert.equal(await evaluate("scrollY"), before)
+  }
+  await visit("admin-orders?customerId=all&state=inventory")
+  await count(50)
   // Capture the fictional CSV before the browser saves it. Column order includes folded fields.
   await evaluate("scrollTo(0,0)")
   await button("Columns")

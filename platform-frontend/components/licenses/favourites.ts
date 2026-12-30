@@ -6,8 +6,12 @@ export type SaveResult = { ok: true } | { ok: false; message?: string }
 export type FavouriteTransport = {
   /** `null` when the list could not be read. */
   load(signal: AbortSignal): Promise<FavouriteRef[] | null>
+  /** Saved offers that have left the price list. They still count toward the limit. `null` when they could not be read. */
+  loadUnavailable?(signal: AbortSignal): Promise<FavouriteRef[] | null>
   save(ref: FavouriteRef, favourite: boolean): Promise<SaveResult>
 }
+/** The most offers one person can keep for one customer. The server enforces it. */
+export const favouriteLimit = 200
 export type FavouriteChange = { favourites: ReadonlySet<string>; failure?: { ref: FavouriteRef; favourite: boolean; message?: string } }
 
 export const favouriteKey = (ref: FavouriteRef) => `${ref.productId}:${ref.skuId}`
@@ -20,19 +24,21 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" 
 
 /** The real transport. A 400 or 409 carries a plain message from the server that is safe to show. */
 export function liveFavourites(path: string, request: Fetch = (input, init) => fetch(input, init)): FavouriteTransport {
+  async function read(address: string, signal: AbortSignal) {
+    try {
+      const response = await request(address, { cache: "no-store", signal })
+      if (!response.ok) return null
+      const data = await response.json() as { items?: unknown }
+      if (!Array.isArray(data?.items)) return null
+      const refs = data.items.filter((item): item is FavouriteRef => typeof item?.productId === "string" && typeof item?.skuId === "string")
+      return refs.length === data.items.length ? refs : null
+    } catch {
+      return null
+    }
+  }
   return {
-    async load(signal) {
-      try {
-        const response = await request(path, { cache: "no-store", signal })
-        if (!response.ok) return null
-        const data = await response.json() as { items?: unknown }
-        if (!Array.isArray(data?.items)) return null
-        const refs = data.items.filter((item): item is FavouriteRef => typeof item?.productId === "string" && typeof item?.skuId === "string")
-        return refs.length === data.items.length ? refs : null
-      } catch {
-        return null
-      }
-    },
+    load: signal => read(path, signal),
+    loadUnavailable: signal => read(path + "?view=unavailable", signal),
     async save(ref, favourite) {
       try {
         const response = await request(path, {
@@ -126,4 +132,40 @@ export function answerFor<T extends { scope: string; attempt: number }>(answer: 
 /** The message under the filters after a write failed. The server's own plain message wins. */
 export function failureMessage(title: string, favourite: boolean, message?: string) {
   return message || `Could not ${favourite ? "add" : "remove"} ${title} ${favourite ? "to" : "from"} favourites. Your list is unchanged. Try again.`
+}
+
+export type Removal = { removed: FavouriteRef[]; failed: FavouriteRef[]; message?: string }
+
+/** Takes several saved offers off the list one by one. Every failure is collected, so a later success never hides an earlier one. */
+export async function removeAll(save: FavouriteTransport["save"], refs: readonly FavouriteRef[], onRemoved?: (ref: FavouriteRef) => void): Promise<Removal> {
+  const result: Removal = { removed: [], failed: [] }
+  for (const ref of refs) {
+    let answer: SaveResult
+    try {
+      answer = await save(ref, false)
+    } catch {
+      answer = { ok: false }
+    }
+    if (answer.ok) {
+      result.removed.push(ref)
+      onRemoved?.(ref)
+    } else {
+      result.failed.push(ref)
+      result.message ??= answer.message
+    }
+  }
+  return result
+}
+
+/** One sentence for the whole run, or nothing when everything was removed. It never says "unchanged" when something was removed. */
+export function removalFailure({ removed, failed, message }: Removal) {
+  if (!failed.length) return undefined
+  const total = removed.length + failed.length
+  if (!removed.length) return total === 1 ? message : `Could not remove ${total === 2 ? "either of the two" : `any of the ${total}`} favourites. Your list is unchanged. Try again.${message ? " " + message : ""}`
+  return `Removed ${removed.length} of ${total}. ${failed.length === 1 ? "The other one is" : `The other ${failed.length} are`} still saved. Try again.${message ? " " + message : ""}`
+}
+
+/** The status line after a run, naming what was removed. */
+export function removalNotice(removed: number) {
+  return removed === 1 ? "Removed from favourites." : `Removed ${removed} favourites.`
 }

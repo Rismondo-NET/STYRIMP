@@ -244,6 +244,7 @@ public class FakePartnerCenter : DispatchProxy
     /// <summary>By Partner Center customer ID. A customer without an entry gets a provider failure.</summary>
     public Dictionary<string, IReadOnlyCollection<PartnerCenterSubscriptionResult>> Subscriptions { get; } = [];
     public Dictionary<string, Func<Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>>>> OnSubscriptions { get; } = [];
+    public Dictionary<(string Customer, Guid Subscription), Func<SubscriptionDetails>> SubscriptionDetailsById { get; } = [];
     public Dictionary<(string Customer, Guid Subscription), Func<RefundableQuantity?>> SeatReports { get; } = [];
     public Dictionary<(string Customer, Guid Plan), Func<IReadOnlyCollection<PartnerCenterAzureEntitlement>>> AzureEntitlements { get; } = [];
     public Dictionary<string, PartnerCenterDeviceBatchResult> Batches { get; } = [];
@@ -258,7 +259,9 @@ public class FakePartnerCenter : DispatchProxy
         {
             nameof(IPartnerCenterAdapter.GetCustomersAsync) => Customers!((CancellationToken)args![0]!),
             nameof(IPartnerCenterAdapter.GetCustomerByTenantAsync) => Task.FromResult(Tenants.GetValueOrDefault((string)args![0]!) ?? new PartnerCenterCustomerResult()),
-            nameof(IPartnerCenterAdapter.GetRefundableQuantityAsync) => Task.FromResult(SeatReports[((string)args![0]!, (Guid)args[1]!)]()),
+            nameof(IPartnerCenterAdapter.GetSubscriptionDetailsAsync) => Task.FromResult(
+                SubscriptionDetailsById.TryGetValue(((string)args![0]!, (Guid)args[1]!), out var read) ? read()
+                    : new SubscriptionDetails(SeatReports[((string)args[0]!, (Guid)args[1]!)](), EndOfTerm.Unknown)),
             nameof(IPartnerCenterAdapter.GetAzureEntitlementsAsync) => Task.FromResult(AzureEntitlements[((string)args![0]!, (Guid)args[1]!)]()),
             nameof(IPartnerCenterAdapter.GetDeviceBatchesAsync) => GetDeviceBatchesAsync((string)args![0]!),
             nameof(IPartnerCenterAdapter.GetBatchDevicesAsync) => Task.FromResult(Devices.GetValueOrDefault((string)args![0]!) ?? [new() { Id = "device", HardwareHash = "hash" }]),

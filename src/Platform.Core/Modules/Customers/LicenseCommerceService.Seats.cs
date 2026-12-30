@@ -9,7 +9,7 @@ namespace Platform.Core.Modules.Customers;
 public sealed partial class LicenseCommerceService
 {
     // Match the catalogue's numeric SKU normalization. An ambiguous offer is never a match.
-    private static string? SeatKey(LicenseSubscription item)
+    internal static string? SeatKey(LicenseSubscription item)
     {
         static string Normalize(string value) => value.All(char.IsAsciiDigit) && value.Length != 0
             ? value.TrimStart('0').PadLeft(1, '0') : value.ToUpperInvariant();
@@ -22,8 +22,22 @@ public sealed partial class LicenseCommerceService
             {
                 using var doc = JsonDocument.Parse(item.RawPayload);
                 if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-                if (doc.RootElement.TryGetProperty("productId", out var id) && id.ValueKind == JsonValueKind.String)
-                    product = id.GetString()?.Trim();
+                // An identifier that is present must be readable, and every SKU must name the same one.
+                if (doc.RootElement.TryGetProperty("productId", out var id) && id.ValueKind != JsonValueKind.Null)
+                {
+                    if (id.ValueKind != JsonValueKind.String) return null;
+                    product = id.GetString()!.Trim();
+                }
+                foreach (var path in new[] { new[] { "offerId", "sku", "id" }, ["skuId"], ["sku", "id"] })
+                {
+                    var value = doc.RootElement;
+                    if (!path.All(part => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(part, out value)) ||
+                        value.ValueKind == JsonValueKind.Null) continue;
+                    if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return null;
+                    var supplied = value.ToString().Trim();
+                    if (sku != null && Normalize(sku) != Normalize(supplied)) return null;
+                    sku = supplied;
+                }
             }
             catch (JsonException) { return null; }
         }

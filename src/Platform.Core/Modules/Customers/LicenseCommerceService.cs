@@ -18,7 +18,7 @@ public sealed partial class LicenseCommerceService(
     Microsoft.Extensions.Logging.ILogger<LicenseCommerceService> logger,
     TimeProvider? clock = null) : ILicenseCommerceService
 {
-    public async Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, bool staff, CancellationToken cancellationToken = default)
     {
         var rows = await LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, canOpenAzure)
             .AsNoTracking()
@@ -26,7 +26,7 @@ public sealed partial class LicenseCommerceService(
             .OrderByDescending(item => item.LastSeenAt)
             .ThenBy(item => item.FriendlyName)
             .ToListAsync(cancellationToken);
-        return await SubscriptionSummariesAsync(customerId, rows, cancellationToken);
+        return await SubscriptionSummariesAsync(customerId, rows, cancellationToken, staff);
     }
 
     private IQueryable<LicenseCommerceAction> OpenLicenseRequests(Guid customerId) =>
@@ -34,23 +34,44 @@ public sealed partial class LicenseCommerceService(
             a.CustomerId == customerId && a.PartnerCenterSubscriptionId != null &&
             a.Status != "executed" && a.Status != "cancelled" && a.Status != "rejected" && a.Status != "failed");
 
+    private const string CustomerRenewalIssue = "Ask your partner to check this subscription.";
+
     private async Task<LicenseSubscriptionSummaryItem[]> SubscriptionSummariesAsync(Guid customerId,
-        IEnumerable<LicenseSubscription> items, CancellationToken token)
+        IEnumerable<LicenseSubscription> items, CancellationToken token, bool staff, bool planner = false)
     {
+        planner = staff && planner;
         var customer = await dbContext.Customers.Where(c => c.Id == customerId)
-            .Select(c => new { c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
-        var blocked = (await OpenLicenseRequests(customerId).Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(token))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Select(c => new { c.Status, c.PartnerCenterId, c.TenantId, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
+        var open = (await OpenLicenseRequests(customerId).Select(a => new { a.PartnerCenterSubscriptionId, a.Id, a.CreatedAt })
+            .ToListAsync(token)).ToLookup(a => a.PartnerCenterSubscriptionId!, PartnerCenterAdapter.SubscriptionIdComparer.Instance);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
-        return items.Select(item => SubscriptionSummary(item, RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt,
-            now, blocked.Contains(item.PartnerCenterSubscriptionId), customer.LicensesCommerceMode))).ToArray();
+        var history = planner ? await LastMonthAsync(customerId, now, token) : null;
+        return items.Select(item =>
+        {
+            var requests = open[item.PartnerCenterSubscriptionId];
+            var option = RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt, now, requests.Any(), customer.LicensesCommerceMode);
+            RenewalPlan? plan = null;
+            if (planner || option.Possible || option.CancellationPossible)
+            {
+                var (stale, issue) = CheckRenewal(item, customer.LicensesLastSyncSuccessAt, now, customer.PartnerCenterId, customer.TenantId);
+                var active = customer.Status == "active";
+                if (!active) issue = requests.Any() ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer.";
+                if (issue != null && (option.Possible || option.CancellationPossible))
+                    option = new(false, option.Date, staff ? issue : CustomerRenewalIssue);
+                if (planner)
+                    plan = new(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
+                        active ? requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id : null, stale, issue, customer.LicensesLastSyncSuccessAt);
+            }
+            return SubscriptionSummary(item, option, plan);
+        }).ToArray();
     }
 
-    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option)
+    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option, RenewalPlan? plan)
     {
         var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
         return new LicenseSubscriptionSummaryItem
         {
+            RenewalPlan = plan,
             RenewalRequest = option,
             TermEnd = dates.TermEnd,
             NoEndDate = dates.NoEndDate,
@@ -83,11 +104,14 @@ public sealed partial class LicenseCommerceService(
         // Recheck each customer when its turn arrives, and again under the lock before storing a result.
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
         var now = DateTimeOffset.UtcNow;
+        now = now.AddTicks(-(now.Ticks % 10)); // Use PostgreSQL precision in the request metadata too.
 
         IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions;
+        HashSet<string> returnedIds;
         try
         {
             subscriptions = await partnerCenterAdapter.Value.GetSubscriptionsAsync(customer.PartnerCenterId, cancellationToken);
+            returnedIds = PartnerCenterAdapter.SubscriptionIds(subscriptions);
         }
         catch (Exception ex) when (PartnerCenterFailure.Is(ex, cancellationToken))
         {
@@ -130,11 +154,14 @@ public sealed partial class LicenseCommerceService(
         }
 
         customer.LicensesLastSyncAttemptAt = now;
-        var existing = await dbContext.LicenseSubscriptions
+        // Two stored spellings of one GUID can exist from an earlier version. The one seen last continues.
+        var rows = await dbContext.LicenseSubscriptions
             .Where(item => item.CustomerId == customerId)
-            .ToDictionaryAsync(item => item.PartnerCenterSubscriptionId, StringComparer.OrdinalIgnoreCase, cancellationToken);
+            .OrderBy(item => item.LastSeenAt).ThenBy(item => item.Id).ToListAsync(cancellationToken);
+        var existing = new Dictionary<string, LicenseSubscription>(PartnerCenterAdapter.SubscriptionIdComparer.Instance);
+        foreach (var row in rows) existing[row.PartnerCenterSubscriptionId] = row;
 
-        foreach (var stored in existing.Values.Where(item => item.CommitmentEndAt == null))
+        foreach (var stored in rows.Where(item => item.CommitmentEndAt == null))
             stored.CommitmentEndAt = SubscriptionDates.StoredEnd(stored.RawPayload);
 
         var changed = false;
@@ -176,9 +203,9 @@ public sealed partial class LicenseCommerceService(
         }
 
         // The answer is complete, so a stored subscription that is not in it is no longer current.
-        var returnedIds = subscriptions.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var missing = existing.Values
-            .Where(item => !returnedIds.Contains(item.PartnerCenterSubscriptionId) && !LicenseRequestPolicy.IsNoLongerListed(item.Status))
+        var missing = rows
+            .Where(item => (existing[item.PartnerCenterSubscriptionId] != item || !returnedIds.Contains(item.PartnerCenterSubscriptionId)) &&
+                !LicenseRequestPolicy.IsNoLongerListed(item.Status))
             .ToArray();
         foreach (var entity in missing)
         {
@@ -186,6 +213,7 @@ public sealed partial class LicenseCommerceService(
             entity.UpdatedAt = now;
         }
 
+        var previousSync = customer.LicensesLastSyncSuccessAt;
         customer.LicensesLastSyncSuccessAt = now;
         customer.LicensesLastSyncStatus = "success";
         var previousNote = customer.LicensesLastSyncError;
@@ -202,6 +230,7 @@ public sealed partial class LicenseCommerceService(
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);
+        await RecordChangesAsync(customer, rows, previousSync, now, transaction, cancellationToken);
         // The customer lock excludes concurrent renewal decisions. Capture drift even if the
         // next successful inventory returns to the original values before the hourly job.
         var renewals = await RenewalWorkflow.Open(dbContext).Where(a => a.CustomerId == customerId && a.RenewalReviewAt == null)
@@ -359,7 +388,8 @@ public sealed partial class LicenseCommerceService(
                     subscription.SkuPartNumber,
                     subscription.OfferId,
                     subscription.IsAzurePlan,
-                    subscription.LastSeenAt
+                    subscription.LastSeenAt,
+                    Synced = customer.LicensesLastSyncSuccessAt
                 })
             .OrderBy(item => item.CustomerName)
             .ThenBy(item => item.FriendlyName)
@@ -369,7 +399,8 @@ public sealed partial class LicenseCommerceService(
         builder.AppendLine("customer_name,tenant_id,subscription_id,product_offer_name,quantity,status,billing_cycle,term_duration,auto_renew,commitment_end_date,is_azure_plan,last_synced,cancellation_allowed_until_date");
 
         var needle = search?.Trim();
-        var today = SubscriptionDates.LocalDate(DateTimeOffset.UtcNow);
+        var exportedAt = DateTimeOffset.UtcNow;
+        var today = SubscriptionDates.LocalDate(exportedAt);
         var exported = 0;
         var customers = new HashSet<Guid>();
         foreach (var row in rows)
@@ -380,8 +411,16 @@ public sealed partial class LicenseCommerceService(
             if (!string.IsNullOrEmpty(needle) &&
                 !$"{row.FriendlyName} {row.SkuPartNumber} {row.OfferId}".Contains(needle, StringComparison.OrdinalIgnoreCase))
                 continue;
+            // Only active subscriptions that the last complete sync saw, of a customer whose sync is recent, have a window that can be read as
+            // open. The same rule as the list and Overview, and the dates of anything else are not read.
+            if (renewal == ReturnWindows.Filter && (!ReturnWindows.Counts(row.Status) || !ReturnWindows.Fresh(row.Synced, exportedAt) || row.LastSeenAt != row.Synced))
+                continue;
             var dates = SubscriptionDates.Read(row.RawPayload, row.CommitmentEndAt);
-            if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
+            if (renewal == ReturnWindows.Filter)
+            {
+                if (!ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, exportedAt)) continue;
+            }
+            else if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
                 !dates.Matches(renewal, row.AutoRenewEnabled, row.TermDuration, today))) continue;
             customers.Add(row.CustomerId);
             exported++;

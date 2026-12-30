@@ -61,12 +61,20 @@ public static class AttentionRoutes
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
             var identities = await SignInAccounts.IdentitiesAsync(db, token);
             var dependent = admin ? await SignInAccounts.DependentCustomersAsync(db, identities, missingApp, token) : [];
+            // Exact Partner.Admin only. Customers, device operators and other spellings of the role get no return windows.
+            // One statement reads the windows together with the sync they belong to.
+            var windows = !admin || !partner || !seesLicenses ? null
+                : await ReturnWindows.ReadStoredAsync(db, subscriptions.Select(s => s.Id), customerId, readAt, token);
             var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
                     (customerId == null || a.CustomerId == customerId) &&
                     (a.Status == "renewal_pending" || a.Status == "renewal_approved") &&
                     (a.RenewalReviewAt != null || a.RenewalDate <= today.AddDays(7)))
                 .Select(a => new { a.CustomerId, Date = a.RenewalDate!.Value, Review = a.RenewalReviewAt != null || a.RenewalDate < today, a.UpdatedAt })
                 .ToListAsync(token)).ToLookup(r => r.CustomerId);
+            var differences = !admin || !partner || !seesLicenses ? null : (await requests.Where(a => a.Status == "executed" &&
+                    (customerId == null || a.CustomerId == customerId) && a.Metadata != null &&
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}"""))
+                .Select(a => new { a.CustomerId, a.Id }).ToListAsync(token)).ToLookup(a => a.CustomerId, a => a.Id);
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -129,9 +137,9 @@ public static class AttentionRoutes
                 var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
                 // The end day is part of the key, so an alert silenced this year returns for the next term.
                 var due = licenses?.Subscriptions.Where(s => !s.Suspended)
-                    .Select(s => (s.Id, Renews: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
-                    .Where(s => s.Dates.Matches(s.Renews ? "renewing" : "ending", s.Renews, s.TermDuration, today))
-                    .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
+                    .Select(s => (s.Id, AutoRenew: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
+                    .Where(s => s.Dates.Matches(s.AutoRenew ? "renewing" : "ending", s.AutoRenew, s.TermDuration, today))
+                    .Select(s => (s.AutoRenew, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
                     row.Id, row.Name, row.Status, row.SignInUnavailable, formerGuestsOnly = dependent.Contains(row.Id), row.OldestPendingAt, row.AzureRequests, row.Devices,
@@ -139,6 +147,7 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
+                        DifferingRequestIds = differences?[row.Id].ToArray(),
                         Renewals = renewals == null ? null : new
                         {
                             DueSoon = renewals[row.Id].Count(r => !r.Review && r.Date > today),
@@ -147,10 +156,13 @@ public static class AttentionRoutes
                             NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
                             NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
                         },
+                        // Only an active customer with automatic sync on has windows that the sync keeps current.
+                        ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active" && !licenses.SyncPaused && licenses.LicensesSyncEnabled,
+                            windows.GetValueOrDefault(row.Id), readAt),
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
-                        EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),
-                        RenewingKeys = due!.Where(s => s.Renews).Select(s => s.Key)
+                        EndingKeys = due!.Where(s => !s.AutoRenew).Select(s => s.Key),
+                        RenewingKeys = due!.Where(s => s.AutoRenew).Select(s => s.Key)
                     }
                 };
             }).ToArray();

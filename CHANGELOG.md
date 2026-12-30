@@ -16,6 +16,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Renewal planner.** Partner administrators can filter Subscriptions by the next 30, 60 or 90 days, compare active seats with last month, check scheduled changes and open requests, and record a renewal request.
+- **Approved license changes.** Orders shows staff when Partner Center already shows the requested seat count or status. Staff check the value and time before marking the request completed.
+- **Completed license changes.** Orders checks completed requests against Partner Center. Staff can compare the observed value with the request and see differences in Overview. Completion stays manual.
+- **End of term.** Partner administrators can open a subscription to check the scheduled action and returnable seats. Both portals now show auto-renew off without assuming the subscription will stop. You can request cancellation at renewal even with auto-renew off. Orders shows when the schedule last matched. After renewal, STYRIMP waits for a sync showing the requested new term or deletion of the original term. It keeps checking disabled and expired subscriptions. A subscription still active the day after a scheduled cancellation appears in Overview until a check matches. Renewal reminders stop when licenses or license sync is off.
 - **First installation.** Run `sudo ./deploy/install.sh --prepare` to check the VM and print the exact Web addresses for app registration. Setup then asks only for the address, the certificate and the two apps, and fills in the usual defaults. If it is interrupted, run it again to keep your non-secret answers or start over.
 - **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
 - **Billed cost per customer.** **Billing > Microsoft invoices > Billed cost** compares what Microsoft billed you for one customer in two months, per product and SKU: amount, quantity and difference, with a total per currency. It uses only imported, verified invoice lines. A month without a verified invoice says No data instead of zero, currencies are never added, and yearly or three-year charges billed up front are kept apart from monthly charges. Partner administrators only.
@@ -26,6 +30,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
+- **Return windows.** Overview names subscriptions whose cancellation window closes within 48 hours, nearest first, with the deadline in Vienna time and the time of the last sync. **Licenses > Subscriptions** has the filter **Return window open** for all open windows. Neither says how many seats can be returned: prepare a change to read that from Microsoft. Data older than 48 hours asks for a sync instead. Partner administrators only. The update changes no stored data.
 - **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
 
 ### Changed
@@ -36,13 +41,20 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Enter no longer discards your setup answers.** At the last question of the guided setup, Enter asks again, and only `cancel` ends it. Declining Docker returns to the summary. The README leads from the check to the first sign-in.
 - **Azure usage and Microsoft invoices from newer storage addresses.** STYRIMP now also accepts the Data Lake and DNS zone addresses that Microsoft documents for its storage. Every other address is still refused. A refusal now tells a wrong host, a malformed address and a missing access key apart, without showing the address: for Azure usage in the support line, for Microsoft invoices in the detail of the audit record in the database.
 
+### Fixed
+
+- **Column headers stay whole.** A header such as Devices no longer breaks inside the word on a narrow screen or with a wide font. Each column is at least as wide as its longest header word, and the resize handle is easier to grab.
+- **Change requests after a refused action.** When a change is refused, for example because the customer was suspended in the meantime, the page stays and shows the reason above the list. The page is replaced only when the list itself cannot be read.
+- **Old favourites can be removed.** Favourite licenses that had left the price list still counted toward the limit of 200 but were hidden. They are now listed under the filters, and each one can be removed, or all at once.
+- **Clearer device import errors.** When a CSV file has a column that is not supported or appears twice, the message names the column.
+- **Better names for assistive technology.** The account menu is announced as a group called Account, and the Azure cost tables are named by what they list instead of by a single word such as Date.
+- **Links are easier to hit.** Text links in lists and activity are at least 24 pixels tall to point at.
+- **The request list keeps its place after you approve.** On a slow computer the list could jump to the top and the focus could land on another row. Scroll position and focus now return once the refreshed rows are shown.
+- **Partner Center asking to wait no longer keeps you waiting for hours.** A page you have open now waits at most 10 seconds in all for Partner Center to be ready, however many retries or pages it needs, and gives up after four minutes at the latest. When Partner Center asks for a longer pause, STYRIMP says so at once, for example "Partner Center is busy. Try again in about 2 minutes.", and sends nothing more before that time. This includes sign-in and adding a customer, which showed a general failure before. The buttons to try again stay locked and show the time until it passes. Automatic syncs and device operations behave as before.
+
 ### Prepare for the next update
 
 - **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.
-
-### Fixed
-
-- **Partner Center asking to wait no longer keeps you waiting for hours.** A page you have open now waits at most 10 seconds in all for Partner Center to be ready, however many retries or pages it needs, and gives up after four minutes at the latest. When Partner Center asks for a longer pause, STYRIMP says so at once, for example "Partner Center is busy. Try again in about 2 minutes.", and sends nothing more before that time. This includes sign-in and adding a customer, which showed a general failure before. The buttons to try again stay locked and show the time until it passes. Automatic syncs and device operations behave as before.
 
 ## 0.4.18 · 30.12.2026
 

@@ -53,6 +53,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
   const keys = new Map<string, ChangeRequest>()
   let reads = 0
   let lost = state === "retry"
+  let lostAccess = false
   const reply = (status: number, message?: string) => message ? Response.json({ message }, { status }) : new Response(null, { status })
 
   return async (path, init) => {
@@ -60,6 +61,11 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     const method = init?.method ?? "GET"
     const parts = url.pathname.split("/").filter(Boolean)
     if (state === "denied" && method === "GET" && reads++ > 0) return reply(403)
+    // Access ends with the first change: the action is refused and the list cannot be read afterwards.
+    if (state === "action-lost") {
+      if (method !== "GET") lostAccess = true
+      if (lostAccess) return reply(403, method === "GET" ? undefined : "Your access to this customer has ended.")
+    }
     if (state === "error" && method === "GET") return reply(503)
     if (method === "GET" && url.pathname.endsWith("/products")) return Response.json(state === "no-products" ? [] : products)
     if (method === "GET") {
@@ -96,6 +102,8 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
       if (lost) { lost = false; return reply(503) }
       return Response.json({ id: row.id, status: row.status })
     }
+    // The customer was suspended after the list was read: reading still works, every change is refused with the server's reason.
+    if (state === "action-denied" && method !== "GET") return reply(403, "This customer is suspended. Ask your partner administrator to reactivate it before changing requests.")
     const id = parts.at(-1) === "withdraw" || parts.at(-1) === "decision" || parts.at(-1) === "complete" ? parts.at(-2) : parts.at(-1)
     const row = rows.find(item => item.id === id)
     if (!row) return reply(404, "Request not found. Refresh the list.")

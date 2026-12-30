@@ -109,6 +109,47 @@ public sealed class LicenseOperationsTests(DatabaseFactory host) : IClassFixture
     }
 
     [Fact]
+    public async Task Duplicate_subscription_ids_cannot_overwrite_the_last_good_inventory()
+    {
+        var user = await host.AddCustomerAsync();
+        var id = user.Customer.Id;
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = id, PartnerCenterSubscriptionId = "one", Status = "suspended" });
+            return db.SaveChangesAsync(Token);
+        });
+        host.PartnerCenter.Subscriptions[user.Customer.PartnerCenterId] =
+            [new() { Id = "one", Status = "active" }, new() { Id = "ONE", Status = "deleted" }];
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<ILicenseCommerceService>();
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => service.SyncSubscriptionsAsync(id, null, Token));
+        Assert.Equal("suspended", await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id)
+            .Select(s => s.Status).SingleAsync(Token)));
+    }
+
+    [Fact]
+    public async Task A_GUID_in_another_format_updates_the_stored_subscription()
+    {
+        var user = await host.AddCustomerAsync();
+        var customer = user.Customer.Id;
+        var guid = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.AddRange(
+                new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = guid.ToString(), Status = "not_returned", LastSeenAt = now.AddDays(-1) },
+                new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = guid.ToString("B"), Status = "active", LastSeenAt = now.AddDays(-9) });
+            return db.SaveChangesAsync(Token);
+        });
+        host.PartnerCenter.Subscriptions[user.Customer.PartnerCenterId] = [new() { Id = guid.ToString("N"), Status = "active", RawPayload = "{}" }];
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ILicenseCommerceService>().SyncSubscriptionsAsync(customer, null, Token);
+        var rows = await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == customer)
+            .ToDictionaryAsync(s => s.PartnerCenterSubscriptionId, s => s.Status, Token));
+        Assert.Equal(new Dictionary<string, string?> { [guid.ToString()] = "active", [guid.ToString("B")] = "not_returned" }, rows);
+    }
+
+    [Fact]
     public async Task Scheduled_sync_continues_after_throttling_and_rechecks_eligibility()
     {
         var first = await host.AddCustomerAsync(configure: c => c.Name = "A");

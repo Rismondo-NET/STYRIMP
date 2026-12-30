@@ -2,11 +2,24 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { buildOverview } from "./overview.ts"
 import { storedAttention } from "./overview-attention.ts"
-import { draftChanges, draftSeen, seatChange, seenAfterEdit, renewalChoice, renewalDay, renewalFacts, renewalNextStep, renewalStateLabels } from "./renewal-requests.ts"
+import { verificationLabel, draftChanges, draftSeen, seatChange, seenAfterEdit, renewalChoice, renewalDay, renewalFacts, renewalNextStep, renewalStateLabels } from "./renewal-requests.ts"
 import { requestBody, submitLicenseRequests } from "./license-requests.ts"
 
 const possible = { quantity: 10, renewalRequest: { possible: true, date: "2027-03-14", reason: null } }
 const blocked = { quantity: 10, renewalRequest: { possible: false, date: null, reason: "Automatic renewal is off." } }
+
+test("only staff see verification details and customers see an explicit confirmation", () => {
+  for (const [state, label] of Object.entries({ confirmed: "Confirmed by Partner Center", pending: "Not visible yet", differs: "Differs", uncheckable: "Cannot be checked" })) {
+    const row = { status: "executed", verification: { state, observed: "private" } }
+    assert.equal(verificationLabel(row, true), label)
+    assert.equal(verificationLabel(row, false), null)
+    assert.equal(verificationLabel({ ...row, status: "approved" }, true), null)
+  }
+  const observed = { status: "executed", verification: { state: "pending", matchesAtLastCheck: true, readAt: "2026-12-30T12:00:00Z" } }
+  assert.equal(verificationLabel(observed, true), "Matches at last check")
+  assert.equal(verificationLabel(observed, false), null)
+  assert.equal(verificationLabel({ status: "executed", confirmedByMicrosoft: true }, false), "Confirmed by Microsoft")
+})
 
 test("a renewal date is a calendar day and reads the same everywhere", () => {
   assert.equal(renewalDay("2027-03-14"), "14.03.2027")
@@ -31,6 +44,17 @@ test("when the renewal is not possible the reason is shown and nothing is reques
   assert.equal(renewalChoice("change_quantity", "12", blocked).reason, null)
   for (const item of [undefined, { quantity: 10 }, { quantity: 10, renewalRequest: { possible: true, date: null, reason: null } }])
     assert.equal(renewalChoice("cancel", "10", item, "renewal").offered, false)
+})
+
+test("auto-renew off can allow cancellation alone, and staff confirm it without a rejection warning", () => {
+  const item = { quantity: 10, renewalRequest: { ...blocked.renewalRequest, date: "2027-03-14", cancellationPossible: true } }
+  assert.equal(renewalChoice("cancel", "10", item, "renewal").atRenewal, true)
+  assert.equal(renewalChoice("change_quantity", "8", item, "renewal").offered, false)
+  const request = { state: "approved", status: "renewal_approved", confirmCancellation: true }
+  const step = renewalNextStep({ ...request, admin: true })
+  assert.match(step, /Auto-renew is off.*Cancel.*Mark as scheduled.*note/)
+  assert.doesNotMatch(step, /reject|withdraw/)
+  assert.doesNotMatch(renewalNextStep({ ...request, admin: false }), /Auto-renew|Cancel/)
 })
 
 test("a request at renewal carries the date the person saw, and a request now carries nothing", async () => {

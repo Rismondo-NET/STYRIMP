@@ -1,5 +1,5 @@
 import { matchesRenewal, termKey } from "./subscription-dates.ts"
-import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync } from "./overview-attention.ts"
+import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync, type ReturnWindows } from "./overview-attention.ts"
 import { findCatalogOfferByAction, isAzurePlanSubscription } from "../components/licenses/catalog.ts"
 import type { OverviewDevices } from "../types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
@@ -38,7 +38,11 @@ export type OverviewInput = {
   updateVersion?: string | null
   customerStatus?: string | null
   licenseSync?: LicenseSync | null
+  /** Return windows of this customer. Only partner administrators receive them, from the scoped alert summary. */
+  returnWindows?: ReturnWindows | null
   readAt?: string
+  /** The customer whose alerts these are. License alerts carry it in their id. */
+  scopeId?: string | null
   devices: Result<OverviewDevices>
   subscriptions: Result<LicenseSubscriptionSummaryItem[]>
   requests: Result<LicenseCommerceActionSummary[]>
@@ -168,7 +172,10 @@ export function buildOverview(input: OverviewInput): Overview {
     toOrder, approved,
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
     newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)),
-    ...(partnerAdmin && !inactive && { renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()) }) }
+    ...(partnerAdmin && !inactive && {
+      differingRequestIds: requests?.filter(row => row.status === "executed" && row.verification?.state === "differs").map(row => row.id),
+      renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()),
+    }) }
 
   const off = (module: string, ...keys: string[]) => {
     const local = keys.some(key => input.disabledModules?.includes(key))
@@ -222,14 +229,14 @@ export function buildOverview(input: OverviewInput): Overview {
     licenses: licensesEnabled ? {
       ...sync, hasSubscriptions: Boolean(all?.length),
       suspended: all && !input.subscriptions.error ? suspended.length : null,
-      endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"),
+      endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"), returnWindows: input.returnWindows,
       suspendedIds: suspended.map((item) => item.partnerCenterSubscriptionId),
       names: suspended.slice(0, 2).map((item) => item.friendlyName || item.skuPartNumber || "unnamed"),
       ...requestCounts,
     } : null,
     azureRequests: !licensesEnabled && azureEnabled ? requestCounts : null,
     devices: autopilotEnabled ? { unidentified: devices ? unidentified : null, syncedAt: devices?.syncedAt, partial: partialDevices, savedAt } : null,
-  }, links, partnerAdmin, input.readAt)
+  }, links, partnerAdmin, input.readAt, input.scopeId ? { idPrefix: `${input.scopeId}:` } : undefined)
   if (partnerAdmin && input.accessPaused !== undefined && input.accessPaused !== false) attention.unshift(recoveryAttention(links, input.accessPaused))
   if (partner && input.updateVersion) attention.push(updateAttention(input.updateVersion, links))
 

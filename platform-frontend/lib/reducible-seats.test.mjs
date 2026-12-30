@@ -1,9 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
+import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
-const renewal = "2027-03-14T00:00:00Z"
+const renewal = "2027-03-14"
 const window = { quantity: 2, until: "2027-01-02T23:30:00Z" }
 const report = { reported: true, total: 2, windows: [window] }
 
@@ -15,26 +15,39 @@ test("only positive lower targets on quantity changes need a read", () => {
 
 test("seat deadlines use Vienna dates and expire while the cart remains open", () => {
   assert.equal(seatNotice(report, 2, null, now), "Up to 2 seats can be returned until 03.01.2027.")
-  assert.match(seatNotice(report, 5, renewal, now), /Only 2 of these 5.*03.01.2027.*renewal on 14.03.2027/)
-  assert.match(seatNotice(report, 2, null, Date.parse(window.until)), /^No seats.*renewal\.$/)
+  assert.equal(seatNotice(report, 5, renewal, now), "Only 2 of these 5 seats can be returned now (2 until 03.01.2027). The renewal date is 14.03.2027.")
+  assert.equal(seatNotice(report, 2, null, Date.parse(window.until)), "No seats can be returned now.")
   const windows = [window, { quantity: 1, until: "2027-01-04T12:00:00Z" }]
   assert.match(seatNotice({ ...report, windows }, 3, null, now), /3 seats.*2 until 03.01.2027, 1 until 04.01.2027/)
 })
 
-test("a subscription that does not renew points to its end", () => {
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, false), "No seats can be returned now. The subscription ends on 14.03.2027.")
-  assert.match(seatNotice(report, 5, renewal, now, false), /^Only 2 of these 5 .*The subscription ends on 14.03.2027\.$/)
+test("only explicit instructions have an end-of-term label", () => {
+  assert.equal(endOfTermLabel({ state: "renew" }), "Renews")
+  assert.equal(endOfTermLabel({ state: "change", quantity: 3 }), "Renews with changes (3 seats)")
+  assert.equal(endOfTermLabel({ state: "extended" }), "Extended service term")
+  assert.equal(endOfTermLabel({ state: "cancel" }), "Cancels at term end")
+  for (const input of [undefined, null, {}, { state: "other" }, { state: "change", quantity: -1 }, { state: "change" }])
+    assert.equal(endOfTermLabel(input), "Unknown")
 })
 
-test("an unknown renewal setting promises no renewal", () => {
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, null), "No seats can be returned now. The current term ends on 14.03.2027.")
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, null, now, null), "No seats can be returned now.")
+test("auto-renew off alone does not mean a subscription ends", () => {
+  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, false), "No seats can be returned now. Auto-renew is off. Check what happens at term end.")
+  assert.match(seatNotice(report, 5, renewal, now, false), /^Only 2 of these 5 .*Auto-renew is off. Check what happens at term end\.$/)
+})
+
+test("only a confirmed future renewal date is named and no return is promised", () => {
+  const none = { ...report, total: 0, windows: [] }
+  for (const date of [null, "2027-01-01", "2027-02-29", "2027-03-13T23:59:59Z"])
+    assert.equal(seatNotice(none, 1, date, now), "No seats can be returned now.")
+  assert.equal(seatNotice(none, 1, renewal, now, null), "No seats can be returned now.")
+  assert.equal(seatNotice(none, 1, renewal, now), "No seats can be returned now. The renewal date is 14.03.2027.")
 })
 
 test("totals without dates, missing reports and failed reads are distinct", () => {
   assert.equal(seatNotice({ ...report, windows: [] }, 1, null, now), "Up to 2 seats can be returned now.")
   assert.match(seatNotice({ reported: false, total: null, windows: [] }, 1, null, now), /does not report/)
   assert.match(seatNotice(null, 1, null, now), /unavailable/)
+  assert.match(seatNotice({ renewalInProgress: true }, 1, null, now), /Check again tomorrow/)
 })
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
@@ -151,4 +164,54 @@ test("Retry-After is read as seconds or a date", () => {
   assert.equal(retryAfterMs("90", now), 90_000)
   assert.equal(retryAfterMs(new Date(now + 60_000).toUTCString(), now), 60_000)
   for (const value of [null, "", "soon", new Date(now - 60_000).toUTCString()]) assert.equal(retryAfterMs(value, now), 0)
+})
+
+test("an open cart refreshes once at expiry, then waits for an edit or focus", async t => {
+  const c = cart(t, async () => ({ report: { ...report, readAt: new Date(Date.now()).toISOString() } }))
+  c.reader.want([a])
+  await c.pass(119)
+  assert.deepEqual(c.times("a"), [0])
+  await c.pass(1)
+  assert.deepEqual(c.times("a"), [0, 120])
+  assert.equal(c.stored["a#1"].total, 2)
+  await c.pass(600)
+  assert.deepEqual(c.times("a"), [0, 120])
+  assert.equal(c.stored["a#1"], notChecked)
+  assert.match(seatNotice(c.stored["a#1"], 1, renewal, Date.now()), /Not checked/)
+  c.reader.want([a])
+  await flush()
+  assert.deepEqual(c.times("a"), [0, 120, 720])
+  await c.pass(240)
+  c.reader.setVisible(true)
+  await flush()
+  assert.equal(c.times("a").at(-1), 960)
+  c.reader.close()
+})
+
+test("a hidden drawer expires without reading and respects the pause when visible again", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now })
+  let last, calls = 0
+  const pause = { until: 0 }
+  const reader = new SeatReader(async () => {
+    calls++
+    const server = Date.now() - 3600_000
+    return { serverDate: new Date(server).toUTCString(), report: { ...report, readAt: new Date(server - 110_000).toISOString() } }
+  }, (_, answer) => last = answer, new Map(), pause)
+  reader.want([a])
+  await flush()
+  assert.equal(last.total, 2)
+  reader.setVisible(false)
+  t.mock.timers.tick(12_000)
+  await flush()
+  assert.equal(calls, 1)
+  assert.equal(last, notChecked)
+  pause.until = now + 20_000
+  reader.setVisible(true)
+  t.mock.timers.tick(7999)
+  assert.equal(calls, 1)
+  t.mock.timers.tick(1001)
+  await flush()
+  assert.equal(calls, 2)
+  assert.equal(last.total, 2)
+  reader.close()
 })

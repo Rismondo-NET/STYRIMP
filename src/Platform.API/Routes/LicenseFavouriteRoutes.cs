@@ -46,13 +46,17 @@ public static partial class LicenseRoutes
         {
             if (HttpMethods.IsGet(method))
             {
+                // The default view lists favourites in the current catalogue. `view=unavailable` lists the saved ones that have left it,
+                // so a person can see what still counts toward the limit and remove it.
+                var view = context.Request.Query["view"].ToString();
+                if (view is not ("" or "unavailable")) return FavouriteRefused("Choose a list to read.");
                 var read = await ReadCatalogAsync(customerId, context, db, catalog);
                 if (read.Refusal != null) return read.Refusal;
                 var current = read.Items.Select(i => (i.ProductId, i.SkuId)).ToHashSet();
                 var saved = await db.LicenseFavourites.AsNoTracking().Where(f => f.UserId == user && f.CustomerId == customerId)
                     .OrderBy(f => f.CreatedAt).ThenBy(f => f.ProductId).ThenBy(f => f.SkuId)
                     .Select(f => new { f.ProductId, f.SkuId }).ToListAsync(token);
-                return Results.Ok(new { items = saved.Where(f => current.Contains((f.ProductId, f.SkuId))) });
+                return Results.Ok(new { items = saved.Where(f => current.Contains((f.ProductId, f.SkuId)) == (view == "")) });
             }
 
             var (offer, invalid) = await ReadFavouriteOfferAsync(context, token);
