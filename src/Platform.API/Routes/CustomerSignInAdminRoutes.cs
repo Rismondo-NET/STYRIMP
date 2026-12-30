@@ -19,8 +19,8 @@ internal static class CustomerSignInAdminRoutes
         try
         {
             var store = http.RequestServices.GetRequiredService<EncryptedClientSecretStore>();
-            var app = store.Metadata(store.Read(true), DateTimeOffset.UtcNow, customer: true).Credentials.Single();
-            return (app.ClientId, app.ClientId != null ? null : store.Enabled ? "missing" : "storage");
+            var clientId = store.ReadCustomerId();
+            return (clientId, clientId != null ? null : store.Enabled ? "missing" : "storage");
         }
         catch (ClientSecretException) { return (null, "unreadable"); }
     }
@@ -38,19 +38,17 @@ internal static class CustomerSignInAdminRoutes
         {
             if (!Admin(http)) return Denied();
             var paused = await hold.IsHeldAsync(token);
-            var guests = from u in db.GuestUsers()
-                         join c in db.Customers on u.CustomerId equals c.Id
-                         group new { u.GuestSuspendedAt, u.HomeTenantId, c.TenantId } by c.Id into g
-                         select new
-                         {
-                             CustomerId = g.Key, Total = g.Count(), Suspended = g.Count(u => u.GuestSuspendedAt != null),
-                             Active = g.Count(u => u.GuestSuspendedAt == null && u.HomeTenantId.ToLower() == u.TenantId.ToLower())
-                         };
+            var guests = SignInAccounts.Guests(db).GroupBy(u => u.CustomerId).Select(g => new
+            {
+                CustomerId = g.Key, Total = g.Count(), Suspended = g.Count(u => u.GuestSuspendedAt != null)
+            });
+            var approvals = SignInAccounts.Approved(db).GroupBy(i => i.CustomerId)
+                .Select(g => new { CustomerId = g.Key, Total = g.Count() });
+            var pending = db.CustomerIdentities.Where(i => i.Status == IdentityState.Pending).GroupBy(i => i.CustomerId)
+                .Select(g => new { CustomerId = g.Key, Total = g.Count() });
             // Recovery can recreate a restriction with a synthetic RequestedAt. Join the original creation events once.
             var requests = db.AuditEvents.Where(e => e.Action == "customer_identity.requested" && e.Result == "success");
-            var counts = from i in db.CustomerIdentities
-                         join c in db.Customers on i.CustomerId equals c.Id
-                         where i.TenantId != Guid.Empty && i.TenantId.ToString() == c.TenantId.ToLower()
+            var counts = from i in SignInAccounts.Identities(db)
                          join e in requests.Select(e => new { e.CustomerId, e.TargetId }).Distinct()
                              on new { CustomerId = (Guid?)i.CustomerId, TargetId = (Guid?)i.Id } equals e into events
                          from creation in events.DefaultIfEmpty()
@@ -59,13 +57,16 @@ internal static class CustomerSignInAdminRoutes
                          {
                              CustomerId = g.Key,
                              Approved = g.Count(x => x.i.Status == IdentityState.Approved),
-                             Pending = g.Count(x => x.i.Status == IdentityState.Pending),
                              Oldest = g.Min(x => x.i.Status == IdentityState.Pending ? (DateTimeOffset?)x.i.RequestedAt : null),
                              LastSignIn = g.Max(x => x.i.LastSignInAt),
                              LastRequest = g.Max(x => x.TargetId != null ? (DateTimeOffset?)x.i.RequestedAt : null)
                          };
             var appStatus = AppStatus(http);
             var customers = await (from c in db.Customers
+                                   join approval in approvals on c.Id equals approval.CustomerId into approvedRows
+                                   from approval in approvedRows.DefaultIfEmpty()
+                                   join waiting in pending on c.Id equals waiting.CustomerId into pendingRows
+                                   from waiting in pendingRows.DefaultIfEmpty()
                                    join count in counts on c.Id equals count.CustomerId into matches
                                    from count in matches.DefaultIfEmpty()
                                    join guest in guests on c.Id equals guest.CustomerId into guestCounts
@@ -74,10 +75,11 @@ internal static class CustomerSignInAdminRoutes
                                    select new
                                    {
                                        c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
-                                       approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
+                                       approved = (int?)approval.Total ?? 0, pending = (int?)waiting.Total ?? 0,
+                                       hasCustomerAccounts = ((int?)count.Approved ?? 0) > 0,
                                        oldestPendingAt = count.Oldest,
                                        lastSignInSeen = count.LastSignIn, lastRequestSeen = count.LastRequest,
-                                       hasGuestAccounts = ((int?)guest.Active ?? 0) > 0,
+                                       hasGuestAccounts = guest.Total > guest.Suspended ? true : false,
                                        guests = (int?)guest.Total ?? 0, suspendedGuests = (int?)guest.Suspended ?? 0
                                    }).ToListAsync(token);
             return Results.Ok(new
@@ -113,7 +115,7 @@ internal static class CustomerSignInAdminRoutes
 
             var paused = await hold.IsHeldAsync(token);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
-            var rows = from u in db.GuestUsers().AsNoTracking()
+            var rows = from u in SignInAccounts.Guests(db).AsNoTracking()
                        join c in db.Customers on u.CustomerId equals c.Id
                        where (customerId == null || c.Id == customerId) && (search == "" ||
                            c.Name.ToLower().Contains(search) || u.DisplayName.ToLower().Contains(search) ||
@@ -209,8 +211,7 @@ internal static class CustomerSignInAdminRoutes
                 .SingleOrDefaultAsync(token);
             if (customer == null) return message(404, "Customer not found. Reload the customer list.");
             if (customer.PortalSignInEnabled != input.ExpectedEnabled ||
-                input.ExpectedApproved is int count && count != await db.CustomerIdentities.CountAsync(
-                    i => i.CustomerId == customerId && i.Status == IdentityState.Approved, token))
+                input.ExpectedApproved is int count && count != await SignInAccounts.Approved(db).CountAsync(i => i.CustomerId == customerId, token))
                 return message(409, "The setting or number of approvals changed. Review the customer and try again.");
             if (enabled && (!http.CustomerConfigured() || customer.Status != "active" || customer.AccessHold || await hold.IsHeldAsync(token)))
                 return message(409, "Sign-in cannot be enabled. Check the customer, app and recovery status.");
@@ -232,7 +233,7 @@ internal static class CustomerSignInAdminRoutes
                 search?.Length > 256 || state is not (null or "Closed") && !Enum.GetNames<IdentityState>().Contains(state))
                 return message(400, "Check the filters and reload the request list.");
 
-            var query = from i in db.CustomerIdentities.AsNoTracking()
+            var query = from i in SignInAccounts.Identities(db).AsNoTracking()
                         join c in db.Customers on i.CustomerId equals c.Id
                         where (customerId == null || i.CustomerId == customerId) && (id == null || i.Id == id)
                         select new { i, c.Name };

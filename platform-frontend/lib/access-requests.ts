@@ -7,7 +7,7 @@ export function consentAddress(tenantId: string | undefined, clientId: string | 
 export type CustomerAccessSummary = { id: string; name: string; oldestPendingAt: string | null; signInUnavailable?: boolean }
 export type SignInCustomer = Omit<CustomerAccessSummary, "signInUnavailable"> & {
   status: string; enabled: boolean; paused: boolean
-  lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean
+  lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean; hasCustomerAccounts?: boolean
   pending: number; approved: number; guests: number; suspendedGuests: number
 }
 export function confirmationChanged(previous: SignInCustomer, clientId: string | null | undefined, settings: SignInSettings) {

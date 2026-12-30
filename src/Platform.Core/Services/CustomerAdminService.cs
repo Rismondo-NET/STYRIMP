@@ -159,13 +159,15 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
                 HasContactEmail = NotificationAddress.IsValid(row.ContactEmail), RequestUpdatesEnabled = updatesEnabled,
                 Role = roleLookup.GetValueOrDefault(row.Id, string.Empty)
             };
-            users.Add(user);
             var identity = row.Identity;
-            if (identity?.CustomerId == customerId && (identity.GuestKey == null || identity.GuestBlocked))
-                user.Role = identity.Role ?? string.Empty;
             if (!Guid.TryParse(customer.TenantId, out var tenant) || tenant == Guid.Empty ||
                 !Guid.TryParse(row.HomeTenantId, out var home) || home != tenant ||
-                identity != null && (identity.CustomerId != customerId || identity.TenantId != tenant)) continue;
+                identity != null && (identity.CustomerId != customerId || identity.TenantId != tenant))
+            {
+                users.Add(new CustomerProvisionedUser { UserId = row.Id, DisplayName = "Unknown" });
+                continue;
+            }
+            users.Add(user);
             if (identity == null || identity.GuestKey != null && !identity.GuestBlocked)
             {
                 if (identity == null || identity.GuestKey == row.EntraOid && identity.GuestHomeTenant == row.HomeTenantId)
@@ -176,6 +178,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             }
             else if (Guid.TryParse(row.EntraOid, out var oid) && oid == identity.ObjectId)
             {
+                user.Role = identity.Role ?? string.Empty;
                 user.AccountSource = "customer";
                 user.ApprovalStatus = identity.Status.ToString();
             }

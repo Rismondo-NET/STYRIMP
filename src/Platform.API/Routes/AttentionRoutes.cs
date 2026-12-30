@@ -58,6 +58,7 @@ public static class AttentionRoutes
             var today = SubscriptionDates.LocalDate(readAt);
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
+            var identities = SignInAccounts.Identities(db);
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -65,7 +66,7 @@ public static class AttentionRoutes
                 {
                     c.Id, c.Name, c.Status,
                     SignInUnavailable = missingApp && c.Status == "active" && c.PortalSignInEnabled,
-                    OldestPendingAt = admin && c.Status == "active" ? db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                    OldestPendingAt = admin && c.Status == "active" ? identities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                         .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new
                     {

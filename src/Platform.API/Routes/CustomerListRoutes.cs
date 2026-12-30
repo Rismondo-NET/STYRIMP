@@ -28,10 +28,11 @@ public static class CustomerListRoutes
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
             if (http.Request.Query.Count != 0) return Invalid();
             var missingApp = !http.CustomerConfigured();
+            var identities = SignInAccounts.Identities(db);
             var row = await db.Customers.Where(c => c.Id == customerId).Select(c => new
             {
                 c.Id, c.Name, signInUnavailable = missingApp && c.Status == "active" && c.PortalSignInEnabled,
-                oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
+                oldestPendingAt = identities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                     .Min(i => (DateTimeOffset?)i.RequestedAt)
             }).SingleOrDefaultAsync(token);
             return row == null ? jsonMessage(404, "This customer is unavailable. Choose another customer.") : Results.Ok(row);

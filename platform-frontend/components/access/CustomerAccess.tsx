@@ -11,6 +11,7 @@ function Activity({ customer: c }: { customer: SignInCustomer }) {
   return <>
     <div><span>Administrator consent</span>Not verified</div>
     <div><span>Last sign-in attempt seen</span>{formatDateTime(c.lastSignInSeen, c.lastSignInSeen === null ? "Not seen yet" : "Unknown")}</div>
+    <div><span>Successful portal sign-in</span>Not recorded</div>
     <div><span>Last request seen</span>{formatDateTime(c.lastRequestSeen, c.lastRequestSeen === null ? "Not seen yet" : "Unknown")}</div>
     {(c.lastSignInSeen || c.lastRequestSeen) && <p className="table-secondary-text">May be from an earlier app. Attempts include requests for access.</p>}
   </>
@@ -21,7 +22,7 @@ export function DrawerAccess({ id, request }: { id: string; request: typeof fetc
   const c = data?.customers.find(row => row.id === id)
   if (error) return <ReadProblem error={error} retry={refetch} />
   if (!c) return <p>Customer sign-in · {data ? "Unknown" : "Checking access…"}</p>
-  const methods = [c.hasGuestAccounts && "MSP guest", c.approved > 0 && "Customer account"].filter(Boolean)
+  const methods = [c.hasGuestAccounts && "MSP guest", c.hasCustomerAccounts && "Customer account"].filter(Boolean)
   return <>
     <div><span>Customer sign-in</span>{c.enabled ? "On" : "Off"} · {c.pending} pending</div>
     <div><span>Account sources in use</span>{methods.join(", ") || "Unknown"}</div>
@@ -34,7 +35,7 @@ export function CustomerAccess({ id, tenant, request, preview }: {
 }) {
   const { data, error, refetch, toggle, feedback } = useSignInChanges(request)
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: id, preview })
-  if (error) return <ReadProblem error={error} retry={refetch} />
+  if (error) return <>{feedback}<ReadProblem error={error} retry={refetch} /></>
   if (!data) return <p role="status">Checking customer sign-in…</p>
   const c = data.customers.find(row => row.id === id)
   if (!c) return <p role="alert">Customer unavailable. Reload the customer list.</p>

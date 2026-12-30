@@ -88,10 +88,13 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
+    if (pathname === signInPath && mode === "reload-failed" && !customers[0].enabled)
+      return new Response(null, { status: 503 })
     if (pathname === signInPath && mode === "replaced")
       clientId = "00000000-0000-0000-0000-" + String(++reads + 5).padStart(12, "0")
     if (pathname === signInPath) return Response.json({ configured, clientId, appProblem: mode === "unreadable" ? mode : configured ? null : "missing", newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c,
+        hasCustomerAccounts: people.some(p => p.customerId === c.id && p.status === "Approved"),
         hasGuestAccounts: guests.some(g => g.customerId === c.id && !g.suspendedAt),
         lastSignInSeen: people.find(p => p.customerId === c.id)?.lastSignInAt ?? null,
         lastRequestSeen: people.find(p => p.customerId === c.id)?.requestedAt ?? null,

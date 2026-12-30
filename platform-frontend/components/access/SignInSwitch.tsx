@@ -27,7 +27,7 @@ export function useSignInChanges(request: typeof fetch) {
   const saving = useRef(false)
   const [notice, setNotice] = useState<{ text: string; failed?: boolean }>()
   const noticeRef = useRef<HTMLParagraphElement>(null)
-  if (!busy && confirmation && data && confirmationChanged(confirmation.customer, confirmation.clientId, data)) {
+  if (!busy && confirmation && (query.error || data && confirmationChanged(confirmation.customer, confirmation.clientId, data))) {
     select(undefined)
     setNotice({ text: "The setting changed. Check it again.", failed: true })
   }
@@ -68,7 +68,7 @@ export function useSignInChanges(request: typeof fetch) {
   const feedback = <>
     {notice && <p ref={noticeRef} tabIndex={-1} className={`notice-banner notice-banner-${notice.failed ? "error" : "info"}`}
       role={notice.failed ? "alert" : "status"}>{notice.text}</p>}
-    {selected && <Modal title={`Turn ${selected.enabled ? "off" : "on"} sign-in for ${selected.name}?`}
+    {selected && !query.error && <Modal title={`Turn ${selected.enabled ? "off" : "on"} sign-in for ${selected.name}?`}
       description={selected.enabled ? `${affected} ${affected === 1 ? "person loses" : "people lose"} customer access. New requests stop.`
         : `${selected.approved} approved accounts can use the portal. New users must request access.`}
       onClose={() => select(undefined)} isBusy={busy} footer={<>

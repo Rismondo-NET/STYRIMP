@@ -146,7 +146,9 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             Assert.Equal(Forbidden, (await client.PostAsJsonAsync($"{path}/guests/{Guid.NewGuid()}",
                 new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
         }
-        Assert.False((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("configured").GetBoolean());
+        var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.False(settings.GetProperty("configured").GetBoolean());
+        Assert.Equal("storage", settings.GetProperty("appProblem").GetString());
         Assert.Equal(NoContent, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
         Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
         Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, new { expectedEnabled = false, enabled = true }, Token)).StatusCode);
@@ -208,14 +210,96 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.True((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
         settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
         Assert.False(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
-        await db.UseDatabaseAsync(d => d.CustomerIdentities.Where(i => i.Id == request.Id)
-            .ExecuteUpdateAsync(set => set.SetProperty(i => i.TenantId, Guid.Parse(second.TenantId)), Token));
-        settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
-        foreach (var id in new[] { first.Id, second.Id })
+        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
+        Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
+        await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.CustomerFile), "broken", Token);
+        Assert.Equal("unreadable", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
+        var alert = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{first.Id}/attention", Token);
+        Assert.True(alert.GetProperty("customers")[0].GetProperty("signInUnavailable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Switch_impact_includes_all_links_but_only_matching_tenants_supply_account_details()
+    {
+        // Deliberately inconsistent records cannot share a recovery ledger with other tests.
+        await using var isolated = new DatabaseFactory();
+        await isolated.InitializeAsync();
+        using var admin = await isolated.AddPartnerAsync();
+        using var wrongCase = await isolated.AddPartnerAsync("partner.admin");
+        using var devices = await isolated.AddPartnerAsync("Partner.DeviceOperator");
+        var oid = Guid.NewGuid();
+        foreach (var format in new[] { "B", "N", "D", "upper", "mismatch" })
         {
-            Assert.Equal(0, Customer(id).GetProperty("approved").GetInt32());
-            Assert.Equal(JsonValueKind.Null, Customer(id).GetProperty("lastSignInSeen").ValueKind);
-            Assert.Equal(JsonValueKind.Null, Customer(id).GetProperty("lastRequestSeen").ValueKind);
+            var mismatch = format == "mismatch";
+            var tenant = Guid.NewGuid();
+            var customer = (await isolated.AddCustomerAsync(configure: c =>
+            {
+                c.TenantId = format == "upper" ? tenant.ToString().ToUpperInvariant() : tenant.ToString(mismatch ? "D" : format);
+                c.PortalSignInEnabled = true;
+            })).Customer;
+            var id = customer.Id;
+            var home = mismatch ? Guid.NewGuid() : tenant;
+            var detail = $"/api/admin/customers/{id}";
+            Assert.Equal(Forbidden, (await wrongCase.GetAsync(detail, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await devices.GetAsync(detail, Token)).StatusCode);
+            await isolated.UseDatabaseAsync(async d =>
+            {
+                var guest = await d.Users.SingleAsync(u => u.CustomerId == id, Token);
+                guest.HomeTenantId = home.ToString();
+                var user = new User { Id = Guid.NewGuid(), CustomerId = id, HomeTenantId = home.ToString(),
+                    EntraOid = oid.ToString(), Email = "private@example.test", DisplayName = format };
+                d.Users.Add(user);
+                var now = DateTimeOffset.UtcNow;
+                var approved = new CustomerIdentity { Id = Guid.NewGuid(), UserId = user.Id, CustomerId = id, TenantId = home,
+                    ObjectId = oid, DisplayName = format, Status = IdentityState.Approved, Role = "Customer.Viewer",
+                    CreatedAt = now, UpdatedAt = now, RequestedAt = now, LastSignInAt = now };
+                d.CustomerIdentities.AddRange(approved, new CustomerIdentity { Id = Guid.NewGuid(), CustomerId = id,
+                    TenantId = home, ObjectId = Guid.NewGuid(), Status = IdentityState.Pending, CreatedAt = now, UpdatedAt = now, RequestedAt = now });
+                d.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, TargetId = approved.Id,
+                    Action = "customer_identity.requested", Result = "success", CreatedAt = now });
+                return await d.SaveChangesAsync(Token);
+            });
+            var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+            var row = settings.GetProperty("customers").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == id);
+            Assert.Equal(1, row.GetProperty("approved").GetInt32());
+            Assert.Equal(1, row.GetProperty("pending").GetInt32());
+            Assert.Equal(!mismatch, row.GetProperty("hasGuestAccounts").GetBoolean());
+            Assert.Equal(!mismatch, row.GetProperty("hasCustomerAccounts").GetBoolean());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("guests").GetInt32());
+            foreach (var key in new[] { "lastSignInSeen", "lastRequestSeen", "oldestPendingAt" })
+                Assert.Equal(mismatch, row.GetProperty(key).ValueKind == JsonValueKind.Null);
+            var requests = await admin.GetFromJsonAsync<JsonElement>($"{Settings}/requests?customerId={id}&state=Approved", Token);
+            var guests = await admin.GetFromJsonAsync<JsonElement>($"{Settings}/guests?customerId={id}", Token);
+            Assert.Equal(mismatch ? 0 : 1, guests.GetProperty("total").GetInt32());
+            var people = (await admin.GetFromJsonAsync<JsonElement>(detail, Token)).GetProperty("users").EnumerateArray().ToArray();
+            Assert.Equal(2, people.Length);
+            if (mismatch)
+            {
+                Assert.Empty(requests.GetProperty("items").EnumerateArray());
+                Assert.All(people, person =>
+                {
+                    Assert.Equal(JsonValueKind.Null, person.GetProperty("accountSource").ValueKind);
+                    Assert.Equal("Unknown", person.GetProperty("displayName").GetString());
+                    foreach (var key in new[] { "email", "role", "entraOid" }) Assert.Empty(person.GetProperty(key).GetString()!);
+                });
+                var pending = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{id}/pending-access", Token);
+                Assert.Equal(JsonValueKind.Null, pending.GetProperty("oldestPendingAt").ValueKind);
+                foreach (var path in new[] { "/api/v1/admin/attention", $"/api/v1/customers/{id}/attention" })
+                {
+                    var alerts = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+                    Assert.Equal(JsonValueKind.Null, alerts.GetProperty("customers").EnumerateArray()
+                        .Single(c => c.GetProperty("id").GetGuid() == id).GetProperty("oldestPendingAt").ValueKind);
+                }
+            }
+            else
+            {
+                var request = Assert.Single(requests.GetProperty("items").EnumerateArray());
+                Assert.Equal(tenant, request.GetProperty("tenantId").GetGuid());
+                Assert.Equal(oid, request.GetProperty("objectId").GetGuid());
+                Assert.Equal(format, Assert.Single(people, p => p.GetProperty("accountSource").GetString() == "customer").GetProperty("displayName").GetString());
+            }
+            var off = new { enabled = false, expectedEnabled = true, expectedApproved = row.GetProperty("approved").GetInt32() };
+            Assert.Equal(NoContent, (await admin.PostAsJsonAsync($"{Settings}/{id}", off, Token)).StatusCode);
         }
     }
 
