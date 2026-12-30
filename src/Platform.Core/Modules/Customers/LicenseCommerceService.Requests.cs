@@ -60,10 +60,11 @@ public sealed partial class LicenseCommerceService
         }
     }
 
-    public static DateTimeOffset? LastAttempt(string? metadata)
+    public static (string? State, DateTimeOffset? LastAttempt) VerificationQueueEntry(LicenseCommerceAction action, DateTimeOffset now)
     {
-        var data = RequestMetadata.ForDisplay(metadata);
-        return data.AttemptedAt ?? data.Verification?.ReadAt;
+        var data = RequestMetadata.ForDisplay(action.Metadata);
+        var check = VerificationData(action, now, data).Check;
+        return (check?.State, data.AttemptedAt ?? check?.ReadAt);
     }
 
     public static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
@@ -78,14 +79,25 @@ public sealed partial class LicenseCommerceService
         if (action.ExecutedAt is not { } completed ||
             action.RequestedQuantity != null && total != action.RequestedQuantity || deltaTotal != null && total != deltaTotal ||
             check?.ExpectedTotal != null && check.ExpectedTotal != total ||
-            action.ActionType == "change_quantity" && total is not (> 0 and <= int.MaxValue) ||
+            (action.ActionType == "change_quantity" ? total is not (> 0 and <= int.MaxValue) : total != null) ||
+            data.RenewalOffer is { } offer && offer != RenewalOffer.From(offer.Product, offer.Sku, offer.Term, offer.Cycle) ||
             check?.State == "confirmed" && (check.ReadAt is not { } read || read <= completed || read > now ||
                 DateOnly.FromDateTime(read.UtcDateTime) < action.RenewalDate || check.MatchesAtLastCheck ||
-                string.IsNullOrWhiteSpace(check.Observed) || check.ExpectedTotal != total ||
-                action.RenewalDate != null && action.ActionType == "change_quantity" && data.RenewalOffer == null))
+                check.ExpectedTotal != total || !MatchesOutcome(action, check.Observed, total, data.RenewalOffer)))
             check = new("uncheckable", Reason: "Check the request and subscription history in Partner Center.");
         return (total, data.RenewalOffer, check);
     }
+
+    // A scheduled instruction is never an outcome, even on an older row marked confirmed.
+    private static bool MatchesOutcome(LicenseCommerceAction action, string? observed, long? total, RenewalOffer? offer) =>
+        action.ActionType switch
+        {
+            "cancel" => observed == "Deleted",
+            "suspend" => observed == "Suspended",
+            "reactivate" => observed == "Active",
+            "change_quantity" => observed == $"{total} seats" && (action.RenewalDate == null || offer != null),
+            _ => false
+        };
 
     // Existing requests lock the action first. Suspension only locks the customer
     // (FOR NO KEY UPDATE), so it can finish while a decision waits on another writer.
@@ -469,7 +481,9 @@ public sealed partial class LicenseCommerceService
         {
             var (expected, _, stored) = VerificationData(item, now, metadata);
             check = stored ?? new("pending", ExpectedTotal: expected);
-            if (check.State == "pending" && (!RenewalWorkflow.Fresh(sync, now) || sync <= item.ExecutedAt))
+            if (check is { State: "pending", MatchesAtLastCheck: true } && item.RenewalDate <= DateOnly.FromDateTime(now.UtcDateTime))
+                check = check with { WaitingForSync = true, Reason = "Waiting for the next license sync." };
+            else if (check.State == "pending" && (!RenewalWorkflow.Fresh(sync, now) || sync <= item.ExecutedAt))
                 check = check with { WaitingForSync = true };
         }
         var hideCreator = !actor.IsPartnerUser && creator is not null && creator.CustomerId != item.CustomerId;

@@ -309,11 +309,14 @@ for changes to existing license subscriptions. STYRIMP checks the next successfu
 and reads the scheduled action for changes at renewal.
 
 - **Matches at last check** shows when the schedule matched. STYRIMP keeps checking
-  until renewal because the schedule can change.
+  until renewal because the schedule can change. It then waits for the next license sync.
 - **Not visible yet** means STYRIMP is waiting for evidence. Refresh licenses if the
   sync is out of date.
-- **Differs** stays in Overview until a check matches. Compare the request with
-  Partner Center. A failed check or another order leaves the alert in place.
+- **Ended, waiting for deletion** means Microsoft reports the subscription as
+  disabled or expired. STYRIMP keeps checking each sync for deletion.
+- **Differs** stays in Overview until a check matches. For example, a subscription
+  requested for cancellation is still active the day after renewal. Check Partner
+  Center. STYRIMP keeps checking even if staff complete another order.
 - **Confirmed by Partner Center** means the change took effect. For a renewal,
   STYRIMP checks the new term and seat count or verifies deletion for the requested
   term. Only then does the customer see **Confirmed by Microsoft**.

@@ -191,14 +191,8 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
         host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [];
         (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
         host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [Row(3), Row(4)];
-        (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
-        var result = await owner.Client.GetFromJsonAsync<JsonElement>(PathFor(c), Token);
-        Assert.EndsWith("Ask your partner to sync again.", result.GetProperty("note").GetString());
-        var partner = await admin.GetFromJsonAsync<JsonElement>(PathFor(c, true), Token);
-        Assert.EndsWith("Sync again.", partner.GetProperty("note").GetString());
-        Assert.Contains(host.Logs, line => line.Contains("Seat history could not be saved"));
-        Assert.Equal(4, await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == c.Id)
-            .Select(s => s.Quantity).SingleAsync(Token)));
+        Assert.Equal(HttpStatusCode.BadGateway, (await admin.PostAsync(Sync(c), null, Token)).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseSubscriptions.AnyAsync(s => s.CustomerId == c.Id, Token)));
         // Force a real PostgreSQL error. A catch without a savepoint would abort the inventory transaction.
         await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
             "ALTER TABLE license_seat_observations ADD CONSTRAINT empty_test CHECK (rows = '[]'::jsonb) NOT VALID", Token));
@@ -214,6 +208,11 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
             await host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
                 "ALTER TABLE license_seat_observations DROP CONSTRAINT empty_test", Token));
         }
+        var result = await owner.Client.GetFromJsonAsync<JsonElement>(PathFor(c), Token);
+        Assert.EndsWith("Ask your partner to sync again.", result.GetProperty("note").GetString());
+        var partner = await admin.GetFromJsonAsync<JsonElement>(PathFor(c, true), Token);
+        Assert.EndsWith("Sync again.", partner.GetProperty("note").GetString());
+        Assert.Contains(host.Logs, line => line.Contains("Seat history could not be saved"));
         host.PartnerCenter.Subscriptions.Remove(c.PartnerCenterId);
         Assert.Equal(HttpStatusCode.BadGateway, (await admin.PostAsync(Sync(c), null, Token)).StatusCode);
         Assert.Equal("[]", await host.UseDatabaseAsync(db => db.LicenseSeatObservations.Where(s => s.CustomerId == c.Id)
@@ -253,20 +252,23 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
     public async Task Scheduled_sync_audits_a_new_history_warning_once_and_records_recovery()
     {
         var c = (await host.AddCustomerAsync()).Customer;
-        async Task SyncRows(params PartnerCenterSubscriptionResult[] rows)
+        host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [Row(2)];
+        async Task SyncRows(bool clockSkew = false)
         {
-            host.PartnerCenter.Subscriptions[c.PartnerCenterId] = rows;
             await using var scope = host.Factory.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ILicenseCommerceService>().SyncSubscriptionsAsync(c.Id, null, Token);
+            ILicenseCommerceService service = clockSkew
+                ? ActivatorUtilities.CreateInstance<LicenseCommerceService>(scope.ServiceProvider, new FastClock())
+                : scope.ServiceProvider.GetRequiredService<ILicenseCommerceService>();
+            await service.SyncSubscriptionsAsync(c.Id, null, Token);
         }
         Task<int> Events() => host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e =>
             e.CustomerId == c.Id && e.Action == "licenses.sync.completed", Token));
-        await SyncRows(Row(2));
-        await SyncRows(Row(2), Row(2));
+        await SyncRows();
+        await SyncRows(clockSkew: true);
         Assert.Equal(2, await Events());
-        await SyncRows(Row(2), Row(2));
+        await SyncRows(clockSkew: true);
         Assert.Equal(2, await Events());
-        await SyncRows(Row(2));
+        await SyncRows();
         Assert.Equal(3, await Events());
     }
 }

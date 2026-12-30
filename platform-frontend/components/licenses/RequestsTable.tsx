@@ -116,7 +116,7 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
     ["Cancellation", admin && row.renewal && row.actionType === "cancel" && !row.renewal.confirmCancellation && isOpen(row) && cancellationAdvice],
-    ["Next step", check ? check.waitingForSync ? "Waiting for a current sync." : check.reason :
+    ["Next step", check ? check.waitingForSync ? "Waiting for the next license sync." : check.reason :
       row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete, confirmCancellation: row.renewal.confirmCancellation }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
   ]
   return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>

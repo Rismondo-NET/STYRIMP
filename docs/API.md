@@ -1094,8 +1094,9 @@ At minute 45 each hour, the job checks for a successful license sync after compl
 and within the last 48 hours. A stale sync leaves the stored result unchanged. Inactive
 customers and those with licenses or license sync off are skipped, including for renewal
 reminders. Immediate changes use the synced seat count or status. Immediate cancellation
-requires `deleted`. A status of `not_returned` leaves the check pending and becomes
-`uncheckable` on a sync at least 26 hours after completion.
+requires `deleted` in the current sync. A missing subscription, including a deletion
+retained from an older sync, stays pending until a sync at least 26 hours after
+completion, then gives `uncheckable`.
 
 Before renewal, the job reads the subscription by ID. A match stays `pending` with
 optional `matchesAtLastCheck: true` and `readAt`. Staff see the observation. The job
@@ -1104,20 +1105,28 @@ renewal day. An undated instruction needs the same commitment end in the detail.
 A conflicting schedule gives `differs`. With auto-renew on and no instruction, the
 job waits 26 hours after completion before reporting a difference.
 
-From midnight UTC on the renewal date, only a new sync can confirm the result.
-For cancellation, the status must be `deleted` and the commitment must end on the
-requested last UTC day. Any time on that day counts. For fewer seats, the new active
-commitment must start on the renewal date with the requested seats and the original
-product, SKU, term and billing cycle. A later term cannot confirm either request.
-Missing evidence stays pending on renewal day, then gives `uncheckable`.
+From midnight UTC on the renewal date, the job waits for the next license sync.
+It stops reading the schedule. Paired commitment dates must be valid and agree on
+the UTC day. Midnight and the last second of that day count as the same date.
 
-A difference stays in Overview until a matching read. A failed read, a missing
-subscription or a later completed request cannot clear it. A later completion makes
-other unresolved checks `uncheckable`. Conflicting totals and invalid confirmation
-dates also give `uncheckable`. Duplicate subscription IDs across any pages fail the
-sync and leave the last inventory in place.
+- For cancellation, the current sync must report `deleted` with the requested last
+  UTC day as the commitment end. With that end date, `disabled` and `expired` stay
+  `pending` until a later sync shows the outcome. An active subscription from the
+  day after renewal gives `differs` even if commitment dates are missing or unclear.
+- For fewer seats, the new active commitment must start on the renewal date with
+  the requested seats and the original product, SKU, term and billing cycle.
+  Conflicting product IDs cannot establish a match.
 
-The job checks the oldest outstanding reads first, makes at most 50 detail reads per run
+A later term cannot confirm either request. Missing evidence stays pending on
+renewal day, then gives `uncheckable`. A difference stays in Overview until a
+matching read. The job keeps checking differences even after a later request is
+completed. That completion makes other unresolved checks `uncheckable`.
+Conflicting totals, invalid confirmation dates and stored confirmations without
+a matching outcome also give `uncheckable`. Duplicate subscription IDs across
+any pages fail the sync and leave the last inventory in place.
+
+The job validates requests before queuing reads and again under lock. It checks
+the oldest outstanding reads first, makes at most 50 detail reads per run
 and stops on 429, respecting `Retry-After`. It records state transitions in
 `licenses.commerce_action.verified` without changing the decision or sending mail.
 Refreshing the read time alone creates no audit event.

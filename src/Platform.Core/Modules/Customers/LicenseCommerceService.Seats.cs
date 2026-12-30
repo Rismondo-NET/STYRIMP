@@ -9,7 +9,7 @@ namespace Platform.Core.Modules.Customers;
 public sealed partial class LicenseCommerceService
 {
     // Match the catalogue's numeric SKU normalization. An ambiguous offer is never a match.
-    private static string? SeatKey(LicenseSubscription item)
+    internal static string? SeatKey(LicenseSubscription item)
     {
         static string Normalize(string value) => value.All(char.IsAsciiDigit) && value.Length != 0
             ? value.TrimStart('0').PadLeft(1, '0') : value.ToUpperInvariant();
