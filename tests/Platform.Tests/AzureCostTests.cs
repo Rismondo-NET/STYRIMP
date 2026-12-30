@@ -595,6 +595,31 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Fact]
+    public async Task The_first_reset_of_a_month_replaces_exports_of_the_month_before()
+    {
+        using var admin = await Start();
+        var now = DateTimeOffset.UtcNow;
+        var month = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.OperationId, "old")
+                .SetProperty(x => x.StartedAt, month.AddMinutes(-1)), Token);
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, now.AddSeconds(-1))
+                .SetProperty(x => x.RequestedAt, (DateTimeOffset?)null).SetProperty(x => x.LastAttemptAt, now.AddDays(-2)), Token);
+        });
+        var asked = new List<HttpMethod>();
+        using var fake = new Fake(request =>
+        {
+            asked.Add(request.Method);
+            return Task.FromResult(Accepted("new"));
+        });
+        await Run(fake, TimeSpan.FromMinutes(3));
+        Assert.Equal([HttpMethod.Post, HttpMethod.Post], asked);
+        var saved = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().ToListAsync(Token));
+        Assert.All(saved, op => Assert.True(op.StartedAt >= now && op.OperationId != "old"));
+    }
+
+    [Fact]
     public void Periods_use_UTC_and_wait_for_the_first_reset_after_a_month_change()
     {
         var before = new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero);
@@ -1063,7 +1088,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     {
         using var admin = await Start();
         var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
-        var month = Regions.Month.AddMonths(-1);
+        var month = AzureCostImport.PeriodMonth("last", DateTimeOffset.UtcNow);
         string Data(int day) => Row(tenant, month.Month, "1", day).Replace("2026", month.Year.ToString());
         await host.UseDatabaseAsync(async db =>
         {

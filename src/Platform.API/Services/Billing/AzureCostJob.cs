@@ -63,8 +63,14 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
             // A period that keeps failing must not stop the other one from refreshing.
             var due = new DateTimeOffset(now.UtcDateTime.AddHours(-3).Date.AddHours(3), TimeSpan.Zero);
             if (state.RequestedAt != null || state.LastAttemptAt < due)
+            {
                 await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
                     .SetProperty(x => x.RetryAt, (DateTimeOffset?)null), token);
+                // An export accepted before the month changed answers for the month before. PollAt stays, Microsoft still sets the pace.
+                var month = new DateTimeOffset(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, TimeSpan.Zero);
+                await db.Set<AzureCostOperation>().Where(x => x.StartedAt < month).ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.OperationId, (string?)null).SetProperty(x => x.StartedAt, (DateTimeOffset?)null), token);
+            }
             state.LastAttemptAt = now;
             // Recovery after an interrupted worker, independent of the recurring check.
             state.NextAttemptAt = now.AddMinutes(5);
