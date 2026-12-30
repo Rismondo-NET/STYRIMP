@@ -273,6 +273,8 @@ await withPreview(async newTab => {
   }
   await other.visit("admin-billing?tab=usage&customerId=cust-1")
   assert.equal(await other.evaluate('document.querySelector(".portal-context").innerText'), "MSP settings · All customers")
+  await other.visit("admin-billing?tab=invoices&view=history&customerId=cust-1")
+  assert.ok(await other.evaluate('Boolean(document.querySelector(".portal-context button"))'), "Billed cost offers the customer selector")
   await other.visit("client-secrets?state=expired")
   assert.ok(await other.evaluate('!document.body.innerText.includes("Review client secrets")'))
   await other.visit("dashboard?state=error")
