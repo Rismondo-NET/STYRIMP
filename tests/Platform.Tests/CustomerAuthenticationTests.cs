@@ -250,7 +250,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             {
                 var guest = await d.Users.SingleAsync(u => u.CustomerId == id, Token);
                 guest.HomeTenantId = home.ToString();
-                var odd = format == "spaced" ? $"\t{tenant} \n" : format == "short" ? " {0xa0b0c0d, 0xE0F,0x1,{0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9}}" : null;
+                var odd = format == "spaced" ? $"\t{tenant} \n" : format == "short" ? " {0xa0b0c0d, 0xE 0F,0x1,{0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9}}" : null;
                 Assert.True(odd == null || Guid.Parse(odd) == tenant);
                 if (odd != null) (await d.Customers.SingleAsync(c => c.Id == id, Token)).TenantId = odd;
                 var user = new User { Id = Guid.NewGuid(), CustomerId = id, HomeTenantId = home.ToString(),
