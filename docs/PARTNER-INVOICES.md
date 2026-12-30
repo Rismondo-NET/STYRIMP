@@ -115,6 +115,40 @@ months, Microsoft's invoice list could be read, and the last successful check is
 48 hours old. Otherwise the page says why and shows no list. A quiet report does not prove that
 Microsoft listed every invoice. Legacy recurring invoices are left out.
 
+## Billed cost
+
+**Billing > Microsoft invoices > Billed cost** shows what Microsoft billed you for one customer
+in two months, product by product. Choose the customer in the top bar, then an earlier and a
+later month. Without a choice, the two latest months with verified invoices are shown. Each
+product row has the amount and quantity of both months and the difference. A total per
+currency and billing kind stands above the table. Only partner administrators can open it.
+
+The page uses only the lines of verified invoices. It never uses seats, price lists or markup
+and estimates nothing. These rules keep the numbers honest:
+
+- **The month** is the month in which Microsoft issued the invoice, the same month as in
+  Unusual costs. The charge period printed on a line plays no part. The page says so.
+- **No data is not zero.** A month without a verified invoice, and a currency without a verified
+  invoice in that month, show **No data** and no difference. An invoice that is **Not verified**
+  is left out and named. A month with invoices but no line for a product shows **Not billed**.
+  STYRIMP can only count invoices it has imported, and a month may have more than one.
+- **Currencies** are never added or compared. A product billed in two currencies has two rows
+  and two totals.
+- **Billing kinds** are kept apart: **Monthly**, **Billed once** (yearly and three-year charges
+  billed in full up front) and **One-time or other**. A yearly renewal therefore never looks like
+  a jump in the monthly cost, and each kind is compared only with the same kind.
+- **Credits and mid-term changes** are part of the amount. A credit is a negative line or one with
+  a credit reason. A mid-term change is a line that is not a regular charge, such as added or
+  removed seats, which Microsoft prorates. Open a product to see both apart. The **quantity** counts
+  regular charges only, so a credit or a prorated line does not count a seat twice.
+- **Lines without a customer** belong to a tenant that is not a customer in STYRIMP. They are never
+  guessed. The page shows how many there are and links to the invoices where they appear as
+  **Unknown customer**.
+- At most 500 products are listed, largest difference first. The totals always cover every line.
+
+Months that have data are listed under **Verified invoices exist for ... months**. See the
+[API](API.md#billed-cost-history).
+
 ## Keeping the data
 
 STYRIMP keeps the invoices and lines of the current month and the 23 before it. The cleanup
@@ -134,5 +168,6 @@ A void note removes the invoice it voids and its lines.
 | Import failed: some invoice data could not be verified | Check the invoice in Partner Center. A file may be empty, damaged or not match the listed total. The invoice is skipped until the next check. |
 | Microsoft asked STYRIMP to wait | Wait until the shown time. **Check now** and **Import one invoice** are available afterwards. |
 | An invoice is Not verified | It was imported by number or does not match the listed total. Check the next daily import. |
+| Billed cost says No data for a month | Import the invoice of that month, or wait for the daily import, and wait until it is checked against Microsoft's list. |
 | No unusual costs report | Import four consecutive finished months and wait for a successful check. |
 | **Check now** is refused | Turn the import on, enable background jobs and wait for a running export or the one-minute pause. |

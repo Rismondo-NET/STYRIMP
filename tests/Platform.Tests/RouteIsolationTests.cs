@@ -43,7 +43,7 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     public void Partner_invoice_endpoints_require_a_resolved_administrator_session()
     {
         var endpoints = _endpoints.Where(e => RoutePattern(e).StartsWith("/api/v1/admin/billing/partner-invoices", StringComparison.Ordinal)).ToArray();
-        Assert.Equal(8, endpoints.Length);
+        Assert.Equal(9, endpoints.Length);
         Assert.All(endpoints, e =>
         {
             Assert.NotNull(e.Metadata.GetMetadata<IAuthorizeData>());
