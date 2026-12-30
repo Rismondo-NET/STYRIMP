@@ -48,22 +48,36 @@ old_version="$(env_value STYRIMP_VERSION)"
 for version in "$new_version" "$old_version"; do
   [[ "$version" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-dev\.[0-9a-f]{7,40})?$ ]] || die "Invalid release version."
 done
-# Also installed with the preparation release. Check only updates crossing this boundary, including development builds.
+# A previous cutover counts only on versions that already enforce staff membership.
+# A restored older database can lack that marker even on a recent installation.
+STAFF_PREPARATION_VERSION=0.4.19
 STAFF_CUTOVER_VERSION=0.4.20-dev
 # As in updater.newer, a stable release follows development builds of the same version.
-cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
+cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_PREPARATION_VERSION" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
 import sys
 
 def order(version):
     base, suffix, _ = version.partition("-")
     return (*map(int, base.split(".")), not suffix)
 
-new, old, boundary = map(order, sys.argv[1:])
-print("yes" if old < boundary <= new else "no")
+new, old, preparation, boundary = map(order, sys.argv[1:])
+if old < boundary <= new:
+    print("prepare" if old < preparation else "check")
+elif boundary <= old <= new:
+    print("later")
 sys.exit(new < old)
 PYTHON
 )" || die "Version $new_version is older than installed version $old_version. Choose the same or a newer release."
-if [ "$cutover" = yes ]; then check_staff_cutover; fi
+case "$cutover" in
+  prepare)
+    warn "Install 0.4.19 first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Then add acct to STYRIMP - MSP access tokens and sign in again as a Partner.Admin member before updating."
+    exit 42 ;;
+  check|later)
+    if [ "$cutover" = check ]; then
+      sign_in_inventory || warn "Customer and staff sign-in counts could not be checked."
+    fi
+    if ! staff_confirmed "$cutover"; then staff_hold; exit 42; fi ;;
+esac
 if [ "$new_version" = "$old_version" ] && [ "${1:-}" != --force ]; then
   die "Version $new_version is already installed. Use --force to rebuild locally and restart it. This needs internet access."
 fi
@@ -84,6 +98,7 @@ prepare_exchange
 # Keep the scripts and the candidate independent of current, including for --force.
 rm -rf "$operation"
 mkdir -p "$operation/release"
+if [ -n "$cutover" ]; then printf '%s\n' "$cutover" > "$operation/check-staff"; fi
 if [ "${1:-}" = --images ]; then touch "$operation/images"; fi
 if [ "${STYRIMP_CONSOLE_UPDATE:-}" = 1 ]; then touch "$operation/console"; fi
 # Some 0.1.x drivers installed only the updater. Use the committed release
