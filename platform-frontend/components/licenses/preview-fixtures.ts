@@ -291,7 +291,7 @@ export const previewActions: LicenseCommerceActionSummary[] = [
 export const renewalActions: LicenseCommerceActionSummary[] = [
   { id: "visible-seats", customerId: "cust-1", partnerCenterSubscriptionId: "pc-sub-sketch", actionType: "change_quantity", status: "approved",
     productTitle: "Fictional Sketch", requestedQuantity: 14, decidedAt: iso(-3), decidedByDisplayName: "Robin Admin",
-    createdAt: iso(-4), updatedAt: iso(-3), providerWriteAttempted: false, alreadyVisible: { observed: "14 seats", readAt: iso(-1) } },
+    createdAt: iso(-4), updatedAt: iso(-3), providerWriteAttempted: false, alreadyVisible: { observed: "14 seats", readAt: new Date(Date.now() - 3_600_000).toISOString() } },
   { id: "renewal-1", customerId: "cust-1", partnerCenterSubscriptionId: "pc-sub-business-premium", actionType: "change_quantity", status: "renewal_pending",
     productTitle: "Microsoft 365 Business Premium", requestedQuantity: 60, requestedSeatDelta: -8, targetOfferId: "CFQ7TTC0LH18", targetSkuId: "MICROSOFT_365_BUSINESS_PREMIUM",
     confirmationNote: "Eight people left the company in March.", providerWriteAttempted: false, createdByDisplayName: "Ava Richter", createdByEmail: "ava.richter@contoso.example",

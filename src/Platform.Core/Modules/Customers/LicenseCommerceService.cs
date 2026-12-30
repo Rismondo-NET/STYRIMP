@@ -83,6 +83,7 @@ public sealed partial class LicenseCommerceService(
         // Recheck each customer when its turn arrives, and again under the lock before storing a result.
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
         var now = DateTimeOffset.UtcNow;
+        now = now.AddTicks(-(now.Ticks % 10)); // Use PostgreSQL precision in the request metadata too.
 
         IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions;
         HashSet<string> returnedIds;
@@ -191,6 +192,7 @@ public sealed partial class LicenseCommerceService(
             entity.UpdatedAt = now;
         }
 
+        var previousSync = customer.LicensesLastSyncSuccessAt;
         customer.LicensesLastSyncSuccessAt = now;
         customer.LicensesLastSyncStatus = "success";
         var previousNote = customer.LicensesLastSyncError;
@@ -207,7 +209,7 @@ public sealed partial class LicenseCommerceService(
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);
-        await RecordChangesAsync(customerId, now, cancellationToken);
+        await RecordChangesAsync(customer, rows, previousSync, now, transaction, cancellationToken);
         // The customer lock excludes concurrent renewal decisions. Capture drift even if the
         // next successful inventory returns to the original values before the hourly job.
         var renewals = await RenewalWorkflow.Open(dbContext).Where(a => a.CustomerId == customerId && a.RenewalReviewAt == null)

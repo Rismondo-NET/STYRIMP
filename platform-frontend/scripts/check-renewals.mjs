@@ -261,7 +261,8 @@ export async function checkApprovedVisible({ visit, resize, scheme, evaluate, wa
       await visit("admin-orders?state=renewals&requestId=visible-seats")
       await wait(drawer)
       const details = await evaluate(drawer + ".innerText")
-      for (const value of [hint, "14 seats", "20.04.2026, 19:00", "Mark completed..."])
+      assert.match(details, /Checked\s+\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/)
+      for (const value of [hint, "14 seats", "Mark completed..."])
         assert.ok(details.includes(value), theme + " " + width + " " + value)
       assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth && document.documentElement.scrollWidth <= innerWidth`))
       assert.doesNotMatch(details, /Approved, to order/)
@@ -269,11 +270,42 @@ export async function checkApprovedVisible({ visit, resize, scheme, evaluate, wa
       assert.equal(await evaluate(chip + ".innerText"), "Already visible")
     }
   }
+  // Control the fictional page response while a retry is in flight.
+  await evaluate(`(() => {
+    const json = Response.json
+    Response.json = (page, init) => {
+      if (!page.items) return json(page, init)
+      if (window.failRead) return new Response(null, {status:503})
+      for (const row of [...page.items, page.linked]) {
+        if (row?.alreadyVisible) row.alreadyVisible.readAt = window.readAt
+      }
+      const result = json(page, init)
+      return window.holdRead ? new Promise(resolve => { window.releaseRead = () => resolve(result) }) : result
+    }
+    window.failRead = true
+    window.dispatchEvent(new Event('focus'))
+  })()`)
+  await wait(`!${chip} && document.body.innerText.includes("Retry page")`)
+  await evaluate(`window.failRead = false; window.holdRead = true; window.readAt = new Date(Date.now()-60000).toISOString(); window.dispatchEvent(new Event("focus"))`)
+  await wait("window.releaseRead")
+  assert.equal(await evaluate("!!" + chip), false)
+  await evaluate("window.holdRead = false; window.releaseRead()")
+  await wait(chip)
+  // The next response is about to turn 48 hours old. Without another read,
+  // both the chip and the drawer must lose the hint.
+  await evaluate('window.readAt = new Date(Date.now()-48*3600000+1200).toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(`${drawer}.innerText.includes(new Date(window.readAt).toLocaleDateString("de-AT",{timeZone:"Europe/Vienna",day:"2-digit",month:"2-digit",year:"numeric"}))`)
+  await wait(`!${chip} && !${drawer}.innerText.includes("${hint}")`)
+  await evaluate('window.readAt = new Date(Date.now()-60000).toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(chip)
   await evaluate(`Array.from(${drawer}.querySelectorAll('button')).find(b => b.innerText === "Mark completed...").click()`)
   await wait('document.querySelector("dialog[open] textarea")')
   assert.ok((await evaluate(drawer + ".innerText")).includes(hint))
+  await evaluate('window.readAt = new Date().toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(`${drawer}.innerText.includes(new Date(window.readAt).toLocaleTimeString("de-AT",{timeZone:"Europe/Vienna",hour:"2-digit",minute:"2-digit"}))`)
   await evaluate('document.querySelector("dialog[open] .modal-footer [type=submit]").click()')
   await wait('document.body.innerText.includes("Request marked as completed.")')
+  assert.ok(await evaluate('performance.getEntriesByName("completion "+window.readAt).length > 0'))
   await visit("customer-orders?state=renewals&requestId=visible-seats")
   await wait(drawer)
   assert.doesNotMatch(await evaluate("document.body.innerText"), /Already visible|Partner Center already shows|Mark completed/)

@@ -54,6 +54,7 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
     }
     const row = records.get(id)
     const target = azureInventory.plans?.flatMap(plan => plan.subscriptions).find(item => item.id === data.partnerCenterSubscriptionId)
+    if (data.hintReadAt) performance.mark("completion " + data.hintReadAt)
     const decision = command === "cancel" ? command : data.decision
     const states: Record<string, string> = { approve: row?.renewal ? "renewal_approved" : "approved", reject: "rejected", cancel: "cancelled", complete: "executed" }
     const approved = mode === "self_service"
@@ -87,7 +88,7 @@ function previewPage(rows: RequestItem[], query: URLSearchParams) {
     creator: row.createdByDisplayName || "Not recorded", customer: row.customerName ?? "",
     quantity: row.requestedQuantity ?? row.requestedSeatDelta ?? 0, created: row.createdAt, updated: row.updatedAt,
     status: awaitsApproval(row) ? "pending_approval" : isApprovedRequest(row) ? "approved" : row.status,
-    actions: row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
+    actions: row.alreadyVisible && row.canComplete ? "Mark completed" : row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
     renewalDate: row.renewal?.date ?? "",
   })
   const filtered = rows.filter(row => (!query.get("type") || row.actionType === query.get("type")) &&

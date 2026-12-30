@@ -179,10 +179,6 @@ public sealed partial class LicenseCommerceService
             if (conflict)
                 throw new LicenseRequestRejectedException("This subscription already has an open request. Check Orders before requesting another change.");
             change = RequestedChange.Capture(customer, subscription, input, expectedTotal, now);
-            // The inventory may predate a previous manual completion on this subscription.
-            if (change != null && await LicenseRequestPolicy.AzureRequests(dbContext.LicenseCommerceActions, false)
-                .AnyAsync(a => a.CustomerId == customerId && a.PartnerCenterSubscriptionId!.ToLower() == id &&
-                    a.ExecutedAt >= subscription.LastSeenAt, cancellationToken)) change = null;
             if (input.AtRenewal)
             {
                 var sync = customer.LicensesLastSyncSuccessAt;
@@ -210,7 +206,10 @@ public sealed partial class LicenseCommerceService
         };
         var status = LicenseRequestPolicy.InitialStatus(mode);
         if (status == "approved")
+        {
+            if (change != null) metadata.RequestedChange = change with { ApprovedAt = now };
             metadata.Decisions.Add(new("approve", now, null, "Customer self-service setting", false, null));
+        }
 
         if (renewal != null) status = status == "approved" ? "renewal_approved" : "renewal_pending";
         var action = new LicenseCommerceAction
@@ -361,7 +360,7 @@ public sealed partial class LicenseCommerceService
     }
 
     public async Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId,
-        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken)
+        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null)
     {
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         // Sync holds the customer lock when it records renewal drift or an observed change.
@@ -376,6 +375,14 @@ public sealed partial class LicenseCommerceService
         var action = await locked.SingleOrDefaultAsync(cancellationToken) ?? throw new KeyNotFoundException();
         if (!customerFirst) await LockActiveCustomerAsync(customerId, cancellationToken);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
+        if (decision == "complete" && hintReadAt is { } seen)
+        {
+            var evidence = (await EvidenceForAsync([action], cancellationToken)).SingleOrDefault();
+            if (!LicenseRequestPolicy.IsAdmin(actor) || evidence?.Data.RequestedChange?.MatchedSince is not { } first ||
+                seen < first || !RenewalWorkflow.Fresh(seen, now) ||
+                evidence.Evaluate(now, evidence.Customer.LicensesLastSyncSuccessAt).Hint is not { } hint || seen > hint.ReadAt)
+                throw new RequestConflictException(action.Status);
+        }
         var confirmCancellation = false;
         if (action.Status is "renewal_pending" or "renewal_approved")
         {
@@ -417,8 +424,10 @@ public sealed partial class LicenseCommerceService
 
         if (decision == "approve" && metadata.RequestedChange != null)
         {
-            var evidence = await EvidenceFor(locked.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
-            metadata.RequestedChange = evidence?.Evaluate(metadata, now).Change;
+            var evidence = (await EvidenceForAsync([action], cancellationToken)).SingleOrDefault();
+            metadata.RequestedChange = evidence != null &&
+                evidence.Evaluate(now, evidence.Customer.LicensesLastSyncSuccessAt).Change is { } change
+                ? change with { ApprovedAt = now } : null;
         }
         var previous = action.Status;
         var name = await dbContext.Users.Where(u => u.Id == actor.UserId).Select(u => u.DisplayName).SingleAsync(cancellationToken);

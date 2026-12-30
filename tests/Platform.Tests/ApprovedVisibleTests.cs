@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Platform.Core.Infrastructure;
+using Platform.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.Core.Entities;
@@ -282,10 +285,11 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
     [InlineData("later", false)]
     [InlineData("deleted", true)]
     [InlineData("later deletion", false)]
+    [InlineData("active then deleted", false)]
     public async Task Only_the_requested_renewal_outcome_counts(string scenario, bool visible)
     {
         var cancel = scenario.Contains("delet");
-        var target = Today.AddDays(scenario == "early" ? 5 : -2);
+        var target = Today.AddDays(scenario == "early" ? 5 : -3);
         var end = target.AddDays(-1);
         var test = await Start(Item(end: end));
         // Recreate the inventory the applicant saw a week before renewal.
@@ -306,12 +310,13 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
             ActionType = cancel ? "cancel" : "change_quantity", RequestedQuantity = cancel ? null : 4,
             PartnerCenterSubscriptionId = "sub", AtRenewal = true, RenewalDate = target
         }, new AuthenticatedUserContext { UserId = user, Roles = ["Customer.Admin"] }, false, Token);
+        if (scenario == "active then deleted") await Sync(test, Item(end: end));
         await Sync(test, scenario switch
         {
             "early" => Item(4, end: end),
             "renewed" => Item(4, start: target),
             "later" => Item(4, start: target.AddDays(1)),
-            "deleted" => Item(status: "deleted", end: end),
+            "deleted" or "active then deleted" => Item(status: "deleted", end: end),
             _ => Item(status: "deleted", start: target)
         });
         Assert.Equal(visible, await test.Visible(action.Id));
@@ -341,5 +346,203 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
         Assert.False(await test.Visible(key));
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(a =>
             a.TargetId == key && a.Action == "licenses.commerce_action.completed", Token)));
+    }
+
+    private sealed class FailAfterHint(IAuditService inner) : IAuditService
+    {
+        public bool Injected { get; private set; }
+        public async Task WriteAsync(Guid? customerId, Guid? userId, string action, string type, Guid? id,
+            string result, object detail, CancellationToken token = default)
+        {
+            await inner.WriteAsync(customerId, userId, action, type, id, result, detail, token);
+            if (action != "licenses.commerce_action.observed") return;
+            Injected = true;
+            throw new InvalidOperationException("private test detail");
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_hint_save_keeps_the_inventory_and_breaks_the_chain()
+    {
+        var test = await Start();
+        var key = await test.Request();
+        await Sync(test, Item(4));
+        var read = (await test.Read(key)).GetProperty("alreadyVisible").GetProperty("readAt").GetDateTimeOffset();
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var audit = new FailAfterHint(scope.ServiceProvider.GetRequiredService<IAuditService>());
+        var service = ActivatorUtilities.CreateInstance<LicenseCommerceService>(scope.ServiceProvider, audit);
+        await service.SyncSubscriptionsAsync(test.Id, null, Token);
+        Assert.True(audit.Injected);
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        Assert.Empty(db.ChangeTracker.Entries<LicenseCommerceAction>());
+        Assert.Empty(db.ChangeTracker.Entries<AuditEvent>());
+        Assert.True(await db.Customers.AsNoTracking().AnyAsync(c => c.Id == test.Id &&
+            c.LicensesLastSyncStatus == "success" && c.LicensesLastSyncSuccessAt > read, Token));
+        Assert.False(await test.Visible(key));
+        await Sync(test, Item(4));
+        Assert.False(await test.Visible(key));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_rollback_that_skips_sync_or_approval_never_recreates_evidence(bool skippedSync)
+    {
+        var test = await Start();
+        var key = await test.Request();
+        if (skippedSync) await Sync(test, Item(4));
+        await host.UseDatabaseAsync(async db =>
+        {
+            if (skippedSync)
+            {
+                var old = await db.Customers.SingleAsync(c => c.Id == test.Id, Token);
+                var item = await db.LicenseSubscriptions.SingleAsync(s => s.CustomerId == test.Id, Token);
+                old.LicensesLastSyncAttemptAt = old.LicensesLastSyncSuccessAt = item.LastSeenAt = DateTimeOffset.UtcNow;
+                item.Quantity = 8;
+            }
+            else
+            {
+                var action = await db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token);
+                var data = JsonNode.Parse(action.Metadata!)!;
+                data["requestedChange"]!.AsObject().Remove("approvedAt");
+                action.Metadata = data.ToJsonString();
+            }
+            return await db.SaveChangesAsync(Token);
+        });
+        await Sync(test, Item(4));
+        Assert.False(await test.Visible(key));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unsettled_reduction_can_explain_the_next_match(bool scheduled)
+    {
+        var date = Today.AddDays(10);
+        var test = await Start(Item(end: date.AddDays(-1)));
+        var response = await test.Owner.Client.PostAsJsonAsync(test.Customer, new
+        {
+            partnerCenterSubscriptionId = "sub", actionType = "change_quantity", requestedQuantity = 4,
+            atRenewal = scheduled, renewalDate = scheduled ? date : (DateOnly?)null
+        }, Token);
+        var first = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        await test.Approve(first);
+        (await test.Admin.PostAsJsonAsync(test.Decision(first), new { decision = "complete" }, Token)).EnsureSuccessStatusCode();
+        await Sync(test, Item(8, end: date.AddDays(-1)));
+        var second = await test.Request(seats: null, delta: -4);
+        await Sync(test, Item(4, end: date.AddDays(-1)));
+        Assert.False(await test.Visible(second));
+    }
+
+    [Theory]
+    [InlineData("pending", false)]
+    [InlineData("differs", false)]
+    [InlineData("confirmed", false)]
+    [InlineData("confirmed", true)]
+    public async Task Only_a_confirmation_before_the_starting_sync_settles_a_previous_GUID_alias(string state, bool earlier)
+    {
+        var guid = Guid.NewGuid();
+        var test = await Start(Item(id: guid.ToString()));
+        var response = await test.Owner.Client.PostAsJsonAsync(test.Customer, new
+        {
+            partnerCenterSubscriptionId = guid.ToString(), actionType = "change_quantity", requestedQuantity = 4
+        }, Token);
+        var key = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = (await db.Customers.SingleAsync(c => c.Id == test.Id, Token)).LicensesLastSyncSuccessAt!.Value;
+            var completed = sync.AddHours(-2);
+            db.LicenseCommerceActions.Add(new()
+            {
+                CustomerId = test.Id, PartnerCenterSubscriptionId = guid.ToString("N"), ActionType = "change_quantity",
+                Status = "executed", RequestedQuantity = 8, ExecutedAt = completed, UpdatedAt = completed, CreatedAt = completed,
+                Metadata = JsonSerializer.Serialize(new { expectedTotal = 8, verification = new
+                    { state, readAt = earlier ? sync.AddHours(-1) : sync, observed = "8 seats", expectedTotal = 8 } })
+            });
+            return await db.SaveChangesAsync(Token);
+        });
+        await test.Approve(key);
+        await Sync(test, Item(4, id: guid.ToString("B")));
+        Assert.Equal(earlier, await test.Visible(key));
+    }
+
+    [Theory]
+    [InlineData("left", HttpStatusCode.Conflict)]
+    [InlineData("disabled", HttpStatusCode.Conflict)]
+    [InlineData("same", HttpStatusCode.OK)]
+    public async Task Completion_rechecks_the_hint_under_lock(string scenario, HttpStatusCode expected)
+    {
+        var test = await Start();
+        var key = await test.Request();
+        await Sync(test, Item(4));
+        var hintReadAt = (await test.Read(key)).GetProperty("alreadyVisible").GetProperty("readAt").GetDateTimeOffset();
+        if (scenario == "disabled")
+            await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == test.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(c => c.LicensesSyncEnabled, false), Token));
+        else await Sync(test, Item(scenario == "same" ? 4 : 5));
+        var response = await test.Admin.PostAsJsonAsync(test.Decision(key), new { decision = "complete", hintReadAt }, Token);
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.Conflict)
+        {
+            Assert.Equal("approved", (await test.Read(key)).GetProperty("status").GetString());
+            (await test.Admin.PostAsJsonAsync(test.Decision(key), new { decision = "complete" }, Token)).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
+    public async Task Export_says_mark_completed_for_visible_changes()
+    {
+        var test = await Start();
+        await test.Request();
+        await Sync(test, Item(4));
+        Assert.Contains("Mark completed", await test.Admin.GetStringAsync(test.Staff + "/actions/export?columns=actions", Token));
+    }
+
+    [Fact]
+    public async Task Sync_and_read_300_open_requests_with_10000_historical_requests()
+    {
+        var test = await Start();
+        var key = await test.Request();
+        var inventory = Enumerable.Range(1, 299).Select(i => Item(4, id: $"sub-{i}")).Append(Item(4)).ToArray();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var original = await db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token);
+            var prior = await db.LicenseSubscriptions.SingleAsync(s => s.CustomerId == test.Id, Token);
+            foreach (var remote in inventory.Take(299))
+            {
+                var item = new LicenseSubscription
+                {
+                    Id = Guid.NewGuid(), CustomerId = test.Id, PartnerCenterSubscriptionId = remote.Id, Status = "active",
+                    Quantity = 8, LastSeenAt = prior.LastSeenAt, CreatedAt = prior.CreatedAt, UpdatedAt = prior.UpdatedAt
+                };
+                db.LicenseSubscriptions.Add(item);
+                var meta = JsonNode.Parse(original.Metadata!)!;
+                var id = meta["requestedChange"]!["before"]!["id"]!;
+                id["subscription"] = remote.Id;
+                id["row"] = item.Id;
+                db.LicenseCommerceActions.Add(new()
+                {
+                    CustomerId = test.Id, PartnerCenterSubscriptionId = remote.Id, ActionType = "change_quantity",
+                    Status = "approved", RequestedQuantity = 4, Metadata = meta.ToJsonString(),
+                    CreatedAt = original.CreatedAt, UpdatedAt = original.UpdatedAt
+                });
+            }
+            await db.SaveChangesAsync(Token);
+            return await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO license_commerce_actions (id, customer_id, partner_center_subscription_id, action_type,
+                    status, provider_write_attempted, created_at, updated_at, executed_at)
+                SELECT gen_random_uuid(), {test.Id}, 'old-' || i, 'change_quantity', 'executed', false,
+                    now(), now(), now() FROM generate_series(1, 10000) AS i
+                """, Token);
+        });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        await Sync(test, inventory);
+        var sync = watch.ElapsedMilliseconds;
+        watch.Restart();
+        var page = await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff + "/actions/page?status=approved", Token);
+        var read = watch.ElapsedMilliseconds;
+        TestContext.Current.TestOutputHelper!.WriteLine($"300 open, 10000 old. Sync {sync} ms. First page {read} ms.");
+        Assert.Equal(300, page.GetProperty("total").GetInt32());
+        Assert.All(page.GetProperty("items").EnumerateArray(), row => Assert.True(row.TryGetProperty("alreadyVisible", out _)));
     }
 }

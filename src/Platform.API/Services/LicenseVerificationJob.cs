@@ -139,7 +139,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 result = RenewalWorkflow.Outcome(action, expected, offer, item, sync);
                 // Seen active well after the renewal, so a later end belongs to something else.
                 if (check is { State: "differs", Observed: "Still active" or "Renewed", ReadAt: { } seen } &&
-                    Day(seen) > action.RenewalDate.Value.AddDays(2) && result.State is "pending" or "confirmed")
+                    RenewalWorkflow.ActiveTooLate(action.RenewalDate, seen) && result.State is "pending" or "confirmed")
                     result = new("uncheckable", sync, result.Observed, "The subscription was still active after the renewal. Check its history in Partner Center.");
             }
             else

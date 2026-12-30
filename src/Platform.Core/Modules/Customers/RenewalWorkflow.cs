@@ -15,6 +15,9 @@ public static class RenewalWorkflow
 
     public const string Ended = "Ended, waiting for deletion";
 
+    public static bool ActiveTooLate(DateOnly? renewal, DateTimeOffset seen) =>
+        renewal is { } date && DateOnly.FromDateTime(seen.UtcDateTime).DayNumber > date.DayNumber + 2;
+
     public static LicenseVerification Outcome(LicenseCommerceAction action, long? expected, RenewalOffer? offer,
         LicenseSubscription? item, DateTimeOffset sync)
     {
