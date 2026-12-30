@@ -234,6 +234,13 @@ public sealed partial class DeviceOperationJob
                 job = await adapter.GetBatchJobStatusAsync(state.Provider, state.Path, token);
                 retryAfter = job.RetryAfter;
             }
+            catch (ClientSecretException ex) when (!token.IsCancellationRequested)
+            {
+                // Nothing was sent. Give the reserved attempt back and continue after the repair.
+                row.PollCount--;
+                state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+                return await CheckpointAsync(state.Step);
+            }
             catch (Exception ex) when (ReadFailure(ex, token))
             {
                 retryAfter = (ex as PartnerCenterApiException)?.RetryAfter;

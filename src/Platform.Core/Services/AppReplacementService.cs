@@ -180,8 +180,13 @@ public sealed partial class ClientSecretRotationService
         if (keys.Length == 0) return;
         if (key is not ("all" or "apps"))
         {
-            // The replacement may hold the only readable pair. Only the explicit reset of both apps gives it up.
-            try { store.Read(key == ClientSecretKeys.Customer); }
+            // The replacement may hold the only usable pair. Only the explicit reset of both apps gives it up.
+            try
+            {
+                if (!Guid.TryParse(store.Resolve(key, store.Read(key == ClientSecretKeys.Customer), null)?.ClientId, out _))
+                    throw new ClientSecretException("APP_NOT_CONFIGURED",
+                        "There is no original app to return to, so this replacement was kept. Restore the original first. To give up both replacements anyway, use clear apps.", 409);
+            }
             catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
             {
                 throw new ClientSecretException(ex.Code,

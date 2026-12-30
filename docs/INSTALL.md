@@ -1197,7 +1197,7 @@ If the previous pair fails its check, the current app stays active. Only over SS
 
 For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 
-Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original file cannot be read, the command keeps the replacement and tells you to restore the file first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
+Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original app is missing or its file cannot be read, the command keeps the replacement and tells you to restore the original first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"

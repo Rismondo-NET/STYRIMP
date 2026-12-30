@@ -617,6 +617,43 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
         Assert.Equal(["delete", "add", "profile"], provider.Writes);
     }
 
+    [Theory]
+    [InlineData("add")]
+    [InlineData("profile")]
+    public async Task An_unreadable_store_while_polling_costs_no_attempt(string write)
+    {
+        await StartAsync();
+        provider.PollSecretAfter = write;
+        for (var i = 0; i < DeviceOperations.Limit + 10; i++)
+        {
+            var next = Assert.NotNull(await AdvanceAsync());
+            if (next > clock.Now) await clock.DelayAsync(next - clock.Now, Token);
+        }
+        Assert.Equal(write, provider.Writes.Last());
+        provider.PollSecretAfter = null;
+        await RunAsync();
+        await AssertOutcomes("moved");
+        Assert.Equal(["delete", "add", "profile"], provider.Writes);
+    }
+
+    [Fact]
+    public async Task An_unreadable_store_while_polling_an_upload_costs_no_attempt()
+    {
+        provider.PollSecretAfter = "";
+        var id = await UploadAsync();
+        for (var i = 0; i < DeviceOperations.Limit + 10; i++)
+        {
+            var next = Assert.NotNull(await AdvanceAsync());
+            if (next > clock.Now) await clock.DelayAsync(next - clock.Now, Token);
+        }
+        Assert.Equal(0, provider.Polls);
+        Assert.All(await host.UseDatabaseAsync(db => db.AutopilotDevices.Where(d => d.BatchId == id)
+            .Select(d => d.PollCount).ToListAsync(Token)), count => Assert.Equal(0, count));
+        provider.PollSecretAfter = null;
+        await RunAsync(id);
+        Assert.Equal(1, provider.Polls);
+    }
+
     [Fact]
     public async Task Maintenance_counts_across_customers_even_when_paused_and_excludes_manual_and_legacy_imports()
     {
@@ -832,7 +869,8 @@ public class MoveProvider : DispatchProxy
     public bool IsUpload;
     public bool ExistingTarget;
     public bool UploadToExisting;
-    public bool DeleteCanBeCancelled;
+    public CancellationToken DeleteToken;
+    public string? PollSecretAfter;
     public Func<string, Task> BeforeDelete = null!;
     public Func<int, Task>? BeforeInventory;
     public int Polls;
@@ -863,7 +901,7 @@ public class MoveProvider : DispatchProxy
         Assert.Equal(Customer, args![0]);
         if (targetMethod!.Name == nameof(IPartnerCenterAdapter.UploadDevicesToExistingBatchAsync)) UploadToExisting = true;
         if (targetMethod.Name == nameof(IPartnerCenterAdapter.DeleteDeviceAsync))
-            DeleteCanBeCancelled |= ((CancellationToken)args[^1]!).CanBeCanceled;
+            DeleteToken = (CancellationToken)args[^1]!;
         return targetMethod!.Name switch
         {
             nameof(IPartnerCenterAdapter.GetDeviceBatchesAsync) => Inventory(),
@@ -989,6 +1027,8 @@ public class MoveProvider : DispatchProxy
     private PartnerCenterJobResult Poll(string path)
     {
         Assert.Equal($"/customers/{Customer}/batchJobStatus/job", path);
+        if (PollSecretAfter != null && (PollSecretAfter == "" || Writes.LastOrDefault() == PollSecretAfter))
+            throw new Platform.Core.Services.ClientSecretException("private", "private");
         Polls++;
         FailAt("poll");
         if (Failure == "processing") return new("processing", [], "60");

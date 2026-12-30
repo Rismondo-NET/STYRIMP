@@ -464,6 +464,18 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             var kept = await Assert.ThrowsAsync<ClientSecretException>(() => service.ClearAppAsync(key, "Recovery", Token));
             Assert.Contains("was kept", kept.Message);
             Assert.Equal("synthetic-new", f.Store.GetCurrent(key).Value);
+            if (customer)
+            {
+                // The app came from the lost file and the installation has none of its own.
+                var (id, secret) = (f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"], f.Configuration[Customer]);
+                f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = f.Configuration[Customer] = null;
+                File.Delete(file);
+                Assert.Equal("APP_NOT_CONFIGURED", (await Assert.ThrowsAsync<ClientSecretException>(() =>
+                    service.ClearAppAsync(key, "Recovery", Token))).Code);
+                Assert.Equal("synthetic-new", f.Store.GetCurrent(key).Value);
+                (f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"], f.Configuration[Customer]) = (id, secret);
+                File.WriteAllText(file, "damaged");
+            }
             var expiry = DateTimeOffset.UtcNow.AddDays(60);
             var rotated = await service.ReplaceAsync(key, "synthetic-rotated", expiry, revision, actor, "console", null, Token, customer ? next : null);
             var corrected = await service.ChangeOverrideAsync(key, rotated.Credentials[index].Revision!.Value, actor, expiry.AddDays(1), Token);
