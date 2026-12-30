@@ -32,10 +32,10 @@ const admin = { variant: "admin", roles: ["Partner.Admin"] }
 const done = { connected: true, customer: true, synced: true, backup: true, prices: false, signIn: false, approved: false, configured: true }
 const everything = buildLinks => ({ ...buildLinks(admin), accessRequests: buildLinks({ ...admin, customerId: null }).accessRequests })
 
-const backupNow = { __esModule: true, default: ({ primary }) => createElement("button", { "data-backup-now": primary ? "primary" : "secondary" }, "Back up now") }
+const backupNow = { __esModule: true, default: ({ primary, preview }) => createElement("button", { "data-backup-now": primary ? "primary" : "secondary", "data-preview": preview ? "yes" : "no" }, "Back up now") }
 const finishSetup = load("../components/FinishSetup.tsx", { "@/lib/navigation": links, "@/lib/partner-overview": overview, "@/components/BackupNow": backupNow, "./FinishSetup.module.css": css })
 const nextSteps = load("../components/NextSteps.tsx", { "@/components/ui/button": { Button }, "./FinishSetup.module.css": css })
-const { backupOnce } = require("../lib/backup-now.ts")
+const { backupOnce, previewBackupRequest } = require("../lib/backup-now.ts")
 const box = ({ children }) => createElement("div", null, children)
 const card = { Card: box, CardContent: box, CardDescription: box, CardHeader: box }
 const access = load("../components/CustomerAccessView.tsx", { "@/components/Brand": stub, "@/components/SignOutButton": stub, "@/components/ui/card": card })
@@ -283,4 +283,55 @@ test("Back up now uses the existing settings, waits for the host's answer and tr
   ;({ reports, result } = await run([status(), { status: 202, body: { requestId: "q1" } }, ...Array.from({ length: 400 }, () => status())]))
   assert.equal(result, false)
   assert.match(reports.at(-1).text, /did not confirm the backup/)
+})
+
+test("several active customers are never called suspended, even when the list of customers is empty", () => {
+  const html = (customers, activeCount) => renderToStaticMarkup(createElement(finishSetup.default, { setup: { ...done, synced: false }, scope: admin, customers, hasCustomers: true, activeCount }))
+  // Overview of all customers gets the count from the server and may hold no list at all.
+  for (const list of [[], one, [...one, { id: "c2", name: "Other", status: "suspended" }]]) {
+    const view = html(list, 3)
+    assert.doesNotMatch(text(view), /suspended/)
+    assert.match(view, /Open sync|Choose customer/)
+  }
+  assert.match(text(html([], 0)), /Every customer is suspended/)
+  assert.match(text(html([{ id: "c1", name: "Example Customer", status: "suspended" }], undefined)), /Every customer is suspended/)
+  assert.doesNotMatch(text(html(one, undefined)), /suspended/)
+})
+
+test("a read that cannot happen or has no result is not shown as queued, and says what to do", () => {
+  const ready = { ...fresh, connected: true, customer: true }
+  const sync = progress => stepsOf({ ...ready, first: { jobsEnabled: progress.reason !== "jobs-off", sync: { startedAt: "2026-04-20T18:00:00Z", waitUntil: null, ...progress } } }).find(step => step.id === "sync")
+  const off = sync({ state: "stalled", reason: "jobs-off" })
+  assert.deepEqual([off.state, off.also.label], ["next", "Open general settings"])
+  assert.match(off.note, /Background jobs are off, so the queued read waits/)
+  assert.match(sync({ state: "stalled", reason: "nothing-on" }).note, /No sync is on for this customer now/)
+  assert.match(sync({ state: "stalled", reason: "late" }).note, /No result 30 minutes after/)
+  assert.match(sync({ state: "failed", reason: "not-queued" }).note, /could not be queued\. Open the customer and choose Sync now/)
+  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }]) assert.equal(sync(progress).who, undefined)
+  const notice = progress => overview.addedNotice({ ...done, synced: false, first: { jobsEnabled: true, sync: { customerId: "c1", startedAt: null, waitUntil: null, ...progress } } }, "c1")
+  assert.match(notice({ state: "stalled", reason: "jobs-off" }), /Background jobs are off, so the queued read waits/)
+  assert.match(notice({ state: "stalled", reason: "nothing-on" }), /No sync is on/)
+  assert.match(notice({ state: "stalled", reason: "late" }), /No result 30 minutes after/)
+  assert.match(notice({ state: "failed", reason: "not-queued" }), /could not be queued/)
+  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }]) assert.doesNotMatch(notice(progress), /queued the first read/)
+})
+
+test("a preview never sends a backup request", async () => {
+  const html = renderToStaticMarkup(createElement(finishSetup.default, { setup: { ...done, backup: false }, scope: { ...admin, preview: true }, customers: one, hasCustomers: true }))
+  assert.match(html, /data-preview="yes"/)
+  assert.doesNotMatch(renderToStaticMarkup(createElement(finishSetup.default, { setup: { ...done, backup: false }, scope: admin, customers: one, hasCustomers: true })), /data-preview="yes"/)
+  const real = globalThis.fetch
+  let sent = 0
+  globalThis.fetch = async () => { sent++; throw new Error("A preview must not send requests.") }
+  try {
+    const reports = []
+    const result = await backupOnce(previewBackupRequest(), new AbortController().signal, report => reports.push(report), { poll: 1, limit: 1000 })
+    assert.equal(result, true)
+    assert.equal(sent, 0)
+    assert.equal(reports.at(-1).text, "Backup verified.")
+  } finally { globalThis.fetch = real }
+  // The real component wires the stub in, and the page it sits on has no request of its own.
+  const source = fs.readFileSync(new URL("../components/BackupNow.tsx", import.meta.url), "utf8")
+  assert.match(source, /preview \? previewBackupRequest\(\) : request/)
+  assert.match(source, /if \(verified && !preview\) router\.refresh\(\)/)
 })

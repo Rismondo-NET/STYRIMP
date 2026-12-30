@@ -42,3 +42,12 @@ export async function backupOnce(request: typeof fetch, signal: AbortSignal, rep
     return false
   }
 }
+
+/** Answers like a host that is up, for the demo and the previews. Nothing is sent anywhere. */
+export function previewBackupRequest(): typeof fetch {
+  let id = ""
+  return async (_url, init) => {
+    if (init?.method === "POST") { id = "preview"; return Response.json({ requestId: id }, { status: 202 }) }
+    return Response.json({ revision: "preview", pending: false, lowSpace: false, lastResult: id ? { requestId: id, state: "verified", at: new Date().toISOString() } : null })
+  }
+}

@@ -25,7 +25,7 @@ export default async function CustomerAdminPage({ searchParams }: { searchParams
     loadOptionalJson<Settings>(billing + "/settings"),
     loadOptionalJson<Customer>(billing + "/customers/" + customer.id),
     loadOptionalJson<SyncSchedule>("/api/v1/admin/licenses/sync/schedule"),
-    added === "1" ? loadOptionalJson<Setup>("/api/v1/admin/setup") : null,
+    added === "1" ? loadOptionalJson<Setup>(`/api/v1/admin/setup?sync=${customer.id}`) : null,
   ]) : []
   const price = prices?.data
   return <PortalShell variant="admin" active="customers" me={me} hasCustomers={hasCustomers} customers={customers} customerId={customer?.id} unavailableId={unavailableId} title={detail?.data ? undefined : "Customer"}>

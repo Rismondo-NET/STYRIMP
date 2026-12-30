@@ -1172,8 +1172,10 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
     try
     {
         var customer = await customerAdminService.CreateCustomerAsync(request.Name, request.TenantId, null, ToActorContext(requestContext), cancellationToken, request.LicenseBilling, request.AzureBilling);
-        // The customer is saved. Queueing the first read never turns the add into an error. Setup shows what happened.
-        await context.RequestServices.GetRequiredService<FirstCustomerSync>().StartAsync(customer.Id, requestContext.UserId, CancellationToken.None);
+        // The customer is saved. Nothing about the first read, not even resolving it, may turn the add into an error.
+        // Setup shows what happened.
+        try { await context.RequestServices.GetRequiredService<FirstCustomerSync>().StartAsync(customer.Id, requestContext.UserId, CancellationToken.None); }
+        catch (Exception ex) { context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Setup").LogWarning("The first sync did not start ({Type}).", ex.GetType().Name); }
         return Results.Ok(customer);
     }
     catch (InvalidOperationException ex)

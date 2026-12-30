@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Routes;
 using Platform.API.Services;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -25,8 +26,11 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
     private sealed class Recorder : Hangfire.IBackgroundJobClient
     {
         public List<string> Jobs { get; } = [];
+        /// <summary>Queueing fails for this many more jobs, like a Hangfire store that is down.</summary>
+        public int Failures;
         public string Create(Job job, IState state)
         {
+            if (Failures > 0) { Failures--; throw new InvalidOperationException("The job store is unavailable."); }
             lock (Jobs) Jobs.Add(job.Type.Name);
             return Guid.NewGuid().ToString();
         }
@@ -45,11 +49,26 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         host.PartnerCenter.Tenants.Clear();
     }
 
-    private WebApplicationFactory<Program> App(Recorder jobs, bool running = true) => host.Factory.WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> App(Recorder jobs, bool running = true, Action<IServiceCollection>? more = null) => host.Factory.WithWebHostBuilder(builder =>
     {
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> { ["Hangfire:ServerEnabled"] = running ? "true" : "false" }));
-        builder.ConfigureTestServices(services => services.AddSingleton<Hangfire.IBackgroundJobClient>(jobs));
+        builder.ConfigureTestServices(services => { services.AddSingleton<Hangfire.IBackgroundJobClient>(jobs); more?.Invoke(services); });
     });
+
+    private Task Age(int minutes) => host.UseDatabaseAsync(db => db.Database.ExecuteSqlRawAsync(
+        $"UPDATE audit_events SET created_at = created_at - interval '{minutes} minutes' WHERE action LIKE 'setup.first_sync.%'", Token));
+
+    private Task<int> Events(string action) => host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == action, Token));
+
+    private async Task<HttpClient> Admin(WebApplicationFactory<Program> app)
+    {
+        var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync()).DefaultRequestHeaders.Authorization;
+        return client;
+    }
+
+    private static string State(JsonElement first) => first.GetProperty("sync").GetProperty("state").GetString()!;
+    private static string? Reason(JsonElement first) => first.GetProperty("sync").GetProperty("reason").GetString();
 
     private string Tenant()
     {
@@ -219,5 +238,171 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
             client.DefaultRequestHeaders.Authorization = (await host.AddPartnerAsync(role)).DefaultRequestHeaders.Authorization;
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task A_failed_enqueue_is_shown_as_not_queued_and_the_next_add_repeats_it_safely()
+    {
+        await Reset();
+        var jobs = new Recorder { Failures = 1 };
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        // The customer is saved and the add succeeds although the job store refuses the job.
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(1, await host.UseDatabaseAsync(d => d.Customers.CountAsync(Token)));
+        Assert.Equal(1, await Markers());
+        Assert.Equal(0, await Events(FirstCustomerSync.Queued));
+        Assert.Empty(jobs.Jobs);
+        // Young enough that another request may still be queueing it.
+        Assert.Equal("queued", State(await Setup(client)));
+        // Older than that, nothing was ever queued, and the page must not say it was.
+        await Age(2);
+        var failed = await Setup(client);
+        Assert.Equal(["failed", "not-queued"], [State(failed), Reason(failed)]);
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            // A request inside the grace period leaves it alone, so only one repeat can happen.
+            Assert.Equal(FirstSyncStart.Started, await scope.ServiceProvider.GetRequiredService<FirstCustomerSync>().StartAsync(Guid.NewGuid(), Guid.NewGuid(), Token));
+        }
+        Assert.Equal(["SyncScheduledAutopilotPartnerCenterDevicesJob"], jobs.Jobs);
+        Assert.Equal(1, await Markers());
+        Assert.Equal(1, await Events(FirstCustomerSync.Queued));
+        Assert.Equal("queued", State(await Setup(client)));
+        // Once recorded as queued, a later add queues nothing more.
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "Second", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        Assert.Single(jobs.Jobs);
+    }
+
+    [Fact]
+    public async Task A_failed_marker_commit_queues_nothing_and_still_saves_the_customer()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        await host.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync("ALTER TABLE audit_events ADD CONSTRAINT reject_first_sync CHECK (action <> 'setup.first_sync.started') NOT VALID", Token));
+        try
+        {
+            (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+            Assert.Equal(1, await host.UseDatabaseAsync(d => d.Customers.CountAsync(Token)));
+            Assert.Equal(0, await Markers());
+            // No marker, so no job exists that setup could not explain.
+            Assert.Empty(jobs.Jobs);
+            Assert.Equal("none", State(await Setup(client)));
+        }
+        finally { await host.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync("ALTER TABLE audit_events DROP CONSTRAINT reject_first_sync", Token)); }
+    }
+
+    [Fact]
+    public async Task Adding_a_customer_succeeds_even_when_the_first_sync_cannot_be_resolved()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs, more: services => services.AddScoped<FirstCustomerSync>(_ => throw new InvalidOperationException("Not available.")));
+        using var client = await Admin(app);
+        var response = await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, await host.UseDatabaseAsync(d => d.Customers.CountAsync(Token)));
+        Assert.Empty(jobs.Jobs);
+    }
+
+    [Fact]
+    public async Task Another_customers_success_never_makes_the_first_customers_read_look_finished()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        var first = await host.UseDatabaseAsync(d => d.Customers.SingleAsync(Token));
+        await host.UseDatabaseAsync(async d =>
+        {
+            d.AuditEvents.Add(new AuditEvent { CustomerId = first.Id, Action = "autopilot.partner_center_sync.failed", Result = "failure", CreatedAt = DateTimeOffset.UtcNow.AddSeconds(1) });
+            return await d.SaveChangesAsync(Token);
+        });
+        var other = (await host.AddCustomerAsync(configure: c => { c.CreatedAt = DateTimeOffset.UtcNow.AddMinutes(1); c.AllowedModules = ["autopilot"]; })).Customer;
+        await host.UseDatabaseAsync(async d =>
+        {
+            d.AuditEvents.Add(new AuditEvent { CustomerId = other.Id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = DateTimeOffset.UtcNow.AddSeconds(2) });
+            return await d.SaveChangesAsync(Token);
+        });
+        var all = await client.GetFromJsonAsync<JsonElement>("/api/v1/admin/setup", Token);
+        // The installation-wide rule that closes the checklist is satisfied by the other customer ...
+        Assert.True(all.GetProperty("synced").GetBoolean());
+        // ... but the first read is judged by its own customer.
+        Assert.Equal("failed", State(all.GetProperty("first")));
+        Assert.Equal(first.Id, all.GetProperty("first").GetProperty("sync").GetProperty("customerId").GetGuid());
+        await host.UseDatabaseAsync(async d =>
+        {
+            d.AuditEvents.Add(new AuditEvent { CustomerId = first.Id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = DateTimeOffset.UtcNow.AddSeconds(3) });
+            return await d.SaveChangesAsync(Token);
+        });
+        Assert.Equal("done", State(await Setup(client)));
+    }
+
+    [Fact]
+    public async Task Queued_ends_when_jobs_go_off_nothing_is_on_or_no_result_comes()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal("queued", State(await Setup(client)));
+
+        // Jobs were switched off after it was queued: it will not run, and setup says so.
+        using var off = App(jobs, running: false);
+        using var offClient = off.CreateClient();
+        offClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        var stopped = await Setup(offClient);
+        Assert.Equal(["stalled", "jobs-off"], [State(stopped), Reason(stopped)]);
+        Assert.False(stopped.GetProperty("jobsEnabled").GetBoolean());
+
+        // No result 30 minutes after it was queued.
+        await Age(31);
+        var late = await Setup(client);
+        Assert.Equal(["stalled", "late"], [State(late), Reason(late)]);
+
+        // The only sync that was queued is switched off.
+        await host.UseDatabaseAsync(async d =>
+        {
+            (await d.Customers.SingleAsync(Token)).AutopilotPartnerCenterSyncEnabled = false;
+            return await d.SaveChangesAsync(Token);
+        });
+        var none = await Setup(client);
+        Assert.Equal(["stalled", "nothing-on"], [State(none), Reason(none)]);
+    }
+
+    [Fact]
+    public void The_audit_scans_are_skipped_only_when_every_required_step_is_known_to_be_done()
+    {
+        Assert.False(SetupRoutes.IsOpen(true, true, true, true, false));
+        Assert.False(SetupRoutes.IsOpen(true, true, true, true, null));
+        Assert.True(SetupRoutes.IsOpen(true, true, true, true, true));
+        foreach (var index in Enumerable.Range(0, 4))
+            foreach (bool? value in new bool?[] { false, null })
+            {
+                var steps = new bool?[] { true, true, true, true };
+                steps[index] = value;
+                Assert.True(SetupRoutes.IsOpen(steps[0], steps[1], steps[2], steps[3], false));
+            }
+    }
+
+    [Fact]
+    public async Task A_page_that_names_the_customer_it_added_reads_the_first_sync_of_that_installation()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        var customer = await host.UseDatabaseAsync(d => d.Customers.SingleAsync(Token));
+        await host.UseDatabaseAsync(async d =>
+        {
+            d.AuditEvents.Add(new AuditEvent { CustomerId = customer.Id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = DateTimeOffset.UtcNow });
+            return await d.SaveChangesAsync(Token);
+        });
+        var named = await client.GetFromJsonAsync<JsonElement>($"/api/v1/admin/setup?sync={customer.Id}", Token);
+        Assert.Equal("done", State(named.GetProperty("first")));
     }
 }

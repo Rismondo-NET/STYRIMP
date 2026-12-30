@@ -4,7 +4,9 @@ import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem,
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
-export type SyncProgress = { state: "none" | "queued" | "waiting" | "failed" | "done"; customerId?: string | null; startedAt: string | null; waitUntil: string | null }
+/** `stalled` is a read that cannot happen or has no result after 30 minutes. `reason` then says why, or why a failure has no error. */
+export type SyncProgress = { state: "none" | "queued" | "waiting" | "failed" | "stalled" | "done"; reason?: "jobs-off" | "nothing-on" | "late" | "not-queued" | null
+  customerId?: string | null; startedAt: string | null; waitUntil: string | null }
 /** Optional detail of the setup read. An answer of an older API has none, and a null value means that it could not be read. */
 export type SetupDetail = {
   jobsEnabled?: boolean | null
@@ -81,7 +83,11 @@ export function addedNotice(setup: Setup | null | undefined, customerId: string)
   if (sync.state !== "none" && sync.customerId === customerId) {
     if (sync.state === "queued") return `${lead} STYRIMP queued the first read of devices. It reads only and changes nothing at Microsoft. Reload this page in a minute.`
     if (sync.state === "waiting") return `${lead} Partner Center asked STYRIMP to wait${sync.waitUntil ? ` until ${formatDateTime(sync.waitUntil)} Vienna time` : ""}. The sync continues by itself.`
-    if (sync.state === "failed") return `${lead} The first read did not finish. Check the last sync under Sync with Partner Center and sync again.`
+    if (sync.state === "failed") return sync.reason === "not-queued" ? `${lead} The first read could not be queued. Choose Sync now under Sync with Partner Center.`
+      : `${lead} The first read did not finish. Check the last sync under Sync with Partner Center and sync again.`
+    if (sync.state === "stalled") return sync.reason === "jobs-off" ? `${lead} Background jobs are off, so the queued read waits. Turn them on in Settings > General, or choose Sync now under Sync with Partner Center.`
+      : sync.reason === "nothing-on" ? `${lead} No sync is on for this customer now. Turn one on below, or choose Sync now under Sync with Partner Center.`
+      : `${lead} No result 30 minutes after the read was queued. Check the job server, or choose Sync now under Sync with Partner Center.`
     return `${lead} The first read finished. Review permissions below.`
   }
   if (setup.first.jobsEnabled === false) return `${lead} Background jobs are off, so nothing was synced. Turn them on in Settings > General, or choose Sync now under Sync with Partner Center.`
@@ -138,7 +144,15 @@ export function setupSteps(setup: Setup, ctx: SetupContext): SetupStep[] {
       note: "The first read is queued on the background job server. It reads only and changes nothing at Microsoft. Reload Overview in a minute." }
     if (progress?.state === "waiting") return { state: "waiting", who: "Partner Center", action: open,
       note: `Partner Center asked STYRIMP to wait${progress.waitUntil ? ` until ${formatDateTime(progress.waitUntil)} Vienna time` : ""}. STYRIMP tries again by itself.` }
-    if (progress?.state === "failed") return { state: "next", action: open, note: "The first read did not finish. Open the customer to see why, then sync again." }
+    if (progress?.state === "failed") return { state: "next", action: open, note: progress.reason === "not-queued"
+      ? "The first read could not be queued. Open the customer and choose Sync now."
+      : "The first read did not finish. Open the customer to see why, then sync again." }
+    if (progress?.state === "stalled") {
+      if (progress.reason === "jobs-off") return { state: "next", action: open, also: { label: "Open general settings", href: fromOverview(links.general) },
+        note: "Background jobs are off, so the queued read waits. Turn them on in Settings > General, or choose Sync now." }
+      if (progress.reason === "nothing-on") return { state: "next", action: open, note: "No sync is on for this customer now. Turn one on, or choose Sync now." }
+      return { state: "next", action: open, note: "No result 30 minutes after the read was queued. Check the job server, or choose Sync now." }
+    }
     if (first?.jobsEnabled === false) return { state: "next", action: open, also: { label: "Open general settings", href: fromOverview(links.general) },
       note: "Background jobs are off, so nothing started by itself. Turn them on in Settings > General, or sync now." }
     return { state: "next", action: open, note: "Reads only. Nothing is ordered or changed at Microsoft." }

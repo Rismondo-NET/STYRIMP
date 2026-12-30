@@ -5,8 +5,9 @@ import { needsSetup, setupSteps, type Setup } from "@/lib/partner-overview"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
 import styles from "./FinishSetup.module.css"
 
-export default function FinishSetup({ setup, scope, customers, hasCustomers = customers.length > 0 }: {
-  setup: Setup | null; scope: NavigationInput; hasCustomers?: boolean; customers: readonly Pick<SwitcherCustomer, "id" | "name" | "status">[]
+export default function FinishSetup({ setup, scope, customers, hasCustomers = customers.length > 0, activeCount }: {
+  /** The number of active customers the server counted. The list can hold fewer, or none. */
+  setup: Setup | null; scope: NavigationInput; hasCustomers?: boolean; activeCount?: number; customers: readonly Pick<SwitcherCustomer, "id" | "name" | "status">[]
 }) {
   if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin")) return null
   const links = buildLinks(scope)
@@ -16,7 +17,7 @@ export default function FinishSetup({ setup, scope, customers, hasCustomers = cu
   const target = active.find(c => c.id === scope.customerId) ?? (active.length === 1 ? active[0] : undefined)
   const steps = setupSteps(setup, {
     links, accessRequests: buildLinks({ ...scope, customerId: null }).accessRequests,
-    target, customerLink: id => buildLinks({ ...scope, customerId: id }).customer, hasCustomers, hasActive: active.length > 0,
+    target, customerLink: id => buildLinks({ ...scope, customerId: id }).customer, hasCustomers, hasActive: (activeCount ?? active.length) > 0,
   })
   // The one filled button belongs to the first required step that is ready for you.
   const next = steps.find(s => s.required && s.state === "next" && !s.blocked)
@@ -33,7 +34,7 @@ export default function FinishSetup({ setup, scope, customers, hasCustomers = cu
           {step.state === "unknown" && <span>Could not check</span>}
           {step.blocked && <span>{step.blocked}</span>}
           {step.blocked ? step.also && <a className="summary-link" href={step.also.href}>{step.also.label}</a> : <>
-            {step.backup && step.state === "next" && <BackupNow primary={step === next} />}
+            {step.backup && step.state === "next" && <BackupNow primary={step === next} preview={scope.preview} />}
             <a className={step === next && !step.backup ? "ui-button ui-button-default ui-button-size-default" : "summary-link"} href={step.href}
               aria-label={`${step.action}: ${step.label}`}>{step.action}</a>
             {step.also && <a className="summary-link" href={step.also.href}>{step.also.label}</a>}</>}</div>}

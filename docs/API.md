@@ -1705,20 +1705,29 @@ missing `first` (an older API) or a missing or null field as unknown.
 | `first.modulesChosen` | A customer has more than the default Devices module, or somebody changed a module list. A recorded decision, not a review |
 | `first.pendingRequests` | Requests from people waiting for approval at active customers |
 | `first.backupEnabled` | The daily backup schedule on the host is on. Null if the host did not answer |
-| `first.sync` | Null if it could not be read. Otherwise `state`, `customerId`, `startedAt` and `waitUntil` |
+| `first.sync` | Null if it could not be read, and also null once setup is finished, unless the request has `?sync=<customerId>` (the customer page uses it after an add). Otherwise `state`, `reason`, `customerId`, `startedAt` and `waitUntil` |
 
-`first.sync.state` is `none` before the first sync was queued, `queued` while no result exists, `waiting` while Partner Center
-asked this API process to wait (`waitUntil` then holds the time), `failed` after a failed read that no later success
-followed, and `done` once `synced` is true. A wait takes precedence over a failure that it caused. The wait is held in memory
-by this process, so a restart forgets it.
+`first.modulesChosen` and `first.sync` are read from the audit history, which has no index. They are skipped (null) while
+every required step is known to be done, so a finished installation pays nothing for them on every Overview load.
+
+`first.sync` describes only the customer the first read was queued for (`customerId`). A success of another customer never
+counts. `state` is `none` before the first read was started, `done` when that customer has the evidence for each area that is on,
+`stalled` for a read that cannot happen or has no result (`reason` is `jobs-off`, `nothing-on` for no sync switch left on,
+or `late` for no result 30 minutes after it was queued), `waiting` while Partner Center asked this API process to wait
+(`waitUntil` then holds the time), `failed` after a failed read that no later success followed or when nothing was ever queued
+(`reason` is then `not-queued`), and `queued` otherwise, for at most 30 minutes. Evidence of the customer comes first, then
+what stops the read, then the wait, then a failure. The wait is held in memory by this process, so a restart forgets it.
 
 After `POST /api/admin/customers` saved the **first** customer of an installation, the API queues the existing
-read-only jobs once through Hangfire, without changing their signatures or calling anything else: the device
-sync when Devices is on and its sync switch is on, and the license sync when Licenses is on and its sync switch is on.
-The audit event `setup.first_sync.started` records it and makes it happen once, even when two administrators add customers at the same moment
-(a PostgreSQL advisory lock guards the check). Nothing is queued or recorded while background jobs are off, when the
-customer is not active, when an earlier customer exists, or when no module is on. A failure to queue it never fails the add.
-The add response is unchanged. Sync reads only. Nothing is written to Partner Center.
+read-only jobs through Hangfire, without changing their signatures or calling anything else: the device sync when Devices
+is on and its sync switch is on, and the license sync when Licenses is on and its sync switch is on. The database and
+Hangfire are two stores, so this is at most once per attempt with a safe repeat, not exactly once. The audit event
+`setup.first_sync.started` is committed first, under a PostgreSQL advisory lock, so two administrators adding customers at the
+same moment decide once. The jobs are queued after it and the event `setup.first_sync.queued` records that. If queueing or that
+record fails, the marker stays, setup reports `failed` with reason `not-queued`, and the next add repeats the queueing once the
+marker is a minute old. A repeated read is harmless, because the jobs skip inventories refreshed within 30 minutes.
+Nothing is queued or recorded while background jobs are off, when the customer is not active, when an earlier customer exists,
+or when no module is on. Nothing here can fail the add, and the add response is unchanged. Sync reads only. Nothing is written to Partner Center.
 
 ## Customer access recovery
 
