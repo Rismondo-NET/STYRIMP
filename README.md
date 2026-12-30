@@ -67,7 +67,7 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
 
 4. **Sign in** at the address setup prints. **Overview** then shows what is left to do, up to your first customer.
 
-Customers sign in with their own organisation account, and a partner administrator approves each person. Guest sign-in has ended. Before you update an older installation, [prepare staff and move customer accounts](docs/INSTALL.md#before-updating-to-0420-or-later).
+Customers sign in with their own organisation account, and a partner administrator approves each person. Guest sign-in has ended. Before you update an older installation, [prepare staff and move customer accounts](docs/INSTALL.md#before-updating-to-0421-or-later).
 
 [Getting started](docs/GETTING-STARTED.md) explains the same path with pictures and the usual errors.
 

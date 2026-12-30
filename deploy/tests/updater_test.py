@@ -29,6 +29,7 @@ import updater as u
 TOKEN = "fixture_read_only"
 VERSION = "0.2.0"
 NAME = f"styrimp-{VERSION}"
+TRANSITION = (("0.4.22", "tgz"), ("0.4.21", "tgz"), ("0.4.20", "tar.gz"), ("0.4.19", "tar.gz"))
 
 
 def package(extra=None, version=VERSION):
@@ -258,13 +259,17 @@ class Protocol(Temporary):
                 u.unpack(self.request, self.private / setting, VERSION)
 
     def test_archive_transition(self):
-        releases = [release(b"fixture", version, suffix)[0] for version, suffix in
-                    (("0.4.21", "tgz"), ("0.4.20", "tgz"), ("0.4.19", "tar.gz"))]
+        releases = [release(b"fixture", version, suffix)[0] for version, suffix in TRANSITION]
         github = u.GitHub("example/repo", TOKEN)
         with patch.object(github, "metadata", return_value=releases):
             for installed in ("0.4.18", "0.4.19-dev.abc1234"):
-                self.assertEqual(github.latest(installed)["version"], "0.4.19")
-            self.assertEqual(github.latest("0.4.19")["version"], "0.4.21")
+                self.assertEqual(github.latest(installed)["version"], "0.4.20")
+            for installed in ("0.4.19", "0.4.20-dev.abc1234", "0.4.20"):
+                self.assertEqual(github.latest(installed)["version"], "0.4.22")
+            releases.pop(2)  # Only 0.4.19 is available for preparation.
+            self.assertEqual(github.latest("0.4.18")["version"], "0.4.19")
+            releases.pop()
+            self.assertIsNone(github.latest("0.4.18"))
 
     def test_missing_release_helper_fails_in_a_full_checkout(self):
         missing = subprocess.CompletedProcess([], 1)
@@ -274,7 +279,7 @@ class Protocol(Temporary):
 
     def test_released_updaters_download_only_preparation(self):
         feed = ReleaseFeed()
-        for version, suffix in (("0.4.21", "tgz"), ("0.4.20", "tgz"), ("0.4.19", "tar.gz")):
+        for version, suffix in TRANSITION:
             tree = self.root / version
             shutil.copytree(DEPLOY, tree / "deploy", ignore=shutil.ignore_patterns("tests", "__pycache__"))
             (tree / "VERSION").write_text(version)
@@ -288,10 +293,16 @@ class Protocol(Temporary):
                     self.assertIsNone(old["candidate"](feed.items[0]))
                     self.assertIsNone(old["candidate"](feed.items[1]))
                     offer = github.latest(version)
-                    self.assertEqual(offer["version"], "0.4.19")
+                    self.assertEqual(offer["version"], "0.4.20")
                     github.download(offer, self.request)
-                    tree = old["unpack"](self.request, self.private / version, "0.4.19")
-                    self.assertEqual((tree / "VERSION").read_text(), "0.4.19")
+                    tree = old["unpack"](self.request, self.private / version, "0.4.20")
+                    self.assertEqual((tree / "VERSION").read_text(), "0.4.20")
+
+        # 0.4.19 already understands .tgz. Use the current helper for the unpublished 0.4.20.
+        for version, helper in (("0.4.19", driver(tagged_script("0.4.19"))["GitHub"]), ("0.4.20", u.GitHub)):
+            github = helper("example/repo", TOKEN)
+            with self.subTest(version=version), patch.object(github, "get", feed.get):
+                self.assertEqual(github.latest(version)["version"], "0.4.22")
 
     def test_tgz_download_requires_a_matching_checksum_name(self):
         data = package()
@@ -1070,10 +1081,11 @@ UPDATE_GITHUB_TOKEN={TOKEN}
             self.assert_version(self.old)
 
     def test_membership_preflight_never_stops_services(self):
-        (self.source / "VERSION").write_text("0.4.20")
+        (self.source / "VERSION").write_text("0.4.21")
         shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
-        for old in ("0.4.18", "0.4.19"):
-            self.env.write_text(self.env.read_text().replace(self.old, old).replace("0.4.18", old))
+        for old in ("0.4.18", "0.4.19", "0.4.20"):
+            self.reset()
+            self.env.write_text(self.env.read_text().replace(self.old, old))
             before = self.env.read_bytes()
             for proof in (("f", "unreadable", "t") if old == "0.4.18" else ("f", "unreadable")):
                 for browser in (False, True):
@@ -1089,12 +1101,12 @@ UPDATE_GITHUB_TOKEN={TOKEN}
                         result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
                                                 env=dict(self.environment, PROOF=proof), text=True, timeout=30)
                         self.assertEqual(result.returncode, 42)
-                        if old == "0.4.19" and proof == "unreadable":
+                        if old != "0.4.18" and proof == "unreadable":
                             self.assertIn("database access", result.stderr)
                         else:
                             self.assertIn("acct", result.stderr)
                         if old == "0.4.18":
-                            self.assertIn("Install 0.4.19 first", result.stderr)
+                            self.assertIn("Install 0.4.20 first", result.stderr)
                         else:
                             self.assertIn("2. Guest accounts: 5.", result.stdout)
                             self.assertIn("still running", result.stderr)
@@ -1102,12 +1114,29 @@ UPDATE_GITHUB_TOKEN={TOKEN}
                     self.assertFalse(self.journal.exists())
                     self.assertFalse((self.private / "operation").exists())
                     self.assertNotRegex(self.trace.read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
+
+    def test_development_builds_switch_at_the_cutover(self):
+        self.cutover_from("0.4.18")
+        (self.source / "VERSION").write_text("0.4.20-dev.abc1234")
+        self.invoke(PROOF="f")
+        self.assert_version("0.4.20-dev.abc1234")
+        (self.source / "VERSION").write_text("0.4.21-dev.abc1234")
+        self.trace.write_text("")
+        calls = self.invoke(PROOF="f", expect=False)
+        self.assertNotRegex(calls, "build --pull|stop -t|pg_dump|--exit-code-from")
+        self.assertIn("mode=check", calls)
+        self.invoke(PROOF="t")
+        self.assert_version("0.4.21-dev.abc1234")
+        (self.source / "VERSION").write_text("0.4.21")
+        self.trace.write_text("")
+        self.assertIn("mode=later", self.invoke(PROOF="f", expect=False))
+
     def test_manual_upgrade_through_both_verified_archives(self):
         self.cutover_from("0.4.18")
         calls = self.invoke("--force", PROOF="t", expect=False)
         self.assertNotRegex(calls, "build --pull|stop -t|pg_dump|--exit-code-from")
         self.assert_version("0.4.18")
-        for version, suffix, proof in (("0.4.19", "tar.gz", "f"), ("0.4.20", "tgz", "t")):
+        for version, suffix, proof in (("0.4.20", "tar.gz", "f"), ("0.4.21", "tgz", "t")):
             (self.source / "VERSION").write_text(version)
             archive = self.root / f"styrimp-{version}.{suffix}"
             with tarfile.open(archive, "w:gz") as package_file:
@@ -1121,7 +1150,7 @@ UPDATE_GITHUB_TOKEN={TOKEN}
 
     @unittest.skipUnless(os.environ.get("STYRIMP_TEST_PSQL") == "1", "Requires local test psql with PG* variables")
     def test_membership_preflight_reads_postgres(self):
-        (self.source / "VERSION").write_text("0.4.20")
+        (self.source / "VERSION").write_text("0.4.21")
         shutil.copytree(DEPLOY, self.private, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests"))
         tenant = "00000000-0000-0000-0000-000000000001"
         app = "00000000-0000-0000-0000-000000000002"
@@ -1140,7 +1169,7 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         def event(client, directory, days):
             detail = json.dumps(dict(clientId=client, tenantId=directory))
             return f"INSERT INTO audit_events VALUES ('staff_membership.confirmed','success','{detail}',now() - interval '{days} days');\n"
-        for old in ("0.4.18", "0.4.19"):
+        for old in ("0.4.18", "0.4.19", "0.4.20"):
             self.reset()
             self.env.write_text(self.env.read_text().replace(self.old, old))
             before = self.env.read_bytes()
@@ -1152,11 +1181,11 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
                 result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
                                         env=environment, text=True, timeout=30)
                 self.assertEqual(result.returncode, 42, result.stderr)
-                if old == "0.4.19":
+                if old != "0.4.18":
                     self.assertIn("1. Guest accounts: 1.", result.stdout)
                     self.assertIn("Outside the partner tenant: 1", result.stdout)
                 else:
-                    self.assertIn("Install 0.4.19 first", result.stderr)
+                    self.assertIn("Install 0.4.20 first", result.stderr)
                 host = u.Updater(self.root)
                 host.reset()
                 with (self.private / "lock").open("a") as lock, patch.dict(os.environ, environment):
@@ -1170,16 +1199,16 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         # A development build of the cutover version is held too.
         # So is an installation where nobody has signed in yet.
         fixture.write_text(setup + "DELETE FROM pg_temp.users;\n")
-        (self.source / "VERSION").write_text("0.4.20-dev.abc1234")
+        (self.source / "VERSION").write_text("0.4.21-dev.abc1234")
         result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True, env=environment, text=True, timeout=30)
         self.assertEqual(result.returncode, 42, result.stderr)
-        (self.source / "VERSION").write_text("0.4.20")
+        (self.source / "VERSION").write_text("0.4.21")
         fixture.write_text(setup + event(app, tenant, 1))
         self.invoke(PROOF_FIXTURE=str(fixture))
-        self.assert_version("0.4.20")
+        self.assert_version("0.4.21")
 
         # A later update may reuse a completed cutover only for the same app and tenant.
-        (self.source / "VERSION").write_text("0.4.21")
+        (self.source / "VERSION").write_text("0.4.22")
         original = self.env.read_text()
         fixture.write_text(setup + marker + event(app, tenant, 1))
         # A valid proof for the MSP directory cannot cover a different Partner Center tenant.
@@ -1196,17 +1225,17 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
             self.trace.write_text("")
             calls = self.invoke(PROOF_FIXTURE=str(fixture), expect=False)
             self.assertNotRegex(calls, "build --pull|stop -t|pg_dump|--exit-code-from")
-            self.assert_version("0.4.20")
+            self.assert_version("0.4.21")
         self.env.write_text(original)
         fixture.write_text(setup + marker)
         self.invoke(PROOF_FIXTURE=str(fixture))
-        self.assert_version("0.4.21")
+        self.assert_version("0.4.22")
 
     def cutover_from(self, version):
         self.old = version
         self.copy_release(self.root / "releases" / version, version)
         self.reset()
-        (self.source / "VERSION").write_text("0.4.20")
+        (self.source / "VERSION").write_text("0.4.21")
 
     def test_console_installs_preparation_before_cutover_and_rechecks_at_install(self):
         self.cutover_from("0.4.18")
@@ -1214,10 +1243,10 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
             (self.current / "deploy" / script).write_bytes(tagged_script(self.old, script))
         shutil.copytree(self.current / "deploy", self.private, dirs_exist_ok=True)
         preparation = self.root / "preparation"
-        self.copy_release(preparation, "0.4.19")
+        self.copy_release(preparation, "0.4.20")
         feed = ReleaseFeed()
-        feed.add("0.4.20", "tgz", self.source)
-        feed.add("0.4.19", "tar.gz", preparation)
+        feed.add("0.4.21", "tgz", self.source)
+        feed.add("0.4.20", "tar.gz", preparation)
 
         def install(version, proof, **extra):
             # Reload the scripts installed by the preceding transaction, as systemd would.
@@ -1238,26 +1267,26 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
                 host.execute(dict(request, action="install"))
             return u.read(host.status)
 
-        self.assertEqual(install("0.4.19", "f")["state"], "complete")
-        self.assert_version("0.4.19")
+        self.assertEqual(install("0.4.20", "f")["state"], "complete")
+        self.assert_version("0.4.20")
         self.trace.write_text("")
-        status = install("0.4.20", "f")
+        status = install("0.4.21", "f")
         self.assertEqual(status["cause"], "staff_membership")
         self.assertFalse(status["lastResult"]["rolledBack"])
         self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
-        self.assert_version("0.4.19")
-        status = install("0.4.20", "t", DRAIN_PROOF="f")
+        self.assert_version("0.4.20")
+        status = install("0.4.21", "t", DRAIN_PROOF="f")
         self.assertEqual(status["cause"], "staff_membership")
         self.assertFalse(status["lastResult"]["rolledBack"])
         self.assertIn("build --pull", self.trace.read_text())
         self.assertNotRegex(self.trace.read_text(), "--update-ready|stop -t|pg_dump|--exit-code-from")
-        self.assert_version("0.4.19")
-        status = install("0.4.20", "t", FAIL="migrate")
+        self.assert_version("0.4.20")
+        status = install("0.4.21", "t", FAIL="migrate")
         self.assertEqual(status["cause"], "migrate")
         self.assertTrue(status["lastResult"]["rolledBack"])
-        self.assert_version("0.4.19")
-        self.assertEqual(install("0.4.20", "t")["state"], "complete")
         self.assert_version("0.4.20")
+        self.assertEqual(install("0.4.21", "t")["state"], "complete")
+        self.assert_version("0.4.21")
 
     def test_confirmation_expiring_during_build_leaves_previous_release_running(self):
         self.cutover_from("0.4.19")
@@ -1277,13 +1306,13 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         self.assert_version(self.old)
 
     def test_later_hold_explains_how_to_reload_the_msp_app(self):
-        self.cutover_from("0.4.20")
-        (self.source / "VERSION").write_text("0.4.21")
+        self.cutover_from("0.4.21")
+        (self.source / "VERSION").write_text("0.4.22")
         result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
                                 env=dict(self.environment, PROOF="f"), text=True, timeout=30)
         self.assertEqual(result.returncode, 42)
         self.assertIn("compose up -d --no-deps web api", result.stderr)
-        self.assertNotIn("0.4.19", result.stderr)
+        self.assertNotIn("0.4.20", result.stderr)
         self.assert_version(self.old)
 
     def test_cutover_resume_rolls_back_before_commit_and_finishes_after_commit(self):
@@ -1297,7 +1326,7 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         self.invoke(PROOF="t", CUT="commit", expect=False)
         calls = self.invoke("--resume", PROOF="f")
         self.assertNotIn("pg_restore -U", calls)
-        self.assert_version("0.4.20")
+        self.assert_version("0.4.21")
 
     def test_post_stop_migration_fallback_restores_and_restarts_preparation(self):
         self.cutover_from("0.4.19")
