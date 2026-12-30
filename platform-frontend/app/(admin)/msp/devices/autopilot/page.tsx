@@ -19,7 +19,7 @@ export default async function AdminAutopilotDevicesPage({ searchParams }: PagePr
 
   return <PortalShell variant="admin" active="devices" me={me} customerId={customer?.id} customers={customers} hasCustomers={hasCustomers} unavailableId={unavailableId} title={customer ? undefined : "Autopilot devices"}>
     {/* The key drops every selection, open form and running request of the previous customer. */}
-    {customer ? <AutopilotDevicesPage key={customer.id} mode="admin" me={me} customerId={customer.id} />
+    {customer ? <AutopilotDevicesPage key={customer.id} customerName={customer.name} mode="admin" me={me} customerId={customer.id} />
       : <CustomerUnavailable problem={problem} canAdd={roles.includes("Partner.Admin")} />}
   </PortalShell>
 }

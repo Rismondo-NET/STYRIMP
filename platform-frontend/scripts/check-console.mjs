@@ -1,3 +1,5 @@
+import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
+import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
 import { checkConnections } from "./check-connections.mjs"
@@ -282,6 +284,8 @@ await withPreview(async newTab => {
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkSubscriptions(other)
   await checkInventory(other)
+  await checkRegistration(other)
+  await checkAutopilotLists(other)
   await checkCustomerRequests(other)
   await checkChangeRequests(other)
   await checkRenewals(other)

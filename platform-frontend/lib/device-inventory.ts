@@ -4,15 +4,17 @@ type DeviceFilters = {
   search: string
   deviceGroupId: string
   manufacturer: string
+  identifier: string
   model: string
 }
 
-export type DeviceViewTab = "all" | "assigned" | "identity" | "oem"
+export type DeviceViewTab = "all" | "assigned" | "unassigned" | "identity" | "oem"
 
 export const EMPTY_FILTERS: DeviceFilters = {
   search: "",
   deviceGroupId: "",
   manufacturer: "",
+  identifier: "",
   model: "",
 }
 
@@ -24,6 +26,8 @@ export function matchesDeviceViewTab(device: AutopilotDevice, tab: DeviceViewTab
   switch (tab) {
     case "assigned":
       return Boolean(device.profileId || device.policyId)
+    case "unassigned":
+      return !device.profileId && !device.policyId
     case "identity":
       return Boolean(device.hardwareHashPresent || device.productKeyPresent)
     case "oem":
@@ -69,6 +73,11 @@ export function buildFilteredDevices(devices: AutopilotDevice[], filters: Device
       return false
     }
 
+    if (filters.identifier === "hash" && !device.hardwareHashPresent) return false
+    if (filters.identifier === "product" && !device.productKeyPresent) return false
+    if (filters.identifier === "identity" && !matchesDeviceViewTab(device, "identity")) return false
+    if (filters.identifier === "oem" && !matchesDeviceViewTab(device, "oem")) return false
+
     if (filters.model && device.model !== filters.model) {
       return false
     }
@@ -80,6 +89,8 @@ export function buildFilteredDevices(devices: AutopilotDevice[], filters: Device
         device.model,
         device.deviceGroupName,
         device.deviceGroupId,
+        device.uploadedBy,
+        getRegistrationIdentity(device).label,
       ]
         .map((value) => normalizeText(value))
         .join(" ")

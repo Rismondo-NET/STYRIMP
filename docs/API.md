@@ -354,6 +354,17 @@ Important CSV rules:
 - Upload size limit is `10 MB`
 - Maximum rows per upload or JSON create request is `5000`
 
+The registration editor converts pasted cells and imported files to one UTF-8 comma-separated CSV
+for either multipart route. The size limit applies to this file. It includes the optional `Group Tag`
+column and all supplied identities. Serial numbers, product IDs, hashes and tags are trimmed by the
+parser. Manufacturer and model retain their original spacing. Within a request only the highest-priority
+identity is checked for duplicates. Product IDs ignore case, while hashes and serial tuples match exactly.
+
+For CSV conflict details, `error.details[].rowNumber` counts logical records starting with header
+record 1. The first submitted device is record 2. A quoted line break does not start another record.
+The editor maps these numbers back to the draft, skipping unused editor rows. A provider refusal
+without row details can apply to the entire request.
+
 ---
 
 ## Active versioned routes
@@ -841,6 +852,12 @@ Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source 
 After a registration exhausts its unsent attempts, the device needs immediate re-registration.
 If a request may still be in progress, check Microsoft and wait for it to finish before intervening.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.
+
+The Operations list shows `succeeded + failed` as checked, out of `total`. Only `succeeded` counts
+confirmed registrations or moves. The drawer uses individual results to distinguish `failed` and
+`restore_failed` from `unconfirmed`, restored and skipped rows. Automatic refresh reads status only.
+The customer-scoped device page accepts `tab=operations&operationId=<id>` to open a specific result
+for a user with operations access.
 
 ### Current Partner Center write reality
 

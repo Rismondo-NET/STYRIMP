@@ -7,7 +7,6 @@
 .fields label { display: grid; gap: 6px; min-width: 0; }
 .options legend, .scope legend { font-weight: var(--weight-semibold); }
 .options label, .scope label { cursor: pointer; overflow-wrap: anywhere; }
-.options input, .scope input[type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: var(--primary); }
 .scope p { color: var(--muted-foreground); margin: 4px 0; }
 .customers { max-height: 176px; overflow-y: auto; margin-top: 4px; }
 .customers small { display: block; color: var(--muted-foreground); }
