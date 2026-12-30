@@ -59,7 +59,7 @@ FIELDS = {
     "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for releases. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
     "UPDATE_GITHUB_TOKEN": ("GitHub token", "Leave blank for public releases. For a private fork, use a fine-grained token with Contents read only.", ""),
     KEY: ("Encryption key", "Enter generates a key for stored credentials. Or supply 32 bytes in base64.", ""),
-    PORTAL: ("STYRIMP - Customer Portal client ID", "Optional separate app for customer organisations. Leave both fields blank to disable.", ""),
+    PORTAL: ("STYRIMP - Customer Portal client ID", "Required for customer sign-in. Leave both fields blank for staff only.", ""),
     PORTAL_SECRET: ("STYRIMP - Customer Portal secret", "Enter the STYRIMP - Customer Portal secret value only if using organisation sign-in.", ""),
     "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY": ("STYRIMP - Customer Portal expiry", EXPIRY_HELP, ""),
 }
@@ -112,6 +112,7 @@ def redirects(a, prepare=False):
     origins = [address(a)] + ["https://" + a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k)]
     if prepare:
         print("\nSTYRIMP - MSP  |  docs/APP-MSP.md")
+        print("Staff must be partner directory members. Add acct to access tokens.")
     else:
         print("Web redirect URI for STYRIMP - MSP")
     # Staff never sign in on the customer host, so its address belongs only to the customer app.
@@ -120,8 +121,9 @@ def redirects(a, prepare=False):
             print(origin + "/api/auth/callback/azure-ad")
     if prepare:
         print("\nSTYRIMP - Partner Center  |  docs/APP-PARTNER-CENTER.md")
-        print("No redirect URI needed. Use App management in Partner Center.")
-        print("\nSTYRIMP - Customer Portal (optional)  |  docs/APP-CUSTOMER-PORTAL.md")
+        print("Use App management in Partner Center. No redirect URI or delegated permission needed.")
+        print("\nSTYRIMP - Customer Portal (required for customer sign-in)  |  docs/APP-CUSTOMER-PORTAL.md")
+        print("Request v2 access tokens with acct and amr. Members need MFA. Guests cannot sign in.")
     if prepare or (a.get(PORTAL) and a.get(PORTAL_SECRET)):
         if not prepare:
             print("STYRIMP - Customer Portal redirect URI", end=" ")
@@ -144,7 +146,7 @@ def prepare(a, draft, advanced=False):
             if choice.isdecimal() and len(choice) == 1 and 1 <= int(choice) <= len(keys):
                 ask(keys[int(choice) - 1], a, False, edit=True, draft=draft)
     guest.check_dns(a[HOST])
-    print("\nApp registrations — copy each redirect URI into the matching app under Web.")
+    print("\nApp registrations — copy each exact HTTPS redirect URI into the matching app under Web.")
     redirects(a, prepare=True)
     print("\nBring back the partner tenant ID and each app's client ID,")
     print("secret Value (Key in Partner Center) and expiry date (DD.MM.YYYY).")
@@ -510,7 +512,9 @@ def check_credentials(a, unattended, *, resume=False, retained_refusals=None, dr
                     print("A configured proxy is not used for this check.")
                 break
             if result in (CONSENT, RESOURCE):
-                if result == RESOURCE:
+                if prefix == "PARTNER_CENTER_":
+                    print(f"attention  {app} could not get a token. Check the tenant ID and web app in Partner Center App management.")
+                elif result == RESOURCE:
                     print(f"attention  {app} could not find the requested service. Check the tenant ID and admin consent.")
                 else:
                     print(f"attention  {app} needs consent or a recent change is still taking effect. Check admin consent.")

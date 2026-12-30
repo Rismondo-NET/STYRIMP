@@ -172,7 +172,8 @@ esac
         out = self.invoke(args=["--prepare"], lines=["https://wrong", "old.example.test", "", ""])
         self.assertIn("full DNS name", out)
         for label in ("Guest administrator", "login.microsoftonline.com", "STYRIMP - MSP",
-                      "STYRIMP - Partner Center", "STYRIMP - Customer Portal (optional)",
+                      "STYRIMP - Partner Center", "STYRIMP - Customer Portal (required for customer sign-in)",
+                      "v2 access tokens with acct and amr", "Guests cannot sign in", "HTTPS redirect URI",
                       "docs/APP-MSP.md", "docs/APP-PARTNER-CENTER.md", "docs/APP-CUSTOMER-PORTAL.md",
                       "tenant ID", "client ID", "secret Value", "Secret ID", "expiry date"):
             self.assertIn(label, out)
@@ -717,7 +718,7 @@ Path.lstat = different_owner
         self.invoke(args=AUTO, block="build", ok=False)
         before = self.env.read_bytes()
         out = self.invoke(block="partner,65001")
-        self.assertIn("Check admin consent", out)
+        self.assertIn("Check the tenant ID and web app in Partner Center App management", out)
         self.assertIn("Partner Center credentials were not checked. Continuing", out)
         self.assertIn("Machine installed", out)
         self.assertFalse(self.prompts.exists())
@@ -726,7 +727,7 @@ Path.lstat = different_owner
     def test_resource_error_offers_directory_correction_and_retry(self):
         tenant = "20000000-0000-0000-0000-000000000001"
         out = self.invoke(lines=GUIDED + ["retry", "back", "tenant", tenant, "cancel"], block="partner,500011")
-        self.assertEqual(out.count("Check the tenant ID and admin consent"), 2)
+        self.assertEqual(out.count("Check the tenant ID and web app in Partner Center App management"), 2)
         self.assertIn("Press Enter to retry, type later to pause or back to correct a value", out)
         self.assertIn("Partner Center received a token", out)
         self.assertEqual(self.calls.read_text().count("token /" + tenant), 2)

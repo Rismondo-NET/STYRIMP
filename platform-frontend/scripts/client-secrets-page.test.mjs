@@ -223,11 +223,13 @@ test("setup reuses the MSP directory and offers expiry dates after sign-in or wi
   })
   const exports = {}
   vm.runInNewContext(outputText, {
-    exports,
+    exports, process: { env: { STYRIMP_VERSION: "1.2.3" } },
     require(name) {
+      if (name === "@/lib/source") return require("../lib/source.ts")
       if (name === "react") return { useState: initial => [initial ?? "guide", () => {}] }
       if (name === "@/types/client-secrets") return require("../types/client-secrets.ts")
       if (name === "@/lib/client-secrets/manifest") return require("../lib/client-secrets/manifest.ts")
+      if (name === "@/components/inventory/InventoryTable") return { CopyValue: () => null }
       if (name.startsWith("@/components/") || name.endsWith(".module.css")) return { default: {}, Button: "button" }
       return require(name)
     },
@@ -235,6 +237,9 @@ test("setup reuses the MSP directory and offers expiry dates after sign-in or wi
   const [staff, partner, customer] = buildClientSecretsFixture().credentials.map(app => {
     const guide = exports.default({ app, redirects: [], missingHosts: [] })
     const steps = descendants(guide).find(item => item.props?.steps).props.steps
+    const instructions = steps.map(step => renderToStaticMarkup(step.content)).join("")
+    assert.match(instructions, /APP-REGISTRATION.md#clean-up-an-existing-app/)
+    assert.doesNotMatch(instructions, /Remove User.Read/i)
     return renderToStaticMarkup(steps.at(-1).content)
   })
   assert.match(staff, /tenant ID, client ID and Value in the installer/)

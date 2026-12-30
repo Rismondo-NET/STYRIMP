@@ -26,7 +26,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
   const client = useRef<HTMLInputElement>(null)
   const guide = useRef<HTMLAnchorElement>(null)
   const problem = useRef<HTMLParagraphElement>(null)
-  const url = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-CUSTOMER-PORTAL.md"
+  const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 
   function step(first: boolean) {
     showInstructions(first)
@@ -74,21 +74,21 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
       </>}
     </>}>
     {instructions && <div className={styles.steps}>
-      <a className="summary-link" ref={guide} href={url} target="_blank" rel="noreferrer">Open the full guide</a>
+      <a className="summary-link" ref={guide} href={docs + "APP-CUSTOMER-PORTAL.md"} target="_blank" rel="noreferrer">Open the full guide</a>
       <ol>
         <li>In your partner tenant, open <a className="summary-link" href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">Entra app registrations</a>.
           Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. We suggest STYRIMP - Customer Portal. Copy the application (client) ID.</li>
-        <li>Under <strong>Authentication</strong>, add each redirect URI to the <strong>Web</strong> platform.
+        <li>Under <strong>Authentication</strong>, add each exact HTTPS redirect URI to the <strong>Web</strong> platform.
           {redirects?.length ? redirects.map(uri => <div key={uri} className={styles.address}>
             <code>{uri}</code><CopyValue value={uri} label={uri} />
           </div>) : <p role="alert">Redirect addresses are unavailable. Check Settings &gt; General and reload this page.</p>}</li>
-        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use the customer portal” as the display name and “Sign in to the customer portal and call its API as the signed-in user” as the description. Enable the scope.</li>
+        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. We recommend <strong>Admins only</strong>. Use “Use the customer portal” as the display name and “Sign in to the customer portal and call its API as the signed-in user” as the description. Enable the scope.</li>
         <li>In <strong>Manifest</strong>, set <code>api.requestedAccessTokenVersion</code> to <code>2</code>. Add these entries to the list <code>optionalClaims.accessToken</code>:
           <pre><code>{`{ "name": "acct", "essential": false },
 { "name": "amr", "essential": false },
 { "name": "email", "essential": false }`}</code></pre>
-          If <code>optionalClaims</code> is <code>null</code>, replace it with <code>{`{ "accessToken": [ … ] }`}</code>. Keep existing entries and do not add <code>idtyp</code>. Choose <strong>Save</strong>.</li>
-        <li>Under <strong>API permissions</strong>, remove <code>User.Read</code>. Add the Microsoft Graph delegated <code>openid</code>, <code>profile</code>, <code>email</code> and <code>offline_access</code> under <strong>OpenId permissions</strong>. Add this app’s delegated <code>access_as_user</code> under <strong>My APIs</strong>. Grant admin consent for all five.</li>
+          If <code>optionalClaims</code> is <code>null</code>, replace it with <code>{`{ "accessToken": [ … ] }`}</code>. Require <code>acct</code> = 0 and <code>mfa</code> in <code>amr</code>. Email is optional. Keep <code>idtyp</code> out of user tokens. Choose <strong>Save</strong>.</li>
+        <li>STYRIMP requests these scopes at sign-in and renewal. For admin consent, open <strong>API permissions</strong> and list the Microsoft Graph delegated scopes <code>openid</code>, <code>profile</code>, <code>email</code> and <code>offline_access</code> under <strong>OpenId permissions</strong>. Add this app’s delegated <code>access_as_user</code> under <strong>My APIs</strong>. Review all entries before sending the consent link. STYRIMP does not use <code>User.Read</code>. See <a className="summary-link" href={docs + "APP-REGISTRATION.md#clean-up-an-existing-app"} target="_blank" rel="noreferrer">Clean up an existing app</a>.</li>
         <li>Under <strong>Certificates &amp; secrets</strong>, create a client secret. Copy its <strong>Value</strong> and note its expiry.</li>
       </ol>
     </div>}
@@ -112,7 +112,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
           <Input id="customer-expiry" name="expiry" required placeholder="DD.MM.YYYY" disabled={busy || instructions} />
           <p className="field-helper-text">Enter the date shown in Entra as DD.MM.YYYY. Reminders start 30 days before expiry.</p>
         </div>
-        <p>After saving, ask the customer’s administrator for consent. Turn on sign-in for that customer, then approve the first person under Access requests.</p>
+        <p>After saving, turn on sign-in for the customer. Send their administrator the consent link. Review each request under Access requests.</p>
       </form>
     </div>
   </Modal>

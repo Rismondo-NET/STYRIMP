@@ -120,7 +120,20 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     objects(resource.resourceAccess).map(item => ({ resource: guid(resource.resourceAppId), id: guid(item.id), type: item.type })))
   const requested = (resource: string, permission: string, type: string) => !!resource && !!permission &&
     access.some(item => item.resource === resource && item.id === permission && item.type === type)
+  const web = object(m.web) ? m.web : {}
+  const addresses = array(web.redirectUris)
+  const platforms = [m.spa, m.publicClient].flatMap(platform => object(platform) ? array(platform.redirectUris) : [])
+  const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
+  const off = (flag: unknown) => flag == null || flag === false
+  const api = object(m.api) ? m.api : {}
   if (partner) {
+    const unusedSetting = (name: string) => add("recommended", name,
+      "STYRIMP uses client credentials only and does not use this setting. App management may have added it. Review it with the app’s owner before making changes.")
+    if (addresses.length) unusedSetting("Web redirects")
+    if (platforms.length) unusedSetting("SPA and mobile addresses")
+    if (implicit.enableAccessTokenIssuance === true || implicit.enableIdTokenIssuance === true) unusedSetting("Implicit grant")
+    if (m.isFallbackPublicClient === true) unusedSetting("Public client flows")
+    if (array(m.identifierUris).length || objects(api.oauth2PermissionScopes).length) unusedSetting("Exposed API")
     add("separate", "Account type", audience + ". Keep the account type created by Partner Center. Verify the App ID under App management.")
     if (access.some(item => item.id === billing || item.id === billingDelegated))
       rule("recommended", "PartnerBilling.Read.All", requested(graph, billing, "Role"),
@@ -143,9 +156,6 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     else add("blocks", "Account type", audience + ". " + (customer
       ? "Customers sign in from their own directories. Choose work or school accounts in any organizational directory (multitenant)."
       : "Staff sign in at the partner directory. Choose single tenant.") + " In Manifest, signInAudience.")
-    const web = object(m.web) ? m.web : {}
-    const addresses = array(web.redirectUris)
-    const platforms = [m.spa, m.publicClient].flatMap(platform => object(platform) ? array(platform.redirectUris) : [])
     // Without the expected addresses nothing can be called missing or additional.
     if (!redirects.length) incomplete.push("callback addresses not checked")
     if (!redirects.length) add("separate", "Web redirects", "Console address unavailable. The callback and additional addresses were not checked. Check Settings > General, then check the manifest again.")
@@ -160,14 +170,11 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
         " It does not replace a required callback. Remove it in " + auth + " if nothing else uses it." + others)
     if (platforms.length) add("recommended", "SPA and mobile addresses",
       "Addresses under Single-page application or Mobile and desktop are present. STYRIMP signs in under Web with its secret. " +
-      (customer ? "Remove them: every customer consents to this app, and these platforms work without the secret." : "STYRIMP does not need them.") + others)
-    const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
-    const off = (flag: unknown) => flag == null || flag === false
+      "STYRIMP does not need them." + others)
     rule("recommended", "Implicit grant", off(implicit.enableAccessTokenIssuance) && off(implicit.enableIdTokenIssuance),
       "Access or ID tokens are issued straight from the sign-in page. STYRIMP uses the code flow and does not need it. Clear both boxes in Authentication." + others)
     rule("recommended", "Public client flows", off(m.isFallbackPublicClient),
       "Allow public client flows is Yes. It permits flows without a secret, such as device code. STYRIMP does not need it. Set it to No in Authentication." + others)
-    const api = object(m.api) ? m.api : {}
     const version = api.requestedAccessTokenVersion
     const versionText = version == null ? "Default (version 1)" : version === 1 ? "Version 1" : version === 2 ? "Version 2" : "An invalid version"
     rule("blocks", "Access token version", customer ? version === 2 : version == null || version === 1 || version === 2,
@@ -202,14 +209,11 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
         "select Access, choose acct and select Add. Then sign out of STYRIMP and sign in again.")
       else add("staff", "acct claim listed twice", "STYRIMP needs exactly one acct value. If Entra issues two, staff sign-in is refused. " +
         "Remove the duplicate in Manifest > optionalClaims.accessToken, then sign out of STYRIMP and sign in again.")
-      // Microsoft: emit_as_roles drops the assigned app roles from the roles claim. With token version 1, use_guid changes aud.
+      // Microsoft: emit_as_roles drops the assigned app roles from the roles claim.
       const grouped = typeof m.groupMembershipClaims === "string" && m.groupMembershipClaims !== "None"
       if (grouped && accessClaims.some(item => item.name === "groups" && hasProperty(item, "emit_as_roles")))
         add("blocks", "Groups as roles", "The access token is set to emit groups as roles (emit_as_roles). Then the assigned app roles are not in the roles claim and STYRIMP refuses staff. " +
           "Remove emit_as_roles from the groups claim in Manifest > optionalClaims.accessToken.")
-      if ((version == null || version === 1) && accessClaims.some(item => item.name === "aud" && hasProperty(item, "use_guid")))
-        add("blocks", "Audience format", "The aud claim is set to use the client ID (use_guid) on token version 1. STYRIMP expects api://<client ID> for version 1. " +
-          "Remove use_guid from aud in Manifest > optionalClaims.accessToken, or set api.requestedAccessTokenVersion to 2.")
       const entries = objects(m.appRoles)
       const find = (name: string) => entries.filter(role => role.value === name)
       const usable = (name: string) => {
@@ -252,7 +256,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       if (requested(id, guid(scope?.id), "Scope")) add("matches", "My APIs · access_as_user", "")
       else add("recommended", "My APIs · access_as_user",
         "Not listed as Delegated, or listed with a different scope ID. An existing consent keeps working, but Grant admin consent cannot grant a permission that is not listed, " +
-        "and whether people can consent themselves depends on your directory’s settings. In " + permissions + " > Add a permission > My APIs, choose this app and its delegated access_as_user, grant admin consent and verify the grant.", "consent not checked")
+        "so list this app’s delegated access_as_user under " + permissions + " > Add a permission > My APIs. Review the request and verify consent in each sign-in directory.", "consent not checked")
     }
     if (access.some(item => item.resource === graph && item.id === userRead))
       add("recommended", "User.Read", "STYRIMP does not use this permission: profile data comes from the sign-in claims. Review it with the app’s owner instead of removing it at once. " +
@@ -260,7 +264,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     add("separate", "Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin for your account and a role for each staff member under Enterprise apps > Users and groups.")
   }
   // Consent grants everything the app lists, for the customer app in every customer directory.
-  const own = access.find(item => item.resource === id && item.type === "Scope" && item.id === guid(objects(object(m.api) ? m.api.oauth2PermissionScopes : []).find(scope => scope.value === "access_as_user")?.id))
+  const own = access.find(item => item.resource === id && item.type === "Scope" && item.id === guid(objects(api.oauth2PermissionScopes).find(scope => scope.value === "access_as_user")?.id))
   const expected = (item: typeof access[number]) => item.resource === graph && (item.type === "Scope"
       ? Object.values(graphScopes).includes(item.id) || item.id === userRead : partner && item.id === billing)
     || !partner && !!own && item === own
@@ -279,11 +283,11 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   const invite = extra.some(item => item.resource === graph && item.id === userInvite) ? " They include User.Invite.All." : ""
   const otherApis = !customer && !partner && extra.some(item => item.resource !== graph) ? " Entries for other APIs, such as the Partner Center user_impersonation permissions, are not used by sign-in either." : ""
   if (extra.length) add(customer ? "review" : "recommended", "Extra permissions", customer
-    ? total + "." + invite + " Every customer administrator who consents grants everything this app lists, in the customer’s own directory. Remove these entries. " +
+    ? total + "." + invite + " Every customer administrator who consents grants everything this app lists, in the customer’s own directory. Review these entries with the app’s owner before sharing the consent link. " +
       "Removing an entry does not revoke a grant already given: in each customer directory, check Enterprise apps > Permissions."
     : total + "." + invite + otherApis + " " + (!partner && applications ? "Consent in the partner directory would grant them too. " : "") +
       "Review them with the app’s owner instead of removing them at once. Removing an entry does not revoke consent already granted: check Enterprise apps > Permissions.")
-  add("separate", "Consent and expiry", "Verify grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
+  add("separate", "Consent and expiry", "Check admin and user grants in Enterprise apps > Permissions" + (customer ? ", including each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
   return { rows, warning, ...(incomplete.length && { incomplete }) }
 }
 

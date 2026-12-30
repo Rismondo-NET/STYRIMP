@@ -125,7 +125,7 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
     {permission && <div>
       <h2>Microsoft access</h2>
-      <p>STYRIMP reads Microsoft&apos;s invoices to you with the application permission <strong>PartnerBilling.Read.All</strong> on <strong>STYRIMP - Partner Center</strong>, the same permission as the Azure cost sync. In Microsoft Entra, open that app under App registrations, add the permission under API permissions, and have a tenant administrator grant admin consent. If an invoice is missing from Microsoft&apos;s list, import it by number.</p>
+      <p>Invoice import and Azure usage share the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong> on <strong>STYRIMP - Partner Center</strong>. It allows billing reads for the entire partner account. If missing, ask a Privileged Role Administrator or Global Administrator to review and grant it in the partner directory. If an invoice is missing from Microsoft&apos;s list, import it by number.</p>
       <p><a className="summary-link" href={guide} target="_blank" rel="noreferrer">Read the guide</a></p>
     </div>}
     {!status.enabled && <p>Import is off.{hasInvoices ? " Invoices already imported stay available." : ""}</p>}

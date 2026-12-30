@@ -14,20 +14,21 @@ billing in the Microsoft public cloud. Live Microsoft behaviour has not been ver
 
 The permission gives the existing **STYRIMP - Partner Center** app read-only access to
 billing data across the **whole partner account**, including customers outside this console.
-STYRIMP - MSP needs no change. No customer tenant permission is required.
+The [Microsoft invoice import](PARTNER-INVOICES.md) uses the same grant. If it is
+already in place, go to step 5. Neither sign-in app needs a change.
 
 1. Sign in to the [Microsoft Entra admin center](https://entra.microsoft.com/) in the partner
    tenant. Open **Entra ID > App registrations > All applications** and choose the existing
    STYRIMP - Partner Center app ([setup guide](APP-PARTNER-CENTER.md)).
-2. On **Overview**, compare **Application (client) ID** with the installation's
-   `PARTNER_CENTER_CLIENT_ID`. Stop if they differ.
+2. On **Overview**, compare **Application (client) ID** with the active client ID under
+   **Settings > App registrations**. Stop if they differ.
 3. Under **Manage > API permissions**, select **Add a permission**. Under **Microsoft APIs**,
    select **Microsoft Graph > Application permissions**. Find and select
    `PartnerBilling.Read.All`, then choose **Add permissions**.
-4. Have a **Privileged Role Administrator** or **Global Administrator** review all requested
-   permissions. Select **Grant admin consent for <tenant>**, confirm with **Yes**, then
-   **Refresh**. Application Administrator and Cloud Application Administrator alone cannot
-   grant Microsoft Graph application roles.
+4. Have a **Privileged Role Administrator** or **Global Administrator** review the
+   request and [existing grants](APP-REGISTRATION.md#clean-up-an-existing-app).
+   Grant only approved access in the partner directory. A delegated permission
+   cannot be used with client credentials.
 5. Check the Microsoft Graph row for `PartnerBilling.Read.All`. **Type** should be
    **Application** and **Status** should show **Granted for <tenant>**. A successful token
    request alone cannot establish billing access. Verify it with the first successful

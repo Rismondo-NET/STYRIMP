@@ -20,8 +20,8 @@ const actions = { check: "Check secret", replace: "Replace secret", expiry: "Cor
 const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 const apps = {
   AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in partner staff. If it fails, they cannot sign in or renew their sessions."],
-  PARTNER_CENTER_CLIENT_SECRET: ["PARTNER-CENTER", "Required", "Reads customers, licenses and devices. If it fails, these syncs stop. Azure costs also need PartnerBilling.Read.All."],
-  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Optional", "Lets customers sign in with their own organisation. If it fails, customers cannot sign in."],
+  PARTNER_CENTER_CLIENT_SECRET: ["PARTNER-CENTER", "Required", "Reads customers, licenses and devices. Azure usage and Microsoft invoice import need PartnerBilling.Read.All."],
+  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Required for customer sign-in", "Customers sign in as members of their own organisation. Guest accounts cannot sign in."],
 }
 
 function guideSection(key: ClientSecretKey, section: string) {

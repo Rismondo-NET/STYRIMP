@@ -131,7 +131,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
         <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : <>{current} {status.message}</>}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
-        <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
+        <p>In Entra, check the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong> on STYRIMP - Partner Center. Microsoft invoice import uses the same grant. If missing, ask a Privileged Role Administrator or Global Administrator to review and grant it in the partner directory. This allows billing reads for the entire partner account.</p>
         <p>Only direct bill partners and indirect providers with usage billing in the Microsoft public cloud can use this sync.</p>
       </div>}
       {status.enabled && status.backgroundJobs === false && !status.failedPeriods?.length && <p className="notice-banner notice-banner-warning">Background jobs are off, so Azure costs are not updated. Turn them on in Settings &gt; General.</p>}
