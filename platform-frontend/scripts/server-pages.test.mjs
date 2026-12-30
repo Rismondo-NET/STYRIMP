@@ -121,20 +121,26 @@ test("the server clock moves on at once when a deadline passed before its timer 
   state = undefined
   t.mock.timers.tick(5000)
   assert.equal(now(), server + 5026)
-  // An answer that was three seconds on its way does not open a deadline again. The browser's own clock never counts as known.
+  // An answer that was long on its way does not open a deadline again, not even after Back. A newer one moves the time on.
   const at = readAt => { exports.useServerNow(readAt, [], 0); return exports.useServerNow(readAt, [], 0) }
-  t.mock.timers.tick(4000)
-  assert.equal(at(new Date(server + 6000).toISOString()), server + 9026)
-  assert.equal(at(new Date(server + 20_000).toISOString()), server + 20_000)
-  at(undefined)
-  assert.equal(at("2026-12-31T00:00:00Z"), Date.parse("2026-12-31T00:00:00Z"))
+  for (const delay of [3000, 121_000]) {
+    t.mock.timers.tick(delay)
+    const late = new Date(server + delay / 1000).toISOString()
+    const expected = server + Date.now() - 1_000_000
+    assert.equal(at(late), expected)
+    state = undefined
+    assert.equal(at(late), expected)
+  }
+  assert.equal(at(new Date(server + 500_000).toISOString()), server + 500_000)
+  // Without an answer it is the browser's clock, which never counts for the server.
+  assert.equal(at(undefined), Date.now())
 })
 
-test("an answer that arrives late does not turn the server's time back", async () => {
+test("the server's time comes with each answer, and the sender stays the same", async () => {
   const { outputText } = ts.transpileModule(fs.readFileSync(new URL("../lib/server-clock.ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
   let time, kept
-  const react = { useState: () => [time, next => { time = next(time) }],
+  const react = { useState: () => [time, next => { time = next }],
     useCallback: (run, needs) => { if (!kept || kept.needs.some((need, i) => need !== needs[i])) kept = { run, needs }; return kept.run } }
   const exports = {}
   vm.runInNewContext(outputText, { exports, require: () => react, Date })
@@ -142,7 +148,6 @@ test("an answer that arrives late does not turn the server's time back", async (
   const [, read] = exports.useAnswerTime(send)
   assert.equal(exports.useAnswerTime(send)[1], read, "a new render keeps the sender, or the list would load without end")
   await read("Fri, 01 Jan 2027 12:00:05 GMT")
-  await read("Fri, 01 Jan 2027 12:00:03 GMT")
   await read("")
   assert.equal(time, "2027-01-01T12:00:05.999Z")
 })

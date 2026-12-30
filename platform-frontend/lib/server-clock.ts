@@ -1,40 +1,36 @@
 import { useCallback, useEffect, useState } from "react"
 
-/** `base` is the server time at `at`, the moment on the browser's clock when the answer arrived. */
-type Clock = { readAt: string | null | undefined; at: number; base: number; now: number }
+/** `ahead` is how far the server's clock is ahead of the browser's, in milliseconds. */
+type Clock = { readAt: string | null | undefined; ahead: number; now: number }
 const longest = 2 ** 31 - 1
 
-const estimate = (clock: Clock) => clock.base + Date.now() - clock.at
-/** When each answer first arrived. Back shows a page with its old answer again, and its time must not start over. */
-const arrived = new Map<string, number>()
+/**
+ * The largest difference any answer has shown. An answer that was long on its way, or one that Back shows again, makes the server
+ * look slower than it is, so it never lowers this. A browser clock that is put forward meanwhile ends deadlines too early until the
+ * page is reloaded, never too late.
+ */
+let known = -Infinity
+const estimate = (clock: Clock) => Date.now() + clock.ahead
 const start = (readAt?: string | null): Clock => {
   const now = Date.now()
-  const base = Date.parse(readAt ?? "")
-  if (!readAt || !Number.isFinite(base)) return { readAt, at: now, base: now, now }
-  const at = arrived.get(readAt) ?? now
-  if (typeof window !== "undefined") arrived.set(readAt, at)
-  return { readAt, at, base, now: base + now - at }
-}
-
-/** An answer that was long on its way does not turn the server's time back. More than two minutes is a corrected browser clock, not a delay. */
-const follow = (clock: Clock, readAt?: string | null): Clock => {
-  const next = start(readAt)
-  const now = estimate(clock)
-  const known = Number.isFinite(Date.parse(clock.readAt ?? "")) && Number.isFinite(Date.parse(readAt ?? ""))
-  return known && now > next.now && now - next.now < 120_000 ? { readAt, at: Date.now(), base: now, now } : next
+  let ahead = Date.parse(readAt ?? "") - now
+  if (!Number.isFinite(ahead)) return { readAt, ahead: 0, now }
+  // The web server renders for many people and keeps nothing between them.
+  if (typeof window !== "undefined") ahead = known = Math.max(known, ahead)
+  return { readAt, ahead, now: now + ahead }
 }
 
 /** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
 export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999
 
-/** Sends as `send` does and keeps the server's time of the newest answer. An older answer that arrives late does not turn it back. */
+/** Sends as `send` does and keeps the server's time of the last answer. */
 export function useAnswerTime<A extends unknown[]>(send: (...request: A) => Promise<Response>) {
   const [time, setTime] = useState<string>()
   // The list hooks read again when their sender changes, so this one stays the same.
   const read = useCallback(async (...request: A) => {
     const response = await send(...request)
     const at = headerTime(response.headers?.get("date"))
-    if (Number.isFinite(at)) setTime(previous => previous && Date.parse(previous) >= at ? previous : new Date(at).toISOString())
+    if (Number.isFinite(at)) setTime(new Date(at).toISOString())
     return response
   }, [send])
   return [time, read] as const
@@ -49,7 +45,7 @@ export function useAnswerTime<A extends unknown[]>(send: (...request: A) => Prom
 export function useServerNow(readAt: string | null | undefined, instants: number[], every = 0) {
   const [clock, setClock] = useState(() => start(readAt))
   // A new answer starts from its own time. Setting it while rendering avoids showing the old time once.
-  if (clock.readAt !== readAt) setClock(follow(clock, readAt))
+  if (clock.readAt !== readAt) setClock(start(readAt))
   const key = instants.join()
   useEffect(() => {
     const move = () => setClock(current => ({ ...current, now: estimate(current) }))
