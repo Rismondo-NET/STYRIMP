@@ -923,6 +923,7 @@ public class MoveProvider : DispatchProxy
         if (Failure == "inventory-token") throw new PartnerCenterAuthorizationException("private", null, HttpStatusCode.Unauthorized);
         if (Failure == "inventory-secret") throw new Platform.Core.Services.ClientSecretException("private", "private");
         if (Failure == "inventory-limit") throw new PartnerCenterApiException("private", null, HttpStatusCode.TooManyRequests, "245");
+        if (Failure == "inventory-limit-unnamed") throw new PartnerCenterApiException("private", null, HttpStatusCode.TooManyRequests);
         if (Writes.Count > 0 && (Failure == "broken-inventory" || Failure == "one-broken-inventory" && !inventoryFailed))
         {
             inventoryFailed = true;

@@ -13,6 +13,7 @@ import { formatDateTime } from "../lib/datetime.ts"
 import { awaitsApproval, isApprovedRequest } from "../lib/dashboard-data.ts"
 import * as renewals from "../lib/renewal-requests.ts"
 import { cn } from "../lib/utils.ts"
+import { retryWindow } from "../lib/retry-wait.ts"
 
 const require = createRequire(import.meta.url)
 function component(path, modules) {
@@ -69,11 +70,21 @@ const controls = component("azure/AzureControls", {
 const plan = { id: "plan-id", friendlyName: "Azure plan", status: "active", readAt: "2026-12-20T08:13:00Z", subscriptions: [] }
 const inventory = { inventoryReadAt: "2026-12-01T10:32:00Z", inventoryStale: false, plans: [plan] }
 
+class InternalApiError extends Error {
+  constructor(status, message, retryAfter = null) {
+    super(message)
+    this.status = status
+    this.retryAfter = retryAfter
+  }
+}
+// The real hook needs a browser. This one only says whether a wait was given.
+const useRetryWait = initial => ({ waiting: Boolean(initial), label: initial ? "Try again after 12:05" : "" })
+
 async function render(read, scope = { access: "enabled" }, requests = []) {
   const page = component("azure/AzureSubscriptionsPage", {
     "./AzureWorkspace": component("azure/AzureWorkspace", {
       "@/components/ModuleAccessHint": accessHint, "@/lib/navigation": navigation,
-      "@/lib/roles": roles,
+      "@/lib/roles": roles, "@/components/useRetryWait": { useRetryWait },
       "@/lib/use-request-list": { useRequestList: () => ({ view: table.requestView({}, "all"),
         server: { items: requests, counts: { all: requests.length } } }) },
       "./AzureControls": controls, "./Azure.module.css": { __esModule: true, default: {} },
@@ -83,7 +94,8 @@ async function render(read, scope = { access: "enabled" }, requests = []) {
       "@/components/licenses/RequestDialog": requestDialog,
       "@/lib/datetime": { formatDateTime },
     }),
-    "@/lib/internal-api": { fetchInternalJson: async path => read(path), InternalApiError: class extends Error {} },
+    "@/lib/internal-api": { fetchInternalJson: async path => read(path), InternalApiError },
+    "@/lib/retry-wait": { retryWindow },
   })
   const stream = await renderToReadableStream(createElement(page.default, { customerId: "a/b", roles: ["Customer.Viewer"], commerceMode: "approval_required", ...scope }))
   await stream.allReady
@@ -140,6 +152,15 @@ test("unknown, empty inventory, empty plan and failed reads have different outco
   const failure = await render(() => { throw new Error("private provider text") })
   assert.match(failure, /could not be loaded/)
   assert.doesNotMatch(failure, /private provider text|<b>0<\/b>|No Azure plan/)
+})
+
+test("a throttled read locks the reload button until the time Partner Center named", async () => {
+  const busy = await render(() => { throw new InternalApiError(429, "Partner Center is busy.", "90") })
+  assert.match(busy, /<button[^>]*disabled[^>]*>Try again after 12:05<\/button>/)
+  assert.doesNotMatch(busy, /Reload page/)
+  const failed = await render(() => { throw new InternalApiError(502, "Could not read.") })
+  assert.match(failed, /Reload page/)
+  assert.doesNotMatch(failed, /disabled/)
 })
 
 test("Azure actions depend on role, commerce mode, inventory and subscription state", async () => {

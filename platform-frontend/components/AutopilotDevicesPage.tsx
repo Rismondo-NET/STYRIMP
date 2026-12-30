@@ -8,6 +8,7 @@ import { usePathname, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { DeviceExport, DeviceInventory, useDeviceInventory } from "@/components/devices/DeviceInventory"
 import { keepInAddress } from "@/lib/address"
+import { useRetryWait } from "@/components/useRetryWait"
 import { useBusy } from "@/lib/busy"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Activity, Laptop, PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, Layers, Trash2, type LucideIcon } from "lucide-react"
@@ -145,9 +146,17 @@ function createInlineIcon(Icon: LucideIcon) {
 const DeviceGroupIcon = createInlineIcon(Layers)
 const MoveIcon = createInlineIcon(ArrowLeftRight)
 const TrashIcon = createInlineIcon(Trash2)
-export default function AutopilotDevicesPage({ mode, me, customerName, customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
+export default function AutopilotDevicesPage({ mode, me, customerName, customerId: selectedCustomerId, request = fetch }: AutopilotDevicesPageProps) {
   const searchParams = useSearchParams()
   const pathname = usePathname()
+  const wait = useRetryWait()
+  const note = wait.note
+  // Partner Center asks to wait: the retry buttons stay locked until then.
+  const requestData = useCallback(async (...args: Parameters<typeof fetch>) => {
+    const response = await request(...args)
+    note(response)
+    return response
+  }, [request, note])
   const [dataRequests] = useState(() => new AutopilotDataRequests())
   const [capabilities, setCapabilities] = useState<AutopilotCapabilitiesResponse | null>(null)
   const [deviceGroups, setDeviceGroups] = useState<AutopilotDeviceGroup[]>([])
@@ -322,6 +331,8 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     if (!selectedCustomerId) {
       return
     }
+    // The stored list stays on the page until Partner Center may be asked again.
+    if (wait.isWaiting()) return
 
     return loadData(selectedCustomerId, true)
   }
@@ -436,7 +447,11 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         details: [`Removed: ${removed.size}`, ...notes, ...failures],
       })
       if (uncertain) setRefreshRequired(true)
-      else if (removed.size) await refreshCurrentCustomer()
+      else if (removed.size) {
+        // Without a new list the removed devices would still look available.
+        if (wait.isWaiting()) setRefreshRequired(true)
+        else await refreshCurrentCustomer()
+      }
     } finally {
       setIsSubmittingRemove(false)
       setIsRemoveModalOpen(false)
@@ -506,7 +521,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         </div>
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
-          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>}
+          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId || wait.waiting}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : wait.waiting ? wait.label : "Refresh devices"}</Button>}
           {workspaceView !== "operations" && canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
             <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
               <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
@@ -540,7 +555,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
           request={requestData} initialId={operationId} refresh={operationRefresh} reload={() => setOperationRefresh(value => value + 1)} userId={me.userId} viewDevices={() => changeView("devices")} /> :
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
-        {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry devices</Button></div> :
+        {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry devices"}</Button></div> :
           isLoading ? <TableSkeleton /> :
           <DeviceInventory selectable={canUseOperations} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
             move={capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? device => {
@@ -559,7 +574,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
             </>} />}
       </div> : <div id="autopilot-panel-groups" className="autopilot-groups-region" role="tabpanel" aria-labelledby="autopilot-tab-groups">
         <div className="autopilot-groups-heading">{canUseOperations && capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => registration.current?.open(NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create device group</Button> : null}</div>
-        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry Device Groups</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
+        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry Device Groups"}</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
           <DeviceGroups userId={me.userId} groups={sortedDeviceGroups} actions={canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canRenameDeviceGroup) ?
             group => <div className="autopilot-group-actions">
               {capabilities.canUploadToExistingDeviceGroup && <Button variant="outline" size="sm" onClick={() => registration.current?.open(group.deviceGroupId)} disabled={!canWriteDevices}>Add devices</Button>}

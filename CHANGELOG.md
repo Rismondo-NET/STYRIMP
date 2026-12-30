@@ -27,6 +27,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.
 
+### Fixed
+
+- **Partner Center asking to wait no longer keeps you waiting for hours.** A page you have open now waits at most 10 seconds in all for Partner Center to be ready, however many retries or pages it needs, and gives up after four minutes at the latest. When Partner Center asks for a longer pause, STYRIMP says so at once, for example "Partner Center is busy. Try again in about 2 minutes.", and sends nothing more before that time. This includes sign-in and adding a customer, which showed a general failure before. The buttons to try again stay locked and show the time until it passes. Automatic syncs and device operations behave as before.
+
 ## 0.4.18 · 30.12.2026
 
 ### New
