@@ -51,9 +51,20 @@ export async function checkDiscovery({ visit, resize, evaluate, wait }) {
     const reads = (await evaluate(calls)).map(path => new URL(path, "http://preview.invalid").searchParams)
     assert.deepEqual(reads.map(q => q.has("readAt")), [false, true, true, true, true, false], "Only an expired list starts a new read")
     await visit("customers?add=1&state=inventory")
-    await wait('document.querySelectorAll(".customer-discovery > div").length === 50')
-    await evaluate('document.querySelector(".customer-discovery > button").click()')
-    await wait('document.querySelectorAll(".customer-discovery > div").length === 100')
-    assert.equal((await evaluate(calls)).length, 2)
+    const list = 'document.querySelector("dialog[open] ul.customer-discovery")'
+    const article = 'document.querySelector("dialog[open] article")'
+    const retry = 'document.querySelector("dialog[open] [role=alert] button")'
+    const loaded = n => `${list}?.querySelectorAll(":scope > li").length === ${n} && ${article}.innerText.includes("${n} of 125 customers loaded")`
+    await wait(loaded(50))
+    assert.equal(await evaluate(list + ".ariaLabel"), "Partner Center customers")
+    for (const result of [loaded(100), retry]) {
+      await evaluate(`${article}.scrollTop = ${article}.scrollHeight - ${article}.clientHeight - 80`)
+      await wait(result)
+    }
+    assert.ok(await evaluate(loaded(100)), "A failed page leaves the count and customers intact")
+    await evaluate(`${retry}.focus(); ${retry}.click()`)
+    await wait(loaded(125))
+    assert.ok(await evaluate(`${list}.children[100].contains(document.activeElement) && ${article}.innerText.includes("End of results.")`))
+    assert.deepEqual((await evaluate(calls)).map(path => new URL(path, "http://preview.invalid").searchParams.get("cursor")), [null, "50", "100", "100"])
   }
 }

@@ -82,6 +82,13 @@ function pricePages(path: string) {
   })
 }
 
+export type Quote = { path: string; prices: OfferPrices | null }
+
+/** Prices of a page of offers. An answer for another selection, order, quantity or customer does not count. */
+export function currentPrices(quote: Quote | undefined, path: string | null) {
+  return path && quote?.path === path ? quote.prices : undefined
+}
+
 export function schedulePrices(path: string, receive: (prices: OfferPrices | null) => void, send = fetch) {
   const controller = new AbortController()
   const timer = setTimeout(async () => {

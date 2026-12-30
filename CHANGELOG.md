@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **New app registrations.** Copy ready-made Entra manifest blocks from setup or `--prepare` for staff and customer sign-in.
 - **Replace the staff sign-in app.** In Settings > App registrations, check the new MSP app and run a trial sign-in. Switching signs staff out. Customers stay signed in. If no partner administrator signs in within 30 minutes, STYRIMP restores the previous app automatically. See [staff app replacement](docs/APP-MSP.md#replace-the-staff-app) and [SSH recovery](docs/INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 - **License requests in Orders.** Partner administrators can reopen an unconfirmed completion within 30 days with a note, or choose **Could not complete** on an approved request and explain why to the customer. Orders keeps the previous completion and check. Only one request can be open per license subscription.
 - **One setup list to the first customer.** **Finish setup** on Overview now runs from Partner Center to the first backup: find and add the customer, choose what the customer may use, read devices and licenses, turn on customer sign-in, approve the first person and back up. Each step shows **Done**, **Waiting for** somebody (STYRIMP, Partner Center or a person at the customer), a next action, or **Could not check** with where to look. A step is done only when STYRIMP read the evidence. Every link opens the exact page, which offers **Back to Overview**. Installations that finished setup do not see it again, and **Hide next steps** works as before. The update changes no stored data.
@@ -26,8 +27,8 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0421-or-later). Rolling back to 0.4.19 or 0.4.20 reopens guest sign-in.
 - **Check manifest sorts its findings.** The result says what blocks sign-in, shows the `acct` staff check on its own for the MSP app and lists everything that works today as recommendations. Missing OpenID Connect list entries, extra redirects and implicit grant are recommendations. Review unused Partner Center settings with the owner using the [app cleanup guide](docs/APP-REGISTRATION.md#clean-up-an-existing-app).
 - **Autopilot devices.** Search and filter the first devices while the rest load. Sorting, selection and CSV export wait for the full list. If the list expires, STYRIMP starts again once. If loading fails, you can still see the devices already loaded and refresh the list. External API clients that read the pages more than two minutes apart now receive `409 DEVICE_LIST_EXPIRED` and start again without a `cursor`.
-- **Activity and Microsoft invoices.** Long lists load only the rows near your place as you scroll. In Unusual costs, you can show more changes and invoice lines beyond the first 25.
-- **Keyboard navigation.** Keep your place when removing filters, clearing a selection, retrying a page or waiting for devices to finish loading.
+- **Long lists.** Activity, Microsoft invoices and the license catalogue show the rows near you as you scroll. Add customer shows how many customers have loaded and fetches more as you scroll. In Unusual costs, you can show more changes and invoice lines beyond the first 25.
+- **Keyboard navigation.** Keep your place when removing filters, clearing a selection, retrying a page or waiting for devices to finish loading. Jump straight to the Request cart at any screen size. Screen readers name the item each row action affects.
 
 ### Fixed
 

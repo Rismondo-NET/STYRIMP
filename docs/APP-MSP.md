@@ -24,86 +24,27 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
-For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
-
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups. **Blocks sign-in** and **Staff check** both mean that staff cannot sign in: without the `acct` claim of step 4 this version refuses staff sign-in. **Staff check** names whether `acct` is missing or listed twice, and the steps. **Recommended** does not block sign-in by itself, but can name something the manifest cannot show, such as consent. The customer app needs `acct` too, but under **Blocks sign-in**.
-
-| You need | Why |
-| --- | --- |
-| The addresses from setup or the console | Sign-in needs an exact match, including any custom HTTPS port |
-| The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
-| A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
 
 ## Register the app
 
-Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to **Entra ID > App registrations**. If you have several directories, switch to your partner directory first with the **Settings** icon in the top menu.
+1. In your partner directory, open [Entra ID](https://entra.microsoft.com/) **> App registrations > New registration**. Register **STYRIMP - MSP**, single tenant, with **Redirect URI** empty. Copy **Application (client) ID** and **Directory (tenant) ID** from **Overview**.
+2. Run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install) and choose **1 MSP**, or open **Settings > App registrations > STYRIMP - MSP > Show setup**. Enter only the new client ID. Check the console and external hosts, including the port.
+3. In **Manifest**, match the read-only `appId`. Choose **Copy manifest 1**, paste it over the whole text and save. This exposes the scope, sets the Web addresses, requests `acct` on access tokens and defines both staff roles. Staff need exactly one `acct` value of `0`.
+4. Do the same with **Copy manifest 2** in the same app. It adds the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
+5. **Grant and verify consent.** With only the five approved entries listed, a Cloud Application Administrator chooses **API permissions > Grant admin consent for \<directory name>**. People cannot consent themselves once assignment is required ([Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-prompt)). Verify the permissions in **Enterprise apps > Permissions**. Stop on any unexpected entries or previous grants.
+6. [Create the secret](#create-the-secret). Keep its Value and expiry safe.
+7. In **Enterprise apps > STYRIMP - MSP > Properties**, set **Assignment required?** to **Yes** (recommended). In **Users and groups > Add user/group**, assign **Partner Admin** to yourself and a second directory member. Assign each other staff member one role. Test with an assigned member who is not a Global Administrator, as that administrator is exempt from the assignment requirement.
 
-1. **Register.** Choose **New registration**.
+## Manual setup
 
-   | Field | Value |
-   | --- | --- |
-   | Name | `STYRIMP - MSP` |
-   | Supported account types | **Single tenant only - \<your tenant>** (older portals: **Accounts in this organizational directory only**) |
-   | Redirect URI | Leave empty. You add it in step 6 |
+For a new app without the manifests, follow these steps after registration, then return to consent, the secret and assignment above. On an existing app, add only missing settings after review.
 
-   Choose **Register**. You see the **Overview** page. Copy **Application (client) ID** and **Directory (tenant) ID**.
-
-2. **Set the Application ID URI.** Open **Expose an API**. Next to **Application ID URI** choose **Add**, accept `api://<client ID>` and choose **Save**.
-
-   You see `api://` followed by the client ID. Keep exactly this form. STYRIMP asks for `api://<client ID>/access_as_user` and accepts no other URI. Source: [Expose a web API](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis).
-
-3. **Add the scope.** Still in **Expose an API**, choose **Add a scope**.
-
-   | Field | Value |
-   | --- | --- |
-   | Scope name | `access_as_user` |
-   | Who can consent | Admins only |
-   | Admin consent display name | `Use STYRIMP` |
-   | Admin consent description | `Sign in to STYRIMP and call its API as the signed-in user` |
-   | State | Enabled |
-
-   Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. We recommend **Admins only** to keep consent with administrators. STYRIMP checks the token, not this setting.
-
-4. **Add the staff claim.** In **Token configuration > Add optional claim**, select **Access**, choose `acct` and select **Add**. In the manifest this puts `acct` in `optionalClaims.accessToken`. Staff must be members (`acct=0`). This [claim](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference) needs no additional permission.
-
-   **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
-   - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
-   - The code implies: STYRIMP accepts both versions. The API checks for a single audience matching the active MSP app, either `api://<client ID>` or the bare client ID.
-
-5. **Create the two app roles.** Open **App roles** and choose **Create app role** once per row. For each: **Allowed member types** **Users/Groups**, **Do you want to enable this app role?** checked, then **Apply**.
-
-   | Display name | Value | Give it to |
-   | --- | --- | --- |
-   | Partner Admin | `Partner.Admin` | Your administrators. Full partner console, and the only role that sees **Settings > App registrations** |
-   | Partner Device Operator | `Partner.DeviceOperator` | Your staff who only handle devices |
-
-   The **Value** must match exactly, including capitals. The description is free, for example `Can use STYRIMP as a partner administrator`. [Role rights](API.md#request-context-and-role-model) lists what each role opens. You see two enabled roles. Source: [Add app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps).
-
-   People who sign in through STYRIMP - Customer Portal get their role in STYRIMP, not from these app roles.
-
-6. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Enter the first address from [Redirect addresses](#redirect-addresses) and choose **Configure**. Add the others the same way. Leave the implicit grant boxes unchecked and **Allow public client flows** set to **No**.
-
-   You see each address under **Web**. Use **Web**, not **Single-page application**: the sign-in runs on the server and uses the secret. Source: [Add a redirect URI](https://learn.microsoft.com/entra/identity-platform/how-to-add-redirect-uri).
-
-7. **Set the permissions.** Open **API permissions**.
-   1. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
-   2. **Add a permission > My APIs**. Choose **STYRIMP - MSP**, then **Delegated permissions**, select `access_as_user` and choose **Add permissions**.
-
-   In an app you just created, remove the [default `User.Read`](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-access-web-apis) now. For an existing app, follow [Clean up an existing app](APP-REGISTRATION.md#clean-up-an-existing-app). Review the [five delegated permissions](#permissions).
-
-   **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
-
-8. **Verify consent.** Check **Enterprise apps > the app > Permissions**. For a new app with only the five approved entries, choose **Grant admin consent for \<directory name>** under **API permissions**. Verify the grant in your partner directory. For an existing app, check [which grants to preserve](APP-REGISTRATION.md#clean-up-an-existing-app) before using this button.
-
-9. **Create the secret.** See [Create the secret](#create-the-secret).
-
-10. **Require assignment (recommended).** Open **Entra ID > Enterprise apps > All applications**, select **STYRIMP - MSP**, then **Properties**. Set **Assignment required?** to **Yes** and choose **Save**.
-
-    Then only assigned people can sign in. Microsoft documents two consequences: user consent is no longer allowed, which is why step 8 matters, and the setting does not apply to Global Administrators. STYRIMP still refuses anyone without a STYRIMP role in the token. Test the sign-in with an assigned person who is not a Global Administrator: only such an account shows that assignment and consent work.
-
-11. **Assign `Partner.Admin`.** In the same enterprise app open **Users and groups > Add user/group**. Select yourself and a second administrator, **Select a role > Partner Admin**, then **Assign**.
-
-    You see each account with the role Partner Admin. The role reaches STYRIMP at the next sign-in. Two administrators mean one can still replace a secret when the other is away.
+1. In **Expose an API**, save `api://<client ID>` as the Application ID URI. Add and enable `access_as_user`, **Admins only**, with display name **Use STYRIMP** and description **Sign in to STYRIMP and call its API as the signed-in user**.
+2. Under **Token configuration > Add optional claim > Access**, add `acct` once. Leave `api.requestedAccessTokenVersion` unchanged. STYRIMP accepts [v1 or v2 access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats) for this app.
+3. In **App roles**, create two enabled [roles for Users/Groups](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps). Use **Partner Admin** with value `Partner.Admin` for full access and **Partner Device Operator** with `Partner.DeviceOperator` for devices only. Values are case-sensitive. Describe the [rights](API.md#request-context-and-role-model) of each role.
+4. Add the [redirect addresses](#redirect-addresses) in **Authentication > Add Redirect URI > Web**. Leave implicit grants and public client flows off.
+5. In **API permissions > Add a permission**, choose **Microsoft Graph > Delegated permissions > OpenId permissions** for `openid`, `profile`, `email` and `offline_access`. Add this app’s delegated `access_as_user` under **My APIs**. If missing, check the [owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner) and enabled scope. Review any extra entries, including the default `User.Read`, before consent.
 
 ## Permissions
 
@@ -123,7 +64,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 ## Redirect addresses
 
-Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
+Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses and edit them under **Authentication > Web**. Do not paste a manifest again. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
 
 Nothing follows `azure-ad`, not even a slash. Leave the customer-only host off this app. Register that address on STYRIMP - Customer Portal.
 
@@ -177,7 +118,7 @@ Keep the working registration and a protected backup of the installation setting
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
 
-   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19 or 0.4.20, confirm membership there within seven days before the update.
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in [manual setup](#manual-setup), then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19 or 0.4.20, confirm membership there within seven days before the update.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
@@ -188,12 +129,12 @@ Keep the working registration and a protected backup of the installation setting
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | Microsoft shows `AADSTS50011`, a redirect address mismatch | The address is missing or differs | Copy it from [Redirect addresses](#redirect-addresses). Check `https`, the port and that nothing follows `azure-ad` |
-| Microsoft asks for admin approval, or shows `AADSTS65001` | A required grant may be missing | Check the exposed scope, delegated list and grants in steps 3, 7 and 8 |
-| Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and the person has none | Assign a role as in step 11. [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
-| This account has no access to the partner console | No recognised staff role, a second role, or an outside identity provider | Assign a role from step 5 to a directory member, then sign in again |
-| Your staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
+| Microsoft asks for admin approval, or shows `AADSTS65001` | A required grant may be missing | Check the exposed scope, delegated list and grants in [manual setup](#manual-setup) and [step 5](#register-the-app) |
+| Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and the person has none | Assign a role as in [step 7](#register-the-app). [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
+| This account has no access to the partner console | No recognised staff role, a second role, or an outside identity provider | Assign a [staff role](#manual-setup) to a directory member, then sign in again |
+| Your staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in [manual setup](#manual-setup), then sign in again |
 | Guest accounts cannot open the partner console | The account is a guest in the partner directory | Use a partner directory member account. Customers sign in at `/` through their own organisation |
-| The console signs in and then fails with 401 | Wrong audience or issuer in the token | See step 4. Check that the Application ID URI is `api://<client ID>` |
+| The console signs in and then fails with 401 | Wrong audience or issuer in the token | Check that the Application ID URI is `api://<client ID>` |
 | Microsoft shows `AADSTS7000215`, or STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied instead of the Value, or the secret belongs to another app | Create a new secret and copy the **Value** |
 | Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If no partner administrator can sign in, [recover over SSH](#recover-over-ssh) |
 | STYRIMP says "Application … was not found in tenant …" | The client ID or tenant ID on the server is wrong, or the app was deleted | Compare both IDs with **Overview** in Entra |
@@ -296,6 +237,6 @@ The `replace` command keeps the MSP client ID and all tenant IDs unchanged. The 
 ## What only a live tenant can confirm
 
 - Check that one real MSP access token carries exactly one `oid` matching the member’s directory object ID. Keep the token private.
-- That a real MSP access token includes `acct` after step 4, and how the `idp` claim identifies federated members.
+- That a real MSP access token includes `acct` after setup, and how the `idp` claim identifies federated members.
 - Whether an assigned member without Global Administrator rights can sign in without another prompt after **Assignment required? Yes**.
 - Microsoft's exact menu names, messages and error codes.

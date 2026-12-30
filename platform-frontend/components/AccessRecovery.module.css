@@ -20,7 +20,7 @@
 .panel > div, .evidence > div { justify-content: space-between; padding-block: 12px; }
 .panel > * + *, .evidence > div, .verify { border-top: 1px solid var(--table-row-border); }
 .panel > p, .panel details, .evidence h3, .evidence p { padding-block: 12px; margin: 0; }
-.panel summary { cursor: pointer; }
+.panel summary { cursor: pointer; min-height: 24px; }
 .panel > div > div, .evidence > div > * { min-width: 0; }
 .name { flex: 1; }
 .warning { color: var(--console-warning-foreground); gap: 8px; }

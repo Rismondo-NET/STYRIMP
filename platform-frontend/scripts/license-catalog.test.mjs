@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildDraftFromCatalog, catalogResults, catalogBatch, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
+import { buildDraftFromCatalog, catalogResults, catalogBatch, catalogSelections, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
 import { productIcon } from "../components/licenses/product-icons.ts"
-import { offerPriceLabel, offerPricePath } from "../lib/billing.ts"
+import { currentPrices, offerPriceLabel, offerPricePath } from "../lib/billing.ts"
 import { submitLicenseRequests } from "../lib/license-requests.ts"
 
 const terms = [
@@ -43,6 +43,17 @@ test("only the current page needs price keys, even for a large list", () => {
   const url = new URL(offerPricePath("customer", keys), "https://example.test")
   assert.deepEqual(url.searchParams.getAll("product"), keys)
   assert.equal(keys.some(key => first.items.some(item => key === priceKey(item, terms[1]))), false)
+})
+
+test("rebuilding a catalogue page restores each billing option and prices only that batch", () => {
+  const first = Array.from({ length: 50 }, (_, i) => ({ ...offer, productId: `P${i}` }))
+  const items = [...first, offer, { ...offer, skuId: "2", trial: true }]
+  const quantities = { "FICT:1:P1M:Monthly": "11", "FICT:1:P1Y:Monthly": "4" }
+  const monthly = catalogSelections(items, 1, { "FICT:1": "P1M:Monthly" }, quantities)
+  assert.deepEqual(monthly.rows.map(row => [row.id, row.quantity]), [["FICT:1", "11"], ["FICT:2", "1"]])
+  assert.deepEqual(monthly.products, [{ product: "FICT:1:P1M:Monthly", quantity: 11 }])
+  assert.equal(catalogSelections(items, 0, {}, quantities).products.length, 50)
+  assert.deepEqual(catalogSelections(items, 1, {}, quantities).products, [{ product: "FICT:1:P1Y:Monthly", quantity: 4 }])
 })
 
 test("recommendations use the exact product and normalized SKU before other variants and core suites", () => {
@@ -113,4 +124,16 @@ test("product functions take priority over suites and categories", () => {
   assert.equal(productIcon("Microsoft 365 Business Basic and Microsoft 365 Copilot Business"), "office")
   assert.equal(productIcon("Microsoft Defender for Office 365"), "security")
   assert.equal(productIcon("MICROSOFT_TEAMS_PREMIUM"), "chat")
+})
+
+test("an answer for another order, term, quantity or customer never prices a row", () => {
+  const two = { ...offer, skuId: "2" }
+  const path = (items, terms = {}, quantities = {}, customer = "one") => offerPricePath(customer, catalogSelections(items, 0, terms, quantities).products)
+  const quote = { path: path([offer, two]), prices: { currency: "EUR", items: [] } }
+  assert.equal(currentPrices(quote, path([offer, two])), quote.prices)
+  assert.equal(currentPrices({ ...quote, prices: null }, quote.path), null)
+  for (const other of [path([two, offer]), path([offer]), path([offer, two], { "FICT:1": "P1M:Monthly" }),
+    path([offer, two], {}, { "FICT:1:P1Y:Monthly": "2" }), path([offer, two], {}, {}, "two"), null])
+    assert.equal(currentPrices(quote, other), undefined)
+  assert.equal(currentPrices(undefined, quote.path), undefined)
 })

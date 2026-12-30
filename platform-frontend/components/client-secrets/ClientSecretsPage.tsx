@@ -207,7 +207,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {partner && ready && <p>Device write permissions · Not verified</p>}
         {replacement !== "unreadable" && next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
-          <RegistrationGuide app={credential} redirects={redirects} missingHosts={customer ? missingHosts : missingHosts.filter(host => host !== "customer")} general={links.general} customerSignIn={links.customerSignIn} />
+          <RegistrationGuide app={credential} apps={status.credentials} redirects={redirects} missingHosts={customer ? missingHosts : missingHosts.filter(host => host !== "customer")} general={links.general} customerSignIn={links.customerSignIn} />
           {customer && !unreadable && <a className="summary-link" href={links.customerSignIn + (preview && configured ? "?mode=ready" : "")}>{configured ? "Manage customer sign-in" : "Set up customer app"}</a>}
           {modes.map(mode => <Button key={mode} variant="outline" size="sm" disabled={formDisabled}
             onClick={() => { setNotice(null); setSecretIdWarning(false); setAction(mode); setSelectedKey(key) }}

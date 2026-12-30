@@ -52,6 +52,9 @@ class Installer(unittest.TestCase):
         self.units = self.base / "units"
         self.units.mkdir()
         shutil.copytree(DEPLOY, self.source / "deploy", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        template = "platform-frontend/lib/client-secrets/manifest-template.json"
+        (self.source / template).parent.mkdir(parents=True)
+        shutil.copy(DEPLOY.parent / template, self.source / template)
         (self.source / "VERSION").write_text("0.1.1")
         simulate(self.source, self.units)
         with (self.source / "deploy/images.py").open("a") as script:
@@ -199,6 +202,47 @@ esac
         self.assertIn("Console https://console.example.test:7443", out)
         self.assertFalse(list(self.setup.iterdir()))
         self.assertFalse(self.root.exists())
+
+    def test_manifest_rejects_bad_addresses_and_ids(self):
+        sys.path.insert(0, str(DEPLOY))
+        self.addCleanup(sys.path.remove, str(DEPLOY))
+        import questions as q
+        answers = {q.HOST: "console.example.com", q.HTTPS: "443"}
+        for key in (q.CLIENT, q.PORTAL):
+            for value in ("invalid", "00000000-0000-0000-0000-000000000000"):
+                with self.assertRaisesRegex(q.Problem, "complete GUID"):
+                    q.build_manifest(key, value, answers)
+        for key, value in ((q.HOST, "https://console.example.com"), (q.CUSTOMER, "*.example.com"),
+                           (q.EXTERNAL, "Console.example.com"), (q.EXTERNAL, "access.123"), (q.HTTPS, "65536")):
+            with self.assertRaisesRegex(q.Problem, "DNS names and HTTPS port"):
+                q.build_manifest(q.PORTAL, PORTAL, {**answers, key: value})
+        long = ".".join(["a" * 56] * 4)
+        with self.assertRaisesRegex(q.Problem, "256 characters"):
+            q.build_manifest(q.PORTAL, PORTAL, {**answers, q.EXTERNAL: long})
+
+    def test_prepare_manifests(self):
+        out = self.invoke(args=["--prepare"], lines=["console.example.com", "1", "invalid", CLIENT, "2", CLIENT.upper(), PORTAL, "1", PORTAL, PARTNER, "2", CLIENT, PARTNER, "", ""])
+        self.assertEqual(out.count("belongs to another STYRIMP app"), 4)
+        self.assertIn("Do not paste a manifest again", out)
+        self.assertIn("existing or shared app would drop its other settings", out)
+        self.assertIn("complete GUID with hyphens", out)
+        self.assertNotIn("token ", self.calls.read_text())
+        blocks = [json.JSONDecoder().raw_decode("{" + body)[0] for body in out.split("\n{")[1:]]
+        self.assertEqual([app["appId"] for app in blocks], [CLIENT, CLIENT, PORTAL, PORTAL, PARTNER, PARTNER])
+        for app in (CLIENT, PORTAL):
+            self.assertNotIn(app, self.draft().read_text())
+
+    def test_prepare_refuses_saved_client_ids(self):
+        self.invoke(args=["--prepare"], lines=["console.example.com", ""])
+        data = json.loads(self.draft().read_text())
+        data.pop("checksum")
+        data["answers"].update(AZURE_AD_CLIENT_ID=CLIENT, PARTNER_CENTER_CLIENT_ID=PARTNER)
+        data["checksum"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        self.draft().write_text(json.dumps(data, sort_keys=True))
+        out = self.invoke(args=["--prepare"], lines=["", "", "2", CLIENT, PARTNER, "", "1", PORTAL, "2", CLIENT, "", "1", CLIENT, "", ""])
+        self.assertEqual(out.count("belongs to another STYRIMP app"), 3)
+        self.assertEqual(out.count("Setup already saved this app"), 1)
+        self.assertNotIn("AzureADMultipleOrgs", out)
 
     def interrupt_questions(self, lines, prompt, sig, shown=1, args=()):
         with subprocess.Popen(["bash", self.source / "deploy/install.sh", *args], cwd=self.base, env=self.environment(),

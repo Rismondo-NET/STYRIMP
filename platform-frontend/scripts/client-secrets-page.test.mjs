@@ -228,6 +228,7 @@ test("setup reuses the MSP directory and offers expiry dates after sign-in or wi
       if (name === "@/lib/source") return require("../lib/source.ts")
       if (name === "react") return { useState: initial => [initial ?? "guide", () => {}] }
       if (name === "@/types/client-secrets") return require("../types/client-secrets.ts")
+      if (name === "./CopyManifest") return { __esModule: true, default: () => null }
       if (name === "@/lib/client-secrets/manifest") return require("../lib/client-secrets/manifest.ts")
       if (name === "@/components/inventory/InventoryTable") return { CopyValue: () => null }
       if (name.startsWith("@/components/") || name.endsWith(".module.css")) return { default: {}, Button: "button" }
@@ -241,7 +242,7 @@ test("setup reuses the MSP directory and offers expiry dates after sign-in or wi
     assert.match(instructions, /APP-REGISTRATION.md#clean-up-an-existing-app/)
     if (app.key === "PARTNER_CENTER_CLIENT_SECRET")
       assert.match(instructions, /Grant admin consent applies the whole list and removes unlisted tenant-wide grants/)
-    else assert.match(instructions, /app you just created, remove the default User\.Read now.*existing app, follow/)
+    else assert.match(instructions, /does not use User\.Read.*Review any extra entries.*existing app, follow/)
     return renderToStaticMarkup(steps.at(-1).content)
   })
   assert.match(staff, /tenant ID, client ID and Value in the installer/)

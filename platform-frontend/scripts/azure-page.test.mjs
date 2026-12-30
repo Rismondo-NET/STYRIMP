@@ -1,4 +1,4 @@
-import { statusCategories } from "../lib/inventory-table.ts"
+import { rowSubjects, statusCategories } from "../lib/inventory-table.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 import * as azureSync from "../lib/azure-sync.ts"
 import * as billing from "../lib/billing.ts"
@@ -41,6 +41,7 @@ const inventoryTable = ({ rows, detailRows, columns, identity, actions, opened, 
   (detailRows ?? rows).filter(row => row.id === opened).map(row => createElement("dialog", { key: row.id }, columns[0].text(row), details(row), actions(row, () => {}))))
 const table = component("licenses/RequestsTable", {
   "@/components/inventory/InventoryTable": { InventoryTable: inventoryTable, CopyValue: () => null },
+  "@/lib/inventory-table": { rowSubjects },
   "@/components/ui/button": component("ui/button", ui),
   "@/components/ui/badge": component("ui/badge", ui),
   "@/components/ui/search": component("ui/search", ui),
@@ -129,6 +130,9 @@ test("the requests table sorts by last change and retains permitted decisions in
   const html = await render(() => inventory, { customers: [], roles: ["Partner.Admin"], commerceMode: "view_only" }, [pending, approved])
   assert.match(html, /key:updated,descending:true/)
   assert.match(html, /New Azure plan.*Waiting for approval.*Reject.*Approve.*R&amp;D.*Approved, to order.*Mark completed/)
+  assert.match(html, /aria-label="Reject\.\.\. Azure plan"/)
+  assert.match(html, /aria-label="Approve Azure plan"/)
+  assert.match(html, /aria-label="Mark completed\.\.\. R&amp;D"/)
   assert.doesNotMatch(html, /Request subscription|blocked_provider_writes_disabled/)
   const viewer = await render(() => inventory, undefined, [{ ...pending, canDecide: false, canCancel: false }])
   assert.doesNotMatch(viewer, />Approve<|>Withdraw<|>Reject\.\.\.<|>Mark completed/)
@@ -425,12 +429,12 @@ test("Orders offers reopening and closing an approved license in both the row an
     actions: [item], audience, requestId: item.id, view: { status: "all" },
   }))).text()
   const done = { ...request, status: "executed", canReopen: true }
-  assert.equal((await renderOrders(done)).match(/aria-label="Reopen request for Sketch"/g)?.length, 2)
+  assert.equal((await renderOrders(done)).match(/aria-label="Reopen request\.\.\. for Sketch"/g)?.length, 2)
   assert.ok(table.stillOpen([done], done, "reopen"))
   assert.ok(!table.stillOpen([{ ...done, canReopen: false }], done, "reopen"))
   const reopened = { ...request, status: "approved", reopened: true, canReportIncomplete: true, canComplete: true, decisionNote: "Please check again." }
   const open = await renderOrders(reopened)
-  assert.equal(open.match(/aria-label="Could not complete request for Sketch"/g)?.length, 2)
+  assert.equal(open.match(/aria-label="Could not complete\.\.\. request for Sketch"/g)?.length, 2)
   assert.match(open, /Reopened.*Please check again\./)
   assert.doesNotMatch(open, />Approve<|Reject\.\.\.|Reopen request/)
   assert.ok(table.stillOpen([reopened], reopened, "reject"))

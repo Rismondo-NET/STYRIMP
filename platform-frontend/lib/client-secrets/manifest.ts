@@ -1,16 +1,13 @@
-import type { ClientSecretStatus } from "../../types/client-secrets"
+import template from "./manifest-template.json" with { type: "json" }
+import { hostError } from "../general-settings.ts"
+import { CLIENT_SECRET_LABELS, type ClientSecretKey, type ClientSecretStatus } from "../../types/client-secrets.ts"
 
 export const manifestLimit = 1024 * 1024
-export const roles = ["Partner.Admin", "Partner.DeviceOperator"]
-export const graphScopes = {
-  openid: "37f7f235-527c-4136-accd-4a02d197296e",
-  profile: "14dad69e-099b-42c9-810b-d002981feec1",
-  email: "64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0",
-  offline_access: "7427e0e9-2fba-42fe-b0c0-848c9e6a8182", // Public Microsoft permission ID, gitleaks:allow
-}
-const graph = "00000003-0000-0000-c000-000000000000"
-const azureAdGraph = "00000002-0000-0000-c000-000000000000" // Windows Azure Active Directory, Microsoft Learn: Azure AD Graph permissions
+export const roles = template.staff.appRoles.map(role => role.value)
+export const graphScopes = Object.fromEntries(template.graphScopes.map(({ name, id }) => [name, id]))
+const { graph } = template
 const billing = "7c3e1994-38ff-4412-a99b-9369f6bb7706"
+const azureAdGraph = "00000002-0000-0000-c000-000000000000" // Windows Azure Active Directory, Microsoft Learn: Azure AD Graph permissions
 const billingDelegated = "8804798e-5934-4e30-8ce3-ef88257cecd4"
 const userRead = "e1fe6dd8-ba31-4d61-89e7-88639da4683d"
 const userInvite = "63dd7cd9-b489-4adf-a28c-ac38b9a0f962" // Delegated User.Invite.All, Microsoft Graph permissions reference
@@ -35,6 +32,71 @@ const object = (value: unknown): value is Fields => !!value && typeof value === 
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const objects = (value: unknown) => array(value).filter(object)
 const guid = (value: unknown) => typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value) ? value.toLowerCase() : ""
+
+// UUIDv5, with the new application's client ID as namespace, as in Python uuid.uuid5.
+// These are public identifiers. Reopening setup must never change a published scope or role ID.
+async function definitionId(clientId: string, value: string) {
+  const namespace = clientId.replaceAll("-", "").match(/../g)!.map(pair => parseInt(pair, 16))
+  const bytes = new Uint8Array([...namespace, ...new TextEncoder().encode(value)])
+  const id = new Uint8Array(await crypto.subtle.digest("SHA-1", bytes), 0, 16)
+  id[6] = (id[6] & 15) | 80
+  id[8] = (id[8] & 63) | 128
+  const hex = Array.from(id, byte => byte.toString(16).padStart(2, "0")).join("")
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-")
+}
+
+/** An app whose IDs cannot be read could be the one entered. Then no manifest is safe to offer. */
+export function manifestBlocked(id: string, app: ClientSecretKey, apps: readonly ClientSecretStatus[]) {
+  if (apps.some(({ clientId, configured, unreadable, replacement }) =>
+    unreadable || configured && !clientId || replacement?.state === "unreadable" || replacement?.originalUnreadable))
+    return "The saved apps cannot be read, so STYRIMP cannot check whether this app is in use. Resolve the warning in Settings > App registrations first."
+  const entered = id.trim().toLowerCase()
+  const owner = entered && apps.find(({ clientId, replacement }) =>
+    [clientId, replacement?.previousId, replacement?.preparedId].some(saved => saved?.toLowerCase() === entered))
+  if (!owner) return null
+  return `${CLIENT_SECRET_LABELS[owner.key]} already uses this app. ` + (owner.key === app
+    ? "Choose Check manifest in Settings > App registrations." : "Register a separate app and enter its client ID.")
+}
+
+function validCallback(uri: string, customer: boolean) {
+  if (!URL.canParse(uri)) return false
+  const url = new URL(uri)
+  const path = customer ? "/api/customer-auth/callback/customer" : "/api/auth/callback/azure-ad"
+  return url.protocol === "https:" && url.port !== "0" && !hostError(url.hostname, null) && uri.endsWith(path) && uri.slice(0, -path.length).toLowerCase() === url.origin
+}
+
+// Two saves: the scope must exist before the app can request it. Each block holds everything STYRIMP needs.
+// deploy/questions.py builds the same text from the same template.
+export async function buildManifest(key: ClientSecretKey, clientId: string, redirects: string[]) {
+  const appId = guid(clientId.trim())
+  if (!appId || /^0{8}-(0{4}-){3}0{12}$/.test(appId))
+    throw new Error("Copy the Application (client) ID from Overview as a complete GUID with hyphens.")
+  const format = (settings: Fields) => JSON.stringify({ appId, ...settings }, null, 2)
+  if (key === "PARTNER_CENTER_CLIENT_SECRET") throw new Error("Create this app in Partner Center.")
+  const customer = key === "CUSTOMER_PORTAL_CLIENT_SECRET"
+  if (!redirects.length || redirects.some(uri => !validCallback(uri, customer)) || new Set(redirects.map(uri => new URL(uri).hostname)).size !== redirects.length)
+    throw new Error("Check the HTTPS callback addresses in Settings > General. Each needs a different valid host.")
+  if (redirects.some(uri => uri.length > 256))
+    throw new Error("Microsoft limits a redirect address to 256 characters. Use a shorter host name.")
+  const { signInAudience, scope, optionalClaims } = customer ? template.customer : template.staff
+  const id = await definitionId(appId, template.scope.value)
+  const settings = {
+    signInAudience,
+    identifierUris: ["api://" + appId],
+    api: {
+      ...(customer && { requestedAccessTokenVersion: template.customer.requestedAccessTokenVersion }),
+      oauth2PermissionScopes: [{ id, ...template.scope, ...scope }],
+    },
+    optionalClaims,
+    ...(!customer && { appRoles: await Promise.all(template.staff.appRoles.map(async role =>
+      ({ id: await definitionId(appId, role.value), ...role }))) }),
+    web: { redirectUris: redirects },
+  }
+  return [format(settings), format({ ...settings, requiredResourceAccess: [
+    { resourceAppId: graph, resourceAccess: template.graphScopes.map(({ id, type }) => ({ id, type })) },
+    { resourceAppId: appId, resourceAccess: [{ id, type: "Scope" }] },
+  ] })]
+}
 
 // Never include arbitrary strings from the file in results, even in error messages.
 function hasSecret(root: Fields) {

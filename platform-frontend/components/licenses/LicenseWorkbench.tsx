@@ -245,7 +245,7 @@ function BasketEditor({ draft, item, audience, changes, price, timing, isSubmitt
       <div className={cn("license-console-form-grid", !(quantityEditable && draft.lineKind === "existing_subscription_change") && "license-draft-simple-fields")}>
         {quantityEditable ? <label>
           <span className="field-label">Seats</span>
-          <CatalogQuantityControl quantity={quantity} disabled={isSubmitting}
+          <CatalogQuantityControl subject={draft.title} quantity={quantity} disabled={isSubmitting}
             onDecrease={() => onUpdate(draft.id, { requestedQuantity: String(Math.max(1, safeQuantity - 1)) })}
             onIncrease={() => onUpdate(draft.id, { requestedQuantity: String(safeQuantity + 1) })}
             onChange={(value) => onUpdate(draft.id, { requestedQuantity: value.replace(/[^0-9]/g, "") })} />
@@ -347,7 +347,7 @@ function CartLine({ draft, item, audience, changes, price, timing, isSubmitting,
         <ChangeOptions draft={draft} />
       </select>
     </label> : null}
-    {isDraftQuantityEditable(draft) ? <div className="license-cart-quantity"><CatalogQuantityControl quantity={quantity} disabled={isSubmitting}
+    {isDraftQuantityEditable(draft) ? <div className="license-cart-quantity"><CatalogQuantityControl subject={`${draft.title} in the cart`} quantity={quantity} disabled={isSubmitting}
       onDecrease={() => onUpdate(draft.id, { requestedQuantity: String(Math.max(1, safeQuantity - 1)) })}
       onIncrease={() => onUpdate(draft.id, { requestedQuantity: String(safeQuantity + 1) })}
       onChange={(value) => onUpdate(draft.id, { requestedQuantity: value.replace(/[^0-9]/g, "") })} />{price.total && <span className="license-draft-amount">{price.total}</span>}</div> : null}
@@ -550,7 +550,14 @@ export default function LicenseWorkbench({
     }))
   }
 
+  // The button that was used disappears. Keep keyboard users in the cart.
+  function stayInCart() {
+    const cart = document.getElementById("request-cart")
+    if (cart?.contains(document.activeElement)) cart.focus({ preventScroll: true })
+  }
+
   function removeDraft(draftId: string) {
+    stayInCart()
     const draft = drafts.find((item) => item.id === draftId)
     if (!draft) return
     setDrafts((current) => current.filter((item) => item.id !== draftId))
@@ -677,11 +684,11 @@ export default function LicenseWorkbench({
     return isSuspendedStatus(item.status) ? "Request reactivation" : "Request change"
   }
 
-  function subscriptionAction(item: LicenseSubscriptionSummaryItem, close?: () => void) {
+  function subscriptionAction(item: LicenseSubscriptionSummaryItem, subject: string, close?: () => void) {
     const label = requestLabel(item)
     if (!label) return null
     if (item.isAzurePlan) return <a className="summary-link" href={azureHref}>{label}</a>
-    return <Button type="button" variant="outline" size="sm" onClick={() => { close?.(); handleAddSubscription(item) }}
+    return <Button type="button" variant="outline" size="sm" aria-label={`${label} for ${subject}`} onClick={() => { close?.(); handleAddSubscription(item) }}
       disabled={!effectiveCanManageActions || Boolean(isSubmitting)}>{label}</Button>
   }
 
@@ -790,7 +797,7 @@ export default function LicenseWorkbench({
             </div>
           </details>}
           {headerActions}
-          {effectiveCanManageActions && drafts.length > 0 ? <a className="ui-button ui-button-outline cart-jump" href="#request-cart"><ShoppingCart aria-hidden="true" />View cart ({drafts.length})</a> : null}
+          {effectiveCanManageActions && (activeTab === "shop" || drafts.length > 0) ? <a className="ui-button ui-button-outline cart-jump" href="#request-cart"><ShoppingCart aria-hidden="true" />View cart ({drafts.length})</a> : null}
         </div>
       </header>
       {restrictions && !moduleDisabled && <p className="license-console-operational-note">{restrictions}
@@ -844,7 +851,7 @@ export default function LicenseWorkbench({
             {effectiveCanManageActions && <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>}
             {invalidQuantity && <p role="alert">Enter a positive whole number of seats.</p>}
             <CartTotal summary={cartSummary} />
-            {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => setDrafts([])} disabled={isSubmitting}>Clear drafts</Button> : null}
+            {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => { stayInCart(); setDrafts([]) }} disabled={isSubmitting}>Clear drafts</Button> : null}
             <Button onClick={() => setIsReviewOpen(true)} disabled={cannotSubmit}>Review and submit</Button>
           </div>
         </aside>}

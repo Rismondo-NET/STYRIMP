@@ -59,19 +59,13 @@ during an update so the old release can restart after a failed trial.
 
 ### App registrations for installation and customer access
 
-Print your addresses with `--prepare` as shown under [Install](#install). Then follow [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
-for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
-Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
-[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0421-or-later).
+Use [new app manifests](APP-REGISTRATION.md#new-app-manifests) for [MSP](APP-MSP.md) and, when needed, [Customer Portal](APP-CUSTOMER-PORTAL.md). Create [Partner Center](APP-PARTNER-CENTER.md) in App management. Keep the three client IDs separate. Staff use `/msp`. [Prepare before updating](#before-updating-to-0421-or-later).
+
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) and the [manual review](APP-REGISTRATION.md#clean-up-an-existing-app).
 
 ### Set up customer organisation sign-in
 
-For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
-As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
-The first step lists each HTTPS Web redirect URI of this installation. Check that Entra has all of them,
-then choose **Enter app details**. Enter **Client (application) ID**, **Secret value** and **Expiry date**,
-then choose **Check and save**. STYRIMP checks the pair with Microsoft
-and uses it immediately. Changing the ID ends sessions for the previous app.
+In **Settings > Customer sign-in > Set up customer app**, follow the [Customer Portal guide](APP-CUSTOMER-PORTAL.md). Check the Web addresses, choose **Enter app details**, then **Check and save** with the client ID, secret Value and expiry. STYRIMP verifies the pair with Microsoft and uses it immediately.
 
 In **Settings > App registrations**, **Replace secret** keeps the client ID.
 **Replace app** ends customer organisation sessions when you switch. Obtain consent again in each organisation.
@@ -158,9 +152,7 @@ independently. Live behaviour has not been verified.
    name, a separate customer name or custom ports, use `--prepare --advanced`.
    Select a port by number to edit it. Setup saves the addresses. Repeat
    `--prepare` to correct them.
-3. [Register the apps](APP-REGISTRATION.md) using the printed sheet. Copy each
-   Web redirect URI into the app named above it. Keep the tenant ID, client IDs,
-   secret values and expiry dates safe. The Customer Portal app can wait.
+3. [Register the apps](APP-REGISTRATION.md). At the manifest prompt select the new app and enter its client ID. For sign-in apps save manifest 1, then manifest 2. Press Enter to finish or skip. Keep IDs, secret values and expiry dates safe. Customer Portal can wait.
 4. Run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh`. On a VM missing Docker,
    add `--install-docker`. Review the Docker repository, packages and service change
    before confirming. This step may leave packages and a running Docker service

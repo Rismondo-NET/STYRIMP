@@ -144,6 +144,20 @@ export const offerId = (offer: CatalogOffer) => `${offer.productId}:${offer.skuI
 export const termId = (term: CatalogTerm) => `${term.termDuration}:${term.billingPlan}`
 export const priceKey = (offer: CatalogOffer, term: CatalogTerm) => `${offerId(offer)}:${termId(term)}`
 
+// Keep term choices per offer and quantities per billing option, even for
+// rows that have scrolled out of the table.
+export function catalogSelections(items: readonly CatalogOffer[], index: number, terms: Record<string, string>, quantities: Record<string, string>) {
+  const rows = catalogBatch(items, index).map(offer => {
+    const id = offerId(offer)
+    const term = selectedTerm(offer, terms[id])
+    const key = priceKey(offer, term)
+    return { offer, id, key, term, quantity: quantities[key] ?? "1" }
+  })
+  const products = rows.filter(row => !row.offer.trial && row.term.termDuration && row.term.billingPlan)
+    .map(row => ({ product: row.key, quantity: Number(row.quantity) }))
+  return { rows, products }
+}
+
 /** The cart keeps the same key as the shop, so both show the same price. */
 export function draftPriceKey(draft: LicenseBasketDraft) {
   return draft.source === "catalog" && draft.targetSkuId.includes(":") && draft.termDuration && draft.billingPlan

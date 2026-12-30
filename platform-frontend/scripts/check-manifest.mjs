@@ -82,6 +82,30 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
       assert.equal(steps, app === "Partner Center" ? 3 : 6)
       assert.equal(await headings(), large ? 1 : steps, where + "one step beside the list, or all below each other")
       if (app === "MSP") await tabThrough(where + "setup, ")
+      if (app !== "Partner Center" && (width === 390 || width === 690)) {
+        assert.match(await evaluate('document.querySelector(".modal-content").innerText'), /existing or shared app would drop its other settings/)
+        const input = 'document.querySelector(".modal-content .field-label input")'
+        const copy = '[...document.querySelectorAll(".modal-content button")].filter(e => e.innerText.startsWith("Copy manifest"))'
+        await press(copy + "[0]")
+        await wait('document.querySelector(".modal-content [role=alert]")?.innerText.includes("GUID")')
+        assert.ok(await evaluate(input + '.getAttribute("aria-describedby").split(" ").every(id => document.getElementById(id))'))
+        assert.equal(await evaluate(input + '.getAttribute("aria-invalid")'), "true")
+        await evaluate(input + ".focus()")
+        await send("Input.insertText", { text: "00000000-0000-0000-0000-000000000004" })
+        await press(copy + "[0]")
+        await wait('document.querySelector(".modal-content [role=alert]")?.innerText.includes("Partner Center already uses this app")')
+        await evaluate(input + ".select()")
+        await send("Input.insertText", { text: "11111111-1111-4111-8111-111111111111" })
+        await evaluate('Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async text => { window.block = JSON.parse(text) }}})')
+        await press(copy + "[0]")
+        await wait('window.block?.appId === "11111111-1111-4111-8111-111111111111"')
+        assert.equal(await evaluate('window.block.requiredResourceAccess === undefined'), true)
+        await press(copy + "[1]")
+        await wait('window.block.requiredResourceAccess?.length === 2')
+        assert.ok(await evaluate('window.block.optionalClaims.accessToken.some(claim => claim.name === "acct")'))
+        await evaluate('delete window.block; delete navigator.clipboard')
+        assert.ok(await box(expected), where + app + " copied manifest fits")
+      }
       if (large) {
         await press('[...document.querySelectorAll(".modal-card nav button")].at(-1)')
         await wait(`document.querySelector(".modal-card nav [aria-current=step]").innerText.startsWith("${steps}")`)

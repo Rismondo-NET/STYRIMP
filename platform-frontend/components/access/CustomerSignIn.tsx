@@ -105,7 +105,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
           </>
         }} />}
     </>}
-    {editing && app && <CustomerAppDialog app={app} redirects={redirects} request={request} close={() => edit(false)}
+    {editing && app && <CustomerAppDialog app={app} apps={secrets!.credentials} redirects={redirects} request={request} close={() => edit(false)}
       saved={status => {
         setSecrets(status)
         edit(false)

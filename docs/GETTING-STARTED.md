@@ -55,7 +55,7 @@ Follow [App registrations](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.
 
 Customer access requires [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). You can add it later. Request v2 access tokens with `acct` and `amr` for membership and MFA. Guests cannot sign in. Assign customer roles in STYRIMP.
 
-For each sign-in app, copy its exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
+For a new sign-in app, enter its client ID at the `--prepare` prompt and use the [two manifests](APP-REGISTRATION.md#new-app-manifests). For manual setup, copy the exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
 
 Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 
@@ -95,7 +95,7 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | --- | --- |
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
-| Microsoft asks for admin approval or shows a consent message | Review the requested permissions and verify MSP consent ([step 8](APP-MSP.md#register-the-app)) |
+| Microsoft asks for admin approval or shows a consent message | Review the requested permissions and verify MSP consent ([step 5](APP-MSP.md#register-the-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
