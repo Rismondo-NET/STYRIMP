@@ -471,7 +471,7 @@ The GET returns `checkedAt` (UTC) and `customer` with `id`, `status`, `portalSig
 | --- | --- |
 | `requests` | License and Azure orders. `waiting` and `approved` include renewals. `other` includes failed, in-progress and unrecognised states. Completed, rejected and withdrawn orders are excluded. |
 | `changes`, `quotations` | Counts of pending or approved Microsoft 365 changes and of draft or unexpired sent or accepted quotations awaiting conversion. |
-| `operations` | Device operations with `running` and `unknown` counts, including uploads, moves and removals. |
+| `operations` | Device operations with `running` and `unknown` counts, including uploads, moves and removals. `unknown` includes failed moves whose device was not registered in any Device Group at the last check. |
 | `devices` | Nullable `syncedAt` and `failedAt` for the device inventory. |
 | `subscriptions` | `active` lists saved active names and UTC term ends as `{ name, commitmentEndAt }`. Null means unknown, year 9999 means no end date. `uncertain` counts missing states, records not seen in the last sync (except explicit `deleted` records) and `not_returned`. `current` is false with any uncertainty, a failed last attempt, a missing or future sync or a snapshot older than 48 hours. |
 | `people` | Counts of `approved` and `pending` organisation accounts. Approval can outlast access. |

@@ -113,12 +113,14 @@ public sealed partial class DeviceOperationTests
             ProfileReadable = true, ProfileId = "profile"
         };
         provider.WriteAnswer = action => action == "add" ? Refusal(403) : null;
+        var counts = await SwitchCountsAsync();
         await StartAsync();
         await AdvanceToAsync("restoring");
         provider.RemoveFromInventory("2");
         provider.RemoveFromInventory("3");
         await RunAsync();
         await AssertOutcomes("restore_failed");
+        Assert.Equal((counts.Running, counts.Unknown + 1), await SwitchCountsAsync());
         Assert.Equal(["delete", "add"], provider.Writes);
         Assert.Equal([("B", false)], provider.Registrations);
         Assert.Empty(provider.Devices);

@@ -83,6 +83,7 @@ public sealed partial class DeviceOperationTests
     [InlineData(true)]
     public async Task A_missing_pending_device_never_triggers_a_registration(bool appliedThrottle)
     {
+        var counts = await SwitchCountsAsync();
         await StartAsync();
         if (appliedThrottle)
         {
@@ -97,6 +98,7 @@ public sealed partial class DeviceOperationTests
         await AssertOutcomes("failed");
         await AssertGuidanceAsync();
         Assert.Contains("not registered in any Device Group", (await DetailAsync()).GetProperty("results")[0].GetProperty("message").GetString());
+        Assert.Equal((counts.Running, counts.Unknown + 1), await SwitchCountsAsync());
         Assert.Empty(provider.Registrations);
         Assert.Equal(appliedThrottle ? 1 : 0, provider.Writes.Count);
     }

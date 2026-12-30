@@ -112,7 +112,9 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
             (b.Status == "importing" || db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
                 d.ImportStatus == "submitted" ||
                 b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && d.GraphImportId != null &&
-                d.GraphImportId.Contains("\"Step\":\"unconfirmed\"")))), token);
+                // These moves can also leave a device without a registration.
+                (d.GraphImportId.Contains("\"Step\":\"unconfirmed\"") || d.GraphImportId.Contains("\"Step\":\"restore_failed\"") ||
+                    d.GraphImportId.Contains("\"Step\":\"failed\"") && d.GraphImportId.Contains("\"LastInventoryEmpty\":true"))))), token);
         var removals = await db.Database.SqlQuery<bool>($"""
             SELECT bool_or(r.result = 'requested' AND r.created_at > now() - interval '1 hour') AS "Value" FROM audit_events r
             WHERE ({customerId}::uuid IS NULL OR r.customer_id = {customerId}::uuid)
