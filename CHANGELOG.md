@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.17 · 30.12.2026
+
+### Fixed
+
+- **Updates work again on installations from April 2026.** Updating to 0.4.15 or 0.4.16 stopped at the database step with "This database needs a newer version of STYRIMP". Restoring a backup of such an installation stopped the same way. The check now recognizes the first database baseline, which these installations recorded twice. The failed update changed no data and went back to the previous version. If this happened to you, update to this version directly. Databases of a really newer version are still refused.
+
 ## 0.4.16 · 30.12.2026
 
 ### New
