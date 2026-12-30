@@ -53,7 +53,7 @@ export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme
       // Earliest deadline first, not the order of seats.
       for (const [index, name] of ["Business Standard", "Exchange Online", "Teams Premium"].entries()) assert.ok(listed[index].includes(name), label + ": " + listed.join(" | "))
       const note = await evaluate('document.querySelector(".license-console-operational-note")?.innerText ?? ""')
-      assert.ok(note.includes("open until the time shown under Renewal, in Vienna time") && note.includes("how many seats can be returned"), note)
+      assert.ok(note.includes("open until the time shown under Current term, in Vienna time") && note.includes("how many seats can be returned"), note)
       assert.ok(!/\b\d+ seats?\b/.test(note), "the note promises no seats")
       assert.ok(listed.join("\n").includes("Can be cancelled until 21.04.2026, 01:00"))
       assert.ok(await evaluate('document.querySelector("details:has(select) select")?.value === "window"'))

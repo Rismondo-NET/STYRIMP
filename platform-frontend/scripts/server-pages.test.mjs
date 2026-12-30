@@ -117,16 +117,23 @@ test("the server clock moves on at once when a deadline passed before its timer 
   effect()
   t.mock.timers.tick(1)
   assert.ok(now() >= server + 10)
+  // Back opens the page again with the same answer. Its time goes on.
+  state = undefined
+  t.mock.timers.tick(5000)
+  assert.equal(now(), server + 5026)
 })
 
 test("an answer that arrives late does not turn the server's time back", async () => {
   const { outputText } = ts.transpileModule(fs.readFileSync(new URL("../lib/server-clock.ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  let time
-  const react = { useState: () => [time, next => { time = next(time) }], useCallback: run => run }
+  let time, kept
+  const react = { useState: () => [time, next => { time = next(time) }],
+    useCallback: (run, needs) => { if (!kept || kept.needs.some((need, i) => need !== needs[i])) kept = { run, needs }; return kept.run } }
   const exports = {}
   vm.runInNewContext(outputText, { exports, require: () => react, Date })
-  const [, read] = exports.useAnswerTime(async date => ({ headers: new Headers(date ? { date } : {}) }))
+  const send = async date => ({ headers: new Headers(date ? { date } : {}) })
+  const [, read] = exports.useAnswerTime(send)
+  assert.equal(exports.useAnswerTime(send)[1], read, "a new render keeps the sender, or the list would load without end")
   await read("Fri, 01 Jan 2027 12:00:05 GMT")
   await read("Fri, 01 Jan 2027 12:00:03 GMT")
   await read("")

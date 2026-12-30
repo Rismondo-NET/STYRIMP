@@ -5,10 +5,15 @@ type Clock = { readAt: string | null | undefined; at: number; base: number; now:
 const longest = 2 ** 31 - 1
 
 const estimate = (clock: Clock) => clock.base + Date.now() - clock.at
+/** When each answer first arrived. Back shows a page with its old answer again, and its time must not start over. */
+const arrived = new Map<string, number>()
 const start = (readAt?: string | null): Clock => {
-  const at = Date.now()
-  const base = readAt && Number.isFinite(Date.parse(readAt)) ? Date.parse(readAt) : at
-  return { readAt, at, base, now: base }
+  const now = Date.now()
+  const base = Date.parse(readAt ?? "")
+  if (!readAt || !Number.isFinite(base)) return { readAt, at: now, base: now, now }
+  const at = arrived.get(readAt) ?? now
+  if (typeof window !== "undefined") arrived.set(readAt, at)
+  return { readAt, at, base, now: base + now - at }
 }
 
 /** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
