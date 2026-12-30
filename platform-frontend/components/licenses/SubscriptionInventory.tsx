@@ -47,6 +47,7 @@ function TermDetails({ item, base, preview }: { item: Item; base: string | null;
   return <>
     <div><span>End of term</span><span role="status" aria-label="End of term">{term}
       {term === "Unknown" && <small>{report?.renewalInProgress ? "Renewal is in progress. Check again tomorrow." : "Check the end of term in Partner Center."}</small>}
+      {report?.endOfTerm?.state === "cancel" && <small>After auto-renew is turned off, Microsoft may switch this to a paid extended term within 24 hours.</small>}
       {report?.endOfTerm?.state === "extended" && <small>Billed monthly at about 3% above the monthly rate, or 23% extra if there is no monthly plan.</small>}
       {report?.readAt && <small>Checked {formatDateTime(report.readAt)}</small>}
     </span></div>

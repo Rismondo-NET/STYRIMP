@@ -72,7 +72,7 @@ export const previewSubscriptions: LicenseSubscriptionSummaryItem[] = [
     termEnd: iso(24 * 25),
     cancellationAllowedUntilDate: iso(48),
     autoRenewEnabled: false,
-    renewalRequest: { possible: false, date: null, reason: "Auto-renew is off. Check what happens at term end. A request at renewal is not possible." },
+    renewalRequest: { possible: false, cancellationPossible: true, date: "2026-05-15", reason: "A seat reduction at renewal requires auto-renew to be on." },
     isAzurePlan: false,
     lastSeenAt: iso(-3),
   },

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using Platform.API.Services;
+using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
 
 namespace Platform.Tests;
@@ -15,6 +17,49 @@ public sealed class RefundableQuantityTests
                 : new(HttpStatusCode.OK) { Content = new StringContent("{") });
         await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
             adapter.GetSubscriptionDetailsAsync(Guid.NewGuid().ToString(), Guid.NewGuid(), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Duplicate_properties_are_rejected_in_both_list_and_detail()
+    {
+        var tenant = Guid.NewGuid().ToString();
+        var id = Guid.NewGuid();
+        var item = $$"""{"id":"{{id}}","status":"active","status":"deleted"}""";
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
+            request.RequestUri!.Host == "login.microsoftonline.com"
+                ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = "test", expires_in = 3600 }) }
+                : new(HttpStatusCode.OK) { Content = new StringContent(request.RequestUri.AbsolutePath.EndsWith("/subscriptions")
+                    ? $$"""{"items":[{{item}}]}""" : item) });
+        var token = TestContext.Current.CancellationToken;
+        var error = await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetSubscriptionsAsync(tenant, token));
+        Assert.Equal("Partner Center returned an unreadable answer.", error.Message);
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => adapter.GetSubscriptionDetailsAsync(tenant, id, token));
+    }
+
+    [Theory]
+    [InlineData("PRODUCT", "1", "P1Y", "monthly", "confirmed")]
+    [InlineData("OTHER", "1", "P1Y", "monthly", "differs")]
+    [InlineData("PRODUCT", "2", "P1Y", "monthly", "differs")]
+    [InlineData("PRODUCT", "1", "P1M", "monthly", "differs")]
+    [InlineData("PRODUCT", "1", "P1Y", "annual", "differs")]
+    public async Task Same_quantity_requires_the_same_offer_term_and_billing_cycle(string productId, string skuId,
+        string termDuration, string billingCycle, string state)
+    {
+        var id = Guid.NewGuid();
+        var instructions = new { quantity = 4, product = new { productId, skuId, availabilityId = "A" }, termDuration, billingCycle };
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
+            request.RequestUri!.Host == "login.microsoftonline.com"
+                ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = "test", expires_in = 3600 }) }
+                : new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id, commitmentStartDate = "2026-01-01",
+                    commitmentEndDate = "2026-12-31", scheduledActions = new[] { new { actionType = "RenewToNewTerm", instructions } } }) });
+        var details = await adapter.GetSubscriptionDetailsAsync(Guid.NewGuid().ToString(), id, TestContext.Current.CancellationToken);
+        var item = new LicenseSubscription { Status = "active", OfferId = "PRODUCT:1:A", TermDuration = "P1Y",
+            BillingCycle = "Monthly", CommitmentEndAt = DateTimeOffset.Parse("2026-12-31T23:59:59Z") };
+        var action = new LicenseCommerceAction { ActionType = "change_quantity", RenewalDate = new(2027, 1, 1),
+            RenewalCommitmentStart = DateTimeOffset.Parse("2026-01-01T00:00:00Z") };
+        var at = DateTimeOffset.Parse("2026-12-15T00:00:00Z");
+        Assert.Equal(state, LicenseVerificationJob.Scheduled(action, 4, item, details, at.AddDays(-2), at).State);
+        Assert.DoesNotContain("productId", System.Text.Json.JsonSerializer.Serialize(details.EndOfTerm), StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

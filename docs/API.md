@@ -1050,9 +1050,12 @@ requests open to decisions and withdrawal. Waiting includes `pending_approval`,
 Subscription summaries include `renewalRequest` with `possible`, nullable `date` (YYYY-MM-DD)
 and nullable `reason` explaining an unavailable choice. The renewal date is the day after the
 inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
-seat subscription with automatic renewal on, a product, SKU and availability in the offer ID,
-license billing, a known commitment start and end, a future renewal date and a successful
-license sync within 48 hours. The last stored end alone cannot confirm a term.
+seat subscription with a known auto-renew setting, a product, SKU and availability in
+the offer ID, license billing, a known commitment start and end, a future renewal date
+and a successful license sync within 48 hours. The last stored end alone cannot confirm
+a term. With auto-renew off, only cancellation is available. In that case
+`renewalRequest` has `possible: false`, the date and optional `cancellationPossible: true`.
+Seat reductions require `possible: true`.
 
 For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
@@ -1066,9 +1069,11 @@ Request summaries add nullable `renewal` with `date`, original `seats`, `state` 
 plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon` (one to
 seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
 review. Refresh before approving or completing an unconfirmed request. A changed term,
-seat count, automatic renewal switched off, inactive or missing subscription or passed
-date requires review even if inventory later matches. This includes cancellation requests.
-Auto-renew off alone does not establish a cancellation. A partner administrator can reject
+seat count, inactive or missing subscription or passed date requires review even if
+inventory later matches. Auto-renew off requires review for a seat reduction. For an
+approved cancellation it is expected and sends no review reminder. Staff then receive
+`renewal.confirmCancellation: true` and must include a note confirming the end of term
+is set to Cancel. Completed requests have no review reason. A partner administrator can reject
 or withdraw a request in review, or complete it with a note. Approval is unavailable.
 Completion records manual scheduling in Partner Center and returns `executed` with state
 `completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
@@ -1089,17 +1094,28 @@ At minute 45 each hour, the job checks for a successful license sync after compl
 and within the last 48 hours. A stale sync leaves the stored result unchanged. Inactive
 customers and those with licenses or license sync off are skipped, including for renewal
 reminders. Immediate changes use the synced seat count or status. Immediate cancellation
-requires `deleted` or `not_returned`. Scheduled changes use the subscription GET by ID
-for the requested term. Only an explicit Cancel confirms cancellation. A reduction
-requires the scheduled total. The job makes at most 50 such reads per run and stops
-on 429, respecting `Retry-After`.
+requires `deleted`. A status of `not_returned` leaves the check pending and becomes
+`uncheckable` on a sync at least 26 hours after completion.
 
-A mismatch still present on a reading at least 26 hours after completion gives
-`differs`. Auto-renew off without a cancellation instruction flags a requested
-cancellation immediately. A later match can clear a difference while the request
-is still the latest completion for the subscription and its renewal date has not
-passed. Confirmed results are kept. The job records verification transitions in
+Scheduled changes use the subscription GET by ID. The stored term and any commitment
+dates in the detail must agree with the requested term. The effective date can be the
+last UTC day of that term or the renewal day. An undated instruction requires a matching
+commitment end in the detail and a read before midnight UTC starting the renewal day.
+A reduction requires the scheduled total and a matching offer, term and billing cycle
+where supplied. An explicit Cancel must still be present on a read at least 26 hours
+after completion because Microsoft can switch it to a paid extended term within 24 hours.
+From the renewal date, a synced deletion also confirms cancellation. After that date,
+only the inventory is checked for deletion.
+
+A mismatch on a read at least 26 hours after completion gives `differs`. Auto-renew off
+without a cancellation instruction flags a requested cancellation immediately. Failed
+detail reads leave the check pending. A later match clears the difference in Overview.
+A later completion for the same subscription makes earlier unresolved checks
+`uncheckable`. Confirmed results are kept. Unreadable request details cannot confirm a change.
+The job checks the oldest outstanding reads first, makes at most 50 detail reads per run
+and stops on 429, respecting `Retry-After`. It records state transitions in
 `licenses.commerce_action.verified` without changing the decision or sending mail.
+Refreshing the read time alone creates no audit event.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters.

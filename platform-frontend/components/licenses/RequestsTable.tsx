@@ -79,7 +79,7 @@ const checkNeeded = (row: RequestItem) => row.renewal?.state === "needs_review"
 /** Rejecting stays possible while the details are in doubt. Approving does not. */
 const approvable = (row: RequestItem) => row.renewal?.state !== "needs_review" && row.renewal?.state !== "unconfirmed"
 /** A rejection always says why. A request that needs a check is only scheduled with a note on what was checked. */
-const needsNote = (row: RequestItem, decision: Decision) => decision === "reject" || (decision === "complete" && checkNeeded(row))
+const needsNote = (row: RequestItem, decision: Decision) => decision === "reject" || (decision === "complete" && (checkNeeded(row) || row.renewal?.confirmCancellation === true))
 const creator = (row: RequestItem) => row.createdByDisplayName || row.createdByEmail || "Not recorded"
 const terms: Record<string, string> = { P1M: "1 month", P1Y: "1 year", P3Y: "3 years" }
 
@@ -115,9 +115,9 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
     ["Decided by", row.decidedByDisplayName], [admin ? "Decision date" : isApprovedRequest(row) ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
-    ["Cancellation", admin && row.renewal && row.actionType === "cancel" && isOpen(row) && cancellationAdvice],
+    ["Cancellation", admin && row.renewal && row.actionType === "cancel" && !row.renewal.confirmCancellation && isOpen(row) && cancellationAdvice],
     ["Next step", check ? check.waitingForSync ? "Waiting for a current sync." : check.reason :
-      row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
+      row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete, confirmCancellation: row.renewal.confirmCancellation }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
   ]
   return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>
     {copy && <CopyValue label={label} value={String(value)} />}
@@ -309,9 +309,10 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
         onClose={() => setDialog(null)} onSubmit={() => void change(dialog.row, dialog.decision)} busy={busy.includes(dialog.row.id)}
         disabled={held.has(dialog.row.customerId) || (needsNote(dialog.row, dialog.decision) && !note.trim())} destructive={dialog.decision === "delete" || dialog.decision === "reject"}>
         <p>{dialog.row.customerName && <>{dialog.row.customerName} · </>}<strong>{title(dialog.row)}</strong> · {actionText(dialog.row)}{timing(dialog.row) && <> · {timing(dialog.row)}</>}</p>
-        {admin && dialog.row.renewal && dialog.row.actionType === "cancel" && dialog.decision === "complete" && <p>{cancellationAdvice}</p>}
+        {admin && dialog.row.renewal && dialog.row.actionType === "cancel" && !dialog.row.renewal.confirmCancellation && dialog.decision === "complete" && <p>{cancellationAdvice}</p>}
         {dialog.row.renewal && dialog.decision === "complete" && <p>{checkNeeded(dialog.row)
           ? "The subscription no longer matches this request. Check it in Partner Center first. Say in the note what you checked and scheduled."
+          : dialog.row.renewal.confirmCancellation ? "Auto-renew is off. Check that the end of term is set to Cancel in Partner Center and confirm it in the note."
           : `Confirm that you scheduled this change in Partner Center for ${renewalDay(dialog.row.renewal.date)}. STYRIMP changes nothing at Microsoft.`}</p>}
         {dialog.decision === "delete" ? <p>This permanently removes the request and its notifications. The audit record will remain.</p>
           : dialog.decision === "cancel" ? <p>Withdraw this request? Its history will remain visible.</p>

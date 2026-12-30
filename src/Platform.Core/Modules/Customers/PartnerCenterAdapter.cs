@@ -99,7 +99,7 @@ public sealed partial class PartnerCenterAdapter(
             $"/customers/{Uri.EscapeDataString(customerId)}/subscriptions",
             ParseSubscription,
             cancellationToken,
-            everyItemRequired: true);
+            everyItemRequired: true, rejectDuplicates: true);
     }
 
     public Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default)
@@ -170,7 +170,7 @@ public sealed partial class PartnerCenterAdapter(
         string relativePath,
         Func<JsonElement, T?> map,
         CancellationToken cancellationToken,
-        bool everyItemRequired = false)
+        bool everyItemRequired = false, bool rejectDuplicates = false)
         where T : class
     {
         var items = new List<T>();
@@ -182,7 +182,7 @@ public sealed partial class PartnerCenterAdapter(
             var response = await SendGetAsync(relativePath, continuationToken, seekNext, cancellationToken);
             try
             {
-                using var document = JsonDocument.Parse(response.Body);
+                using var document = JsonDocument.Parse(response.Body, new JsonDocumentOptions { AllowDuplicateProperties = !rejectDuplicates });
                 foreach (var item in document.RootElement.GetProperty("items").EnumerateArray())
                 {
                     var mapped = map(item);

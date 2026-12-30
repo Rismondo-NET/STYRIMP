@@ -108,8 +108,16 @@ public class CustomerLicenseSubscriptionsSummary
     public DateTimeOffset? LastSeenAt { get; init; }
 }
 
-public sealed record RenewalOption(bool Possible, DateOnly? Date, string? Reason);
-public sealed record RenewalSummary(DateOnly Date, int Seats, string State, string? ReviewReason);
+public sealed record RenewalOption(bool Possible, DateOnly? Date, string? Reason)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CancellationPossible { get; init; }
+}
+public sealed record RenewalSummary(DateOnly Date, int Seats, string State, string? ReviewReason)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ConfirmCancellation { get; init; }
+}
 
 public class LicenseSubscriptionSummaryItem
 {

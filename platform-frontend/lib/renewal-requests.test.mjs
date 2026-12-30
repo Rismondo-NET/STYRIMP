@@ -43,6 +43,17 @@ test("when the renewal is not possible the reason is shown and nothing is reques
     assert.equal(renewalChoice("cancel", "10", item, "renewal").offered, false)
 })
 
+test("auto-renew off can allow cancellation alone, and staff confirm it without a rejection warning", () => {
+  const item = { quantity: 10, renewalRequest: { ...blocked.renewalRequest, date: "2027-03-14", cancellationPossible: true } }
+  assert.equal(renewalChoice("cancel", "10", item, "renewal").atRenewal, true)
+  assert.equal(renewalChoice("change_quantity", "8", item, "renewal").offered, false)
+  const request = { state: "approved", status: "renewal_approved", confirmCancellation: true }
+  const step = renewalNextStep({ ...request, admin: true })
+  assert.match(step, /Auto-renew is off.*Cancel.*Mark as scheduled.*note/)
+  assert.doesNotMatch(step, /reject|withdraw/)
+  assert.doesNotMatch(renewalNextStep({ ...request, admin: false }), /Auto-renew|Cancel/)
+})
+
 test("a request at renewal carries the date the person saw, and a request now carries nothing", async () => {
   const sent = []
   const send = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ id: "r", actionType: "cancel", status: "renewal_pending" }) } }

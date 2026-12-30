@@ -67,13 +67,13 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     assert.equal(body.atRenewal, true)
     assert.equal(body.renewalDate, "2026-05-09")
 
-    // A subscription that cannot be changed at renewal says why, and the request goes out without a date.
+    // With auto-renew off, a seat reduction goes out without a renewal date.
     await visit(audience + "-licenses?tab=subscriptions")
     await wait(row("Microsoft 365 E3"))
     await empty()
     await evaluate(`${button("Request change", row("Microsoft 365 E3"))}.click()`)
     await type("#request-cart .license-console-quantity-stepper input", "200")
-    await wait(text("#request-cart") + '.includes("Auto-renew is off. Check what happens at term end.")')
+    await wait(text("#request-cart") + '.includes("A seat reduction at renewal requires auto-renew to be on.")')
     assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
     await evaluate('performance.clearMarks()')
     await evaluate(`${button("Review and submit", "document")}.click()`)

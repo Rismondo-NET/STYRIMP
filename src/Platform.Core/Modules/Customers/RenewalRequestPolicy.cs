@@ -11,7 +11,7 @@ public enum RenewalReminder { DueSoon, LastTermDay, Due, NeedsReview }
 public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int Seats,
     DateTimeOffset CommitmentStart, DateOnly RenewalDate)
 {
-    public static RenewalSnapshot? Read(LicenseSubscription? subscription)
+    public static RenewalSnapshot? Read(LicenseSubscription? subscription, bool cancelling = false)
     {
         if (subscription?.RawPayload == null) return null;
         try
@@ -27,15 +27,16 @@ public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int
             var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true)
                 ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
             // PostgreSQL stores microseconds.
-            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)));
+            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)), cancelling);
         }
         catch (JsonException) { return null; }
     }
 
     public static RenewalSnapshot? Capture(LicenseSubscription? subscription, bool confirmedNewCommerce,
-        DateTimeOffset? commitmentStart)
+        DateTimeOffset? commitmentStart, bool cancelling = false)
     {
-        if (!confirmedNewCommerce || subscription is not { Quantity: > 0, AutoRenewEnabled: true } ||
+        if (!confirmedNewCommerce || subscription is not { Quantity: > 0, AutoRenewEnabled: not null } ||
+            (subscription.AutoRenewEnabled == false && !cancelling) ||
             string.IsNullOrWhiteSpace(subscription.PartnerCenterSubscriptionId) ||
             !string.Equals(subscription.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
             LicenseRequestPolicy.IsUsageBased(subscription) ||

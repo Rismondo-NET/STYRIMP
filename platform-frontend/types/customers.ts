@@ -102,12 +102,12 @@ export type LicenseSubscriptionSummaryItem = {
   isAzurePlan: boolean
   isUsageBased?: boolean
   /** Whether a request can be placed for the next renewal. The reason is a plain sentence for when it cannot. */
-  renewalRequest?: { possible: boolean; date: string | null; reason: string | null }
+  renewalRequest?: { possible: boolean; cancellationPossible?: boolean; date: string | null; reason: string | null }
   lastSeenAt: string
 }
 
 export type RenewalState = "waiting" | "approved" | "due_soon" | "due" | "needs_review" | "unconfirmed" | "completed" | "closed"
-export type RenewalRequestSummary = { date: string; seats: number; state: RenewalState; reviewReason: string | null }
+export type RenewalRequestSummary = { confirmCancellation?: boolean; date: string; seats: number; state: RenewalState; reviewReason: string | null }
 
 export type LicenseCommerceActionSummary = {
   confirmedByMicrosoft?: boolean

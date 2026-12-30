@@ -15,14 +15,15 @@ public static class RenewalWorkflow
 
     public static RenewalOption Option(LicenseSubscription item, DateTimeOffset? sync, DateTimeOffset now, bool blocked, string mode)
     {
-        var snapshot = RenewalSnapshot.Read(item);
+        var snapshot = RenewalSnapshot.Read(item, cancelling: true);
         var reason = !LicenseRequestPolicy.AllowsRequests(mode) ? "Requests are turned off for this customer."
             : blocked ? "Check the open request for this subscription in Orders."
             : !Fresh(sync, now) ? "Sync licenses to confirm the renewal date and seat count."
-            : item.AutoRenewEnabled == false ? "Auto-renew is off. Check what happens at the end of the term with your partner."
             : snapshot == null || snapshot.CommitmentStart > now ? "Check that this is an active new commerce seat subscription with automatic renewal and a known term."
             : snapshot.RenewalDate <= SubscriptionDates.LocalDate(now) ? "The renewal date has arrived. Sync licenses to check the next term."
             : null;
+        if (reason == null && item.AutoRenewEnabled == false)
+            return new(false, snapshot!.RenewalDate, "A seat reduction at renewal requires auto-renew to be on.") { CancellationPossible = true };
         return new(reason == null, snapshot?.RenewalDate, reason);
     }
 
@@ -32,9 +33,9 @@ public static class RenewalWorkflow
         if (!Fresh(sync, now)) return null;
         if (item == null || LicenseRequestPolicy.IsNoLongerListed(item.Status)) return "missing";
         if (!string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase)) return "inactive";
-        if (item.AutoRenewEnabled == false) return "disabled";
+        if (item.AutoRenewEnabled == false && action.ActionType != "cancel") return "disabled";
         if (item.Quantity != null && action.RenewalSeats != item.Quantity) return "seats";
-        var snapshot = RenewalSnapshot.Read(item);
+        var snapshot = RenewalSnapshot.Read(item, action.ActionType == "cancel");
         if (snapshot == null) return null;
         if (action.RenewalCommitmentStart != snapshot.CommitmentStart) return "start";
         return action.RenewalDate != snapshot.RenewalDate ? "date" : null;
@@ -55,7 +56,7 @@ public static class RenewalWorkflow
         if (action.RenewalDate is not { } date) return null;
         var original = Snapshot(action);
         var phase = RenewalRequestPolicy.State(original, confirmed ? original : null, action.Status, now);
-        var reason = action.RenewalReviewReason;
+        var reason = phase == RenewalState.CompletedByPerson ? null : action.RenewalReviewReason;
         if (phase == RenewalState.NeedsReview) reason ??= "passed";
         var state = phase switch
         {

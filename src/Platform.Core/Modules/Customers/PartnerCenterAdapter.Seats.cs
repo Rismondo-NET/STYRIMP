@@ -1,11 +1,13 @@
 using System.Text.Json;
+using Platform.Core.Entities;
 
 namespace Platform.Core.Modules.Customers;
 
 public sealed record SeatWindow(int Quantity, DateTimeOffset Until);
 public sealed record RefundableQuantity(int Total, IReadOnlyList<SeatWindow> Windows);
 
-public sealed record SubscriptionDetails(RefundableQuantity? Seats, EndOfTerm EndOfTerm, bool AutoRenewOff = false);
+public sealed record SubscriptionDetails(RefundableQuantity? Seats, EndOfTerm EndOfTerm, bool AutoRenewOff = false,
+    DateTimeOffset? CommitmentEnd = null, DateTimeOffset? CommitmentStart = null);
 public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffset? EffectiveDate = null)
 {
     public static readonly EndOfTerm Unknown = new("unknown");
@@ -42,10 +44,40 @@ public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffse
         };
     }
 
-    private static EndOfTerm Changes(JsonElement instructions, DateTimeOffset? effective) =>
-        instructions.ValueKind == JsonValueKind.Object && instructions.TryGetProperty("quantity", out var value) &&
-        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var seats) && seats > 0
-            ? new("change", seats, effective) : Unknown;
+    // Keep the planned offer out of the drawer response. It only qualifies a seat comparison.
+    private string? ProductId { get; init; }
+    private string? SkuId { get; init; }
+    private string? AvailabilityId { get; init; }
+    private string? TermDuration { get; init; }
+    private string? BillingCycle { get; init; }
+
+    public bool MatchesSubscription(LicenseSubscription item)
+    {
+        var offer = item.OfferId?.Split(':', StringSplitOptions.TrimEntries);
+        static bool Matches(string? planned, string? current) => planned == null ||
+            string.Equals(planned, current, StringComparison.OrdinalIgnoreCase);
+        return Matches(ProductId, offer?.ElementAtOrDefault(0)) && Matches(SkuId, offer?.ElementAtOrDefault(1) ?? item.SkuId) &&
+            Matches(AvailabilityId, offer?.ElementAtOrDefault(2)) && Matches(TermDuration, item.TermDuration) &&
+            Matches(BillingCycle, item.BillingCycle);
+    }
+
+    private static EndOfTerm Changes(JsonElement instructions, DateTimeOffset? effective)
+    {
+        if (instructions.ValueKind != JsonValueKind.Object || !instructions.TryGetProperty("quantity", out var value) ||
+            value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var seats) || seats <= 0) return Unknown;
+        if (!instructions.TryGetProperty("product", out var product)) product = instructions;
+        if (product.ValueKind != JsonValueKind.Object) return Unknown;
+        static string? Field(JsonElement source, string name) => !source.TryGetProperty(name, out var field) ? null :
+            field.ValueKind == JsonValueKind.String ? field.GetString()!.Trim() : "";
+        var change = new EndOfTerm("change", seats, effective)
+        {
+            ProductId = Field(product, "productId"), SkuId = Field(product, "skuId"),
+            AvailabilityId = Field(product, "availabilityId"), TermDuration = Field(instructions, "termDuration"),
+            BillingCycle = Field(instructions, "billingCycle")
+        };
+        return change.ProductId == "" || change.SkuId == "" || change.AvailabilityId == "" ||
+            change.TermDuration == "" || change.BillingCycle == "" ? Unknown : change;
+    }
 }
 
 public sealed partial class PartnerCenterAdapter
@@ -61,7 +93,10 @@ public sealed partial class PartnerCenterAdapter
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !Guid.TryParse(ReadId(root, "id"), out var id) || id != subscriptionId)
             return new(null, EndOfTerm.Unknown);
-        return new(ReadSeats(root), EndOfTerm.Read(root), root.TryGetProperty("autoRenewEnabled", out var flag) && flag.ValueKind == JsonValueKind.False);
+        var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true) ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
+        var end = SubscriptionDates.ReadDate(root, "commitmentEndDate", true) ?? SubscriptionDates.ReadDate(root, "commitmentEndDateTime");
+        return new(ReadSeats(root), EndOfTerm.Read(root), root.TryGetProperty("autoRenewEnabled", out var flag) && flag.ValueKind == JsonValueKind.False,
+            end, start?.AddTicks(-(start.Value.Ticks % 10)));
     }
 
     private static RefundableQuantity? ReadSeats(JsonElement root)

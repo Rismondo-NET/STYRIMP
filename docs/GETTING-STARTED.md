@@ -278,7 +278,9 @@ In **Licenses > Subscriptions**, choose **Request change** on the subscription. 
 request cart, set **Change type** to **Seat change** or **Cancellation** and check the
 date beside **At renewal**. For a reduction, enter the new total in **Seats** with at least
 one seat remaining. Choose **Now** for an immediate request. Then choose **Review and submit**.
-If the date is unavailable, sync licenses and check automatic renewal and any open request in **Orders**.
+If the date is unavailable, sync licenses and check for open requests in **Orders**.
+With auto-renew off you can still request cancellation at renewal. Reducing seats at
+renewal requires auto-renew to be on.
 
 Partner administrators can open an active subscription under **Licenses > Subscriptions**
 to check **End of term** and **Returnable seats**. The list shows the current term and
@@ -288,11 +290,13 @@ For cancellation at renewal, set the end of term to **Cancel** in Partner Center
 Switching off auto-renew alone can move an eligible subscription to a paid
 [extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
 Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
-there is no monthly plan.
+there is no monthly plan. The drawer may show **Cancels at term end** for up to
+24 hours before Microsoft switches to the paid term.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
-Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
+If auto-renew is off for a cancellation, confirm in a note that the end of term is set
+to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
 
 **Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
 visible even if a later sync matches. Check what is already scheduled before rejecting
@@ -307,12 +311,17 @@ and reads the scheduled action for changes at renewal.
 - **Confirmed by Partner Center** means the reported change matched the request.
   The customer sees **Confirmed by Microsoft**.
 - **Not visible yet** means the change has not been confirmed. If the sync is out of date,
-  refresh licenses. Check Partner Center before making another change.
+  refresh licenses. For cancellation at renewal, STYRIMP waits at least 26 hours after
+  completion to confirm **Cancel**. A sync showing deletion from the renewal date also
+  confirms it. A failed read leaves the check pending. Check Partner Center before making another change.
 - **Differs** appears in Overview when a check still disagrees after 26 hours or when
   auto-renew is off without an explicit cancellation. Compare the observed value with
   the request in Orders and check the subscription in Partner Center.
-- **Cannot be checked** can appear on older requests with no recorded seat total.
-  Check the change manually.
+- **Cannot be checked** can mean the original seat total is missing, the request details
+  are unreadable or a later request was completed for the same subscription. For immediate
+  cancellation, a subscription missing from the list for the check after 26 hours also
+  needs a manual check. Only a deleted status confirms cancellation. Check the subscription
+  history in Partner Center.
 
 ### Request Microsoft 365 changes
 
