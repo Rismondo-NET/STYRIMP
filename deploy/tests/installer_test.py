@@ -5,12 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 from unittest import mock
@@ -541,6 +543,48 @@ Path.lstat = different_owner
         calls = self.calls.read_text()
         self.assertEqual(calls.count("https://graph.microsoft.com/.default"), 2)
         self.assertEqual(calls.count("https://api.partnercenter.microsoft.com/.default"), 1)
+
+    def test_a_secret_pasted_after_a_refusal_stays_hidden_on_a_terminal(self):
+        answers = [("Console DNS name", GUIDED[0]), ("Certificate mode", GUIDED[1]), ("MSP tenant ID", TENANT),
+                   ("MSP client ID", CLIENT), ("MSP secret", SECRET), ("input stays hidden", "corrected_secret"),
+                   ("Partner Center client ID", PARTNER), ("Partner Center secret", SECRET), ("Type install", "install")]
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(self.base)
+            os.execve("/bin/bash", ["bash", str(self.source / "deploy/install.sh")], self.environment("7000215"))
+        output, start, deadline, status = "", 0, time.monotonic() + 40, None
+        try:
+            while time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(terminal, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output += chunk.decode("utf-8", errors="replace")
+                elif answers and answers[0][0] in output[start:] and output.endswith(": "):
+                    text, answer = answers[0]
+                    if answer.endswith("_secret") or answer == SECRET:
+                        self.assertFalse(termios.tcgetattr(terminal)[3] & termios.ECHO, text)
+                    start = len(output)
+                    os.write(terminal, answer.encode() + b"\n")
+                    answers.pop(0)
+            status = os.waitstatus_to_exitcode(os.waitpid(pid, os.WNOHANG if time.monotonic() >= deadline else 0)[1])
+        finally:
+            os.close(terminal)
+            if status is None or time.monotonic() >= deadline:
+                os.kill(pid, signal.SIGKILL)
+        self.assertEqual((status, answers), (0, []), output)
+        for value in ("corrected_secret", SECRET):
+            self.assertNotIn(value, output + self.calls.read_text())
+        self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
+
+    def test_a_secret_pasted_after_a_refusal_is_checked(self):
+        lines = GUIDED[:5] + ["corrected_secret"] + GUIDED[5:]
+        out = self.invoke(lines=lines + ["install"], block="7000215")
+        self.assertIn("Checking the entered value as the new secret.", out)
+        self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
 
     def test_basic_prompts_and_order(self):
         from certificate_test import material

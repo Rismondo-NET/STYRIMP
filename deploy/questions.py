@@ -269,7 +269,18 @@ def use_default(key, a, draft, advanced=False):
     return True
 
 
-def ask(key, a, unattended, edit=False, correcting=False, draft=None, ask_expiry=True):
+def hidden(prompt):
+    if not sys.stdin.isatty():
+        return input(prompt)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise Problem("Cannot hide the secret. Use a private terminal or answers file.")
+
+
+def ask(key, a, unattended, edit=False, correcting=False, draft=None, ask_expiry=True, typed=None):
     label, reason, *defaults = FIELDS[key]
     default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
     if key == HOST and not unattended:
@@ -280,7 +291,7 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None, ask_expiry
         default = draft.answers.get(key, default)
     if edit:
         default = a.get(key, default)
-    value = None if edit else a.get(key)
+    value = typed if edit else a.get(key)
     previous = None
     if value is None and default and not edit and not unattended and key in (HTTPS, HTTP):
         busy = validate(key, default, a)
@@ -303,15 +314,7 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None, ask_expiry
                 prompt = label + f" (Enter for {default}): "
             else:
                 prompt = label + (" (optional): " if defaults else " (required): ")
-            if key in SECRET and sys.stdin.isatty():
-                with warnings.catch_warnings():
-                    warnings.simplefilter("error", getpass.GetPassWarning)
-                    try:
-                        value = getpass.getpass(prompt)
-                    except getpass.GetPassWarning:
-                        raise Problem("Cannot hide the secret. Use a private terminal or answers file.")
-            else:
-                value = input(prompt)
+            value = (hidden if key in SECRET else input)(prompt)
             if correcting and value.lower() == "cancel":
                 return False
             if correcting and not value:
@@ -424,26 +427,29 @@ def token_check(a, prefix, scope):
             conn.close()
 
 
-def correction_field(a, prefix, result, draft):
+def correction_field(a, prefix, result, draft, ask_expiry=True):
     can_swap = result == REFUSALS[7000215] and all(a.get(k) and not validate(k, a[k], a) for k in (CLIENT, PARTNER))
+    # People paste the new secret as soon as Microsoft rejects the old one. Keep that answer off the screen.
+    read = hidden if result == REFUSALS[7000215] else input
     if result in (CONSENT, RESOURCE):
         prompt = "Press Enter to retry, type later to pause or back to correct a value: "
     elif result == REFUSALS[7000215]:
         if can_swap:
             print("If the two client IDs are reversed, type swap to switch them.")
-        prompt = "Type secret, client or tenant to correct a value, retry to check again or later to pause: "
+        print("To correct another value, type client or tenant. Type retry to check again or later to pause.")
+        prompt = "Paste the new secret Value or type one of these words (input stays hidden): "
     else:
         print("If you just registered the app, Microsoft may need time to recognise it.")
         print("Press Enter to retry, type later to pause, or back to correct a field.")
         prompt = FIELDS[prefix + "CLIENT_ID"][0] + " (paste a replacement or type tenant to change the directory): "
     while True:
-        value = input(prompt).strip()
+        value = read(prompt).strip()
         choice = value.lower()
         if choice in ("", "retry"):
             return None
         if choice in ("later", "cancel"):
             raise ContinueLater
-        if choice == "back":
+        if choice == "back" and read is not hidden:
             choice = input("Which value should change? Type tenant, client or secret: ").strip().lower()
             if choice not in ("tenant", "client", "secret"):
                 continue
@@ -455,6 +461,11 @@ def correction_field(a, prefix, result, draft):
             return TENANT
         if choice == "secret":
             return prefix + "CLIENT_SECRET"
+        if read is hidden and choice not in ("back", "swap"):
+            print("Checking the entered value as the new secret.")
+            ask(prefix + "CLIENT_SECRET", a, False, edit=True, correcting=True, draft=draft,
+                ask_expiry=ask_expiry, typed=value)
+            return None
         if result == REFUSALS[700016]:
             # A pasted ID goes through the same validation and draft handling as the original.
             key = prefix + "CLIENT_ID"
@@ -502,7 +513,7 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                 if unattended or resume:
                     print(f"{app} credentials were not checked. Continuing with the supplied settings.")
                     break
-                key = correction_field(a, prefix, result, draft)
+                key = correction_field(a, prefix, result, draft, ask_expiry)
             else:
                 field, reason = result
                 key = prefix + field
@@ -521,7 +532,7 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                     key = TENANT
                 print(FIELDS[key][0], "—", reason)
                 if result in (REFUSALS[700016], REFUSALS[7000215]):
-                    key = correction_field(a, prefix, result, draft)
+                    key = correction_field(a, prefix, result, draft, ask_expiry)
             if key is None:
                 continue
             if key == "swap":
