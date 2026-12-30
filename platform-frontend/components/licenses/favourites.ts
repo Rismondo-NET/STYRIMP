@@ -55,7 +55,8 @@ export function liveFavourites(path: string, request: Fetch = (input, init) => f
 /**
  * What the person sees changes at once. Writes for one offer go out one at a time and always carry the
  * latest choice, so a quick double click ends on the state on screen. A failed write puts that offer back to
- * what the server last confirmed. After `dispose` (another customer was chosen) no answer changes anything.
+ * what the server last confirmed. After `dispose` (another customer was chosen) the last choice is still
+ * saved for its own customer, but nothing on screen changes any more.
  */
 export class FavouriteSync {
   #confirmed: Set<string>
@@ -92,7 +93,7 @@ export class FavouriteSync {
   async #pump(ref: FavouriteRef, key: string) {
     this.#busy.add(key)
     try {
-      while (!this.#disposed) {
+      for (;;) {
         const wanted = this.#shown.has(key)
         if (wanted === this.#confirmed.has(key)) return
         let result: SaveResult
@@ -101,14 +102,13 @@ export class FavouriteSync {
         } catch {
           result = { ok: false }
         }
-        if (this.#disposed) return
         if (result.ok) {
           if (wanted) this.#confirmed.add(key)
           else this.#confirmed.delete(key)
         } else {
           if (this.#confirmed.has(key)) this.#shown.add(key)
           else this.#shown.delete(key)
-          this.#notify({ favourites: this.favourites, failure: { ref, favourite: wanted, message: result.message } })
+          if (!this.#disposed) this.#notify({ favourites: this.favourites, failure: { ref, favourite: wanted, message: result.message } })
           return
         }
       }

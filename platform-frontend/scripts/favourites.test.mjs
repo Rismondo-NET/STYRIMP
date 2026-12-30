@@ -92,7 +92,7 @@ test("an offer that failed once can be changed again", async () => {
   assert.ok(sync.favourites.has("PRODUCT:1") && api.saved.has("PRODUCT:1"))
 })
 
-test("after the customer changes no answer shows and nothing more is sent", async () => {
+test("after the customer changes no answer shows and no new choice is taken", async () => {
   const api = server({ wait: 20 })
   const seen = []
   const sync = new FavouriteSync([], api.save, change => seen.push(change))
@@ -110,6 +110,20 @@ test("after the customer changes no answer shows and nothing more is sent", asyn
   failing.dispose()
   await idle()
   assert.equal(seen.length, before + 1, "only the immediate change of the second list")
+})
+
+test("the last choice is still saved for its own customer after another one is opened", async () => {
+  const api = server({ wait: 20 })
+  const seen = []
+  const sync = new FavouriteSync([], api.save, change => seen.push(change))
+  sync.toggle(e3)
+  sync.toggle(e3)
+  const before = seen.length
+  sync.dispose()
+  await delay(80)
+  assert.deepEqual(api.calls, [["PRODUCT:1", true], ["PRODUCT:1", false]])
+  assert.ok(!api.saved.has("PRODUCT:1"))
+  assert.equal(seen.length, before)
 })
 
 test("a save that throws counts as a failed save", async () => {
