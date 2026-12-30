@@ -181,7 +181,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
         </section>
         <small>{preserved} New customers cannot sign in for the first time until the last pause is lifted.</small>
       </>)}
-    {selected && actions && <Drawer title={selected.name} close={close} footer={<>
+    {selected && actions && <Drawer title={selected.name} dirty={verified !== reviewed.includes(selected.fingerprint)} close={close} footer={<>
       <Button variant="outline" onClick={close}>Cancel</Button>
       {actions.bulk && <Button variant="outline" disabled={!verified} onClick={() => {
         setReviewed([...new Set([...reviewed, selected.fingerprint])]); close()
@@ -204,7 +204,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
       </>}>
       {confirm !== "check" && (confirm === "all" ? data?.customers : [confirm])?.map(c => <p key={c.id}>{c.name}<small>{c.tenantId}</small></p>)}
     </Modal>}
-    {help && <Modal title="Check the access record" description="A backup may predate a role change or revocation." onClose={() => setHelp(false)}
+    {help && <Modal title="Check the access record" description="A backup may predate a role change or revocation." dismissible onClose={() => setHelp(false)}
       footer={<Button onClick={() => setHelp(false)}>Close</Button>}>
       Compare tenant IDs, guests, people, roles and services with your latest trusted records. Check guest roles in Entra.
       If the record is missing or damaged, ask the server administrator to apply the newest trusted copy in the deployment directory

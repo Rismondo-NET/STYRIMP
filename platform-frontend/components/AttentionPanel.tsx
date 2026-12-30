@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import { Bell, CircleCheck, RefreshCw, X } from "lucide-react"
+import { OverlayGuard, OverlayGuardContext } from "@/components/ui/overlay-guard"
+import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
 import { useSoftwareAlerts } from "./Software"
 import { buildLinks, type NavigationInput } from "@/lib/navigation"
 import { AttentionRows, SilencedRows } from "@/components/AttentionList"
@@ -17,6 +19,7 @@ type Props = {
 
 export default function AttentionPanel({ scope, name, overview, unavailable }: Props) {
   const panel = useRef<HTMLDialogElement>(null)
+  const { props: dismiss, registry } = useBackdropDismiss({ close: () => panel.current?.close() })
   const bell = useRef<HTMLButtonElement>(null)
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -29,7 +32,7 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
   const blocked = unavailable || (variant === "customer" && !customerId)
   const snapshot = overview ?? result
   const failed = blocked || snapshot === null || (preview && !overview)
-  const { silenced, silence, restore, loading: pending, error } = useSilencedAlerts()
+  const { silenced, silence, restore, loading: pending, saving, error } = useSilencedAlerts()
   const alerts = useSoftwareAlerts(snapshot?.items ?? [])
   const { shown: items, hidden } = splitSilenced(pending ? [] : alerts, silenced)
   const count = items.length
@@ -94,9 +97,12 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
         setOpen(false)
         bell.current?.focus({ preventScroll: true })
       }}
-      onClick={event => {
-        if ((event.target as Element).closest("a") || (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left)) event.currentTarget.close()
+      {...dismiss} onClick={event => {
+        if ((event.target as Element).closest("a")) event.currentTarget.close()
+        else dismiss.onClick(event)
       }}>
+      <OverlayGuardContext value={registry}>
+        <OverlayGuard busy={saving} dirty={false} />
       <div className="attention-header">
         <div><h2 id={`${id}-heading`}>Needs your attention</h2><p>{name || (blocked ? "Customer unavailable" : customerId ? "Selected customer" : "All customers")}</p></div>
         <button type="button" className="topbar-button" onClick={() => panel.current?.close()} aria-label="Close alerts" autoFocus><X aria-hidden="true" /></button>
@@ -124,6 +130,7 @@ export default function AttentionPanel({ scope, name, overview, unavailable }: P
         <a className="summary-link" href={links.attention}>Open Overview</a>
         {!overview && !preview && !blocked ? <button className="ui-button ui-button-outline ui-button-size-sm" type="button" aria-disabled={loading} onClick={() => { if (!loading) reload() }}><RefreshCw aria-hidden="true" />Refresh alerts</button> : null}
       </div>
+      </OverlayGuardContext>
     </dialog>
   </>
 }

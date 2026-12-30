@@ -9,6 +9,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkInventory } from "./check-inventory.mjs"
+import { checkBackdrop } from "./check-backdrop.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -280,6 +281,7 @@ await withPreview(async newTab => {
   await checkInventory(other)
   await checkCustomerRequests(other)
   await checkCustomers(other)
+  await checkBackdrop(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)

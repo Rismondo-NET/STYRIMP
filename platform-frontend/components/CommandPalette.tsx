@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import { useRouter } from "next/navigation"
+import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
 import { Match } from "@/components/ui/search"
 import { Search, X } from "lucide-react"
 import { useAnyBusy } from "@/lib/busy"
@@ -15,6 +16,8 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   // A command can lead to another customer. That waits until the page has saved.
   const busy = useAnyBusy()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  // The search text only filters, so nothing is lost when the palette closes.
+  const { props: dismiss } = useBackdropDismiss({ close: () => dialogRef.current?.close(), dirty: false })
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const listId = useId()
@@ -91,7 +94,7 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
     <button type="button" className="command-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" disabled={busy} onClick={open}>
       <Search aria-hidden="true" /><span className="command-trigger-label">Search or run an action</span><kbd>Ctrl K</kbd>
     </button>
-    <dialog ref={dialogRef} onClose={() => setOpened(false)} className="command-dialog" aria-label="Search or run an action" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+    <dialog ref={dialogRef} onClose={() => setOpened(false)} className="command-dialog" aria-label="Search or run an action" {...dismiss}>
       <div>
         <div className="command-search">
           <Search aria-hidden="true" />

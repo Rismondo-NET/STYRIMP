@@ -186,7 +186,8 @@ function VerifyCustomer({ selection, request, close, back, added }: {
     finally { setBusy(false) }
   }
 
-  return <Drawer title="Verify customer" busy={busy} close={close} footer={<>
+  const changed = verified || form.tenantId !== (selection?.tenantId ?? "") || form.name !== (selection?.name ?? "")
+  return <Drawer title="Verify customer" busy={busy} dirty={changed} close={close} footer={<>
     <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
     <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
     <Button type="submit" form="verify-customer" disabled={busy}>{verified ? busy ? "Adding customer..." : "Add customer" : busy ? "Verifying tenant..." : "Verify tenant"}</Button>

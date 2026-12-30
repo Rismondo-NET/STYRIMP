@@ -1,6 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
 
 // The start script in the layout applies the stored choice before the first paint.
@@ -45,6 +46,8 @@ export default function SidebarFrame({ brand, footer, children }: { brand: React
     toggle.current?.focus({ preventScroll: true })
   }
 
+  const { props: dismiss } = useBackdropDismiss({ close: closeMenu })
+
   useLayoutEffect(() => {
     if (!open) return
     const dialog = drawer.current!
@@ -75,8 +78,9 @@ export default function SidebarFrame({ brand, footer, children }: { brand: React
     {open ? <dialog ref={drawer} className="portal-drawer" aria-label="Navigation" onCancel={event => {
       event.preventDefault()
       closeMenu()
-    }} onClick={event => {
+    }} {...dismiss} onClick={event => {
       if (event.target instanceof Element && event.target.closest("a")) closeMenu()
+      else dismiss.onClick(event)
     }}>
       <div className="portal-drawer-header">
         <div className="portal-brand">{brand}</div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { createPortal } from "react-dom"
 import { useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -86,7 +87,9 @@ export default function Review({ footer, person, request, settings, refresh, bus
       requestAnimationFrame(() => feedback.current?.focus())
     }
   }
+  // A chosen action, a role or a guest, and a running save would be lost with the drawer.
   return <section className={styles.review} aria-label="Review access">
+    <OverlayGuard busy={busy} dirty={Boolean(chosen || role || kind || guestId)} />
     {notice && <p ref={feedback} tabIndex={-1} className="notice-banner notice-banner-info" role="status">{notice}</p>}
     <dl>
       <div><dt>Account name and email supplied by the organisation</dt><dd>{person.displayName || "No name supplied"}</dd><dd>{person.email || "No email supplied"}</dd></div>

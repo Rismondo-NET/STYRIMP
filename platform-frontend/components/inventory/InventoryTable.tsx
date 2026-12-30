@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowDown, ArrowUp, ChevronRight, Columns3, Copy, Filter, GripVertical, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
+import { OverlayGuardContext } from "@/components/ui/overlay-guard"
+import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
 import { fitColumns, moveColumn, pageSize, parseLayout, rowHeights, sortRows, type ColumnSize, type Layout, type SortValue } from "@/lib/inventory-table"
 import { InventoryBody } from "./InventoryBody"
 import styles from "./inventory.module.css"
@@ -80,17 +82,21 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
   </button>
 }
 
-export function Drawer({ title, children, footer, close, busy }: { busy?: boolean; title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
+/** A click on the backdrop closes it like Close does, unless work is running or typed input would be lost. */
+export function Drawer({ title, children, footer, close, busy, dirty }: { busy?: boolean; dirty?: boolean; title: string; children: ReactNode; footer: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const { props: dismiss, registry } = useBackdropDismiss({ close, busy, dirty })
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={ref} className={styles.drawer} aria-label={title} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+  return <dialog ref={ref} className={styles.drawer} aria-label={title} tabIndex={-1} {...dismiss} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <header role="none"><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
-    <article>{children}</article>
-    <footer role="none">{footer}</footer>
+    <OverlayGuardContext value={registry}>
+      <article>{children}</article>
+      <footer role="none">{footer}</footer>
+    </OverlayGuardContext>
   </dialog>
 }
 
@@ -101,7 +107,7 @@ function Editor({ columns, layout, defaults, apply, close }: {
   const drag = useRef<number | null>(null)
   const update = (keys: string[]) => setDraft({ ...draft, keys })
   const move = (from: number, to: number) => update(moveColumn(draft.keys, from, to))
-  return <Drawer title="Edit columns" close={close} footer={<>
+  return <Drawer title="Edit columns" close={close} dirty={JSON.stringify(draft) !== JSON.stringify(layout)} footer={<>
     <Button variant="ghost" onClick={() => setDraft(defaults)}>Restore defaults</Button>
     <Button variant="outline" onClick={close}>Cancel</Button>
     <Button onClick={() => { apply(draft); close() }}>Apply</Button>
@@ -370,7 +376,12 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
                   target.focus()
                   target.scrollIntoView({ block: "nearest" })
                 }
-              }} onClick={event => { if (!event.detail || !window.getSelection()?.toString()) setActive(row.id) }}>
+              }} onClick={event => {
+                if (event.detail && window.getSelection()?.toString()) return
+                // Safari gives a button no focus on click, and the drawer returns focus to what had it.
+                event.currentTarget.focus({ preventScroll: true })
+                setActive(row.id)
+              }}>
                 <Match text={name} query={search} /><small>{identity.secondary}</small>
               </button>
               {identity.copy && <CopyValue label={identity.copy} value={identity.copy} />}
