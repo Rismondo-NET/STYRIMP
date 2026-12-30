@@ -41,12 +41,24 @@ export const capabilities: AutopilotCapabilitiesResponse = {
   canRenameDeviceGroup: false, notes: [],
 }
 const operations: DeviceOperation[] = [
+  { operationId: "preview-active", kind: "upload", status: "importing", total: 24, succeeded: 16, failed: 0, createdAt: "2026-04-20T14:30:00Z" },
+  { operationId: "preview-failed", kind: "upload", status: "failed", total: 4, succeeded: 2, failed: 2, createdAt: "2026-04-20T13:15:00Z" },
+  { operationId: "preview-manual", kind: "move", status: "submitted", total: 2, succeeded: 0, failed: 0, createdAt: "2026-04-20T13:00:00Z" },
   { operationId: "preview-move", kind: "move", status: "completed", total: 2, succeeded: 2, failed: 0, createdAt: "2026-04-20T12:30:00Z" },
   { operationId: "preview-upload", kind: "upload", status: "completed", total: 2, succeeded: 2, failed: 0, createdAt: "2026-04-19T08:15:00Z" },
 ]
-const operationResults: DeviceProgress["results"] = ["PREVIEW-001", "PREVIEW-002"].map((serialNumber, index) => ({
-  row: index + 1, deviceId: null, serialNumber, sourceDeviceGroupId: "preview-office", targetDeviceGroupId: "preview-field", status: "moved", message: null, notProven: false,
-}))
+function operationDetail(operation: DeviceOperation): DeviceProgress {
+  const move = operation.kind === "move"
+  return { operation, results: Array.from({ length: operation.total }, (_, index) => {
+    const status = index < operation.succeeded ? move ? "moved" : "success" :
+      operation.status === "failed" ? index === 2 ? "failed" : "unconfirmed" : "submitted"
+    return {
+      row: index + 1, deviceId: null, serialNumber: "PREVIEW-00" + (index + 1),
+      sourceDeviceGroupId: move ? "preview-office" : null, targetDeviceGroupId: "preview-field", status,
+      message: status === "failed" ? "Check the manufacturer and model." : null, notProven: false,
+    }
+  }) }
+}
 export const groups: AutopilotDeviceGroup[] = [
   { deviceGroupId: "preview-office", deviceGroupName: "Office laptops", createdAt: "2026-04-18T09:00:00Z", deviceCount: 8, source: "partner_center" },
   { deviceGroupId: "preview-field", deviceGroupName: "Field devices", createdAt: "2026-04-19T09:00:00Z", deviceCount: 8, source: "partner_center" },
@@ -72,7 +84,10 @@ export const fixtureRequest: typeof fetch = async (input, init) => {
   if (path.endsWith("/capabilities")) return Response.json(capabilities)
   const operation = path.match(/customers\/([^/]+)\/.*\/operations(\/.+)?$/)
   // Only the first customer has uploads and moves, so the empty state can be seen too.
-  if (operation?.[2]) return Response.json({ operation: operations.find(item => operation[2] === `/${item.operationId}`) ?? operations[0], results: operationResults })
+  if (operation?.[2]) {
+    const item = operations.find(item => operation[2] === "/" + item.operationId)
+    return item && operation[1] === autopilotCustomers[0].id ? Response.json(operationDetail(item)) : Response.json({}, { status: 404 })
+  }
   if (operation) return Response.json({ items: operation[1] === autopilotCustomers[0].id ? operations : [] })
   if (path.endsWith("/device-groups")) return Response.json({ items: groups, totalCount: groups.length })
   if (path.endsWith("/devices")) return Response.json({ items: devices, totalCount: devices.length, deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })
@@ -87,6 +102,13 @@ const inventoryDevices = Array.from({ length: 120 }, (_, index) => ({
 
 export const inventoryRequest: typeof fetch = async (input, init) => {
   const path = new URL(String(input), "http://preview.invalid").pathname
+  if (init?.method === "POST" && (path.endsWith("/moves/preflight") || path.endsWith("/moves"))) {
+    const data = JSON.parse(String(init.body))
+    const ids = data.devices.map((item: { deviceId: string }) => item.deviceId)
+    if (path.endsWith("/preflight")) return Response.json({ notProvenDeviceIds: ids })
+    if (!data.confirmNotProven) return Response.json({}, { status: 400 })
+    return Response.json({ operationId: "preview-move" }, { status: 202 })
+  }
   if (!init?.method || init.method === "GET") {
     if (path.endsWith("/devices")) return Response.json({ items: inventoryDevices, totalCount: inventoryDevices.length,
       deviceGroupCount: groups.length, nextCursor: null, hasMore: false, message: null })

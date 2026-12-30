@@ -729,6 +729,12 @@ After a registration exhausts its unsent attempts, the device needs immediate re
 If a request may still be in progress, check Microsoft and wait for it to finish before intervening.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.
 
+The Operations list shows `succeeded + failed` as checked, out of `total`. Only `succeeded` counts
+confirmed registrations or moves. The drawer uses individual results to distinguish `failed` and
+`restore_failed` from `unconfirmed`, restored and skipped rows. Automatic refresh reads status only.
+The customer-scoped device page accepts `tab=operations&operationId=<id>` to open a specific result
+for a user with operations access.
+
 ### Current Partner Center write reality
 
 - Upload to an existing Device Group is proven with the current app-only integration

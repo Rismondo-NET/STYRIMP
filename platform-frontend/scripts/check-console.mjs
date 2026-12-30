@@ -1,3 +1,4 @@
+import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
@@ -282,6 +283,7 @@ await withPreview(async newTab => {
   await checkSubscriptions(other)
   await checkInventory(other)
   await checkRegistration(other)
+  await checkAutopilotLists(other)
   await checkCustomerRequests(other)
   await checkCustomers(other)
   await checkBackdrop(other)

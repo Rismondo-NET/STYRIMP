@@ -264,6 +264,26 @@ Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. 
 open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
 Center before unlocking the draft. Sending the same devices again can duplicate a request.
 
+### Find, move and check devices
+
+Use **Assigned** or **Unassigned** to check profile assignment. **Add filter** narrows the list by
+device group, identifier, manufacturer or model. **Columns** changes which fields you see. Open a row
+to inspect the device and its source. A saved copy shows the last sync time. Refresh it before moving.
+
+Scroll to reveal 50 more devices at a time. The header checkbox selects loaded rows. A selection can
+include devices outside the current filter. Check **Show selected** before exporting, moving or removing
+devices. **Export CSV** lets you choose the full filtered list or the current selection.
+
+Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose a destination
+outside the source groups or **Create new group**. Review the destination and the re-registration risk.
+A move removes devices before registering them again. If registration cannot be proven, confirm the
+risk explicitly. Removing devices separately also requires confirmation.
+
+Open **Operations** to find recent registrations and moves. Select an operation to see individual
+results. A finished check can include failures. Compare the number checked with the number registered
+or moved. **Failed only** filters to known failures. Check unconfirmed devices in Partner Center before
+making any further changes. Active operations refresh automatically every ten seconds.
+
 ## Keep it running
 
 | Task | Where |

@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { moveRequest, operationLabel, resultLabel, notConfirmed, removeDevices, uploadFailures } from "./autopilot-operations.ts"
+import { moveRequest, operationLabel, resultLabel, resultCounts, notConfirmed, removeDevices, uploadFailures } from "./autopilot-operations.ts"
 
 test("move requests bind each selected device to its own source and pass only the explicit risk choice", () => {
   const devices = [{ id: "1", deviceGroupId: "A", serialNumber: "One" }, { id: "2", deviceGroupId: "B" }]
@@ -94,4 +94,9 @@ test("a provider limit stops further removals and says when to continue", async 
     return Response.json({ error: { code: "PARTNER_CENTER_NOT_SENT", message: "The request was not sent." } }, { status: 502 })
   })
   assert.deepEqual([calls, unsent.uncertain, unsent.failures.length], [1, false, 101])
+})
+
+test("failed, skipped, restored and unconfirmed outcomes stay distinct", () => {
+  const rows = ["failed", "unconfirmed", "restore_failed", "skipped", "restored", "moved", "unknown"].map(status => ({ status }))
+  assert.deepEqual(resultCounts(rows), { failed: 2, unconfirmed: 2 })
 })

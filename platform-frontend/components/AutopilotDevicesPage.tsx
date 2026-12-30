@@ -10,7 +10,7 @@ import { DeviceExport, DeviceInventory, useDeviceInventory } from "@/components/
 import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { Skeleton } from "@/components/ui/skeleton"
-import { PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, Layers, Trash2, type LucideIcon } from "lucide-react"
+import { Activity, Laptop, PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, Layers, Trash2, type LucideIcon } from "lucide-react"
 import type {
   ApiErrorResponse,
   AutopilotCapabilitiesResponse,
@@ -172,7 +172,11 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
   const [isMoveModalOpen, setIsMoveModalOpen] = useState(false)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
-  const [operationId, setOperationId] = useState("")
+  const [operationRefresh, setOperationRefresh] = useState(0)
+  const [operationId, setOperationId] = useState(() => {
+    const id = searchParams.get("operationId") ?? ""
+    return /^[a-zA-Z0-9-]+$/.test(id) ? id : ""
+  })
   const [renameDeviceGroupId, setRenameDeviceGroupId] = useState("")
   const [renameSourceDeviceGroup, setRenameSourceDeviceGroup] = useState<AutopilotDeviceGroup | null>(null)
   const [renamePreflight, setRenamePreflight] = useState<AutopilotRenameDeviceGroupPreflightResponse | null>(null)
@@ -365,8 +369,11 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     setIsMoveModalOpen(false)
     if (clearSelection) setSelectedIds([])
     setOperationId(id)
+    keepInAddress({ tab: "operations", operationId: id })
     setWorkspaceView("operations")
-    window.requestAnimationFrame(() => document.getElementById("autopilot-tab-operations")?.focus())
+    window.requestAnimationFrame(() => {
+      if (!document.querySelector("dialog[open]")) document.getElementById("autopilot-tab-operations")?.focus()
+    })
   }
 
   async function handleRenameDeviceGroup(event: React.FormEvent<HTMLFormElement>) {
@@ -468,7 +475,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     if (workspaceView === "operations" && view !== "operations") void refreshCurrentCustomer()
     if (view === "operations") setOperationId("")
     setWorkspaceView(view)
-    keepInAddress({ tab: view === "devices" ? "" : view })
+    keepInAddress({ tab: view === "devices" ? "" : view, operationId: "" })
   }
 
   useEffect(() => {
@@ -492,15 +499,15 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         <div>
           <h1 className="page-heading">Devices</h1>
           <div className="autopilot-stats" aria-live="polite">
-            {isLoading ? <span>Loading devices...</span> : <><span><b>{devicesError || error ? "Unavailable" : devices.length}</b> devices</span><span><b>{error ? "Unavailable" : deviceGroups.length}</b> Device Groups</span><span><b>{devicesError || error ? "Unavailable" : assignedCount}</b> assigned</span></>}
+            {isLoading ? <span>Loading devices...</span> : <><span><b>{devicesError || error ? "Unavailable" : devices.length}</b> devices</span><span><b>{error ? "Unavailable" : deviceGroups.length}</b> {deviceGroups.length === 1 ? "device group" : "device groups"}</span><span><b>{devicesError || error ? "Unavailable" : assignedCount}</b> assigned</span></>}
             <span>Last refresh {formatDateTime(lastRefreshedAt, "Not refreshed yet")}
               {savedCopy?.id === selectedCustomerId && <InventoryUpdate customerId={selectedCustomerId} area="devices" admin={mode === "admin"} at={savedCopy.at} reload={reloadSavedDevices} />}</span>
           </div>
         </div>
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
-          <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>
-          {canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
+          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>}
+          {workspaceView !== "operations" && canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
             <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
               <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
             </Button> : null}
@@ -520,29 +527,33 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         changeView(nextView)
         document.getElementById("autopilot-tab-" + nextView)?.focus()
       }}>
-        <button type="button" id="autopilot-tab-devices" role="tab" aria-controls="autopilot-panel-devices" tabIndex={workspaceView === "devices" ? 0 : -1} aria-selected={workspaceView === "devices"} className={workspaceView === "devices" ? "is-active" : ""} onClick={() => changeView("devices")}>Devices</button>
-        <button type="button" id="autopilot-tab-groups" role="tab" aria-controls="autopilot-panel-groups" tabIndex={workspaceView === "groups" ? 0 : -1} aria-selected={workspaceView === "groups"} className={workspaceView === "groups" ? "is-active" : ""} onClick={() => changeView("groups")}>Device groups</button>
+        <button type="button" id="autopilot-tab-devices" role="tab" aria-controls="autopilot-panel-devices" tabIndex={workspaceView === "devices" ? 0 : -1} aria-selected={workspaceView === "devices"} className={workspaceView === "devices" ? "is-active" : ""} onClick={() => changeView("devices")}><Laptop size={16} aria-hidden="true" />Devices</button>
+        <button type="button" id="autopilot-tab-groups" role="tab" aria-controls="autopilot-panel-groups" tabIndex={workspaceView === "groups" ? 0 : -1} aria-selected={workspaceView === "groups"} className={workspaceView === "groups" ? "is-active" : ""} onClick={() => changeView("groups")}><Layers size={16} aria-hidden="true" />Device groups</button>
         {canUseOperations ? <button type="button" id="autopilot-tab-operations" role="tab" aria-controls="autopilot-panel-operations"
           tabIndex={workspaceView === "operations" ? 0 : -1} aria-selected={workspaceView === "operations"}
-          className={workspaceView === "operations" ? "is-active" : ""} onClick={() => changeView("operations")}>Operations</button> : null}
+          className={workspaceView === "operations" ? "is-active" : ""} onClick={() => changeView("operations")}><Activity size={16} aria-hidden="true" />Operations</button> : null}
       </div>
 
       {workspaceView === "operations" && canUseOperations ?
         <AutopilotOperations key={selectedCustomerId + operationId} basePath={buildBasePath(mode, selectedCustomerId)}
-          request={requestData} initialId={operationId} /> :
+          request={requestData} initialId={operationId} refresh={operationRefresh} reload={() => setOperationRefresh(value => value + 1)} userId={me.userId} viewDevices={() => changeView("devices")} /> :
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
         {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry devices</Button></div> :
           isLoading ? <TableSkeleton /> :
           <DeviceInventory selectable={canUseOperations} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
+            move={capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? device => {
+              setSelectedIds([device.id])
+              setIsMoveModalOpen(true)
+            } : undefined}
             selected={selectedIdSet} onSelection={setSelectedIds} actions={<>
               {capabilities?.canRemoveDevices ? <Button variant="outline" size="sm" onClick={() => setIsRemoveModalOpen(true)} disabled={!canWriteDevices}><TrashIcon />Remove selected</Button> : null}
-              {capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? <>
+              {capabilities?.canMoveDevicesBetweenGroups ? <>
                 <Button variant="outline" size="sm" onClick={() => setIsMoveModalOpen(true)}
-                  disabled={selectedDevices.length > 100 || selectedDevices.some((device) => device.snapshotSyncedAt)}>
+                  disabled={!canWriteDevices || selectedDevices.length > 100 || selectedDevices.some((device) => device.snapshotSyncedAt)}>
                   <MoveIcon />Move selected
                 </Button>
-                {selectedDevices.length > 100 ? <span>Select up to 100 devices to move.</span> :
+                {!canWriteDevices ? <span>Refresh devices before making changes.</span> : selectedDevices.length > 100 ? <span>Select up to 100 devices to move.</span> :
                   selectedDevices.some((device) => device.snapshotSyncedAt) ? <span>Refresh devices to replace saved copies before moving.</span> : null}
               </> : null}
             </>} />}

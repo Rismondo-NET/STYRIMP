@@ -153,3 +153,11 @@ export async function removeDevices(devices: AutopilotDevice[], base: string, se
   }
   return { removed, failures, notes, uncertain }
 }
+
+// The summary's failed count includes restored, skipped and unconfirmed devices.
+export function resultCounts(rows: Pick<DeviceProgress["results"][number], "status">[]) {
+  return {
+    failed: rows.filter(row => row.status === "failed" || row.status === "restore_failed").length,
+    unconfirmed: rows.filter(row => resultLabel(row.status) === "Unconfirmed").length,
+  }
+}
