@@ -205,7 +205,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       <div className="customer-column">
         <Panel id="portal-access" title="Portal permissions">
           <p className="table-secondary-text">Each switch saves your permission immediately for this customer. Customers can turn off a permitted service.</p>
-          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={portalAvailability(customer, key)} name={`${moduleLabels[key]} access`}
+          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={key === "change-requests" ? `${portalAvailability(customer, key)}. Lets people you give the right ask for users, licenses, mailboxes and groups.` : portalAvailability(customer, key)} name={`${moduleLabels[key]} access`}
             checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}
             <div className="customers-toggle-row">
               <span><span className="customers-toggle-title">Software deployment</span>

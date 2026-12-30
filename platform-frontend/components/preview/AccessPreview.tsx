@@ -25,7 +25,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       displayName: ["Example Analyst", "Example Operator", "Example Manager", "Example Reader", "Example Viewer", "Example User"][i] ?? `Test account ${i + 1}`,
       email: `person${i + 1}@example.test`, objectId: "00000000-0000-0000-0000-" + String(i + 1).padStart(12, "0"),
       status, role: linked ? "Customer.Viewer" : null, guestBlocked: linked, wasGuest: linked,
-      userId: linked ? "user-" + i : null, revision: "initial", decidedAt: null,
+      userId: linked ? "user-" + i : null, mayRequestChanges: i === 2, revision: "initial", decidedAt: null,
       requestedAt: new Date(Date.UTC(2026, 11, 24, 10, -i)).toISOString(), lastSignInAt: "2026-12-24T11:16:00Z",
     }
   })
@@ -69,6 +69,8 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
         person.status = conflict ? "Rejected" : next[change as Action]
         person.revision += "1"
         person.role = ["Approved", "Suspended"].includes(person.status) ? body.role ?? person.role : null
+        if (change === "approve" || change === "change-role") person.mayRequestChanges = Boolean(body.mayRequestChanges ?? person.mayRequestChanges)
+        else if (["reject", "revoke", "return-to-guest"].includes(change)) person.mayRequestChanges = false
         if (person.status === "Approved") {
           person.userId ??= body.guestId || "new"
           person.wasGuest = person.guestBlocked = Boolean(body.guestId || person.wasGuest)

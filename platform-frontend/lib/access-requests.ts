@@ -12,7 +12,7 @@ export type SignInSettings = { configured: boolean; pending: number; newGuests: 
 export type Person = {
   id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
   displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean
-  wasGuest: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
+  wasGuest: boolean; /** The extra right to request changes. Only for people with their own organisation's account. */ mayRequestChanges: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
 }
 export type Page = { items: Person[]; counts: Partial<Record<State, number>>; more: boolean }
 export type Guest = { id: string; displayName: string; email: string; entraOid: string; suspendedAt: string | null }
@@ -29,6 +29,17 @@ export const roles: Record<string, [string, string]> = {
   "Customer.LicenseManager": ["License manager", "View prices and request licenses and Azure subscriptions."],
   "Customer.BillingReader": ["Billing reader", "View billing information."],
   "Customer.Admin": ["Customer administrator", "Manage all enabled areas, see the people of this customer and choose portal modules."],
+}
+export const changeRight = {
+  label: "May request changes",
+  detail: "Lets this person ask your partner for changes to users, licenses, shared mailboxes and distribution groups. It is not a role: the person still needs one above to open the portal. Your partner makes each change by hand.",
+}
+/** What approve and change-role send. A change of role keeps the current role when only the right changes. The flag is always explicit, so it needs the revision. */
+export function assignment(person: Pick<Person, "role" | "mayRequestChanges">, action: "approve" | "change-role", role: string, grant: boolean | undefined) {
+  const right = grant ?? Boolean(person.mayRequestChanges)
+  const chosen = role || (action === "change-role" ? person.role ?? "" : "")
+  const changed = action === "approve" ? Boolean(chosen) : Boolean(chosen) && (chosen !== person.role || right !== Boolean(person.mayRequestChanges))
+  return { role: chosen, mayRequestChanges: right, valid: changed }
 }
 export const decisions = {
   approve: ["Approve request", "Only the selected role applies to this customer."],

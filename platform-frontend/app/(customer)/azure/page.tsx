@@ -17,7 +17,7 @@ export default async function CustomerAzureRoute({ searchParams }: { searchParam
   if (query.tab === "costs") redirect(azureBillingUrl(false, query))
   const access = await loadModuleAccess()
   return <PortalShell variant="customer" active="azure" me={me} licensesEnabled={access.licensesEnabled}
-    autopilotEnabled={access.autopilotEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled}>
+    autopilotEnabled={access.autopilotEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} changesEnabled={access.changesEnabled}>
     <AzurePage userId={me.userId} azureBilling={access.azureBilling} customerId={me.customerId} roles={me.roles} commerceMode={me.customer?.licensesCommerceMode} access={access.moduleError ? "unavailable" : access.azureEnabled ? "enabled" : "disabled"} />
   </PortalShell>
 }
