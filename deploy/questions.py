@@ -108,8 +108,10 @@ def redirects(a, prepare=False):
         print("\nSTYRIMP - MSP  |  docs/APP-MSP.md")
     else:
         print("Web redirect URI for STYRIMP - MSP")
+    # Staff never sign in on the customer host, so its address belongs only to the customer app.
     for origin in origins:
-        print(origin + "/api/auth/callback/azure-ad")
+        if not a.get(CUSTOMER) or origin != "https://" + a[CUSTOMER]:
+            print(origin + "/api/auth/callback/azure-ad")
     if prepare:
         print("\nSTYRIMP - Partner Center  |  docs/APP-PARTNER-CENTER.md")
         print("No redirect URI needed. Use App management in Partner Center.")

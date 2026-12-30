@@ -393,8 +393,9 @@ Path.lstat = different_owner
                            + f"CUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
         result = self.invoke(args=AUTO)
         self.assertIn("STYRIMP_CUSTOMER_HOSTNAME='customers.example.test'", self.env.read_text())
-        for path in ("auth/callback/azure-ad", "customer-auth/callback/customer"):
-            self.assertIn("https://customers.example.test/api/" + path, result)
+        self.assertIn("https://customers.example.test/api/customer-auth/callback/customer", result)
+        # Staff never sign in on the customer host.
+        self.assertNotIn("https://customers.example.test/api/auth/callback/azure-ad", result)
 
     def test_customer_secret_cannot_be_spaces(self):
         with (self.base / "answers").open("a") as file:
@@ -489,8 +490,8 @@ Path.lstat = different_owner
     def test_resume_wrong_tenant(self):
         self.invoke(args=AUTO, block="build", ok=False)
         corrected = "20000000-0000-0000-0000-000000000001"
-        out = self.invoke(lines=["tenant", corrected, corrected], block="700016")
-        self.assertIn("same partner directory", out)
+        out = self.invoke(lines=["tenant", corrected], block="700016")
+        self.assertIn("STYRIMP - Partner Center now uses the same tenant ID.", out)
         self.assertNotIn("Saved tenant ID", out)
         self.assertIn(f"AZURE_AD_TENANT_ID='{corrected}'", self.env.read_text())
         self.assertIn(f"PARTNER_CENTER_TENANT_ID='{corrected}'", self.env.read_text())
