@@ -18,7 +18,7 @@ internal static class AzureSyncReason
         ["manifest-format"] = ("manifest", "The export uses a file format that STYRIMP does not support."),
         ["manifest-files"] = ("manifest", "The file list has too many files, wrong names or a wrong count."),
         ["manifest-storage"] = ("manifest", "The download address is not a Microsoft storage address."),
-        ["manifest-refused"] = ("manifest", "Microsoft refused access to the file list. Check the integration app permission."),
+        ["manifest-refused"] = ("manifest", "Microsoft refused access to the file list. Check the permission for STYRIMP - Partner Center."),
         ["manifest-expired"] = ("manifest", "The file list expired before it was read. The sync will request a new export."),
         ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired. The sync will request a new export."),
         ["download-interrupted"] = ("download", "The download from Microsoft storage was interrupted. The sync will retry."),
@@ -48,8 +48,8 @@ internal static class AzureSyncReason
         }
         return parts[0] switch
         {
-            "permission" => ("request", null, "Microsoft refused access to partner billing. Check the integration app permission."),
-            "signin" => ("signin", null, "The integration app could not sign in. Check its credentials."),
+            "permission" => ("request", null, "Microsoft refused access to partner billing. Check the permission for STYRIMP - Partner Center."),
+            "signin" => ("signin", null, "STYRIMP - Partner Center could not sign in. Check its credentials."),
             "currency" => ("storing", null, "Check the partner billing currency before syncing again."),
             "rejected" => ("request", null, "Microsoft did not accept the usage request. Check the partner billing currency and whether this partner account has Azure usage billing."),
             "temporary" => ("connection", null, "Microsoft billing is temporarily unavailable. The sync will retry."),

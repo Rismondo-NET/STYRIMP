@@ -384,6 +384,10 @@ def install(args):
                 key = line.partition("=")[0]
                 if key in answers and answers[key] != saved[key]:
                     lines[i] = f"{key}='{answers[key]}'"
+            # Older interrupted installations have no expiry fields yet.
+            for key in q.FIELDS:
+                if key.endswith("_CLIENT_SECRET_EXPIRY") and key not in saved and answers.get(key):
+                    lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)

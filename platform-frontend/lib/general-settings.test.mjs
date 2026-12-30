@@ -26,6 +26,7 @@ test("General navigation, activity and settings writes are restricted to exact p
 test("both upload routes and general settings enforce origin and streaming limits through the v1 catch-all", async () => {
   for (const [path, limit] of [[generalPath, 4096], ["/api/v1/admin/%67eneral/", 4096],
     ["/api/v1/admin/backups", 4096], ["/api/v1/admin/CERTIFICATE/internal", 4096], ["/api/v1/admin/updates/schedule", 4096],
+    ["/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/check", 4096],
     ["/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/expiry", 4096], ["/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET/installation", 4096],
     ["/api/v1/admin/CERTIFICATE/preview", 1450000], ["/api/v1/admin/certificate/deployments/", 1450000]]) {
     assert.equal(settingsLimit(origin + path), limit)
@@ -67,6 +68,7 @@ test("certificate size checks precede file reads and PEM submissions omit the pa
 test("customer app redirects include each configured Web host and the console port", () => {
   const callback = "/api/customer-auth/callback/customer"
   const status = { consoleAddress: origin + ":8443/", values: { externalHostname: "access.example.test", customerHostname: "customers.example.test" } }
+  assert.deepEqual(customerRedirects(status, true), [origin + ":8443", "https://access.example.test", "https://customers.example.test"].map(x => x + "/api/auth/callback/azure-ad"))
   assert.deepEqual(customerRedirects(status), [origin + ":8443", "https://access.example.test", "https://customers.example.test"].map(x => x + callback))
   assert.deepEqual(customerRedirects({ ...status, values: {} }), [origin + ":8443" + callback])
   assert.deepEqual(customerRedirects(null), [])

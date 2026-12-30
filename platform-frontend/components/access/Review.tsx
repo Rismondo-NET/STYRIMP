@@ -107,7 +107,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
         ? "Customer sign-in · partner decision" : "No customer access granted"}</dd>
         {person.guestBlocked && <small>Guest sign-in is blocked.</small>}</div>
     </dl>
-    {!settings.configured && <p>The customer app is missing. Decisions are unavailable.</p>}
+    {!settings.configured && <p>STYRIMP - Customer Portal is missing. Decisions are unavailable.</p>}
     {customer?.paused && <p>Access is paused after a restore.</p>}
     {customer?.status !== "active" && <p>The customer is suspended.</p>}
     {!customer?.enabled && <p>Customer sign-in is off. Approved roles apply when it is turned on.</p>}

@@ -214,7 +214,7 @@ export function withoutDeviceChanges(commands: readonly Command[]) {
 
 const aliases: Record<string, string> = {
   Activity: "history audit events", "Change requests": "users mailbox shared group distribution license person", Devices: "hardware csv upload", Notifications: "smtp email",
-  "Client secrets": "entra password", Customers: "tenant organisation", Orders: "approvals",
+  "App registrations": "client secret client secrets entra password expiry", Customers: "tenant organisation", Orders: "approvals",
   "Register Autopilot device": "csv upload", Certificate: "tls https",
   "Markup and customers": "customer pricing margin", "Price lists": "billing import csv", "API access": "token", Backups: "restore retention",
 }

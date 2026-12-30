@@ -37,6 +37,8 @@ public sealed class PartnerRequestSummary : LicenseCommerceActionSummary
 
 public sealed class CreateLicenseCommerceActionInput
 {
+    public bool AtRenewal { get; init; }
+    public DateOnly? RenewalDate { get; init; }
     public string ActionType { get; init; } = string.Empty;
     public string? PartnerCenterSubscriptionId { get; init; }
     public int? RequestedQuantity { get; init; }

@@ -109,7 +109,7 @@ public static class RequestRoutes
                     var updated = await service.ChangeActionAsync(customerId, actionId, actor, azure, decision, input?.Note, token);
                     // The combined Orders inbox also sends Azure decisions through the licenses route.
                     if (partner && !azure && decision == "complete" && updated is
-                        { AzureSubscription: false, ActionType: not ("azure_plan_create" or "azure_subscription_create") })
+                        { Renewal: null, AzureSubscription: false, ActionType: not ("azure_plan_create" or "azure_subscription_create") })
                         // The refresh owns its scope and reports its own failures, so the decision does not wait for Partner Center.
                         _ = context.RequestServices.GetRequiredService<InventoryRefresh>().RunAsync(customerId, false, RefreshReason.Completion);
                     return updated is null ? Results.Ok(new { id = actionId }) : Results.Ok(updated);

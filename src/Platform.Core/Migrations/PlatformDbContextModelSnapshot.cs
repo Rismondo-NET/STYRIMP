@@ -1226,6 +1226,27 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("provider_write_attempted");
 
+                    b.Property<DateTimeOffset?>("RenewalCommitmentStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("renewal_commitment_start");
+
+                    b.Property<DateOnly?>("RenewalDate")
+                        .HasColumnType("date")
+                        .HasColumnName("renewal_date");
+
+                    b.Property<DateTimeOffset?>("RenewalReviewAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("renewal_review_at");
+
+                    b.Property<string>("RenewalReviewReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("renewal_review_reason");
+
+                    b.Property<int?>("RenewalSeats")
+                        .HasColumnType("integer")
+                        .HasColumnName("renewal_seats");
+
                     b.Property<int?>("RequestedQuantity")
                         .HasColumnType("integer")
                         .HasColumnName("requested_quantity");
@@ -1269,7 +1290,9 @@ namespace Platform.Core.Migrations
                         {
                             t.HasCheckConstraint("ck_license_commerce_actions_action_type", "\"action_type\" IN ('buy', 'change_quantity', 'suspend', 'reactivate', 'cancel', 'azure_plan_create', 'azure_subscription_create')");
 
-                            t.HasCheckConstraint("ck_license_commerce_actions_status", "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled')");
+                            t.HasCheckConstraint("ck_license_commerce_actions_status", "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled', 'renewal_pending', 'renewal_approved')");
+
+                            t.HasCheckConstraint("ck_license_renewal", "(renewal_date IS NULL AND renewal_seats IS NULL AND renewal_commitment_start IS NULL\n AND renewal_review_at IS NULL AND renewal_review_reason IS NULL\n AND status NOT IN ('renewal_pending','renewal_approved'))\nOR (renewal_date IS NOT NULL AND renewal_seats IS NOT NULL AND renewal_seats > 0\n AND renewal_commitment_start IS NOT NULL AND partner_center_subscription_id IS NOT NULL\n AND (renewal_review_at IS NULL) = (renewal_review_reason IS NULL)\n AND action_type IN ('change_quantity','cancel')\n AND status IN ('renewal_pending','renewal_approved','executed','rejected','cancelled'))");
                         });
                 });
 
@@ -1416,10 +1439,18 @@ namespace Platform.Core.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("due_at");
 
+                    b.Property<string>("Kind")
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
                     b.Property<string>("Recipient")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("recipient");
+
+                    b.Property<string>("Reminder")
+                        .HasColumnType("text")
+                        .HasColumnName("reminder");
 
                     b.Property<Guid?>("RequestId")
                         .HasColumnType("uuid")
@@ -1447,19 +1478,26 @@ namespace Platform.Core.Migrations
                         .HasDatabaseName("ix_notification_due")
                         .HasFilter("due_at IS NOT NULL");
 
-                    b.HasIndex("RequestId");
-
                     b.HasIndex("BatchId", "Recipient")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_recipient");
 
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("RequestId", "Reminder", "Recipient")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_reminder")
+                        .HasFilter("reminder IS NOT NULL");
+
                     b.ToTable("notification_outbox", t =>
                         {
-                            t.HasCheckConstraint("ck_notification_batch", "(decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR (decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
+                            t.HasCheckConstraint("ck_notification_batch", "(reminder IS NOT NULL AND decision IS NULL AND request_id IS NOT NULL) OR (decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR (decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
 
                             t.HasCheckConstraint("ck_notification_decision", "decision IN ('approved', 'rejected', 'completed')");
 
-                            t.HasCheckConstraint("ck_notification_status", "status IN ('waiting', 'sending', 'sent', 'failed')");
+                            t.HasCheckConstraint("ck_notification_reminder", "(kind IS DISTINCT FROM 'renewal_reminder' AND reminder IS NULL) OR (kind IS NOT DISTINCT FROM 'renewal_reminder' AND request_id IS NOT NULL AND decision IS NULL AND reminder IS NOT NULL AND reminder IN ('due_soon','last_day','due','needs_review'))");
+
+                            t.HasCheckConstraint("ck_notification_status", "(kind IS NULL AND status IN ('waiting', 'sending', 'sent', 'failed')) OR (kind IS NOT NULL AND status IN ('typed_waiting', 'typed_sending', 'typed_sent', 'typed_failed'))");
                         });
                 });
 

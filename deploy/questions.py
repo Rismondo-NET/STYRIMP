@@ -1,5 +1,6 @@
 """Guided setup. All answers and certificate material stay in memory until consent."""
 import base64
+from datetime import datetime
 import getpass
 from http.client import HTTPSConnection, HTTPException
 import json
@@ -32,6 +33,7 @@ PFX = "STYRIMP_TLS_PFX_FILE"
 PASS = "STYRIMP_TLS_PFX_PASSWORD"
 PORTAL = "CUSTOMER_PORTAL_CLIENT_ID"
 PORTAL_SECRET = "CUSTOMER_PORTAL_CLIENT_SECRET"
+EXPIRY_HELP = "Enter the expiry date from Entra (DD.MM.YYYY). Skip to record it later in Settings > App registrations. No reminders until then."
 FIELDS = {
     HOST: ("Console DNS name", "Ask your DNS administrator for the guest name, e.g. portal.example.org."),
     HTTPS: ("HTTPS port", "The browser connects here. Use 443 unless already taken.", "443"),
@@ -43,23 +45,26 @@ FIELDS = {
     PRIVATE: ("PEM key", "Matching unencrypted key from your CA export, e.g. /root/tls.key."),
     PFX: ("PFX file", "Certificate and key from your CA, e.g. /root/portal.pfx."),
     PASS: ("PFX password", "Use the password set when exporting the PFX."),
-    TENANT: ("Sign-in tenant ID", "Overview > Directory (tenant) ID identifies the sign-in directory."),
-    CLIENT: ("Sign-in client ID", "Overview > Application (client) ID identifies the web app."),
-    "AZURE_AD_CLIENT_SECRET": ("Sign-in secret", "Certificates & secrets > Client secrets. Copy Value, never Secret ID."),
-    "PARTNER_CENTER_TENANT_ID": ("Partner tenant ID", "Your partner directory, the same as the sign-in tenant. Keep the default.", None),
-    PARTNER: ("Partner client ID", "The App ID shown in App management."),
-    "PARTNER_CENTER_CLIENT_SECRET": ("Partner secret", "The Key from App management. Partner Center shows it once."),
+    TENANT: ("STYRIMP - MSP tenant ID", "Overview > Directory (tenant) ID identifies the sign-in directory."),
+    CLIENT: ("STYRIMP - MSP client ID", "Overview > Application (client) ID identifies the web app."),
+    "AZURE_AD_CLIENT_SECRET": ("STYRIMP - MSP secret", "Certificates & secrets > Client secrets. Copy Value, never Secret ID."),
+    "AZURE_AD_CLIENT_SECRET_EXPIRY": ("STYRIMP - MSP expiry", EXPIRY_HELP, ""),
+    "PARTNER_CENTER_TENANT_ID": ("STYRIMP - Partner Center tenant ID", "Your partner directory, the same as the sign-in tenant. Keep the default.", None),
+    PARTNER: ("STYRIMP - Partner Center client ID", "The App ID shown in App management."),
+    "PARTNER_CENTER_CLIENT_SECRET": ("STYRIMP - Partner Center secret", "The Key from App management. Partner Center shows it once."),
+    "PARTNER_CENTER_CLIENT_SECRET_EXPIRY": ("STYRIMP - Partner Center expiry", EXPIRY_HELP, ""),
     "DEVICES_PROVIDER_WRITES_ENABLED": ("Device changes", "true permits real registrations, removals and moves. Leave false.", "false"),
     "BACKGROUND_JOBS_ENABLED": ("Background jobs", "true runs sync, file validation and mail delivery. false pauses them.", "true"),
     "UPDATE_REPOSITORY": ("Release repository", "GitHub owner/name for releases. Change only for a trusted fork.", "Rismondo-NET/STYRIMP"),
     "UPDATE_GITHUB_TOKEN": ("GitHub token", "Leave blank for public releases. For a private fork, use a fine-grained token with Contents read only.", ""),
     KEY: ("Encryption key", "Enter generates a key for stored credentials. Or supply 32 bytes in base64.", ""),
-    PORTAL: ("Customer portal client ID", "Optional separate app for customer organisations. Leave both fields blank to disable.", ""),
-    PORTAL_SECRET: ("Customer portal secret", "Enter the customer app secret value only if using organisation sign-in.", ""),
+    PORTAL: ("STYRIMP - Customer Portal client ID", "Optional separate app for customer organisations. Leave both fields blank to disable.", ""),
+    PORTAL_SECRET: ("STYRIMP - Customer Portal secret", "Enter the STYRIMP - Customer Portal secret value only if using organisation sign-in.", ""),
+    "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY": ("STYRIMP - Customer Portal expiry", EXPIRY_HELP, ""),
 }
 SECTIONS = {HOST: "Console and network",
-            TENANT: "1. Sign-in app | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
-            "PARTNER_CENTER_TENANT_ID": "2. Partner Center app | Partner Center > Settings > Account settings > App management\nA separate app, not the sign-in app. Example client ID format\n22222222-2222-2222-2222-222222222222",
+            TENANT: "1. STYRIMP - MSP | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
+            "PARTNER_CENTER_TENANT_ID": "2. STYRIMP - Partner Center | Partner Center > Settings > Account settings > App management\nA separate app, not STYRIMP - MSP. Example client ID format\n22222222-2222-2222-2222-222222222222",
             "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
 SECRET = {KEY, PASS, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
 
@@ -95,14 +100,14 @@ def address(a):
 
 
 def redirects(a):
-    print("Web redirect URI for the sign-in app")
+    print("Web redirect URI for STYRIMP - MSP")
     print(address(a) + "/api/auth/callback/azure-ad")
     if a.get(EXTERNAL):
         print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
     if a.get(CUSTOMER):
         print("https://" + a[CUSTOMER] + "/api/auth/callback/azure-ad")
     if a.get(PORTAL) and a.get(PORTAL_SECRET):
-        print("Customer portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
+        print("STYRIMP - Customer Portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
         if a.get(EXTERNAL):
             print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
         if a.get(CUSTOMER):
@@ -110,6 +115,8 @@ def redirects(a):
 
 
 def relevant(key, a):
+    if key == PORTAL_SECRET + "_EXPIRY":
+        return bool(a.get(PORTAL_SECRET) or a.get(key))
     if key == CUSTOMER:
         return key in a  # Optional answers file entry. Guided installs can add it in General.
     if key in (CERT, PRIVATE):
@@ -159,8 +166,15 @@ def check_names(chain, a):
 def validate(key, value, a):
     if "'" in value or not value.isprintable():
         return "Remove single quotes and control characters."
+    if key.endswith("_SECRET_EXPIRY"):
+        try:
+            if re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4}", value) and datetime.strptime(value, "%d.%m.%Y").year > 1:
+                return
+        except ValueError:
+            pass
+        return "Enter a valid expiry date as DD.MM.YYYY or leave it blank."
     if key == PORTAL_SECRET and value and not value.strip():
-        return "Enter the customer app secret or leave it empty."
+        return "Enter the STYRIMP - Customer Portal secret or leave it empty."
     if key in (HOST, EXTERNAL, CUSTOMER):
         if value.lower() in [a.get(k, "").lower() for k in (HOST, EXTERNAL, CUSTOMER) if k != key]:
             return "Use different names for the console, external address and customer portal."
@@ -188,7 +202,7 @@ def validate(key, value, a):
         if not re.fullmatch("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
             return "Copy the complete GUID including hyphens from Overview."
         if key == PORTAL and value.lower() in (a.get(CLIENT, "").lower(), a.get(PARTNER, "").lower(), "00000000-0000-0000-0000-000000000000"):
-            return "Use a separate customer app client ID."
+            return "Use a separate STYRIMP - Customer Portal client ID."
         if key in (CLIENT, PARTNER) and value.lower() == a.get(PARTNER if key == CLIENT else CLIENT, "").lower():
             return "Use separate client IDs for the two apps."
     elif key.endswith("_ENABLED") and value not in ("true", "false"):
@@ -215,7 +229,7 @@ def ask(key, a, unattended, edit=False, correcting=False):
     while True:
         if value is None and not unattended:
             print(reason)
-            clearable = key in (PORTAL, PORTAL_SECRET, EXTERNAL, CUSTOMER, "UPDATE_GITHUB_TOKEN", KEY)
+            clearable = key.endswith("_SECRET_EXPIRY") or key in (PORTAL, PORTAL_SECRET, EXTERNAL, CUSTOMER, "UPDATE_GITHUB_TOKEN", KEY)
             if correcting:
                 prompt = label + " (enter a replacement or type cancel): "
             elif edit and clearable:
@@ -242,6 +256,8 @@ def ask(key, a, unattended, edit=False, correcting=False):
                 continue
             if edit and clearable and value.lower() == "none":
                 a[key] = ""
+                if key == PORTAL_SECRET:
+                    a[key + "_EXPIRY"] = ""
                 return
             if key in (CERT, PRIVATE, PASS, PFX) and value == "review":
                 a.setdefault(key, "")
@@ -268,7 +284,14 @@ def ask(key, a, unattended, edit=False, correcting=False):
         except (OSError, ValueError, subprocess.SubprocessError, Problem) as exc:
             error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
         if not error:
+            changed = edit and key.endswith("_CLIENT_SECRET") and value != a.get(key)
             a[key] = value
+            if changed:
+                date = key + "_EXPIRY"
+                if date in a:
+                    a[date] = ""
+                if value:
+                    ask(date, a, False, edit=True)
             return True
         if unattended:
             raise Problem(f"{key} — {error}")
@@ -316,15 +339,15 @@ def token_check(a, prefix, scope):
 
 def check_credentials(a, unattended, *, resume=False, retained=False):
     print("A token does not verify roles, admin consent or Partner Center access.")
-    for prefix, app, scope in (("AZURE_AD_", "Sign-in", "https://graph.microsoft.com/.default"),
-                               ("PARTNER_CENTER_", "Partner Center", "https://api.partnercenter.microsoft.com/.default")):
+    for prefix, app, scope in (("AZURE_AD_", "STYRIMP - MSP", "https://graph.microsoft.com/.default"),
+                               ("PARTNER_CENTER_", "STYRIMP - Partner Center", "https://api.partnercenter.microsoft.com/.default")):
         while True:
             result = token_check(a, prefix, scope)
             if result is True:
-                print(f"passed     {app} app received a token.")
+                print(f"passed     {app} received a token.")
                 break
             if not result:
-                print(f"attention  Credentials were not checked. {app} app. When Microsoft is reachable, sign in at /msp/login and open Customers > Add customer to load Partner Center.")
+                print(f"attention  Credentials were not checked. {app}. When Microsoft is reachable, sign in at /msp/login and open Customers > Add customer to load Partner Center.")
                 if guest.proxy_configured():
                     print("A configured proxy is not used for this check.")
                 break

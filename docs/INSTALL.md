@@ -33,7 +33,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
 | Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both required [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
 
 ### Names in older installations
 
@@ -57,17 +57,22 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. For customers, we recommend the separate customer app below. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Start with [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
+for staff and guests and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
+Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
+[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is optional. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Optional customer organisation sign-in
 
-For customer organisation sign-in, follow [part 3 of the app registration guide](APP-REGISTRATION.md).
-Open **Settings > Customer sign-in > Set up customer app** as a partner administrator.
-Copy each Web redirect URI into Entra. Enter the client ID, secret value and expiry date,
+For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
+As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
+The first step lists each Web redirect URI of this installation. Check that Entra has all of them,
+then choose **Enter app details**. Enter **Client (application) ID**, **Secret value** and **Expiry date**,
 then choose **Check and save**. STYRIMP checks the pair with Microsoft
 and uses it immediately. Changing the ID ends sessions for the previous app.
 
-Use **Manage app** to replace the pair. For expiry changes and removal, use **Settings > Client secrets**.
+In **Settings > App registrations**, **Replace secret** keeps the client ID.
+**Use another app** ends customer sessions when the ID changes. Obtain consent again in each organisation.
 The saved pair takes precedence over both installation values. **Use installation values**
 checks those values before switching back. Without an installation pair, **Remove app**
 turns off customer organisation sign-in. Approvals, roles and guest sign-in stay in place.
@@ -93,8 +98,7 @@ sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
 The console is unavailable for a few seconds. If there is no saved app, turn the option off by emptying both
 values and repeating the restart. People, roles and decisions stay stored.
 
-Use a separate web app for accounts in any organisational directory. [Part 3 of the app
-guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
+Use a separate web app for accounts in any organisational directory. [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) lists every step, including
 the redirect address for each console host, the token settings and the consent of the
 customer's administrator. Keep the existing staff and guest callback.
 Turn on sign-in for the customer before sending the consent link to their administrator. Each user still needs partner approval and a role.
@@ -103,10 +107,10 @@ Turn on sign-in for the customer before sending the consent link to their admini
 
 | Feature | Access to configure |
 | --- | --- |
-| Browser sign-in and session renewal | The sign-in app requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
+| Browser sign-in and session renewal | STYRIMP - MSP requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
 | Sign-in and client secret validation | Neither requires a Microsoft Graph application permission. Validation requests a token without reading Graph data. The customer Graph importer remains paused. |
-| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register the integration web app for Partner Center API access. Use its registered client ID and key as the Partner Center values in the installer. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
-| Autopilot inventory and jobs | The same integration reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication, which is not confirmed for these calls. Leave writes disabled until verified. |
+| Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register STYRIMP - Partner Center for Partner Center API access. Use its registered client ID and key as the Partner Center values in the installer. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
+| Autopilot inventory and jobs | STYRIMP - Partner Center reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication, which is not confirmed for these calls. Leave writes disabled until verified. |
 
 In **API permissions**, have an administrator review the requested scopes and
 grant admin consent for the approved access. A successful token request alone
@@ -118,10 +122,10 @@ and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/g
 
 | Feature | App | API | Type | Permission | Consent |
 | --- | --- | --- | --- | --- | --- |
-| Azure costs sync | Existing Partner Center integration app | Microsoft Graph | Application | `PartnerBilling.Read.All` | Partner tenant administrator with Privileged Role Administrator or Global Administrator |
+| Azure costs sync | STYRIMP - Partner Center | Microsoft Graph | Application | `PartnerBilling.Read.All` | Partner tenant administrator with Privileged Role Administrator or Global Administrator |
 
 This grants read-only billing access for the entire partner account. The sync uses its own
-Graph token, separate from the Partner Center token. The browser sign-in app stays unchanged.
+Graph token, separate from the Partner Center token. STYRIMP - MSP stays unchanged.
 After consent, a partner administrator enables sync under **Billing > Azure sync**.
 Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has not been verified.
 
@@ -157,8 +161,8 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 4. Choose the DNS name and ports. Copy the printed Web redirect URI including
    any custom HTTPS port. For an occupied port, enter another or free it and
    type **check again**. Choose **pem** or **pfx** for your CA certificate.
-   Choose **internal** only for a lab. Complete the two app sections. Enter
-   a review item number to change it, **cancel** to leave the guest unchanged,
+   Choose **internal** only for a lab. Complete both required app sections. Enter each expiry date
+   as DD.MM.YYYY or skip it to record later. Enter a review item number to change it, **cancel** to leave the guest unchanged,
    or **install** to approve the listed exposure, files, downloads and services.
 
 Setup warns if the console name does not resolve, points elsewhere or
@@ -167,8 +171,8 @@ A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
 After approval and before changing the guest, setup requests a token from
-`login.microsoftonline.com` for each app. It uses the Graph scope for sign-in
-app validation and the Partner Center scope for the integration app. A token
+`login.microsoftonline.com` for each required app. It uses the Graph scope for STYRIMP - MSP
+and the Partner Center scope for STYRIMP - Partner Center. A token
 does not confirm user roles, admin consent or Partner Center access. If
 Microsoft rejects the tenant, app or secret with a known error, guided setup
 returns to the review menu so you can edit the relevant item or cancel.
@@ -176,8 +180,8 @@ Unattended setup stops. The token check connects directly and ignores proxy
 settings. If Microsoft is unreachable
 or the response is inconclusive, setup reports **Credentials were not checked**
 and continues. When Microsoft is reachable, sign in at `/msp/login` as **Partner.Admin**
-to check the sign-in app. Open **Customers > Add customer** and check that the Partner Center
-list loads to verify the integration app. You can cancel without adding a customer.
+to check STYRIMP - MSP. Open **Customers > Add customer** and check that the Partner Center
+list loads to verify STYRIMP - Partner Center. You can cancel without adding a customer.
 
 ### Unattended installation
 
@@ -221,7 +225,7 @@ generated the encryption key, this file holds its only copy.
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```
 
-3. In Entra **Enterprise applications > sign-in app > Users and groups**,
+3. In Entra **Enterprise applications > STYRIMP - MSP > Users and groups**,
    assign your administrator the role **Partner Admin** (`Partner.Admin`). Confirm consent and open the
    printed console URL. For a redirect mismatch, compare the scheme, DNS name,
    port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
@@ -474,7 +478,7 @@ sudo systemctl start styrimp-certificate.service styrimp-certificate.path
 The console signs users in itself (OpenID Connect), so every URL users reach it by must be known to the console and registered as a redirect URI. Sign-in URLs are built from the host name of each request; Caddy serves only the configured host names.
 
 If customers use their own organisations’ accounts on the same host as staff,
-see [the two proxy apps](APP-REGISTRATION.md#with-entra-application-proxy).
+see [the two proxy apps](APP-CUSTOMER-PORTAL.md#with-entra-application-proxy).
 The proxy prompt covers pages under `/msp`, including the staff sign-in page
 at `/msp/login`. The addresses Microsoft returns to after sign-in and everything under `/api`
 stay reachable through `/` with passthrough. STYRIMP protects data and
@@ -501,7 +505,7 @@ Internal users keep the console host name (for example `https://styrimp.corp.con
    - Pre-authentication: Microsoft Entra ID
    - **Translate URLs in headers: No.** The connector then routes to the internal URL but passes the external host name as the `Host` header, so the console builds sign-in redirects back to the external URL ([Microsoft guidance](https://learn.microsoft.com/entra/identity/app-proxy/conceptual-deployment-plan)).
    - Translate URLs in application body: No (the console uses relative links).
-3. Add both redirect URIs (Web platform) to the sign-in app registration: `https://<console host name>/api/auth/callback/azure-ad` and `https://<external host name>/api/auth/callback/azure-ad`.
+3. Add both redirect URIs (Web platform) to STYRIMP - MSP: `https://<console host name>/api/auth/callback/azure-ad` and `https://<external host name>/api/auth/callback/azure-ad`.
 4. Use a certificate from your CA for the console host name so the connector can validate the backend.
 
 Internal and remote sessions are separate: a user who switches between the two URLs signs in once on each.
@@ -527,8 +531,8 @@ answers file. Existing environment files need no changes.
    checks the listener for each name and rolls back if verification fails.
 3. Enter **Customer host name** without a scheme, port or path. Register the
    Web redirect URIs shown for each name. Use `/api/auth/callback/azure-ad`
-   on the existing sign-in app for guests and `/api/customer-auth/callback/customer`
-   on the customer app if enabled. Keep the existing registrations.
+   on STYRIMP - MSP for guests and `/api/customer-auth/callback/customer`
+   on STYRIMP - Customer Portal if enabled. Keep the existing registrations.
 4. Save and apply the settings. The host checks that the new name resolves and that
    the certificate covers it and the console name before changing anything. Confirm the customer login page
    and guest sign-in from a customer device. DNS resolution alone cannot verify
@@ -536,7 +540,7 @@ answers file. Existing environment files need no changes.
 
 Caddy uses the incoming Host to restrict the customer address. Staff pages,
 administrative APIs and machine APIs return 404 there. Guests can still use the
-existing sign-in app. Partner sessions are refused. Only Caddy should be exposed.
+STYRIMP - MSP registration. Partner sessions are refused. Only Caddy should be exposed.
 The internal and external administration names retain both portals so existing
 bookmarks, guest callbacks and recovery access keep working. Cookies stay on
 the name used to sign in. Adding the first customer address or removing it
@@ -619,6 +623,17 @@ sudo bash -c '. ./lib.sh; compose logs -f api'
 The restore shows progress and keeps redacted migration and readiness output in
 `$ROOT/.updater/restore-private.log` (root only). If a check fails, the script shows
 the private output and its path. Keep it private.
+
+Startup and migration stop if the database contains a migration unknown to this release.
+Install the release that created the backup or a newer release and retry the restore.
+Keep the migration history intact. Older releases may lack this check.
+
+Restoring an older backup loses renewal requests and decisions recorded after that backup.
+It can also reopen requests that staff have already scheduled. Microsoft keeps its own
+schedule. Before processing Orders, sync licenses and compare the customer, subscription,
+renewal date and target seats or cancellation with Partner Center and your request records.
+Re-enter missing requests that still apply. If the change is already scheduled, record
+that in Orders without scheduling it again. Review overdue or changed terms individually.
 
 Use the newest version for every restore. A restore replaces the current data for good.
 If you may need it again, run `backup.sh` first. Keep the newest `styrimp-access-<time>.json`
@@ -982,6 +997,13 @@ later data and needs a separately verified backup and operator decision.
 
 ## Customer request email
 
+With **Staff notifications** on, the same recipients receive reminders for open renewal
+requests from customers and staff. The hourly check uses Vienna time. It sends a reminder
+seven days before renewal (or at creation if later), on the last term day, on renewal day
+and once when review is needed. Only the current stage is queued. A closed request,
+removed recipient, changed stage or disabled staff notifications stop a queued reminder.
+Customer decision mail follows the separate **Customer emails** switch.
+
 Notifications start off. Existing installations need no new environment variables.
 Allow the API to reach the intended mail server and keep background jobs enabled.
 The installer already sets `STYRIMP_PUBLIC_URL` to the console HTTPS origin, including
@@ -1089,20 +1111,40 @@ The assigned user and group tag set in Intune can be lost.
 
 ## Admin client secret replacement
 
-Partner administrators use **Settings > Client secrets** to replace sign-in/Graph, Partner Center and customer sign-in app secrets independently. Customer administrators and device
+Partner administrators use **Settings > App registrations** to manage the three registrations independently. Customer administrators and device
 operators cannot access the page or API. Create the replacement in the matching
 Entra app registration, copy its value and actual expiry date, then save it in STYRIMP.
+Keep the old secret until you have verified access with the replacement. Then delete the old secret in Entra.
 The portal validates token acquisition before activation and audits replacements.
 It never creates or revokes Entra credentials.
 
 Enter dates as DD.MM.YYYY. The console records the end of that day in Vienna.
 For a saved secret, **Correct expiry date** changes the reminder without asking
-for the secret again or changing Entra. **Use installation secret** checks that
+for the secret again or changing Entra. **Use installation secret** (**Use installation values** for STYRIMP - Customer Portal) checks that
 the original credential can authenticate before deleting the saved override.
 If validation fails the saved secret stays active. Both actions are audited.
 
 The console warns partner administrators from 30 days before the recorded expiry
-and after expiry. Bootstrap values from the environment file have unknown expiry.
+and after expiry. Guided setup asks for each secret’s expiry date. In an answers file,
+use these optional fields with DD.MM.YYYY dates. Older installations can omit all three.
+
+| App | Optional expiry setting |
+| --- | --- |
+| STYRIMP - MSP | `AZURE_AD_CLIENT_SECRET_EXPIRY` |
+| STYRIMP - Partner Center | `PARTNER_CENTER_CLIENT_SECRET_EXPIRY` |
+| STYRIMP - Customer Portal | `CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY` |
+
+Skip a date to record it later. Setup rejects invalid dates. The API treats invalid or missing
+dates as unknown and sends no expiry warning. **Record expiry date** updates only the reminder.
+The encrypted backup includes these dates. A console date takes precedence while the same
+installation secret is in use, including after switching back. If you edit a secret in `styrimp.env` by hand,
+update its corresponding `_EXPIRY` line at the same time. Clear that line if the new
+date is unknown. STYRIMP uses this setting when the saved date belongs to a different secret. Older releases can discard reminders when rewriting credentials.
+
+**Check secret** contacts Microsoft and is audited. The result lasts until the API restarts
+or the active credential changes. A token alone cannot confirm permissions. Check the
+separate sign-in, inventory and Azure cost times for actual use.
+
 Sign-in, token refresh, Graph and Partner Center read the current revision without
 a container restart.
 
@@ -1122,10 +1164,10 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 ### Recover over SSH when sign-in is unavailable
 
-Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here.
+Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here. Pass it as `STYRIMP_INSTALL_ROOT` as below. Without it the script uses the standard installation folder.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
   --expires-at 2030-01-31T23:59:59Z --reason "Restore administrator sign-in"
 ```
 
@@ -1138,31 +1180,36 @@ be available. Validation and auditing are required before activation.
 Revert one override to the environment bootstrap value:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides:
+If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
   --reason "Recover corrupt runtime credential store"
 ```
 
 Check the bootstrap values in the environment file are valid before clearing overrides.
 Recovery records the break-glass source, reason and no signed-in user actor.
-For the customer app, supply the client ID when replacing the secret. Clearing it
+For STYRIMP - Customer Portal, supply the client ID when replacing the secret. Clearing it
 restores the installation pair or disables customer organisation sign-in if no pair exists.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
   --client-id '<customer app ID>' --expires-at 2030-01-31T23:59:59Z --reason "Restore customer sign-in"
-sudo "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
+```
+
+Alternatively, to remove the saved customer app:
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
   --reason "Remove saved customer app"
 ```
 
-An unreadable customer app never needs `clear all`. Remove it with the last command
-above or with **Remove app** in **Settings > Client secrets**, then save it again.
+An unreadable STYRIMP - Customer Portal registration never needs `clear all`. Remove it with the command
+above or with **Remove app** in **Settings > App registrations**, then save it again under **Settings > Customer sign-in**.
 Staff and Partner Center overrides stay in place.
 
 The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.
@@ -1190,7 +1237,7 @@ See [Restore safely](#restore-safely).
 Pause administrative changes and do not run recovery commands during restoration.
 Credential archives exclude the lock file; extraction holds the lock and preserves
 its inode, so concurrent writers cannot acquire a different lock.
-The archive includes the separate encrypted customer app file. Restoring an older
+The archive includes the separate encrypted STYRIMP - Customer Portal file. Restoring an older
 credential archive without that file removes the saved app and restores the installation
 values, if present. An unreadable customer file disables customer organisation sign-in
 until repaired. Staff and Partner Center use their own file.

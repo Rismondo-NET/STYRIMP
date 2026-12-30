@@ -8,8 +8,9 @@ import { Badge } from "@/components/ui/badge"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
-import { awaitsApproval } from "@/lib/dashboard-data"
+import { awaitsApproval, isApprovedRequest } from "@/lib/dashboard-data"
 import { formatDateTime } from "@/lib/datetime"
+import { renewalDay, renewalNextStep, renewalStateLabels, renewalTone } from "@/lib/renewal-requests"
 import type { LicenseCommerceActionSummary } from "@/types/customers"
 import { findCatalogOfferByAction } from "./catalog"
 import { ProductMark } from "./ProductMark"
@@ -65,9 +66,20 @@ const decisions = {
   delete: { label: "Delete request", result: "Request deleted." },
 }
 type Decision = keyof typeof decisions
+// A request at renewal is not completed or ordered: a person schedules it in Partner Center.
+const decisionText = (row: RequestItem, decision: Decision) => row.renewal && decision === "complete"
+  ? { label: "Mark as scheduled", result: "Request marked as scheduled." } : decisions[decision]
 const date = formatDateTime
-const status = (row: RequestItem) => awaitsApproval(row) ? "pending_approval" : row.status
-const isOpen = (row: RequestItem) => awaitsApproval(row) || row.status === "approved"
+const status = (row: RequestItem) => awaitsApproval(row) ? "pending_approval" : isApprovedRequest(row) ? "approved" : row.status
+const isOpen = (row: RequestItem) => awaitsApproval(row) || isApprovedRequest(row)
+/** The status the person reads. A request at renewal has its own states. */
+const stateLabel = (row: RequestItem, wording: Record<string, string>) => row.renewal ? renewalStateLabels[row.renewal.state] ?? "Unknown" : wording[status(row)] || "Unknown"
+const timing = (row: RequestItem) => row.renewal ? `At renewal, ${renewalDay(row.renewal.date)}` : null
+const checkNeeded = (row: RequestItem) => row.renewal?.state === "needs_review"
+/** Rejecting stays possible while the details are in doubt. Approving does not. */
+const approvable = (row: RequestItem) => row.renewal?.state !== "needs_review" && row.renewal?.state !== "unconfirmed"
+/** A rejection always says why. A request that needs a check is only scheduled with a note on what was checked. */
+const needsNote = (row: RequestItem, decision: Decision) => decision === "reject" || (decision === "complete" && checkNeeded(row))
 const creator = (row: RequestItem) => row.createdByDisplayName || row.createdByEmail || "Not recorded"
 const terms: Record<string, string> = { P1M: "1 month", P1Y: "1 year", P3Y: "3 years" }
 
@@ -85,16 +97,17 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
   const state = status(row)
   const decision = row.status === "executed" ? row.executedAt ?? row.decidedAt : row.decidedAt
   const facts: [label: string, value: ReactNode, copy?: boolean][] = [
-    ["Customer", admin && row.customerName], ["Status", (admin ? labels : customerLabels)[state] || "Unknown"], ["Quantity", amount(row)],
+    ["Customer", admin && row.customerName], ["Status", stateLabel(row, admin ? labels : customerLabels)], ["When", timing(row)], ["Quantity", amount(row)],
+    ["Reason for check", row.renewal?.reviewReason], ["Seats at request", row.renewal && String(row.renewal.seats)],
     ["Requested by", creator(row)], ["Requested", date(row.createdAt)], ["Updated", (admin || !decision && row.updatedAt !== row.createdAt) && date(row.updatedAt)],
     ["Subscription ID", row.partnerCenterSubscriptionId, true], ["Offer ID", row.targetOfferId, true], ["SKU", row.targetSkuId, true],
     ["Term", row.termDuration && terms[row.termDuration]], ["Billing plan", row.billingPlan],
     ["Offer check", admin && row.offerChecked === false && "The catalogue was unavailable. Check the offer before ordering."],
-    ["Request note", row.confirmationNote], ["Decision", admin && row.decidedAt && labels[row.status]],
-    ["Decided by", row.decidedByDisplayName], [admin ? "Decision date" : row.status === "approved" ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
+    ["Request note", row.confirmationNote], ["Decision", admin && row.decidedAt && (labels[row.status] ?? (row.status === "renewal_approved" && "Approved"))],
+    ["Decided by", row.decidedByDisplayName], [admin ? "Decision date" : isApprovedRequest(row) ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
-    ["Next step", !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
+    ["Next step", row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
   ]
   return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>
     {copy && <CopyValue label={label} value={String(value)} />}
@@ -129,7 +142,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null)
   const admin = audience === "admin"
   const wording = admin ? labels : customerLabels
-  const categories = admin ? statuses : { ...statuses, pending_approval: "Waiting for approval", approved: "Awaiting order" }
+  // Approved requests at renewal are not orders, so the category says Approved. Azure has no renewals and keeps the order wording.
+  const combined = { ...statuses, ...(azure ? {} : { approved: "Approved" }) }
+  const categories = admin ? combined : { ...combined, pending_approval: "Waiting for approval", ...(azure ? { approved: "Awaiting order" } : {}) }
   const title = (row: RequestItem) => {
     if (row.actionType === "azure_plan_create") return "Azure plan"
     if (row.actionType === "azure_subscription_create" || row.azureSubscription)
@@ -188,7 +203,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
         if (data?.id !== row.id || (decision !== "delete" && (data.customerId !== row.customerId || !data.status))) throw new Error()
         onChange?.()
         await server.refresh()
-        setNotice({ message: decisions[decision].result })
+        setNotice({ message: decisionText(row, decision).result })
       }
       window.dispatchEvent(new Event("requests-changed"))
     } catch {
@@ -217,8 +232,8 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     return <>
       {row.canCancel && (close || !(row.canDecide || row.canComplete)) && <Button size="sm" variant="outline" disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
       {row.canDecide && <><Button size="sm" variant="outline" disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
-        <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button></>}
-      {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => open("complete")}>Mark completed...</Button>}
+        {approvable(row) && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button>}</>}
+      {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => open("complete")}>{row.renewal ? "Mark as scheduled..." : "Mark completed..."}</Button>}
     </>
   }
 
@@ -226,17 +241,19 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     { key: "request", label: "Request", width: 230, min: 170, max: 600, text: title },
     ...(allCustomers ? [{ key: "customer", label: "Customer", width: 150, min: 110, max: 420, text: (row: RequestItem) => row.customerName ?? "Unknown customer",
       cell: (row: RequestItem) => <Match text={row.customerName ?? "Unknown customer"} query={chosen.search} /> }] : []),
-    { key: "status", label: "Status", width: 160, min: 120, max: 300, text: row => wording[status(row)] || "Unknown",
+    { key: "status", label: "Status", width: 160, min: 120, max: 300, text: row => stateLabel(row, wording),
       cell: row => {
         const key = status(row)
-        return <Badge variant="outline" className={key === "pending_approval" ? "license-pill warning" : key === "executed" ? "license-pill success"
-          : key === "rejected" || key === "failed" ? "license-pill danger" : key === "approved" ? "license-pill info" : "license-pill neutral"}>{wording[key] || "Unknown"}</Badge>
+        const tone = row.renewal ? renewalTone(row.renewal.state) : key === "pending_approval" ? "warning" : key === "executed" ? "success"
+          : key === "rejected" || key === "failed" ? "danger" : key === "approved" ? "info" : "neutral"
+        return <Badge variant="outline" className={`license-pill ${tone}`}>{stateLabel(row, wording)}</Badge>
       } },
+    { key: "renewalDate", label: "Renewal date", width: 130, min: 110, max: 300, text: row => row.renewal ? renewalDay(row.renewal.date) : "", sort: row => row.renewal?.date ?? null },
     { key: "quantity", label: "Quantity", width: 90, min: 80, max: 200, text: amount, sort: row => row.requestedQuantity ?? row.requestedSeatDelta },
     { key: "creator", label: "Requested by", width: 160, min: 110, max: 420, text: creator, cell: row => <Match text={creator(row)} query={chosen.search} /> },
     { key: "updated", label: "Updated", width: 140, min: 110, max: 300, text: row => date(row.updatedAt), sort: row => Date.parse(row.updatedAt) },
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, text: row => date(row.createdAt), sort: row => Date.parse(row.createdAt) },
-    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? "Order" : row.canCancel ? "Withdraw" : "",
+    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
       cell: row => row.canCancel || row.canDecide || row.canComplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
   ]
   const kept = ["request", ...(allCustomers ? ["customer"] : []), "status", ...(azure || allCustomers ? [] : ["quantity"]),
@@ -270,19 +287,23 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           : "No requests match. Try another status or clear the filters."}</div>}
         identity={row => ({
           icon: <ProductMark title={row.actionType.startsWith("azure_") || row.azureSubscription ? "Azure" : title(row)} />,
-          secondary: <>{actionText(row)}{amount(row) && ` · ${amount(row)}`}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</>,
+          secondary: <>{actionText(row)}{timing(row) && ` · ${timing(row)}`}{amount(row) && ` · ${amount(row)}`}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</>,
         })}
         details={row => <><div><span>Type</span>{actionText(row)}</div><Details row={row} admin={admin} />
           {row.canDelete && <Button size="sm" variant="outline" className={styles.remove} disabled={held.has(row.customerId)} onClick={() => ask(row, "delete")}>Delete request...</Button>}</>}
         actions={buttons} />
-      {dialog && <RequestDialog title={decisions[dialog.decision].label} submit={decisions[dialog.decision].label}
+      {dialog && <RequestDialog title={decisionText(dialog.row, dialog.decision).label} submit={decisionText(dialog.row, dialog.decision).label}
         onClose={() => setDialog(null)} onSubmit={() => void change(dialog.row, dialog.decision)} busy={busy.includes(dialog.row.id)}
-        disabled={held.has(dialog.row.customerId) || (dialog.decision === "reject" && !note.trim())} destructive={dialog.decision === "delete" || dialog.decision === "reject"}>
-        <p>{dialog.row.customerName && <>{dialog.row.customerName} · </>}<strong>{title(dialog.row)}</strong> · {actionText(dialog.row)}</p>
+        disabled={held.has(dialog.row.customerId) || (needsNote(dialog.row, dialog.decision) && !note.trim())} destructive={dialog.decision === "delete" || dialog.decision === "reject"}>
+        <p>{dialog.row.customerName && <>{dialog.row.customerName} · </>}<strong>{title(dialog.row)}</strong> · {actionText(dialog.row)}{timing(dialog.row) && <> · {timing(dialog.row)}</>}</p>
+        {dialog.row.renewal && dialog.decision === "complete" && <p>{checkNeeded(dialog.row)
+          ? "The subscription no longer matches this request. Check it in Partner Center first. Say in the note what you checked and scheduled."
+          : `Confirm that you scheduled this change in Partner Center for ${renewalDay(dialog.row.renewal.date)}. STYRIMP changes nothing at Microsoft.`}</p>}
         {dialog.decision === "delete" ? <p>This permanently removes the request and its notifications. The audit record will remain.</p>
           : dialog.decision === "cancel" ? <p>Withdraw this request? Its history will remain visible.</p>
-          : <label><span className="field-label">{dialog.decision === "reject" ? "Reason for rejection" : "Order reference or note (optional)"}</span>
-            <textarea className="ui-textarea" value={note} onChange={event => setNote(event.target.value)} required={dialog.decision === "reject"} maxLength={500} autoFocus />
+          : <label><span className="field-label">{dialog.decision === "reject" ? "Reason for rejection"
+            : dialog.row.renewal ? needsNote(dialog.row, dialog.decision) ? "Note on the check" : "Note (optional)" : "Order reference or note (optional)"}</span>
+            <textarea className="ui-textarea" value={note} onChange={event => setNote(event.target.value)} required={needsNote(dialog.row, dialog.decision)} maxLength={500} autoFocus />
             <span className="field-helper-text">Visible to the customer. Up to 500 characters.</span>
           </label>}
       </RequestDialog>}

@@ -97,7 +97,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
           : hasCustomers || active === "billing" ? <ConsoleCustomerSwitcher hasCustomers={hasCustomers} preview={preview} billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
           : unavailableId ? "Customer unavailable" : "Partner console"}</div>
         <div className="topbar-actions">
-          <AttentionPanel key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
+          <AttentionPanel previewSecrets={previewClientSecrets} key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
             unavailable={isAdmin && !scopeId && (Boolean(unavailableId) || (!allCustomers && ["overview", "devices", "licenses", "azure", "orders", "billing"].includes(active))) && !preview} overview={attention} />
           <AccountMenu organisation={me.organisationAccount} name={me.displayName || "Signed-in user"} role={role ? roleLabels[role] : "No role"} preview={preview} />
         </div>

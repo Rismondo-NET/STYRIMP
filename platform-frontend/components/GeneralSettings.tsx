@@ -165,9 +165,9 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           <dl>
             {host && !externalError && <><dt>External URL</dt><dd>https://{host}/</dd>
               <dt>Translate URLs in headers</dt><dd>No. Pass the external host name through to the console.</dd></>}
-            {origins.length > 0 && <><dt>Web redirect URIs for staff and guests</dt>
+            {origins.length > 0 && <><dt>Web redirect URIs for STYRIMP - MSP</dt>
             {origins.map(origin => <dd key={String(origin)}>{origin}/api/auth/callback/azure-ad</dd>)}
-            <dt>Web redirect URIs for the customer app, if enabled</dt>
+            <dt>Web redirect URIs for STYRIMP - Customer Portal, if enabled</dt>
             {origins.map(origin => <dd key={String(origin)}>{origin}/api/customer-auth/callback/customer</dd>)}</>}
           </dl>
         </div>

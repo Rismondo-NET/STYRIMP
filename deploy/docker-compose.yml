@@ -14,6 +14,9 @@ x-api-environment: &api-environment
   PartnerCenter__TenantId: ${PARTNER_CENTER_TENANT_ID:?PARTNER_CENTER_TENANT_ID is required}
   PartnerCenter__ClientId: ${PARTNER_CENTER_CLIENT_ID:?PARTNER_CENTER_CLIENT_ID is required}
   PartnerCenter__ClientSecret: ${PARTNER_CENTER_CLIENT_SECRET:?PARTNER_CENTER_CLIENT_SECRET is required}
+  AZURE_AD_CLIENT_SECRET_EXPIRY: "${AZURE_AD_CLIENT_SECRET_EXPIRY:-}"
+  PARTNER_CENTER_CLIENT_SECRET_EXPIRY: "${PARTNER_CENTER_CLIENT_SECRET_EXPIRY:-}"
+  CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY: "${CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY:-}"
   # License provider writes stay disabled: commerce forms only record local requests.
   LICENSES_PROVIDER_WRITES_ENABLED: "false"
   # Registering and removing Autopilot devices in Partner Center. Off unless explicitly enabled.
