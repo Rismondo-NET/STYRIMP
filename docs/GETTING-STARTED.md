@@ -152,6 +152,19 @@ On the customer page, open **Sync with Partner Center** and choose **Sync now** 
   <img alt="Subscriptions with renewal date and cancellation deadline" src="images/subscriptions-light.png">
 </picture>
 
+### Compare monthly seats
+
+In the console or customer portal, open **Licenses > Subscriptions > Compare months**.
+Choose two months to see how active seats changed for each product. The first successful
+sync starts history. A sync in a second month enables comparison. Earlier months stay
+unavailable. The list covers 24 months, including the current month in Vienna.
+
+Check the reading dates in Vienna time. The current month shows changes so far.
+A warning marks a reading taken more than three days before month end. **Not present**
+means the sync found no active subscription for that product. **Unknown** means a seat
+count or product identity was unavailable. Totals appear only when all counts are known.
+Azure plans and usage charges are excluded. The inventory does not mark trials separately, so active trial seats can count towards the total.
+
 ## 7. Set prices and open the store
 
 A new customer starts with **Devices** and the billing reports you chose. The store shows prices after all of these:
@@ -195,6 +208,16 @@ For existing guest access, customer staff sign in to the staff app as guests of 
 3. Run [Test, then enforce](GUEST-ISOLATION.md#test-then-enforce) before you repeat this for further customers.
 
 **Settings > Customer sign-in > New guests** must be on before a new guest signs in for the first time. It is off in a new installation. While it is off, a customer role in Entra alone gives no new guest access. Turn it off again once your guests have signed in. They keep their access.
+
+To stop one guest, open **Settings > Customer sign-in** and choose the guest count beside the customer.
+Check the guest’s object ID, choose **Suspend guest** and confirm. Their next request is refused, even in
+an open session. Open requests stay in place and request emails stop. Device operations the guest already started continue. Nothing changes in Entra, for the
+customer or for other people. **Reinstate guest** lifts only this suspension once the customer is active
+and no longer paused. The Entra role and enabled modules still apply.
+
+To link a suspended guest to a customer sign-in request, reinstate the guest first. Approving a new
+person without a link leaves the guest suspended. Returning a linked person to guest sign-in preserves
+any guest suspension recovered from a backup.
 
 A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organisation, not from the e-mail domain. Then:
 

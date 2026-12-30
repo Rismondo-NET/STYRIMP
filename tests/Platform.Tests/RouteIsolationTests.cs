@@ -17,6 +17,7 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     [InlineData("page")]
     [InlineData("lookup")]
     [InlineData("ownership")]
+    [InlineData("seat-comparison")]
     public void Subscription_reads_are_never_shared_with_device_operators(string operation)
     {
         foreach (var prefix in new[] { "", "admin/" })
@@ -24,6 +25,17 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
             var route = Assert.Single(_endpoints, e => RoutePattern(e) == $"/api/v1/{prefix}customers/{{customerId:guid}}/licenses/subscriptions/{operation}");
             Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
         }
+    }
+
+    [Theory]
+    [InlineData("GET /api/v1/admin/customer-sign-in/guests")]
+    [InlineData("POST /api/v1/admin/customer-sign-in/{customerId:guid}/guests/{userId:guid}")]
+    public void Guest_administration_requires_a_resolved_staff_session(string path)
+    {
+        var route = Assert.Single(_endpoints, e => Describe(e) == path);
+        Assert.NotNull(route.Metadata.GetMetadata<IAuthorizeData>());
+        Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+        Assert.Null(route.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
     }
 
     private const string CustomerRoutePrefix = "/api/v1/customers/";

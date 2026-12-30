@@ -635,8 +635,16 @@ sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-2026010
 Customer sign-in, existing sessions and customer mail pause during the review. Staff can
 still sign in. STYRIMP keeps the stricter restrictions from the database and the access
 record. A missing customer returns suspended. **New guests** is off after a restore, because the
-backup can be older than your decision. Guests who first signed in after the backup need it on once more. Review the tenant IDs, guests, people,
-roles and modules before opening access.
+backup can be older than your decision. Guests missing from both the backup and the access record need it on once more.
+Review the tenant IDs, guests, people, roles and modules before opening access.
+
+A guest suspended in either copy stays suspended, even if they were reinstated later in the other copy.
+A missing guest with a recorded suspension returns suspended. Check object IDs and home tenants for
+any differences. An account that now belongs to partner staff or to a customer sign-in is not suspended
+as a guest. It is listed as a difference, so decide during the review. Later restores can list it again. Lifting a pause keeps individual suspensions. After review, use **Settings > Customer sign-in**
+to reinstate a guest if appropriate. Versions with guest suspension can read records from 0.4.10. Older versions pause
+customer access when they encounter a record with guest suspensions. A database downgrade is blocked
+while a guest suspension remains.
 
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
 If prompted, check the record first. Compare each customer with your current records,

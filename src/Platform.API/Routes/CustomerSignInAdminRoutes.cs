@@ -8,6 +8,9 @@ namespace Platform.API.Routes;
 
 internal static class CustomerSignInAdminRoutes
 {
+    private sealed record Position(string Key, Guid Id);
+    private sealed record GuestChange([property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset? ExpectedSuspendedAt, bool? Suspended);
+
     private sealed record GuestSwitch(bool? ExpectedEnabled, bool? Enabled);
     private sealed record Switch(bool? ExpectedEnabled, bool? Enabled, int? ExpectedApproved);
 
@@ -24,6 +27,7 @@ internal static class CustomerSignInAdminRoutes
         {
             if (!Admin(http)) return Denied();
             var paused = await hold.IsHeldAsync(token);
+            var guests = db.GuestUsers();
             var counts = db.CustomerIdentities.GroupBy(i => i.CustomerId).Select(g => new
             {
                 CustomerId = g.Key,
@@ -41,8 +45,8 @@ internal static class CustomerSignInAdminRoutes
                                        approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
                                        oldestPendingAt = count.Oldest,
                                        // Everyone linked to the customer who was not moved to customer sign-in, or was moved back.
-                                       guests = db.Users.Count(u => u.CustomerId == c.Id &&
-                                           !db.CustomerIdentities.Any(i => i.UserId == u.Id && (i.GuestKey == null || i.GuestBlocked)))
+                                       guests = guests.Count(u => u.CustomerId == c.Id),
+                                       suspendedGuests = guests.Count(u => u.CustomerId == c.Id && u.GuestSuspendedAt != null)
                                    }).ToListAsync(token);
             return Results.Ok(new
             {
@@ -50,6 +54,92 @@ internal static class CustomerSignInAdminRoutes
                 paused = paused || customers.Any(c => c.paused),
                 newGuests = await db.AccessStates.AnyAsync(s => s.NewGuests, token)
             });
+        });
+
+        group.MapGet("/guests", async (HttpContext http, PlatformDbContext db,
+            ICustomerAccessHold hold, CancellationToken token) =>
+        {
+            if (!Admin(http)) return Denied();
+            IResult Invalid() => message(400, "Check the guest filters and reload the list.");
+            var q = http.Request.Query;
+            Guid? customerId = null;
+            if (q.TryGetValue("customerId", out var value))
+            {
+                if (!Guid.TryParse(value, out var id) || id == Guid.Empty) return Invalid();
+                customerId = id;
+            }
+            var search = q["search"].ToString().Trim().ToLowerInvariant();
+            var state = q["state"].FirstOrDefault() ?? "all";
+            var sort = q["sort"].FirstOrDefault() ?? "displayName";
+            var direction = q["direction"].FirstOrDefault() ?? "asc";
+            if (!CustomerListRoutes.Valid(q, "customerId", "search", "state", "sort", "direction", "cursor") ||
+                state is not ("all" or "active" or "suspended") || direction is not ("asc" or "desc") ||
+                sort is not ("displayName" or "customer" or "email" or "state" or "entraOid")) return Invalid();
+            var scope = new { http.GetRequiredResolvedRequestContext().UserId, customerId, search, state, sort, direction };
+            Position? after = null;
+            if (q.ContainsKey("cursor") && !PageCursor.TryRead("guests", scope, q["cursor"].ToString(), out after)) return Invalid();
+
+            var paused = await hold.IsHeldAsync(token);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+            var rows = from u in db.GuestUsers().AsNoTracking()
+                       join c in db.Customers on u.CustomerId equals c.Id
+                       where (customerId == null || c.Id == customerId) && (search == "" ||
+                           c.Name.ToLower().Contains(search) || u.DisplayName.ToLower().Contains(search) ||
+                           u.Email.ToLower().Contains(search) || u.EntraOid.ToLower().Contains(search))
+                       select new
+                       {
+                           u.Id, customerId = c.Id, customer = c.Name, customerStatus = c.Status, paused = paused || c.AccessHold,
+                           u.DisplayName, u.Email, u.EntraOid, suspendedAt = u.GuestSuspendedAt,
+                           key = sort == "customer" ? c.Name.ToLower() : sort == "email" ? u.Email.ToLower() :
+                               sort == "state" ? (u.GuestSuspendedAt == null ? "active" : "suspended") :
+                               sort == "entraOid" ? u.EntraOid.ToLower() : u.DisplayName.ToLower()
+                       };
+            var groups = await rows.GroupBy(r => r.suspendedAt != null)
+                .Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count, token);
+            var counts = new Dictionary<string, int> { ["all"] = groups.Values.Sum(),
+                ["active"] = groups.GetValueOrDefault(false), ["suspended"] = groups.GetValueOrDefault(true) };
+            if (state != "all") rows = rows.Where(r => (r.suspendedAt != null) == (state == "suspended"));
+            var desc = direction == "desc";
+            if (after != null)
+                rows = rows.Where(r => (desc ? r.key.CompareTo(after.Key) < 0 : r.key.CompareTo(after.Key) > 0) ||
+                    r.key == after.Key && r.Id.CompareTo(after.Id) > 0);
+            var page = await (desc ? rows.OrderByDescending(r => r.key) : rows.OrderBy(r => r.key))
+                .ThenBy(r => r.Id).Take(51).ToListAsync(token);
+            var items = page.Take(50).Select(r => new { r.Id, r.customerId, r.customer, r.customerStatus, r.paused,
+                r.DisplayName, r.Email, r.EntraOid, r.suspendedAt });
+            return Results.Ok(new { items, counts, total = counts[state], nextCursor = PageCursor.Write("guests", scope,
+                page.Count > 50 ? new Position(page[49].key, page[49].Id) : null) });
+        });
+
+        group.MapPost("/{customerId:guid}/guests/{userId:guid}", async (Guid customerId, Guid userId,
+            HttpContext http, PlatformDbContext db, ICustomerAccessHold hold, IAuditService audit, CancellationToken token) =>
+        {
+            if (!Admin(http)) return Denied();
+            IResult Invalid() => message(400, "Choose a change and include the previous suspension time in UTC.");
+            if (!http.Request.HasJsonContentType()) return Invalid();
+            GuestChange? input;
+            try { input = await http.Request.ReadFromJsonAsync<GuestChange>(token); }
+            catch (System.Text.Json.JsonException) { return Invalid(); }
+            if (input?.Suspended is not bool suspend || input.ExpectedSuspendedAt?.Offset is { } offset && offset != TimeSpan.Zero)
+                return Invalid();
+            IResult Changed() => message(409, "Guest access changed. Reload the guest list and check the customer and sign-in.");
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            var customer = await db.Customers.FromSql($"SELECT * FROM customers WHERE id = {customerId} FOR NO KEY UPDATE")
+                .SingleOrDefaultAsync(token);
+            if (customer == null) return Changed();
+            if (!suspend && (customer.Status != "active" || customer.AccessHold || await hold.IsHeldAsync(token)))
+                return message(409, "The customer is suspended or paused. Restore customer access before reinstating this guest.");
+            await db.Database.ExecuteSqlAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", token);
+            var guest = await db.GuestUsers().SingleOrDefaultAsync(u => u.Id == userId && u.CustomerId == customerId, token);
+            if (guest == null || guest.GuestSuspendedAt != input.ExpectedSuspendedAt ||
+                suspend == guest.GuestSuspendedAt.HasValue) return Changed();
+
+            guest.UpdatedAt = DateTimeOffset.UtcNow;
+            guest.GuestSuspendedAt = suspend ? guest.UpdatedAt : null;
+            await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
+                suspend ? "guest.suspended" : "guest.reinstated", "User", userId, "success", new { userId }, token);
+            await tx.CommitAsync(token);
+            return Results.NoContent();
         });
 
         // Guests of the partner directory with a customer role in Entra. Unrelated to the approvals below.
@@ -148,11 +238,11 @@ internal static class CustomerSignInAdminRoutes
             if (!Admin(http)) return Denied();
             var candidates = await db.Users.Where(u => u.CustomerId == customerId &&
                 !db.CustomerIdentities.Any(i => i.UserId == u.Id)).OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
-                .Select(u => new { u.Id, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId }).ToListAsync(token);
+                .Select(u => new { u.Id, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId, suspendedAt = u.GuestSuspendedAt }).ToListAsync(token);
             var tenant = await db.Customers.Where(c => c.Id == customerId).Select(c => c.TenantId).SingleOrDefaultAsync(token);
             return Results.Ok(candidates.Where(u => Guid.TryParse(tenant, out var expected) &&
                 Guid.TryParse(u.HomeTenantId, out var actual) && actual == expected)
-                .Select(u => new { u.Id, u.DisplayName, u.Email, u.EntraOid }));
+                .Select(u => new { u.Id, u.DisplayName, u.Email, u.EntraOid, u.suspendedAt }));
         });
     }
 }

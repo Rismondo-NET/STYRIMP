@@ -80,8 +80,11 @@ internal static class CustomerIdentityRoutes
                     (change is IdentityChange.Approve or IdentityChange.ChangeRole ? !IdentityStates.IsAssignable(input.Role) : input.Role != null) ||
                     input.GuestId != null && change != IdentityChange.Approve)
                     return message(400, "Check the current state, role and guest selection and try again.");
-                return await http.Identities().ChangeAsync(customerId, identityId, actor.UserId, expected, change, input.Role, input.GuestId, token, input.ExpectedRevision)
-                    ? Results.NoContent() : message(409, "This change is no longer available. Reload the request and check its status.");
+                var service = http.Identities();
+                return await service.ChangeAsync(customerId, identityId, actor.UserId, expected, change, input.Role, input.GuestId, token, input.ExpectedRevision)
+                    ? Results.NoContent() : service.SuspendedGuestLink
+                        ? message(409, "This guest is suspended. Reinstate the guest first or approve without linking a guest.")
+                        : message(409, "This change is no longer available. Reload the request and check its status.");
             });
         }
     }

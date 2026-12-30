@@ -46,7 +46,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
   const guest = guests.data?.find(g => g.id === guestId)
   const needsGuest = approving && !person.userId && kind === "guest"
   const valid = (!assigning || role && role !== person.role) && (!approving || person.userId || kind) &&
-    (!needsGuest || (guest && !guests.isError && !guests.isFetching))
+    (!needsGuest || (guest && !guest.suspendedAt && !guests.isError && !guests.isFetching))
   const previousGuest = person.wasGuest && !person.guestBlocked
   const name = person.displayName || person.email || person.objectId
   function reset() {
@@ -78,7 +78,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
       setNotice(result.ok ? `Decision saved. Current access: ${now}.`
         : current.revision !== person.revision
           ? `Another decision changed this request from ${person.status} · ${roleLabel(person)} to ${now}. Review it before trying again.`
-          : `This action is unavailable. Current access: ${now}. Check the customer status, guest and request limits.`)
+          : (await result.json().catch(() => null))?.message ?? `This action is unavailable. Current access: ${now}. Check the customer status, guest and request limits.`)
     } catch {
       setUncertain(true)
       setNotice("Could not confirm the decision. Reload the page to check access before trying again.")
@@ -123,8 +123,8 @@ export default function Review({ footer, person, request, settings, refresh, bus
             ? <p role="status">Loading guests…</p> : !guests.data.length ? <p>No unlinked guests found for this customer.</p>
             : <><p>Email is only a hint. Verify the guest’s identity separately before transferring access.</p>
               <select className="ui-input" aria-label="Existing guest" value={guestId} onChange={e => setGuestId(e.target.value)}>
-                <option value="">Choose a guest</option>{guests.data.map(g => <option key={g.id} value={g.id}>{g.displayName} · {g.email} · {g.entraOid}</option>)}
-              </select>{guest && <p>Guest object ID · {guest.entraOid}</p>}</>)}
+                <option value="">Choose a guest</option>{guests.data.map(g => <option key={g.id} value={g.id} disabled={!!g.suspendedAt}>{g.suspendedAt && "Suspended · "}{g.displayName} · {g.email} · {g.entraOid}</option>)}
+              </select>{guests.data.some(g => g.suspendedAt) && <p>Reinstate a suspended guest before linking, or choose New person to approve without a link.</p>}{guest && <p>Guest object ID · {guest.entraOid}</p>}</>)}
         </fieldset>}
         {approving && person.userId && <p>This request is already linked to the previous {person.wasGuest ? "guest" : "customer"} account.</p>}
         {approving && (needsGuest || previousGuest) && <p className="notice-banner notice-banner-warning">Approval blocks guest sign-in. A guest who is also partner staff loses staff access until you return them to guest sign-in.</p>}

@@ -2,6 +2,13 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.13 · 30.12.2026
+
+### New
+
+- **Compare seats between two months.** **Licenses > Subscriptions > Compare months** shows the seats per product, before and after. Customers see it in their portal too. STYRIMP keeps the last complete sync of each month for 24 months, starting with this version, and needs no additional Microsoft calls. A reading that is not complete says so instead of showing a change.
+- **Suspend one guest.** In **Settings > Customer sign-in**, choose the number of guests beside a customer. Open a guest to suspend or reinstate them. Suspension stops their next request, even in an open session. Everyone else keeps their access. Nothing changes in Entra.
+
 ## 0.4.12 · 30.12.2026
 
 ### New

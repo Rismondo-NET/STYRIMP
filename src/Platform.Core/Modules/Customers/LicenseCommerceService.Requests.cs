@@ -244,8 +244,10 @@ public sealed partial class LicenseCommerceService
         var customerMailQueued = false;
         if (next is ("approved" or "rejected" or "executed") && !metadata.PartnerCreated && creator?.CustomerId == customerId)
         {
+            var guests = dbContext.GuestUsers();
             var address = await dbContext.Users
                 .Where(u => u.Id == action.CreatedByUserId && u.CustomerId == customerId &&
+                    (u.GuestSuspendedAt == null || !guests.Any(g => g.Id == u.Id)) &&
                     dbContext.NotificationSettings.Any(s => s.CustomerEnabled))
                 .Select(u => u.ContactEmail).SingleOrDefaultAsync(cancellationToken);
             if (NotificationAddress.IsValid(address))

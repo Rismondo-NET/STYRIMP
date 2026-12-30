@@ -34,7 +34,7 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
 
 - GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
   customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
-  `approved`, `pending`, `guests` (people who still sign in through the partner directory) and nullable `oldestPendingAt`. The two attention routes also supply
+  `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. The two attention routes also supply
   `oldestPendingAt` per customer only to administrators (otherwise null).
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
@@ -49,8 +49,25 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
   and ID order. Pass the last item's UTC `requestedAt` and `id` as `before` and `beforeId` for the
   next page. Each item adds `customerId`, `customer` (name), `tenantId`, `wasGuest` and `revision`
   to the per-customer identity fields below.
+- GET `/guests` accepts optional `customerId`, `search` (up to 256 characters across name, email, object ID and customer),
+  `state` (`all`, `active` or `suspended`), `sort` (`displayName`, `customer`, `email`, `entraOid` or `state`),
+  `direction` (`asc` or `desc`) and `cursor`. Defaults are all guests by display name ascending.
+  Invalid or repeated filters (including an empty or invalid customer ID), unknown query parameters,
+  searches over 256 characters and expired or mismatched cursors return 400. A signed-in user without `Partner.Admin` receives 403.
+  Returns up to 50 `items`, the filtered `total`, `counts` for all three states before the state filter,
+  and `nextCursor` (null at the end). Keep the same filters and order for the next page.
+  Each item has `id`, `customerId`, `customer`, `customerStatus`, `paused`, `displayName`, `email`, `entraOid`
+  and nullable UTC `suspendedAt`. Active means the guest has no individual suspension. Customer restrictions still apply.
+- POST `/{customerId}/guests/{userId}` with `expectedSuspendedAt` (the exact timestamp or null)
+  and `suspended` (boolean) returns 204. Missing fields, malformed JSON, incorrect types or a non-UTC timestamp
+  return 400 with a `message`. A signed-in user without `Partner.Admin` receives 403.
+  A stale decision, changed customer link or transfer to customer sign-in
+  returns 409. Only reinstatement requires an active customer without a recovery pause.
+  Activity records `guest.suspended` or `guest.reinstated`. Suspension refuses sign-in and the next request with 403
+  regardless of token roles. The refusal reason is `guest_suspended`. No Entra account or open request changes.
 - GET `/{customerId}/guests` lists unlinked users belonging to that customer and home tenant
-  with `id`, `displayName`, `email` and `entraOid`. Email does not establish a match.
+  with `id`, `displayName`, `email`, `entraOid` and nullable `suspendedAt`. Email does not establish a match.
+  Linking a suspended guest returns 409. Approval without linking leaves the guest suspended.
 
 The following customer and per-customer identity routes return 404 without a complete customer app.
 Each request uses the saved pair or, if absent, the installation pair. An unreadable customer file
@@ -107,7 +124,7 @@ unavailable change returns 409. Reload the list before trying again.
 | `return-to-guest` | Approved | Requires a linked, blocked guest |
 
 The existing customer detail and role routes use the approved sign-in role for these people. A role
-change there expects Approved. Returning to guest sign-in restores the previous guest role workflow.
+change there expects Approved. Returning to guest sign-in restores the previous guest role workflow. Any guest suspension still applies.
 
 ## Request context and role model
 
@@ -1002,6 +1019,42 @@ All three apply the same Azure visibility as the full subscription list.
   `isAzurePlan` and include the summed `quantity` and subscription `count`. The name supports
   legacy offers without a SKU variant.
 
+### Compare monthly subscription seats
+
+- `GET /api/v1/admin/customers/{customerId}/licenses/subscriptions/seat-comparison` requires Partner.Admin.
+- `GET /api/v1/customers/{customerId}/licenses/subscriptions/seat-comparison` requires customer scope and Licenses access (Customer.Viewer, Customer.LicenseManager or Customer.Admin).
+
+Both read local history with `Cache-Control: no-store`. Omit the query to select the two
+latest available months. Supply both `?from=2026-03&to=2026-04` to select a different pair.
+Invalid, unavailable or unordered months and extra parameters return 400.
+
+The response contains `months` (ascending YYYY-MM), `before` and `after` readings, `rows`
+and a nullable `note` when the last successful sync could not save history. With one month
+only `after` is set. Without history both readings are null and the rows are empty.
+A reading contains `month`, `readAt` (UTC), `soFar` for the current Vienna month and
+`early` for a past reading more than three calendar days before month end.
+
+Each row contains `skuKey` (product and original SKU separated by a colon for partners, null for customers), `name`, `before`,
+`after` and `delta` (after minus before). Each side has `state` and `quantity`.
+Active subscriptions of one SKU are summed across terms. Azure plans and usage-based
+offers are excluded. A measured count is `present`, including zero. A missing active SKU
+in a complete read is `absent` with zero seats only if every active seat product was identified.
+Otherwise the missing SKU is unknown. Missing readings or quantities give
+`unknown` with null quantity and delta. Each unidentified active product gets its own
+row with a null key and both sides unknown.
+
+The latest complete eligible subscription sync in each Vienna month replaces that
+month's reading. Failed, superseded or duplicate-ID reads preserve previous history.
+The comparison covers 24 months, from the current Vienna month back through the preceding
+23 months. Future and unreadable months are omitted. On insertion, the previous reading
+within that window sets the retention cutoff 22 months before its month. Without such a
+reading, pruning waits. Later months are never deleted by an earlier sync.
+A stored timestamp more than an hour ahead of database time can be corrected by a new sync.
+A difference of more than an hour between the application and database clocks prevents
+a history write and leaves the existing readings intact. History starts with the first
+successful reading after installation or upgrade. These figures describe active seats
+at the displayed times and cannot establish billed charges.
+
 ### Seats available for reduction
 
 - `GET /api/v1/customers/{customerId}/licenses/subscriptions/{subscriptionId}/reducible-seats` requires customer scope and the licenses module.
@@ -1230,7 +1283,7 @@ when customer sign-in is disabled.
   `recordApplied`, `needsCheck`, `unmatched`, `total`, `revision` and `customers`.
   Each paused customer includes its ID, name, tenant ID, status, sign-in setting,
   allowed and disabled modules, people with roles and guest restrictions, guest
-  accounts and a `fingerprint`. Guest roles come from Entra at sign-in.
+  accounts with nullable `suspendedAt` and a `fingerprint`. Guest roles come from Entra at sign-in.
 - `GET /status` returns only `{ accessPaused }` for Overview, independently of other
   alerts. A null value means the state could not be checked.
 - `POST /check` with `{ revision, fingerprints: [] }` when `needsCheck` is true

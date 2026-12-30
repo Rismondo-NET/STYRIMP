@@ -67,6 +67,29 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await wait('document.querySelector(".modal-card")')
     assert.ok(await evaluate('!document.querySelector("dialog[open] article")'))
   }
+  await resize(690)
+  for (const [mode, theme] of [["ready", "light"], ["ready", "dark"], ["stale", "dark"], ["save-failed", "light"]]) {
+    await visit("customer-sign-in/guests?customerId=cust-1&mode=" + mode)
+    await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
+    await wait(`document.documentElement.dataset.theme === "${theme}"`)
+    await wait('document.querySelectorAll("tbody tr").length === 3')
+    await click("tbody button[aria-haspopup=dialog]")
+    for (const action of mode === "ready" ? ["Suspend guest", "Reinstate guest"] : ["Suspend guest"]) {
+      await wait(button(action))
+      await evaluate(`{ const b = ${button(action)}; b.focus(); b.click() }`)
+      await wait('document.querySelector(".modal-card")')
+      assert.ok(await evaluate('document.querySelector(".modal-card").innerText.includes("Entra")'))
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth && [...document.querySelectorAll(".modal-card,.modal-footer,.modal-content")].every(e => e.scrollWidth <= e.clientWidth + 1)'))
+      assert.ok(await evaluate('document.querySelector(".modal-card").innerText.includes("guest-000")'))
+      await click(".modal-footer button:last-child")
+      await wait('!document.querySelector(".modal-card") && document.querySelector("dialog[open] .notice-banner")')
+      await wait('document.activeElement?.innerText === "' + (mode === "save-failed" || action === "Reinstate guest" ? "Suspend guest" : "Reinstate guest") + '"')
+      const expected = mode === "stale" ? "Guest access changed" : mode === "save-failed" ? "Could not confirm" :
+        action === "Suspend guest" ? "Guest suspended." : "Guest reinstated."
+      assert.ok(await evaluate(`document.querySelector("dialog[open]").innerText.includes("${expected}")`))
+      assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'), 3)
+    }
+  }
   // A refused change is an alert, and the focus never gets lost behind the closed dialog.
   await visit("customer-sign-in?mode=stale")
   await wait('document.querySelector("label input[role=switch]")')

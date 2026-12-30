@@ -4,14 +4,17 @@ Use this guide in the **partner directory**. The aim is to let customer guests
 use STYRIMP with multifactor authentication (MFA), block other resources in
 that directory and block legacy sign-in even to STYRIMP.
 
-**STYRIMP does not check or change these settings today.** **Settings > Customer sign-in** shows how many guests
-still use this sign-in. For them STYRIMP checks the customer, the role and the modules on every request. It cannot
-tell what else they can open in your directory. This guide follows
+**STYRIMP does not check or change these directory settings.** **Settings > Customer sign-in** lists guests
+and shows which are suspended. On every request STYRIMP checks the guest’s individual suspension,
+customer status, role and modules. It cannot tell what else they can open in your directory. This guide follows
 Microsoft documentation. No live tenant was used. While **Settings > Customer sign-in > New guests**
 is on, a first sign-in can already activate customer access. Turn it on only
 while you add guests. Use a test customer with no real data.
 
 ## Before you start
+
+Without Entra ID P1 or a plan that includes it, you can enable security defaults for MFA and
+protection against legacy sign-in. Security defaults cannot restrict guests to STYRIMP.
 
 - Check your [Conditional Access licence](https://learn.microsoft.com/en-us/entra/identity/conditional-access/overview) (Entra ID P1 or a plan that includes it)
   and [external user billing](https://learn.microsoft.com/en-us/entra/external-id/external-identities-pricing). Check [active and eligible directory roles](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/view-assignments).
@@ -35,7 +38,7 @@ while you add guests. Use a test customer with no real data.
    the old gap temporarily. **Customize behavior** keeps it for selected policies.
    The switch applies to the **whole tenant** and takes effect at once.
    Review the impact on other apps before changing this. Proceed only with
-   **Enable enforcement**. Record who checked it and when. Repeat every 90 days.
+   **Enable enforcement**. Record who checked it and when. Check again after policy or settings changes.
 2. Check **Conditional Access > Settings (Preview) > Global exclusions**.
    [Account onboarding and recovery (Preview)](https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-require-identity-verification) can exempt those requests
    from **all** policies targeting All resources across the tenant. User action
@@ -221,18 +224,21 @@ and results. Recheck after changes.
 
 ## End access or roll back
 
-To end access, [disable the guest and revoke sessions](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access) in Entra.
-**Revoke sessions** does not end access that an application already has. An open
-STYRIMP session can keep working until its access token expires, usually
-within 60 to 90 minutes. STYRIMP cannot suspend a single user. If access must
-end at once, suspend the customer in STYRIMP. This blocks **all** users of
-that customer immediately.
+To stop one guest in STYRIMP, open **Settings > Customer sign-in**, choose the guest count
+beside the customer, check the guest’s object ID and confirm **Suspend guest**. Even an open
+session stops at the next request. Device operations the guest already started continue.
+The customer and everyone else keep their access.
+**Reinstate guest** lifts only that suspension. The customer must be active and outside recovery.
+
+Suspending a guest here leaves their Entra account and access to other resources unchanged.
+To end directory access, [disable the guest and revoke sessions](https://learn.microsoft.com/en-us/entra/identity/users/users-revoke-access) in Entra.
+**Revoke sessions** does not end access that an application already has.
 Remove the app assignment and remaining grants. Keep the block in place until
 access has ended. Check existing sessions as well as a fresh sign-in.
 
 To undo the pilot:
 
-1. Turn off **New guests**, suspend the test customer in STYRIMP and disable the test guest. Verify that
+1. Turn off **New guests**, suspend the test guest in STYRIMP and disable that guest in Entra. Verify that
    access has stopped.
 2. Check **every** member of the portal guest group. Continue only when the group
    has no enabled member. Otherwise turning off the block opens the partner

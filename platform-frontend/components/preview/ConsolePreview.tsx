@@ -3,6 +3,7 @@
 import { useMemo, useState, type ComponentProps } from "react"
 import { useSearchParams } from "next/navigation"
 import { subscriptionPreview } from "./subscription-pages"
+import { seatPreview } from "./seat-comparison"
 import { azureBillingUrl } from "@/lib/azure-costs"
 import AzureWorkspace from "@/components/azure/AzureWorkspace"
 import { azureInventory, commercePreview, previewRights } from "./commerce-request"
@@ -43,6 +44,7 @@ function PreviewAzure(props: ComponentProps<typeof AzureWorkspace>) {
 export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { page: string; mode?: string; mixedBasket: boolean }) {
   const searchParams = useSearchParams()
   const state = searchParams.get("state")
+  const previewComparison = useMemo(() => seatPreview(state), [state])
   const [sendSubscriptions] = useState(subscriptionPreview)
   const [clientSecrets] = useState(() => buildClientSecretsFixture(state))
   const [clientSecretsRequest] = useState(() => createClientSecretsFixtureRequest(clientSecrets, state))
@@ -173,6 +175,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   return <PortalShell preview attention={attention} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
     {isLicenses ?
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
+        previewComparison={previewComparison}
         previewSender={state === "paged" ? sendSubscriptions : undefined}
         subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : previewSubscriptions} canManageActions={canOrder}
         preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}

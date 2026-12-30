@@ -65,6 +65,46 @@ public sealed class CustomerMailTests : IAsyncLifetime
         return (admin, customer);
     }
 
+    [Fact]
+    public async Task Suspension_stops_waiting_mail_and_new_decision_mail_without_closing_requests()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        var path = $"{Actions(customer, true)}/{id}/decision";
+        await Post(admin, path, new { decision = "approve", note = "Approved" });
+        var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token));
+        (await admin.PostAsJsonAsync($"/api/v1/admin/customer-sign-in/{user.CustomerId}/guests/{user.Id}",
+            new { suspended = true, expectedSuspendedAt = (string?)null }, Token)).EnsureSuccessStatusCode();
+        await Post(admin, path, new { decision = "complete", note = "Completed" });
+        var sender = new Sender();
+        await Run(sender);
+        Assert.Empty(sender.Messages);
+        Assert.Equal("failed", await host.UseDatabaseAsync(db => db.NotificationOutbox.Select(d => d.Status).SingleAsync(Token)));
+    }
+
+    [Fact]
+    public async Task A_mail_claim_waits_for_a_suspension_before_checking_the_guest()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        await Post(admin, $"{Actions(customer, true)}/{id}/decision", new { decision = "approve", note = "Approved" });
+        var sender = new Sender();
+        var pending = await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE customer_id = {customer.Customer.Id} FOR NO KEY UPDATE", Token);
+            var job = Run(sender);
+            await GuestSuspensionTests.WaitForLock(db, job);
+            (await db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token)).GuestSuspendedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(Token);
+            await tx.CommitAsync(Token);
+            return job;
+        });
+        await pending;
+        Assert.Empty(sender.Messages);
+        Assert.Equal("failed", await host.UseDatabaseAsync(db => db.NotificationOutbox.Select(d => d.Status).SingleAsync(Token)));
+    }
+
     private sealed class Sender(MailResult result = MailResult.Accepted) : INotificationSender
     {
         public ConcurrentQueue<(string Address, NotificationMessage Message)> Messages { get; } = [];

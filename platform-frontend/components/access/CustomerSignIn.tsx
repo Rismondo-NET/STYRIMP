@@ -43,6 +43,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
   const app = secrets?.credentials.find(row => row.key === "CUSTOMER_PORTAL_CLIENT_SECRET")
   const tenants = new Map(customers.map(c => [c.id, c.tenantId]))
   const links = buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview })
+  const guestLink = (customerId?: string) => buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview, customerId }).guests
   const { data, error, refetch } = useSettings(request)
   const [selected, select] = useState<SignInCustomer>()
   const [guests, setGuests] = useState<boolean>()
@@ -84,8 +85,8 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
     }
   }
   // Guests of a suspended or paused customer are refused.
-  const withGuests = data?.customers.filter(c => c.guests && c.status === "active" && !c.paused) ?? []
-  const guestCount = withGuests.reduce((sum, c) => sum + c.guests, 0)
+  const withGuests = data?.customers.filter(c => c.guests > c.suspendedGuests && c.status === "active" && !c.paused) ?? []
+  const guestCount = withGuests.reduce((sum, c) => sum + c.guests - c.suspendedGuests, 0)
   const configured = data?.configured && app?.configured && !app.unreadable
   const state = (c: SignInCustomer) => c.status !== "active" ? "Suspended" : c.paused ? "Paused" : c.enabled ? "On" : "Off"
   const affected = selected && selected.status === "active" && !selected.paused && data?.configured ? selected.approved : 0
@@ -119,6 +120,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       </section>
       <section className={styles.panel}>
         <h2>Guest access</h2>
+        <p><a className="summary-link" href={guestLink()}>Review guests</a> to suspend or reinstate one person in STYRIMP. This does not change access to anything else in your directory.</p>
         <label className={styles.toggle}>
           <span>New guests<small id="new-guests-hint">{data.newGuests
             ? "A guest of your directory with a customer role in Entra gets access at the first sign-in, without approval here."
@@ -151,13 +153,14 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
               checked={c.enabled} onChange={() => select(c)} /> },
           { key: "pending", label: "Pending", width: 135, min: 100, max: 250, text: c => String(c.pending), sort: c => c.pending },
           { key: "approved", label: "Approved", width: 145, min: 110, max: 250, text: c => String(c.approved), sort: c => c.approved },
-          { key: "guests", label: "Guests", width: 120, min: 90, max: 250, text: c => String(c.guests), sort: c => c.guests },
+          { key: "guests", label: "Guests", width: 120, min: 90, max: 250, text: c => String(c.guests), sort: c => c.guests,
+            cell: c => <a className="summary-link" href={guestLink(c.id)} aria-label={`Review guests of ${c.name}`}>{c.guests}{c.suspendedGuests > 0 && ` · ${c.suspendedGuests} suspended`}</a> },
         ]}
         details={c => {
           const consent = configured && consentAddress(tenants.get(c.id), app?.clientId)
           return <>
             <p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
-            <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved · {c.guests} through guest sign-in</p>
+            <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved · <a className="summary-link" href={guestLink(c.id)}>{c.guests} guests ({c.suspendedGuests} suspended)</a></p>
             {configured && (consent ? <>
               <p>Administrator consent link{!c.enabled && ". Turn on sign-in before sending this link."}</p>
               <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label={`consent link for ${c.name}`} /></div>
@@ -182,7 +185,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
           {busy ? "Saving setting…" : guests ? "Turn on new guests" : "Turn off new guests"}
         </Button>
       </>}>
-      <p>Guests who already have access keep it. To remove a guest, take away the role in Entra.</p>
+      <p>Guests who already have access keep it. To suspend one person in STYRIMP, choose Review guests.</p>
     </Modal>}
     {selected && <Modal title={`Turn ${selected.enabled ? "off" : "on"} sign-in for ${selected.name}?`}
       description={selected.enabled ? `${affected} ${affected === 1 ? "person loses" : "people lose"} customer access. New requests stop.`

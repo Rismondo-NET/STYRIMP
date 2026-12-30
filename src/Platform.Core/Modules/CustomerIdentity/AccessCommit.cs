@@ -24,6 +24,8 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
         || db.ChangeTracker.Entries<Customer>().Any(e => e.State is EntityState.Added or EntityState.Deleted ||
             e.State == EntityState.Modified && (e.Property(c => c.Status).IsModified || e.Property(c => c.AllowedModules).IsModified ||
             e.Property(c => c.DisabledModules).IsModified || e.Property(c => c.PortalSignInEnabled).IsModified))
+        || db.ChangeTracker.Entries<User>().Any(e => e.State is EntityState.Added or EntityState.Deleted
+            ? e.Entity.GuestSuspendedAt != null : e.Property(u => u.GuestSuspendedAt).IsModified)
         // Counted, so that an older backup cannot quietly turn the switch on again.
         || db.ChangeTracker.Entries<AccessState>().Any(e => e.State == EntityState.Modified && e.Property(s => s.NewGuests).IsModified);
 
