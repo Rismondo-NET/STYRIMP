@@ -1064,7 +1064,8 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
             self.env.write_text(self.env.read_text().replace(self.old, old) +
                                 f"AZURE_AD_CLIENT_ID='{app}'\nAZURE_AD_TENANT_ID='{tenant}'\n")
             before = self.env.read_bytes()
-            for data in ("", event(app, tenant, 8), event(tenant, tenant, 1), event(app, app, 1),
+            marker = event(app, tenant, 1).replace("confirmed", "cutover")
+            for data in ("", marker, event(app, tenant, 8), event(tenant, tenant, 1), event(app, app, 1),
                          event(app, tenant, -1), "DROP TABLE pg_temp.audit_events;\n"):
                 fixture.write_text(setup + data)
                 self.trace.write_text("")
@@ -1083,6 +1084,12 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
                 self.assertFalse(self.journal.exists())
                 self.assertFalse((self.private / "operation").exists())
                 self.assertNotRegex(self.trace.read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
+        # A development build of the cutover version is held too.
+        fixture.write_text(setup)
+        (self.source / "VERSION").write_text("0.4.20-dev.abc1234")
+        result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True, env=environment, text=True, timeout=30)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        (self.source / "VERSION").write_text("0.4.20")
         fixture.write_text(setup + event(app, tenant, 1))
         self.invoke(PROOF_FIXTURE=str(fixture))
         self.assert_version("0.4.20")
