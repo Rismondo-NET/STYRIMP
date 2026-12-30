@@ -19,6 +19,7 @@ const columns: Column<Person>[] = [
   { key: "status", label: "Status", width: 130, min: 100, max: 250, sortable: false, text: p => p.status,
     cell: p => <Badge variant={p.status === "Approved" ? "success" : p.status === "Pending" ? "pending" : "neutral"}>{p.status}</Badge> },
   { key: "role", label: "Role", width: 165, min: 105, max: 350, sortable: false, text: roleLabel },
+  { key: "changes", label: "Change requests", width: 140, min: 110, max: 280, sortable: false, text: p => p.mayRequestChanges ? "May request" : "No" },
   { key: "requested", label: "Requested (Vienna)", width: 185, min: 130, max: 280, sortable: false, text: p => formatDateTime(p.requestedAt) },
   { key: "last", label: "Last sign-in (Vienna)", width: 190, min: 130, max: 280, sortable: false, text: p => formatDateTime(p.lastSignInAt, "Never") },
 ]

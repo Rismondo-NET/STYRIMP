@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { consentAddress, availableActions, guestChange } from "./access-requests.ts"
+import { consentAddress, availableActions, assignment, guestChange } from "./access-requests.ts"
 import { accessAttention } from "./overview-attention.ts"
 
 test("guest changes keep the precise suspension time and only reopening requires an active customer", () => {
@@ -58,4 +58,16 @@ test("the web proxy applies settings protection to the list, switches and decisi
     "customers/example/identities/identity/approve", "customers/example/identities/identity/return-to-guest"]) {
     assert.equal(settingsLimit("https://example.test/api/v1/admin/" + path), 4096)
   }
+})
+
+test("the right to request changes is sent explicitly and can change without a new role", () => {
+  const person = { role: "Customer.Viewer", mayRequestChanges: false }
+  assert.deepEqual(assignment(person, "approve", "", undefined), { role: "", mayRequestChanges: false, valid: false })
+  assert.deepEqual(assignment(person, "approve", "Customer.Viewer", true), { role: "Customer.Viewer", mayRequestChanges: true, valid: true })
+  // Only the right changes: the current role is copied.
+  assert.deepEqual(assignment(person, "change-role", "", true), { role: "Customer.Viewer", mayRequestChanges: true, valid: true })
+  assert.equal(assignment(person, "change-role", "", undefined).valid, false)
+  assert.equal(assignment(person, "change-role", "Customer.Viewer", false).valid, false)
+  assert.equal(assignment({ ...person, mayRequestChanges: true }, "change-role", "Customer.Admin", undefined).mayRequestChanges, true)
+  assert.equal(assignment({ ...person, mayRequestChanges: true }, "change-role", "", false).valid, true)
 })

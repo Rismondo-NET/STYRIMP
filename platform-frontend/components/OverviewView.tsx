@@ -72,7 +72,7 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
   const actions = overview.actions.filter(item => !partnerAdmin || starting || item.href !== links.licenses)
   return <PortalShell software={software ? { id: software, partner: variant === "admin", fixture: softwareFixture,
     href: partnerAdmin ? links.customer + "#software" : undefined } : undefined}
-     allCustomers={partnerAdmin} variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
+     allCustomers={partnerAdmin} variant={variant} active="overview" me={me} licensesEnabled={data.licensesEnabled} azureEnabled={data.azureEnabled} billingEnabled={data.billingEnabled} changesEnabled={data.changesEnabled} autopilotEnabled={data.autopilotEnabled} customerId={customerId} customers={customers} attention={{ items: attention, readAt }} preview={preview}>
     <div className="overview">
       <div className="portal-page-title">
         <div><h1>Overview</h1>
