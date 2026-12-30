@@ -73,7 +73,7 @@ Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
 
-These commands use the standard folder `/opt/styrimp`. For another folder, or if an older `/opt/skye` installation exists on the same VM, put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo`, as described in [Installation and operation](INSTALL.md#start-here).
+These commands use the standard folder `/opt/styrimp`. For another folder, or if two installations exist on the same VM, put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo`, as described in [Installation and operation](INSTALL.md#start-here).
 
 ## 4. Sign in
 
