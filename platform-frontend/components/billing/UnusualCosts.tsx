@@ -3,7 +3,7 @@
 import { TrendingUp } from "lucide-react"
 import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { count } from "@/lib/billing"
-import { amount, invoiceHref, monthLabel, noSubscription, quantity, signed, type ChangeRow } from "@/lib/partner-invoices"
+import { amount, chargeLabel, chargeWord, invoiceHref, monthLabel, noSubscription, quantity, signed, type ChangeRow } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
 
 const shownLines = 25
@@ -43,17 +43,17 @@ export default function UnusualCosts({ rows, month, kept }: { rows: ChangeRow[];
         <p className={styles.muted}>Compared with the invoices of {monthLabel(row.baseline)}, the latest month at the usual cost. Before tax.</p>
         {row.contributions.length ? <ul className={styles.changes}>{row.contributions.slice(0, shownChanges).map((c, i) => <li key={i}>
           <strong>{signed(c.delta, row.currency)}</strong>
-          <span>{c.chargeType} · {c.productId} / {c.skuId}</span>
-          <small>{c.subscriptionId || noSubscription}</small>
+          <span>{chargeLabel(c.chargeType)} · {c.productId} / {c.skuId}</span>
+          <small>{chargeWord(c.chargeType) && `${chargeWord(c.chargeType)} · `}{c.subscriptionId || noSubscription}</small>
         </li>)}</ul> : <p>No charge differs from that month.</p>}
         {row.contributions.length > shownChanges && <p className={styles.muted}>{count(row.contributions.length - shownChanges)} smaller changes are not shown.</p>}
       </> : <p>No earlier month had exactly the usual cost, so the charges are not compared one by one. The lines below are the charges of this month.</p>}
       <h3>Lines behind it</h3>
       <ul className={styles.changes}>{row.lines.slice(0, shownLines).map(line => <li key={line.invoiceNumber + line.lineNumber}>
         <strong>{amount(line.subtotal, row.currency)}</strong>
-        <span>{line.chargeType} · {line.productId} / {line.skuId}</span>
+        <span>{chargeLabel(line.chargeType)} · {line.productId} / {line.skuId}</span>
         <small><a className="summary-link" href={invoiceHref(line.invoiceNumber, "lines", { customer: row.customerId, subscription: line.subscriptionId || undefined, chargeType: line.chargeType }, kept)}>
-          Invoice {line.invoiceNumber}, line {count(line.lineNumber)}</a> · {line.subscriptionId || noSubscription}</small>
+          Invoice {line.invoiceNumber}, line {count(line.lineNumber)}</a> · {chargeWord(line.chargeType) && `${chargeWord(line.chargeType)} · `}{line.subscriptionId || noSubscription}</small>
       </li>)}</ul>
       {row.lines.length > shownLines && <p className={styles.muted}>The {count(shownLines)} largest of {count(row.lines.length)} lines are shown. Open an invoice for the rest.</p>}
     </>} />

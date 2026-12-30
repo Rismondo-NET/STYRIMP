@@ -43,6 +43,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await visit(base)
   await wait('document.querySelector("tbody button[aria-haspopup=dialog]")')
   assert.ok(await evaluate(text("Checked against Microsoft's list") + " && " + text("Not verified")))
+  assert.equal(await evaluate('[...document.querySelectorAll("table th")].some(th => th.innerText === "Comparison")'), false)
   assert.equal(await evaluate('[...document.querySelectorAll("table th")].some(th => th.innerText === "Amount" && th.querySelector("button"))'), false)
   await evaluate('document.head.appendChild(document.createElement("style")).textContent = "nextjs-portal { display: none } * { transition: none !important }"')
   await fits("list")
@@ -56,6 +57,9 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await key("Escape", 27)
   await wait('!document.querySelector("dialog[open]")')
 
+  // Import one invoice stands directly left of Check now.
+  assert.deepEqual(await evaluate('(() => { const all = [...document.querySelectorAll("button")]; const i = all.findIndex(b => b.innerText === "Import one invoice"); return [all[i + 1]?.innerText, all[i].nextElementSibling === all[i + 1]] })()'), ["Check now", true])
+
   // Import one invoice: a plain refusal at the field, then close with the keyboard.
   await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Import one invoice").click()')
   await wait('document.querySelector("[role=dialog] input")')
@@ -65,21 +69,36 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await key("Escape", 27)
   await wait('!document.querySelector("[role=dialog]")')
 
-  // One invoice: 50 lines to a page, filters as links, the export beside the heading.
+  // One invoice: 50 lines load with the page, the next 50 near the bottom, filters as a form, the export beside the heading.
   const invoice = base + "&invoice=INV-FIC-202611A"
+  const rows = 'document.querySelectorAll("table tbody tr").length'
+  const toEnd = 'window.scrollTo(0, document.body.scrollHeight)'
   await visit(invoice)
-  await wait(text("1–50 of 120 lines · Page 1 of 3"))
-  assert.equal(await evaluate('document.querySelectorAll("table tbody tr").length'), 50)
-  assert.equal(await evaluate('document.querySelector("a[rel=next]").getAttribute("href")'), "?tab=invoices&invoice=INV-FIC-202611A&page=2")
+  await wait(text("50 of 120 lines loaded"))
+  assert.equal(await evaluate(rows), 50)
+  assert.equal(await evaluate('document.querySelectorAll("a[rel=next], a[rel=prev]").length'), 0)
+  assert.equal(await evaluate('[...document.querySelectorAll("button")].some(b => b.innerText.startsWith("Load ") && b.innerText.endsWith(" more lines"))'), false)
   assert.equal(await evaluate('document.querySelector("a[download]").innerText'), "Export CSV")
   assert.ok(await evaluate(text("Unknown customer")))
+  assert.ok(await evaluate('[...document.querySelectorAll("tbody tr td:nth-child(3)")].some(td => td.innerText.startsWith("Billing period charge") && td.innerText.includes("cycleCharge"))'))
+  assert.ok(await evaluate('[...document.querySelectorAll("tbody tr td:nth-child(3)")].some(td => td.innerText.startsWith("FictionalSurcharge"))'))
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("select[name=chargeType] option")].slice(0, 2).map(o => o.innerText)'), ["All charges", "Billing period charge"])
+  await evaluate(toEnd)
+  await wait(text("100 of 120 lines loaded"))
+  assert.equal(await evaluate(rows), 100)
+  await evaluate(toEnd)
+  await wait(text("120 of 120 lines loaded") + " && " + text("End of lines."))
+  assert.equal(await evaluate(rows), 120)
+  assert.equal(await evaluate("document.scrollingElement.scrollTop > 0"), true, "the position stays where it was")
   await fits("lines")
-  await visit(invoice + "&page=3&chargeType=cancel")
+  await visit(invoice + "&chargeType=convert")
   await wait(text("No lines match these filters"))
-  await visit(invoice + "&chargeType=cancel")
-  await wait(text("matching lines"))
-  assert.equal(await evaluate('[...document.querySelectorAll("tbody tr td:nth-child(3)")].every(td => td.innerText.startsWith("cancel"))'), true)
-  assert.match(await evaluate('document.querySelector("a[download]").getAttribute("href")'), /csv\?chargeType=cancel$/)
+  assert.equal(await evaluate('document.querySelector("select[name=chargeType]").value'), "convert")
+  await visit(invoice + "&chargeType=cancelImmediate")
+  await wait(text("matching lines loaded"))
+  assert.equal(await evaluate('[...document.querySelectorAll("tbody tr td:nth-child(3)")].every(td => td.innerText.startsWith("Cancellation") && td.innerText.includes("cancelImmediate"))'), true)
+  assert.equal(await evaluate('document.querySelector("select[name=chargeType]").value'), "cancelImmediate")
+  assert.match(await evaluate('document.querySelector("a[download]").getAttribute("href")'), /csv\?chargeType=cancelImmediate$/)
 
   // The comparison: Cannot be checked is neutral, never a warning, and a difference carries no accusation.
   await visit(invoice + "&part=comparison")
@@ -101,7 +120,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").click()')
   await wait('document.querySelector("dialog[open]")?.innerText.includes("Lines behind it")')
   assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("The 25 largest of 32 lines are shown")'))
-  assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("cancel · FICT-P3 / 2")'))
+  assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("Cancellation") && document.querySelector("dialog[open]").innerText.includes("Cancellation · FICT-P3 / 2") && document.querySelector("dialog[open]").innerText.includes("cancelImmediate")'))
   await key("Escape", 27)
   await visit(base + "&view=unusual&month=2026-11-01&state=incomplete")
   await wait(text("Not enough data to compare 11.2026 yet"))

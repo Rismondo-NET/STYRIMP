@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  apiFilters, changeRows, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
+  apiFilters, changeRows, chargeLabel, chargeOptions, chargeWord, checkRows, closedMonths, comparisonCounts, csvPath, customerName, importRequest, invoiceHref, invoiceState,
   lineFilters, nameIndex, signed, tabHref, validMonth, validNumber,
 } from "./partner-invoices.ts"
 
@@ -28,28 +28,50 @@ test("closed months come from the invoices, are never the running month and stop
 })
 
 test("line filters keep only what the API accepts and a mistyped address shows every line", () => {
-  assert.deepEqual(lineFilters({}), { page: 1, customer: undefined, tenant: undefined, subscription: undefined, chargeType: undefined })
-  assert.equal(lineFilters({ page: "3" }).page, 3)
-  for (const page of ["0", "-1", "1.5", "x", "15001"]) assert.equal(lineFilters({ page }).page, 1, page)
+  assert.deepEqual(lineFilters({}), { customer: undefined, tenant: undefined, subscription: undefined, chargeType: undefined })
+  assert.equal("page" in lineFilters({ page: "3" }), false)
   assert.equal(lineFilters({ customer: "cust-1", tenant: "x" }).customer, undefined)
   assert.equal(lineFilters({ customer, tenant }).tenant, tenant)
   assert.equal(lineFilters({ chargeType: "  cyclecharge " }).chargeType, "cyclecharge")
   assert.equal(lineFilters({ subscription: "a\nb" }).subscription, undefined)
 })
 
-test("filters travel in the names of the API and the export ignores the page", () => {
-  const filters = { page: 3, customer, tenant, subscription: "sub 1", chargeType: "new" }
-  assert.equal(apiFilters(filters).toString(), `page=3&customerId=${customer}&tenantId=${tenant}&subscriptionId=sub+1&chargeType=new`)
-  assert.equal(apiFilters({ page: 1 }).toString(), "")
-  assert.equal(csvPath("INV-1", { page: 4, chargeType: "new" }), "/api/v1/admin/billing/partner-invoices/INV-1/csv?chargeType=new")
-  assert.equal(csvPath("INV-1", { page: 2 }), "/api/v1/admin/billing/partner-invoices/INV-1/csv")
+test("filters travel in the names of the API and the export carries no page", () => {
+  const filters = { customer, tenant, subscription: "sub 1", chargeType: "new" }
+  assert.equal(apiFilters(filters).toString(), `customerId=${customer}&tenantId=${tenant}&subscriptionId=sub+1&chargeType=new`)
+  assert.equal(apiFilters(filters, 3).toString(), `page=3&customerId=${customer}&tenantId=${tenant}&subscriptionId=sub+1&chargeType=new`)
+  assert.equal(apiFilters({}, 1).toString(), "")
+  assert.equal(csvPath("INV-1", { chargeType: "cycleCharge" }), "/api/v1/admin/billing/partner-invoices/INV-1/csv?chargeType=cycleCharge")
+  assert.equal(csvPath("INV-1", {}), "/api/v1/admin/billing/partner-invoices/INV-1/csv")
+})
+
+test("charge types read in plain words and keep Microsoft's word beside them", () => {
+  assert.equal(chargeLabel("cycleCharge"), "Billing period charge")
+  assert.equal(chargeLabel("cyclecharge"), "Billing period charge")
+  assert.equal(chargeLabel("cancelImmediate"), "Cancellation")
+  assert.equal(chargeLabel("new"), "New purchase")
+  assert.equal(chargeLabel("FictionalSurcharge"), "FictionalSurcharge")
+  assert.equal(chargeWord("cycleCharge"), "cycleCharge")
+  assert.equal(chargeWord("FictionalSurcharge"), "")
+})
+
+test("the charge type filter offers the known types, the spellings seen and the selected value", () => {
+  const options = chargeOptions(["cyclecharge", "FictionalSurcharge"], "convert")
+  const value = type => options.find(option => option.value === type)
+  assert.ok(value("cyclecharge") && !value("cycleCharge"), "the spelling seen on the lines wins")
+  assert.equal(value("renew").label, "Renewal")
+  assert.equal(value("FictionalSurcharge").label, "FictionalSurcharge")
+  assert.equal(value("convert").label, "Conversion")
+  assert.ok(value("cancelImmediate") && value("customerCredit"))
+  assert.equal(new Set(options.map(option => option.value)).size, options.length)
+  assert.ok(chargeOptions([], "other word").some(option => option.value === "other word"))
 })
 
 test("addresses keep the customer scope and the filters of the console", () => {
   assert.equal(tabHref("customerId=c1", { view: "unusual" }), "?customerId=c1&tab=invoices&view=unusual")
   assert.equal(tabHref(""), "?tab=invoices")
-  assert.equal(invoiceHref("INV-1", "lines", { page: 2, tenant, chargeType: "new" }, "customerId=c1"), `?customerId=c1&tab=invoices&invoice=INV-1&page=2&tenant=${tenant}&chargeType=new`)
-  assert.equal(invoiceHref("INV-1", "comparison", { page: 2 }), "?tab=invoices&invoice=INV-1&part=comparison")
+  assert.equal(invoiceHref("INV-1", "lines", { tenant, chargeType: "new" }, "customerId=c1"), `?customerId=c1&tab=invoices&invoice=INV-1&tenant=${tenant}&chargeType=new`)
+  assert.equal(invoiceHref("INV-1", "comparison", {}), "?tab=invoices&invoice=INV-1&part=comparison")
 })
 
 test("a manual import needs a plain number and a real date in the last 24 months", () => {

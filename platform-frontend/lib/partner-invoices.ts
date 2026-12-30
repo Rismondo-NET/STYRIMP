@@ -13,8 +13,6 @@ export type InvoiceSync = {
 export type Invoice = {
   invoiceNumber: string; currency: string; invoiceDate: string; lineCount: number
   subtotal: number; tax: number; total: number; importedAt: string; complete: boolean; matchedAmount: "total" | "subtotal" | null
-  /** Not in the list of 0.4.17. Shown when a later API adds it. */
-  comparison?: Comparison | null
 }
 export type InvoiceLine = {
   invoiceNumber: string; lineNumber: number; tenantId: string; customerId: string | null; subscriptionId: string
@@ -44,6 +42,28 @@ export type UnusualChange = {
 export type UnusualReport = { complete: boolean; reason: string; changes: UnusualChange[] }
 /** Names of customers by customer id and by tenant id (lower case), for rows the API gives only identifiers for. */
 export type Names = ReadonlyMap<string, string>
+
+/** Microsoft's charge types in plain words, by lower-case value. Any other word is shown as Microsoft wrote it. */
+const chargeLabels: Record<string, string> = {
+  new: "New purchase", renew: "Renewal", cyclecharge: "Billing period charge", addquantity: "Quantity added",
+  removequantity: "Quantity removed", movequantity: "Quantity moved", cancelimmediate: "Cancellation", convert: "Conversion",
+  customercredit: "Credit to customer", extendterm: "Trial extended",
+}
+/** The spelling in Microsoft's documentation, which the filter sends when no line shows another one. */
+const chargeSpelling = ["new", "renew", "cycleCharge", "addQuantity", "removeQuantity", "moveQuantity", "cancelImmediate", "convert", "customerCredit", "extendTerm"]
+export const chargeLabel = (type: string) => chargeLabels[type.toLowerCase()] ?? type
+/** Microsoft's own word, when the plain words differ from it. */
+export const chargeWord = (type: string) => chargeLabel(type) === type ? "" : type
+
+/** What the filter offers: every known type, and every other word on the lines read so far. The value is the exact one the API compares. */
+export function chargeOptions(seen: readonly string[], selected?: string) {
+  const options = new Map<string, string>()
+  for (const type of seen) options.set(type.toLowerCase(), type)
+  for (const type of chargeSpelling) if (!options.has(type.toLowerCase())) options.set(type.toLowerCase(), type)
+  if (selected && ![...options.values()].includes(selected)) options.set(selected.toLowerCase() + "\u0000", selected)
+  return [...options.values()].map(value => ({ value, label: chargeLabel(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label, "en"))
+}
 
 export const comparisonLabels: Record<Comparison, string> = { match: "Matches", difference: "Difference", cannotCheck: "Cannot be checked" }
 export const comparisonBadges = { match: "success", difference: "info", cannotCheck: "neutral" } as const
@@ -89,26 +109,24 @@ export function closedMonths(list: readonly Pick<Invoice, "invoiceDate">[], now 
 /** What the address of the invoices tab may carry. */
 export type InvoiceQuery = {
   customerId?: string | string[]; tab?: string; view?: string; month?: string; invoice?: string; part?: string
-  page?: string; customer?: string; tenant?: string; subscription?: string; chargeType?: string
+  customer?: string; tenant?: string; subscription?: string; chargeType?: string
 }
-export type LineFilters = { page: number; customer?: string; tenant?: string; subscription?: string; chargeType?: string }
+export type LineFilters = { customer?: string; tenant?: string; subscription?: string; chargeType?: string }
 
 /** Reads what a page address may carry. Anything else is dropped, so a mistyped link shows all lines. */
-export function lineFilters(query: { page?: string; customer?: string; tenant?: string; subscription?: string; chargeType?: string }): LineFilters {
-  const page = Number(query.page)
+export function lineFilters(query: { customer?: string; tenant?: string; subscription?: string; chargeType?: string }): LineFilters {
   const text = (value: string | undefined, max: number) => value && value.length <= max && !/[\u0000-\u001f]/.test(value) ? value : undefined
   return {
-    page: Number.isInteger(page) && page >= 1 && page <= 15000 ? page : 1,
     customer: query.customer && uuid.test(query.customer) ? query.customer : undefined,
     tenant: query.tenant && uuid.test(query.tenant) ? query.tenant : undefined,
     subscription: text(query.subscription, 200), chargeType: text(query.chargeType?.trim(), 80),
   }
 }
 
-/** The filters in the names of the API. The page is left out when it is 1 and `all` is false. */
-export function apiFilters(filters: LineFilters, withPage = true) {
+/** The filters in the names of the API, with a page after the first when one is asked for. */
+export function apiFilters(filters: LineFilters, page = 1) {
   const query = new URLSearchParams()
-  if (withPage && filters.page > 1) query.set("page", String(filters.page))
+  if (page > 1) query.set("page", String(page))
   if (filters.customer) query.set("customerId", filters.customer)
   if (filters.tenant) query.set("tenantId", filters.tenant)
   if (filters.subscription) query.set("subscriptionId", filters.subscription)
@@ -123,7 +141,6 @@ export function invoiceHref(number: string, part: "lines" | "comparison", filter
   query.set("invoice", number)
   if (part === "comparison") query.set("part", part)
   else {
-    if (filters.page && filters.page > 1) query.set("page", String(filters.page))
     if (filters.customer) query.set("customer", filters.customer)
     if (filters.tenant) query.set("tenant", filters.tenant)
     if (filters.subscription) query.set("subscription", filters.subscription)
@@ -137,7 +154,7 @@ export const tabHref = (kept: string, extra: Record<string, string> = {}) =>
   "?" + new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(kept)), tab: "invoices", ...extra })
 
 export const csvPath = (number: string, filters: LineFilters) => {
-  const query = apiFilters(filters, false).toString()
+  const query = apiFilters(filters).toString()
   return `${invoices}/${encodeURIComponent(number)}/csv${query ? "?" + query : ""}`
 }
 

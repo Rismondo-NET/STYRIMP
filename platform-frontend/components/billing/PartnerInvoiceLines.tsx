@@ -1,21 +1,29 @@
-import { Input } from "@/components/ui/input"
+"use client"
+
+import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useInfiniteQuery } from "@tanstack/react-query"
+import { Button } from "@/components/ui/button"
 import { Table, TableWrap } from "@/components/ui/table"
-import { count, date } from "@/lib/billing"
+import { count, date, request } from "@/lib/billing"
 import {
-  amount, customerName, invoiceHref, noSubscription, price, quantity, type InvoiceLine, type InvoicePage, type LineFilters, type Names,
+  amount, apiFilters, chargeLabel, chargeOptions, chargeWord, customerName, invoiceHref, noSubscription, price, quantity,
+  type InvoiceLine, type InvoicePage, type LineFilters, type Names,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
 
 const pageSize = 50
+const never = () => () => {}
 const period = ({ chargeStart, chargeEnd }: InvoiceLine) =>
   chargeStart && chargeEnd ? `${date(chargeStart)} – ${date(chargeEnd)}` : chargeStart || chargeEnd ? date((chargeStart || chargeEnd)!) : "—"
 
 function LineRow({ line, currency, names }: { line: InvoiceLine; currency: string; names: Names }) {
   const credit = line.subtotal < 0 || line.creditReason
+  const word = chargeWord(line.chargeType)
   return <tr>
     <td>{customerName(names, line.customerId, line.tenantId)}<small>{line.subscriptionId || noSubscription}</small></td>
     <td data-label="Product">{line.productName || line.productId || "—"}<small>{line.skuName || line.skuId}</small></td>
-    <td data-label="Charge type">{line.chargeType}
+    <td data-label="Charge type">{chargeLabel(line.chargeType)}
+      {word && <small>{word}</small>}
       <small>Line {count(line.lineNumber)}</small>
       {line.creditReason && <small>{line.creditReason}</small>}
       {line.adjustment && <small>Adjusted</small>}
@@ -30,19 +38,47 @@ function LineRow({ line, currency, names }: { line: InvoiceLine; currency: strin
   </tr>
 }
 
-/** Lines of one invoice, 50 to a page. Filtering and paging are links and a form, so they work with the keyboard and without scripts. */
-export default function PartnerInvoiceLines({ data, filters, names, directory, kept, hidden }: {
+/**
+ * Lines of one invoice. The first 50 come with the page, the next 50 load near the bottom.
+ * A filter is a form that opens the page again, so the list never mixes two filters.
+ */
+export default function PartnerInvoiceLines({ data, filters, names, directory, kept, hidden, fixture }: {
   data: InvoicePage; filters: LineFilters; names: Names
   /** Customers to choose from, when the list could be read. */
   directory: { id: string; name: string }[]
   kept: string; hidden: [string, string][]
+  /** All matching lines, for the preview that has no API. */
+  fixture?: InvoiceLine[]
 }) {
-  const { invoice, page, total, lines } = data
-  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const { invoice } = data
   const filtered = Boolean(filters.customer || filters.tenant || filters.subscription || filters.chargeType)
-  const known = [...new Set(lines.map(line => line.chargeType))]
-  const link = (target: number) => invoiceHref(invoice.invoiceNumber, "lines", { ...filters, page: target }, kept)
-  const first = (page - 1) * pageSize + 1
+  const end = useRef<HTMLDivElement>(null)
+  // Known only in the browser, so the server and the first render agree and show no button.
+  const observed = useSyncExternalStore(never, () => typeof IntersectionObserver !== "undefined", () => null)
+  const list = useInfiniteQuery({
+    queryKey: ["partner-invoice-lines", invoice.invoiceNumber, apiFilters(filters).toString(), Boolean(fixture)],
+    initialPageParam: 1, initialData: { pages: [data], pageParams: [1] },
+    retry: false, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchOnMount: false, gcTime: 0,
+    queryFn: async ({ pageParam, signal }): Promise<InvoicePage> => fixture
+      ? { ...data, page: pageParam, lines: fixture.slice((pageParam - 1) * pageSize, pageParam * pageSize) }
+      : request<InvoicePage>(`/partner-invoices/${encodeURIComponent(invoice.invoiceNumber)}?${apiFilters(filters, pageParam)}`, undefined, signal),
+    getNextPageParam: (last, pages) => last.lines.length > 0 && pages.reduce((sum, page) => sum + page.lines.length, 0) < last.total ? pages.length + 1 : undefined,
+  })
+  const { hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = list
+  const lines = list.data.pages.flatMap(page => page.lines)
+  const total = list.data.pages.at(-1)!.total
+  useEffect(() => {
+    if (observed !== true || !end.current || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        void fetchNextPage()
+      }
+    }, { rootMargin: "400px" })
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [observed, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError, lines.length])
+
   return <section className={styles.lines} aria-label="Invoice lines">
     <form method="get" className={`billing-row ${styles.filters}`}>
       {hidden.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
@@ -52,9 +88,12 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
           {directory.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
         </select>
       </label>}
-      <label><span className="field-label">Charge type (exact)</span>
-        <Input name="chargeType" list="charge-types" defaultValue={filters.chargeType ?? ""} autoComplete="off" spellCheck={false} />
-        <datalist id="charge-types">{known.map(type => <option key={type} value={type} />)}</datalist>
+      <label><span className="field-label">Charge type</span>
+        <select className="ui-input" name="chargeType" defaultValue={filters.chargeType ?? ""}>
+          <option value="">All charges</option>
+          {chargeOptions(lines.map(line => line.chargeType), filters.chargeType).map(option =>
+            <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
       </label>
       {filters.tenant && <input type="hidden" name="tenant" value={filters.tenant} />}
       {filters.subscription && <input type="hidden" name="subscription" value={filters.subscription} />}
@@ -65,24 +104,22 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
       {filters.tenant && <>Customer {customerName(names, undefined, filters.tenant)}. </>}
       {filters.subscription && <>Subscription {filters.subscription}.</>}
     </p>}
-    <p role="status" className={styles.count}>
-      {total ? `${count(first)}–${count(first + lines.length - 1)} of ${count(total)} ${filtered ? "matching " : ""}lines · Page ${count(page)} of ${count(pages)}`
-        : "0 lines"}
-    </p>
     {lines.length ? <TableWrap><Table aria-label={`Lines of invoice ${invoice.invoiceNumber}`}>
       <thead><tr><th>Customer</th><th>Product</th><th>Charge type</th><th>Charge period</th><th className="billing-number">Quantity</th>
         <th className="billing-number">Unit price</th><th className="billing-number">Subtotal</th><th className="billing-number">Tax</th><th className="billing-number">Total</th></tr></thead>
       <tbody>{lines.map(line => <LineRow key={line.lineNumber} line={line} currency={invoice.currency} names={names} />)}</tbody>
     </Table></TableWrap> : <div className="empty-panel">
       <strong>{filtered ? "No lines match these filters" : "This invoice has no lines"}</strong>
-      <p>{filtered ? "Clear the filters to see every line. A charge type must match exactly." : "Import the invoice again with Check now."}</p>
+      <p>{filtered ? "Clear the filters to see every line." : "Import the invoice again with Check now."}</p>
     </div>}
-    {pages > 1 && <nav className={styles.pager} aria-label="Pages">
-      {page > 1 ? <a className="ui-button ui-button-outline ui-button-size-default" rel="prev" href={link(page - 1)}>Previous page</a>
-        : <span className="ui-button ui-button-outline ui-button-size-default" aria-disabled="true">Previous page</span>}
-      {page < pages ? <a className="ui-button ui-button-outline ui-button-size-default" rel="next" href={link(page + 1)}>Next page</a>
-        : <span className="ui-button ui-button-outline ui-button-size-default" aria-disabled="true">Next page</span>}
-    </nav>}
+    <div ref={end} role="status" className={styles.more}>
+      {total > 0 && <>{count(lines.length)} of {count(total)} {filtered ? "matching " : ""}lines loaded. </>}
+      {isFetchingNextPage ? "Loading more lines..." : !hasNextPage && lines.length > 0 && !isFetchNextPageError ? "End of lines." : null}
+    </div>
+    {isFetchNextPageError && <div role="alert" className={styles.retry}>The next lines could not be loaded.{" "}
+      <Button variant="outline" onClick={() => void fetchNextPage()}>Retry loading lines</Button></div>}
+    {observed === false && hasNextPage && !isFetchNextPageError && <Button variant="outline" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+      Load {count(Math.min(pageSize, total - lines.length))} more lines</Button>}
     <p className="billing-note">Amounts are in {invoice.currency}, the currency of this invoice. A unit price is in the pricing currency of its line.</p>
   </section>
 }

@@ -11,9 +11,9 @@
 .filters { align-items: end; }
 .filters :global(.ui-input) { width: 220px; max-width: 100%; }
 .filters select { width: 220px; }
-.count { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.pager { display: flex; gap: var(--space-3); flex-wrap: wrap; }
-.pager [aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.more { color: var(--muted-foreground); font-variant-numeric: tabular-nums; min-height: 24px; }
+.retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .changes { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
 .changes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }
 .changes strong { grid-column: 2; grid-row: 1; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -21,7 +21,7 @@
 .changes small { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--font-size-label); }
 @media (max-width: 700px) {
   .filters :global(.ui-input), .filters select { width: 100%; }
-  .pager > * { flex: 1 1 140px; justify-content: center; }
-  .pager :global(.ui-button), .setup :global(.ui-button) { min-height: 44px; }
+  .actions { margin-left: 0; }
+  .retry :global(.ui-button), .setup :global(.ui-button) { min-height: 44px; }
   .form :global(.ui-input) { min-height: 44px; }
 }

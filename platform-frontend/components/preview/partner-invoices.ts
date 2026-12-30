@@ -28,7 +28,7 @@ export const invoiceList: Invoice[] = [
 ].sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate))
 
 const products = [["Fictional Nimbus Suite", "Standard", "FICT-P1"], ["Fictional Finch Studio", "Premium", "FICT-P2"], ["Fictional Cirrus Archive", "Basic", "FICT-P3"]]
-const types = ["new", "renew", "cyclecharge", "cyclecharge", "cancel", "cyclecharge"]
+const types = ["new", "renew", "cycleCharge", "cyclecharge", "cancelImmediate", "cycleCharge", "addQuantity", "FictionalSurcharge"]
 const lineCount = 120
 const sampleLines: InvoiceLine[] = Array.from({ length: lineCount }, (_, i) => {
   const customer = i % 11 === 10 ? null : customers[i % 3]
@@ -36,7 +36,7 @@ const sampleLines: InvoiceLine[] = Array.from({ length: lineCount }, (_, i) => {
   const chargeType = types[i % types.length]
   const quantity = 5 + (i % 7) * 5
   const unit = [11.25, 22.5, 6.1234][i % 3]
-  const subtotal = Math.round((chargeType === "cancel" ? -1 : 1) * quantity * unit * 100) / 100
+  const subtotal = Math.round((chargeType === "cancelImmediate" ? -1 : 1) * quantity * unit * 100) / 100
   return {
     invoiceNumber: sampleNumber, lineNumber: i + 1, tenantId: customer?.tenantId ?? unknownTenant, customerId: customer?.id ?? null,
     subscriptionId: i % 17 === 16 ? "" : subscription(customer ? customers.indexOf(customer) + 1 : 9, i % 4),
@@ -44,19 +44,23 @@ const sampleLines: InvoiceLine[] = Array.from({ length: lineCount }, (_, i) => {
     subtotal, tax: Math.round(subtotal * 0.2 * 100) / 100, total: Math.round(subtotal * 1.2 * 100) / 100,
     chargeStart: "2026-11-01", chargeEnd: i % 5 === 0 ? "2026-11-30" : "2026-11-30", subscriptionStart: "2026-01-01", subscriptionEnd: "2026-12-31",
     term: "P1Y", billingFrequency: "monthly", orderDate: "2026-01-01T09:00:00Z",
-    creditReason: chargeType === "cancel" ? "Cancelled within the grace period" : "", pricingCurrency: i % 13 === 12 ? "USD" : "EUR",
+    creditReason: chargeType === "cancelImmediate" ? "Cancelled within the grace period" : "", pricingCurrency: i % 13 === 12 ? "USD" : "EUR",
     exchangeRate: 1, adjustment: i % 29 === 28 ? "adjusted" : "",
   }
 })
+
+function matching(number: string, filters: ReturnType<typeof lineFilters>) {
+  return number !== sampleNumber ? [] : sampleLines.filter(line => (!filters.customer || line.customerId === filters.customer) &&
+    (!filters.tenant || line.tenantId === filters.tenant) && (!filters.subscription || line.subscriptionId === filters.subscription) &&
+    (!filters.chargeType || line.chargeType === filters.chargeType))
+}
 
 export function invoicePage(number: string, query: InvoiceQuery): { data: InvoicePage | null; error: string | null } {
   const invoice = invoiceList.find(item => item.invoiceNumber === number)
   if (!invoice) return { data: null, error: "Invoice not found. Refresh the invoice list." }
   const filters = lineFilters(query)
-  const rows = number !== sampleNumber ? [] : sampleLines.filter(line => (!filters.customer || line.customerId === filters.customer) &&
-    (!filters.tenant || line.tenantId === filters.tenant) && (!filters.subscription || line.subscriptionId === filters.subscription) &&
-    (!filters.chargeType || line.chargeType === filters.chargeType))
-  return { data: { invoice, page: filters.page, total: rows.length, lines: rows.slice((filters.page - 1) * 50, filters.page * 50) }, error: null }
+  const rows = matching(number, filters)
+  return { data: { invoice, page: 1, total: rows.length, lines: rows.slice(0, 50) }, error: null }
 }
 
 const check = (customer: number, n: number, result: SubscriptionCheck["result"], billed: number | null, expected: number | null, reason: string): SubscriptionCheck => ({
@@ -85,7 +89,7 @@ export const sampleComparison: Reconciliation = {
 }
 
 const lines = (customer: number, size: number): UnusualChange["lines"] => Array.from({ length: size }, (_, i) => ({
-  invoiceNumber: sampleNumber, lineNumber: i + 1, chargeType: i === 0 ? "new" : "cyclecharge", subtotal: Math.round((900 - i * 17) * 100) / 100,
+  invoiceNumber: sampleNumber, lineNumber: i + 1, chargeType: i === 0 ? "new" : i === 2 ? "cancelImmediate" : "cycleCharge", subtotal: Math.round((900 - i * 17) * 100) / 100,
   subscriptionId: subscription(customer, i % 3), productId: products[i % 3][2], skuId: `${i % 3}`,
 }))
 const changes: UnusualChange[] = [
@@ -94,8 +98,8 @@ const changes: UnusualChange[] = [
     seats: { current: 62, median: 40, delta: 22, reason: "22 more seats than the usual 40." }, baseline: "2026-09-01",
     contributions: [
       { subscriptionId: subscription(1, 1), productId: "FICT-P1", skuId: "0", chargeType: "new", delta: 1325 },
-      { subscriptionId: subscription(1, 2), productId: "FICT-P2", skuId: "1", chargeType: "cyclecharge", delta: 360 },
-      { subscriptionId: subscription(1, 0), productId: "FICT-P3", skuId: "2", chargeType: "cancel", delta: -45 },
+      { subscriptionId: subscription(1, 2), productId: "FICT-P2", skuId: "1", chargeType: "cycleCharge", delta: 360 },
+      { subscriptionId: subscription(1, 0), productId: "FICT-P3", skuId: "2", chargeType: "cancelImmediate", delta: -45 },
     ], lines: lines(1, 32) },
   { customerId: customers[1].id, tenantId: customers[1].tenantId, currency: "EUR",
     cost: { current: 880, median: 410, delta: 470, reason: "Costs are 115 % and 470,00 EUR above the median of the three months before." },
@@ -137,7 +141,7 @@ export function previewView(query: InvoiceQuery & { state?: string }): PartnerIn
   if (query.invoice) return { view: "invoice", number: query.invoice, part: query.part === "comparison" ? "comparison" : "lines", filters: lineFilters(query),
     page: invoicePage(query.invoice, query), comparison: query.invoice === sampleNumber ? { data: sampleComparison, error: null }
       : { data: { ...sampleComparison, invoiceNumber: query.invoice, result: "cannotCheck", customers: [] }, error: null },
-    sync: null, invoices: { data: null, error: null }, ...common }
+    sync: null, invoices: { data: null, error: null }, fixture: matching(query.invoice, lineFilters(query)), ...common }
   const base = { sync: syncFixture(query.state), invoices: { data: list, error: null }, ...common }
   if (query.view !== "unusual") return { view: "invoices", ...base }
   const monthsClosed = closedMonths(list, new Date("2026-12-30T09:00:00Z"))

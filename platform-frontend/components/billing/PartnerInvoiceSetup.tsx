@@ -108,8 +108,10 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     <div className={costs.row}>
       <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}
         onChange={toggle} disabled={busy} />Import Microsoft invoices daily</label>
-      <Button variant="outline" onClick={() => setImporting(true)} disabled={!status.enabled || working || Boolean(waitingUntil)}>Import one invoice</Button>
-      <Button onClick={check} disabled={!status.enabled || working || Boolean(waitingUntil)}>Check now</Button>
+      <div className={styles.actions}>
+        <Button variant="outline" onClick={() => setImporting(true)} disabled={!status.enabled || working || Boolean(waitingUntil)}>Import one invoice</Button>
+        <Button onClick={check} disabled={!status.enabled || working || Boolean(waitingUntil)}>Check now</Button>
+      </div>
     </div>
     {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
     {notice && !error && <p role="status" className="notice-banner notice-banner-success">{notice}</p>}

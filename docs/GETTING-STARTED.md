@@ -262,10 +262,12 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 ## Microsoft partner invoices
 
 This optional import is for partner administrators reviewing Microsoft's charges
-to the partner. It never issues customer invoices. It starts off. Use the
-[partner invoice API](API.md#microsoft-partner-invoices) to enable it separately
-from Azure costs. Background jobs must run. The integration app needs the same
-Graph PartnerBilling.Read.All consent as [Azure costs](AZURE-COSTS.md).
+to the partner. It never issues customer invoices. It starts off. Enable it
+separately from Azure costs under **Billing > Microsoft invoices**, as described
+in [Microsoft invoices](PARTNER-INVOICES.md), or with the
+[partner invoice API](API.md#microsoft-partner-invoices). Background jobs must run.
+The integration app needs the same Graph PartnerBilling.Read.All consent as
+[Azure costs](AZURE-COSTS.md).
 
 STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)
 daily and works through the current UTC issue month and 23 previous months,

@@ -8,7 +8,7 @@ import PartnerInvoiceSetup from "./PartnerInvoiceSetup"
 import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
 import {
-  changeRows, checkRows, comparisonCounts, csvPath, invoiceHref, invoiceState, monthLabel, nameIndex, tabHref,
+  apiFilters, changeRows, checkRows, comparisonCounts, csvPath, invoiceHref, invoiceState, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
 } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
@@ -24,7 +24,7 @@ export type PartnerInvoiceView = {
   /** Fixture comparisons by invoice number. Only the preview has them. */
   comparisons?: Record<string, Reconciliation>
 } & ({ view: "invoices" } | { view: "unusual"; months: string[]; month: string | null; unusual: Loaded<UnusualReport> }
-  | { view: "invoice"; number: string; part: "lines" | "comparison"; filters: LineFilters; page: Loaded<InvoicePage>; comparison: Loaded<Reconciliation> | null }
+  | { view: "invoice"; number: string; part: "lines" | "comparison"; filters: LineFilters; page: Loaded<InvoicePage>; comparison: Loaded<Reconciliation> | null; fixture?: InvoiceLine[] }
 )
 export type { InvoiceLine }
 
@@ -47,7 +47,7 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
   const { number, part, filters, page, comparison } = props
   const invoice = page.data?.invoice ?? null
   const names = nameIndex(props.directory)
-  const csv = !invoice ? undefined : csvPath(number, part === "lines" ? filters : { page: 1 })
+  const csv = !invoice ? undefined : csvPath(number, part === "lines" ? filters : {})
   return <>
     <a className="summary-link" href={tabHref(kept)}>All Microsoft invoices</a>
     <Heading number={number} invoice={invoice} csv={csv} />
@@ -57,7 +57,7 @@ function Invoices({ props, kept }: { props: PartnerInvoiceView & { view: "invoic
         {tab("Lines", invoiceHref(number, "lines", {}, kept), part === "lines")}
         {tab("Comparison", invoiceHref(number, "comparison", {}, kept), part === "comparison")}
       </nav>
-      {part === "lines" ? <PartnerInvoiceLines data={page.data} filters={filters} names={names} kept={kept} directory={props.directory}
+      {part === "lines" ? <PartnerInvoiceLines key={number + apiFilters(filters)} data={page.data} filters={filters} fixture={props.fixture} names={names} kept={kept} directory={props.directory}
         hidden={[...new URLSearchParams(kept)].concat([["tab", "invoices"], ["invoice", number]])} />
         : !comparison?.data ? failed("The comparison") : <Comparison number={number} report={comparison.data} names={names} kept={kept} />}
     </>}
@@ -123,8 +123,8 @@ export default function PartnerInvoicesPage(props: PartnerInvoiceView) {
 
 function FirstRun({ sync }: { sync: InvoiceSync | null }) {
   const [title, text] = !sync ? ["Invoices cannot be shown yet", "The import status could not be read. Reload the page to try again."]
-    : !sync.enabled ? ["No Microsoft invoices yet", "Switch on Import Microsoft invoices daily above. The first run reads the last 24 months, a few invoices at a time, so the history fills in over the next days. Or import one invoice by number."]
+    : !sync.enabled ? ["No Microsoft invoices yet", "Switch on Import Microsoft invoices daily above. The first run reads the last 24 months, one invoice at a time, so the history fills in over several hours or days. Or import one invoice by number."]
       : sync.state === "failed" ? ["Nothing imported yet", "The last check did not succeed. Read the message above, fix what it names and choose Check now. You can also import one invoice by number."]
-        : ["The first import is under way", "Invoices appear here as they arrive. The last 24 months are read a few at a time, so the history fills in over the next days."]
+        : ["The first import is under way", "Invoices appear here as they arrive. The last 24 months are read one invoice at a time, so the history fills in over several hours or days."]
   return <div className="empty-panel"><strong>{title}</strong><p>{text}</p></div>
 }
