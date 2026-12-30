@@ -195,6 +195,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </div>
         {replacement === "prepared" && <p>Replacement checked. The current app is still in use.</p>}
         {replacement === "active" && <p>The previous app is available. Verify access before finishing the replacement.</p>}
+        {credential.replacement?.originalUnreadable && <p className="field-error-text">The original credential file cannot be read. Restore it from a backup before clearing this replacement.</p>}
         {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
         {customer && ready && <p>Administrator consent in each customer directory · Not verified</p>}
         {partner && ready && <p>Device write permissions · Not verified</p>}
@@ -233,7 +234,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </div>}
         {action === "check" ? <p>STYRIMP contacts Microsoft to request a token with the current secret. This does not change settings or test permissions. <a className="summary-link" href={guideSection(selected.key, "check-that-it-works")} target="_blank" rel="noreferrer">How to verify access</a></p> : action === "installation" && selected.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
           ? <p>{selected.unreadable ? `The saved app cannot be read and will be deleted. Staff and Partner Center secrets stay unchanged. ${selected.installationAvailable ? "Customer sign-in then uses the installation values." : "Set the app up again afterwards."}`
-            : selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app. A different client ID ends customer sessions and requires consent again." : "Customers will no longer be able to sign in with their own organisation. Their approvals and roles will stay in place."}</p>
+            : selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app. If the client ID differs, use Replace app instead." : "Customers will no longer be able to sign in with their own organisation. Their approvals and roles will stay in place."}</p>
           : action === "installation" ? <p>STYRIMP will check the installation secret with Microsoft first. If it works, the saved secret will be removed. This leaves both credentials in Entra unchanged.</p> : <div>
           <label className="field-label" htmlFor={`${selected.key}-expiry`}>Expiry date</label>
           <Input id={`${selected.key}-expiry`} name="expiry" type="text" placeholder="DD.MM.YYYY" required disabled={formDisabled}

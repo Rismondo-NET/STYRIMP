@@ -1,4 +1,6 @@
+using Platform.Core.Infrastructure;
 using Platform.Core.Services;
+using Platform.Devices.Modules.Autopilot;
 
 namespace Platform.API.Services;
 
@@ -20,14 +22,14 @@ public static class ClientSecretCommand
                 Console.WriteLine("The encrypted client secrets can be read.");
                 return 0;
             }
-            if (args.Length < 5 || args[0] != "--client-secrets" || args[1] is not ("replace" or "clear" or "back" or "force-back" or "discard" or "finish" or "switch" or "prepare" or "review"))
+            if (args.Length < 5 || args[0] != "--client-secrets" || args[1] is not ("replace" or "clear" or "clear-app" or "back" or "force-back" or "discard" or "finish" or "switch" or "prepare" or "review"))
             {
                 throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
             }
             var command = args[1];
             var key = args[2];
-            var app = command is not ("replace" or "clear");
-            if (app) ClientSecretRotationService.EnsureReplaceable(key);
+            var app = command is not ("replace" or "clear" or "clear-app");
+            if (app || command == "clear-app") ClientSecretRotationService.EnsureReplaceable(key);
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 3; index < args.Length; index += 2)
             {
@@ -62,13 +64,16 @@ public static class ClientSecretCommand
             {
                 var revision = needsReview ? reviewed : (await service.GetMetadataAsync(cancellation.Token))
                     .Credentials.Single(c => c.Key == key).Revision!.Value;
+                if (command == "force-back") await ReportRecoveryAsync(services);
                 var result = await service.ChangeAppAsync(key, command, revision, null, cancellation.Token,
                     clientId, value, expires, reason.Trim());
                 if (result.Impact is { } impact)
                 {
                     Console.WriteLine(key == ClientSecretKeys.Customer
                         ? $"Sign-in enabled for {impact.Customers} customers. Approved people: {impact.Approved}. Everyone must sign in again. Get consent again in every directory."
-                        : $"Customers: {impact.Customers}. Blocking device operations: {impact.DeviceOperations}. Syncs, device changes, costs and invoices use the selected app. Write rights are not verified.");
+                        : $"Customers: {impact.Customers}. Syncs, device changes, costs and invoices use the selected app. Write rights are not verified.");
+                    if (key == ClientSecretKeys.PartnerCenter)
+                        ReportDevices(impact.DeviceOperations, impact.UnknownDeviceOperations);
                     Console.WriteLine($"Use --revision {result.Metadata.Credentials.Single(c => c.Key == key).Revision:D} for the next step.");
                 }
             }
@@ -77,13 +82,15 @@ public static class ClientSecretCommand
                 if (options.ContainsKey("--expires-at")) throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
                 await ChangeApp();
             }
-            else if (command == "clear")
+            else if (command is "clear" or "clear-app")
             {
                 if (options.ContainsKey("--expires-at"))
                 {
                     throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
                 }
-                await service.ClearAsync(key, reason.Trim(), cancellation.Token);
+                await ReportRecoveryAsync(services);
+                if (command == "clear-app") await service.ClearAppAsync(key, reason.Trim(), cancellation.Token);
+                else await service.ClearAsync(key, reason.Trim(), cancellation.Token);
             }
             else
             {
@@ -140,8 +147,33 @@ public static class ClientSecretCommand
         }
     }
 
+    private static void ReportDevices(int? running, int? unknown)
+    {
+        Console.WriteLine($"Running device operations: {running}. Device operations with an unknown result: {unknown}.");
+        if (unknown > 0)
+            Console.WriteLine("Unknown results do not block the switch. Keep the previous app until you have checked those devices in Partner Center.");
+    }
+
+    private static async Task ReportRecoveryAsync(IServiceProvider services)
+    {
+        // Recovery must remain available even if a device table is busy or counts cannot be read.
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var scope = services.CreateScope();
+            var counts = await DeviceOperationReader.CountForSwitchAsync(
+                scope.ServiceProvider.GetRequiredService<PlatformDbContext>(), timeout.Token);
+            ReportDevices(counts.Running, counts.Unknown);
+            if (counts.Running > 0) Console.WriteLine("Recovery will proceed. Check running operations in Partner Center.");
+        }
+        catch
+        {
+            Console.WriteLine("Device counts are unavailable. Recovery will proceed. Check devices in Partner Center.");
+        }
+    }
+
     private static string RedactIds(string text) => System.Text.RegularExpressions.Regex.Replace(text,
         @"(?i)[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}", "[ID]");
 
-    private static string Usage() => "Usage: --client-secrets replace KEY [--client-id GUID] --expires-at ISO-UTC --reason REASON (secret via stdin), or --client-secrets clear KEY|apps|all --reason REASON. For app changes see client-secrets.sh --help.";
+    private static string Usage() => "Usage: --client-secrets replace KEY [--client-id GUID] --expires-at ISO-UTC --reason REASON (secret via stdin), --client-secrets clear-app KEY --reason REASON, or --client-secrets clear KEY|apps|all --reason REASON. For app changes see client-secrets.sh --help.";
 }

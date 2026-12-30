@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 
 namespace Platform.Devices.Modules.Autopilot;
 
@@ -159,6 +160,15 @@ public sealed partial class DeviceOperationJob
             try
             {
                 response = await send();
+            }
+            catch (ClientSecretException ex) when (!token.IsCancellationRequested)
+            {
+                // A credential read or revision change cannot have sent a device request.
+                // Release the reserved attempt even if it was the last one.
+                var check = CheckBeforeWrite(state.Step);
+                state.WriteAttempts[check]--;
+                state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+                return await CheckpointAsync(check);
             }
             catch (PartnerCenterAuthorizationException ex) when (!token.IsCancellationRequested)
             {

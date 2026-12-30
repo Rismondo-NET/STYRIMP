@@ -71,7 +71,7 @@ public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCen
         customer.AllowedModules.Contains("autopilot") && customer.ProviderId() == provider;
 
     private static bool ReadFailure(Exception ex, CancellationToken token) => !token.IsCancellationRequested &&
-        (PartnerCenterFailure.Is(ex, token) || ex is TimeoutException or OperationCanceledException or IOException);
+        (PartnerCenterFailure.Is(ex, token) || ex is ClientSecretException or TimeoutException or OperationCanceledException or IOException);
 
     private async Task<DateTimeOffset?> UploadAsync(AutopilotBatch batch, Customer customer, AutopilotDevice[] rows, CancellationToken token)
     {

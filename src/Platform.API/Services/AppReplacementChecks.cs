@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Platform.API.Routes;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -36,6 +37,11 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
             if (impact.Costs == true || impact.Invoices == true)
                 await validator.AcquireAsync(key, value, clientId, true, timeout.Token);
         }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_VALIDATION_FAILED")
+        {
+            throw new ClientSecretException(ex.Code,
+                "Microsoft rejected the app credentials. Check the tenant, client ID and secret value, then try again.", ex.StatusCode);
+        }
         catch (ClientSecretException) { throw; }
         catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
         {
@@ -61,9 +67,12 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
                     "A device operation is running. Wait until it has finished, then switch again.", 409);
             return transaction;
         }
-        catch
+        catch (Exception ex)
         {
             await transaction.DisposeAsync();
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+                throw new ClientSecretException("APP_DEVICES_BUSY",
+                    "Device activity is being updated. Nothing changed. Try again shortly.", 409);
             throw;
         }
     }

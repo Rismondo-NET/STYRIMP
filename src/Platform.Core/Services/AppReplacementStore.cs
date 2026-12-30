@@ -3,7 +3,7 @@ using System.Text;
 namespace Platform.Core.Services;
 
 public sealed record AppReplacementStatus(string State, Guid? PreparedId = null, DateTimeOffset? PreparedExpiry = null,
-    Guid? PreviousId = null, DateTimeOffset? PreparedAt = null);
+    Guid? PreviousId = null, DateTimeOffset? PreparedAt = null, bool OriginalUnreadable = false);
 
 internal sealed record AppPair(Guid ClientId, string Value, DateTimeOffset? ExpiresAt)
 {
@@ -123,8 +123,12 @@ public sealed partial class EncryptedClientSecretStore
         if (snapshot == null) return item with { Unreadable = true, Configured = false, ClientId = null, CheckedAt = null,
             ChangedAt = null, ExpiresAt = null, ExpiresSoon = false, Expired = false, Replacement = new("unreadable") };
         var app = snapshot.Apps.GetValueOrDefault(item.Key);
-        item = item with { Revision = EditRevision(original, item.Key == ClientSecretKeys.Customer, item.Unreadable, snapshot.Revision),
-            Replacement = app?.Status };
+        // Edits to a self-contained replacement do not depend on the dormant original file.
+        var revision = app?.Current == null
+            ? EditRevision(original, item.Key == ClientSecretKeys.Customer, item.Unreadable, snapshot.Revision)
+            : EditRevision(new(), item.Key == ClientSecretKeys.Customer, appsRevision: snapshot.Revision);
+        item = item with { Revision = revision,
+            Replacement = app == null ? null : app.Status with { OriginalUnreadable = item.Unreadable } };
         if (app?.ActivatedAt == null) return item;
         var pair = app.Current;
         var expiry = pair == null ? item.ExpiresAt : pair.ExpiresAt;

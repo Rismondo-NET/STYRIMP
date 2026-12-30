@@ -145,7 +145,7 @@ On the original app, as long as the old installation key exists, **Use installat
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) with a new web app from **App management**. STYRIMP requests a Partner Center token and reads one small page of customers. If Azure costs or invoices are on, it also requests a Microsoft Graph token. That alone cannot establish billing access. Device write permissions remain **Not verified**.
 
-Review the customer count, enabled syncs and device operations. A running operation blocks switching in either direction. STYRIMP checks again immediately before the switch. A removal without a recorded outcome counts as running for one hour. Older operations with an unknown result are counted but do not block. Check those devices in Partner Center before you finish the replacement.
+Review the customer count, enabled syncs and device operations. A running operation blocks switching in either direction. STYRIMP checks again immediately before the switch. An upload or removal request without a recorded outcome counts as running for one hour. Older unresolved requests, manually tracked uploads and legacy imports count as unknown and do not block. Check those devices in Partner Center before you finish the replacement.
 
 Syncs, device changes, Azure costs, invoices and directory checks use the new app. Verify a fresh license or device sync and any billing reads you use before finishing. Keep the previous app working until then.
 
@@ -169,7 +169,7 @@ You rarely need this: sign-in does not depend on this app, so **Replace secret**
 
    The script asks for the key twice without showing it. STYRIMP checks it with Microsoft before it uses it and writes an audit event.
 
-For a replacement app, use `review` then `back PARTNER_CENTER_CLIENT_SECRET` with the reported `--revision` to check and restore its previous pair. `clear PARTNER_CENTER_CLIENT_SECRET` removes a whole-app replacement first, returning to the original app and any saved key. Without a replacement it returns to the installation key. Do this only if that key still exists and has not expired. [What each clear removes](APP-MSP.md#what-each-clear-removes) lists every variant. `clear all` also removes the saved STYRIMP - Customer Portal app. [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
+For a replacement app, use `review` then `back PARTNER_CENTER_CLIENT_SECRET` with the reported `--revision` to check and restore its previous pair. `clear-app PARTNER_CENTER_CLIENT_SECRET` removes only the replacement and restores the original app and any saved key. `clear PARTNER_CENTER_CLIENT_SECRET` removes the saved key and returns to the installation key only when no replacement exists. Do this only if that key still exists and has not expired. [What each clear removes](APP-MSP.md#what-each-clear-removes) lists every variant. `clear all` also removes the saved STYRIMP - Customer Portal app. [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
 
 ## What only a live tenant can confirm
 

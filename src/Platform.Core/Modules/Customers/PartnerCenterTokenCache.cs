@@ -15,12 +15,16 @@ public sealed class PartnerCenterTokenCache : IDisposable
     public async Task<string> GetCurrentAsync(string resource, IRuntimeClientSecrets secrets,
         Func<CurrentClientSecret, Task<(string Token, DateTime ExpiresAt)>> signIn, CancellationToken token)
     {
-        var pair = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
-        var bearer = await GetAsync($"{resource}:{pair.ClientId}:{pair.Revision:D}", () => signIn(pair), token);
-        // A different API process may have published while we waited for the cache or Microsoft.
-        var latest = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
-        if (latest.Revision == pair.Revision && latest.ClientId == pair.ClientId) return bearer;
-        Remove(bearer);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var pair = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
+            var bearer = await GetAsync($"{resource}:{pair.ClientId}:{pair.Revision:D}", () => signIn(pair), token);
+            // Another process may have published while we waited for the cache or Microsoft.
+            var latest = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
+            if (latest.Revision == pair.Revision && latest.ClientId == pair.ClientId) return bearer;
+            Remove(bearer);
+        }
         throw new ClientSecretException("APP_CHANGED", "The Partner Center app changed during sign-in. Reload and try again.", 409);
     }
 

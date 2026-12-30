@@ -1167,7 +1167,7 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
 
-Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. Staff sign-in remains available if its own credentials are readable.
+Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. If only its pending journal is damaged, STYRIMP audits and discards the journal when it can read the saved file. An active replacement and its saved way back remain usable if the original file is damaged. Restore the original file before clearing a replacement. Staff sign-in remains available if its own credentials are readable.
 
 ### Recover over SSH when sign-in is unavailable
 
@@ -1193,11 +1193,17 @@ REVISION='<revision from review>'
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" back "$KEY" --revision "$REVISION" --reason "Restore previous app"
 ```
 
-If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation. Running device operations still block a Partner Center switch. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
+If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation. Running device operations block Partner Center `switch` and `back`. Unknown results do not block them. Keep the previous app until you have checked those devices in Partner Center. The recovery commands `force-back`, `clear-app` and `clear` report device counts and proceed even when work is running or counts are unavailable. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
 
 For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 
-A single-key `clear` first removes a prepared, active or finished replacement for that app, returning to its original credential including any saved secret. **Without a replacement**, it clears the saved secret as shown below. If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
+Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"
+```
+
+If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear apps --reason "Restore both original registrations"

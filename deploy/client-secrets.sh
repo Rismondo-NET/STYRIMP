@@ -13,6 +13,7 @@ Usage:
   sudo $0 prepare KEY --client-id GUID --expires-at UTC_TIMESTAMP --reason "Recovery reason"
   sudo $0 review KEY --reason "Recovery reason"
   sudo $0 switch|discard|back|force-back|finish KEY --revision GUID --reason "Recovery reason"
+  sudo $0 clear-app KEY --reason "Recovery reason"
   sudo $0 clear KEY|apps|all --reason "Recovery reason"
 
 KEY: AZURE_AD_CLIENT_SECRET, PARTNER_CENTER_CLIENT_SECRET or CUSTOMER_PORTAL_CLIENT_SECRET
@@ -20,7 +21,9 @@ For replace, only the customer app needs --client-id. Use prepare to change an a
 App changes support Partner Center and Customer Portal. Use review before switch.
 Only force-back skips the previous app check. Verify the previous app first.
 Replacement values are read silently from the terminal; never put them in arguments.
-Clear removes an app replacement first, otherwise the secret override. Clear apps preserves the original files. Clear all resets all three apps.
+clear KEY removes only the original override. Remove any replacement with clear-app KEY first.
+clear apps removes both replacements. clear all also resets all three original overrides.
+clear, clear-app and force-back report device operations and proceed even while work is running.
 EOF
 }
 
@@ -42,7 +45,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$action" in
-  prepare|review|switch|discard|back|force-back|finish)
+  prepare|review|switch|discard|back|force-back|finish|clear-app)
     case "$credential" in
       AZURE_AD_CLIENT_SECRET) die "STYRIMP - MSP cannot be replaced yet. You can still replace its secret." ;;
       PARTNER_CENTER_CLIENT_SECRET|CUSTOMER_PORTAL_CLIENT_SECRET) ;;
@@ -61,8 +64,8 @@ case "$action" in
 esac
 case "$action:$credential" in
   prepare:*|replace:CUSTOMER_PORTAL_CLIENT_SECRET|replace:AZURE_AD_CLIENT_SECRET|replace:PARTNER_CENTER_CLIENT_SECRET) [ -n "$expires_at" ] || die "A replacement expiry date is required." ;;
-  review:*|switch:*|discard:*|back:*|force-back:*|finish:*|clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:apps|clear:all) [ -z "$expires_at" ] || die "This command does not take an expiry date." ;;
-  *) die "Choose replace with an approved key, or clear with an approved key or all." ;;
+  clear-app:*|review:*|switch:*|discard:*|back:*|force-back:*|finish:*|clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:apps|clear:all) [ -z "$expires_at" ] || die "This command does not take an expiry date." ;;
+  *) die "Choose an approved command and app key. See --help for recovery options." ;;
 esac
 [ -n "$reason" ] && [ "${#reason}" -le 500 ] || die "A non-secret recovery reason of up to 500 characters is required."
 case "$reason" in *$'\n'*|*$'\r'*) die "The recovery reason must fit on one line." ;; esac

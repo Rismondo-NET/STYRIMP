@@ -816,7 +816,8 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
   is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
-  and profile assignment. The counters and deadlines survive a restart. Connection failures,
+  and profile assignment. A local credential read failure or a change of credentials during sign-in
+  leaves the write attempt available for a later inventory check and retry. The counters and deadlines survive a restart. Connection failures,
   timeouts and 5xx responses after dispatch only trigger read checks.
 
 `GET .../operations` returns `items` with the latest 20 tracked operations and any active move.
@@ -1379,9 +1380,9 @@ access shown may belong to a previous credential.
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
-Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers the original file and installation values and, for replaceable apps, the shared replacement snapshot. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
+Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers installation values and, for replaceable apps, the shared replacement snapshot. It also covers the original credential file while that file supplies the active app. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
 
-The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. `replacement.originalUnreadable` reports a damaged original file separately. An active replacement remains usable for checks, rotation, expiry corrections, going back and finishing. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 
 ### POST /api/v1/admin/client-secrets/{key}/app/{step}
 
@@ -1390,7 +1391,7 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 | Step | Effect |
 | --- | --- |
 | `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
-| `review` | Refreshes impact for a prepared change or for going back. |
+| `review` | Refreshes impact for a prepared change or for going back. Records `client_secret.reviewed` without checking credentials. |
 | `discard` | Removes the preparation. |
 | `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
 | `back` | Checks the previous pair and restores it. A failed check leaves the current pair active. Only SSH can skip this check. |
@@ -1398,9 +1399,9 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 
 Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, running `deviceOperations`, which block the switch, `unknownDeviceOperations`, which do not, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
 
-Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center switching and restoration recheck for running or unconfirmed device operations under the writer lock immediately before publication.
+Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center `switch` and `back` recheck for running device operations under the writer lock immediately before publication. Unfinished moves and automatically tracked uploads block the change. Upload and removal requests without an outcome also block it for one hour. Older unresolved requests, manual and legacy imports and unconfirmed results are reported as unknown and do not block a switch. Lock contention returns 409 and leaves the current app unchanged. SSH `force-back` and clear commands report the counts and proceed even if work is running.
 
-Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
+Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. Step messages omit client and tenant IDs. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
 
 ### POST /api/v1/admin/client-secrets/{key}/check
 
@@ -1452,7 +1453,7 @@ are refused. Success returns the same metadata as GET with a fresh revision.
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
-Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. Both use the same encrypted journal, actor and audit phases as replacement.
+Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. A different installation client ID returns 409 `APP_REPLACEMENT_REQUIRED`. Use the app replacement steps to change IDs. Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`

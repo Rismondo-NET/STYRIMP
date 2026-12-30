@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -33,6 +33,33 @@ async function publish(root, data, key) {
   const next = join(root, "next.json")
   await writeFile(next, JSON.stringify(envelope(data, key)))
   await rename(next, join(root, "client-secrets.json"))
+}
+
+const cases = new URL("../../../tests/Platform.Tests/customer-credential-cases.json", import.meta.url)
+for (const item of JSON.parse(await readFile(cases, "utf8"))) {
+  test("shared customer credential · " + item.name, async t => {
+    const { env, key, root } = await fixture(t)
+    env.AZURE_AD_CLIENT_ID = "00000000-0000-0000-0000-000000000001"
+    env.PARTNER_CENTER_CLIENT_ID = "00000000-0000-0000-0000-000000000002"
+    env.CUSTOMER_PORTAL_CLIENT_ID = item.id
+    env.CUSTOMER_PORTAL_CLIENT_SECRET = item.secret
+    const now = new Date().toISOString()
+    if (item.saved) {
+      const credentials = { CUSTOMER_PORTAL_CLIENT_SECRET: { ...item.saved, changedAt: now, expiresAt: now } }
+      const file = envelope({ revision: randomUUID(), updatedAt: now, credentials }, key, "styrimp-customer-app:v1")
+      await writeFile(join(root, "customer-app.json"), JSON.stringify(file))
+    }
+    if (item.preparedPartnerId) {
+      const prepared = { clientId: item.preparedPartnerId, value: "synthetic-partner", expiresAt: now }
+      const apps = { PARTNER_CENTER_CLIENT_SECRET: { prepared, preparedAt: now, generation: BOOTSTRAP_REVISION } }
+      const file = envelope({ revision: randomUUID(), apps }, key, "styrimp-app-replacements:v1")
+      await writeFile(join(root, "app-replacements.json"), JSON.stringify(file))
+    }
+    if (item.expected === "unreadable") return assert.rejects(readCustomerApp(env), /storage could not be read/)
+    const result = await readCustomerApp(env)
+    assert.equal(result.clientId ?? "disabled", item.expected)
+    assert.equal(result.clientSecret, item.value)
+  })
 }
 
 test("environment bootstrap is used only while no override exists", async (t) => {

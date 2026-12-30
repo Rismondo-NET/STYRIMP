@@ -95,15 +95,22 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
         db.UnfinishedOperations().CountAsync(cancellationToken);
 
     // Only running work blocks an app switch. Unknown results may never resolve, so they are reported instead.
-    // Synchronous removals have no batch: a request without an outcome counts as running for one hour.
+    // Uploads start as failed before dispatch. Their audit request covers the gap until the outcome commits.
     public static async Task<(int Running, int Unknown)> CountForSwitchAsync(PlatformDbContext db, CancellationToken token)
     {
-        var running = await db.AutopilotBatches.CountAsync(b => b.Status == "importing", token);
-        var unknown = await db.AutopilotBatches.CountAsync(b => b.Status != "importing" &&
-            db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
+        var inFlight = db.AuditEvents.Where(r => r.TargetType == "AutopilotBatch" &&
+            (r.Action == "autopilot.partner_center.devices.uploaded" || r.Action == "autopilot.partner_center.device_group.created") &&
+            r.Result == "requested" && r.CreatedAt > DateTimeOffset.UtcNow.AddHours(-1) &&
+            !db.AuditEvents.Any(f => f.Action == r.Action && f.TargetId == r.TargetId &&
+                (f.Result == "success" || f.Result == "failure"))).Select(r => r.TargetId);
+        var runningIds = db.UnfinishedOperations().Select(b => b.Id)
+            .Union(db.AutopilotBatches.Where(b => b.Status != "importing" && inFlight.Contains(b.Id)).Select(b => b.Id));
+        var running = await runningIds.CountAsync(token);
+        var unknown = await db.AutopilotBatches.CountAsync(b => !runningIds.Contains(b.Id) &&
+            (b.Status == "importing" || db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
                 d.ImportStatus == "submitted" ||
                 b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && d.GraphImportId != null &&
-                d.GraphImportId.Contains("\"Step\":\"unconfirmed\""))), token);
+                d.GraphImportId.Contains("\"Step\":\"unconfirmed\"")))), token);
         var removals = await db.Database.SqlQueryRaw<bool>("""
             SELECT bool_or(r.result = 'requested' AND r.created_at > now() - interval '1 hour') AS "Value" FROM audit_events r
             WHERE r.action = 'autopilot.partner_center.devices.removed' AND

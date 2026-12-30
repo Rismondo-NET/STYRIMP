@@ -235,7 +235,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
 ### What each clear removes
 
-`replace` is the normal recovery. For Partner Center and Customer Portal with a pending or active whole-app replacement (including a finished one), a single-key `clear` first removes that replacement and returns to the original app. The single-key rows below describe what happens without a replacement. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
+`replace` is the normal recovery. A single-key `clear` is refused while the app has a prepared, active or finished replacement. Use `clear-app` with that key to restore the original app first. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
@@ -247,6 +247,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
+| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
 | `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
 | `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 

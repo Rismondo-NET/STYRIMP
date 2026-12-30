@@ -12,6 +12,7 @@ export type AppImpact = {
 export type ClientSecretStatus = {
   replacement?: {
     state: "none" | "prepared" | "active" | "finished" | "unreadable"
+    originalUnreadable?: boolean
     preparedId?: string | null
     previousId?: string | null
     preparedExpiry?: string | null

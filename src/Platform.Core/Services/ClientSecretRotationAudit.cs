@@ -13,7 +13,7 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
         try
         {
             await auditService.WriteAsync(null, operation.UserId, Prefix + phase, "client_secret",
-                operation.Revision, phase is "success" or "checked" ? "success" : phase == "prepare" ? "prepared" : "failure",
+                operation.Revision, phase is "success" or "checked" or "reviewed" ? "success" : phase == "prepare" ? "prepared" : "failure",
                 new
                 {
                     credential = operation.Key,
