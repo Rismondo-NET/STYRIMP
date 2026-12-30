@@ -374,7 +374,11 @@ def install(args):
         if not args.non_interactive and input("Install Docker as shown? Type yes [no]: ") != "yes":
             print("Cancelled. The unfinished installation remains unchanged.")
             return
-    refused_apps = {} if retained or (JOURNAL / "retained").exists() else None
+    # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
+    refusals = JOURNAL / "refused-apps"
+    refused_apps = None
+    if retained or (JOURNAL / "retained").exists():
+        refused_apps = json.loads(refusals.read_text()) if refusals.exists() else {}
     if resume:
         if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
@@ -416,6 +420,8 @@ def install(args):
                 staging.rename(JOURNAL)
                 certificate.sync(PRIVATE)
             REMOVED.unlink()
+        if refused_apps is not None:
+            certificate.replace(refusals, json.dumps(refused_apps).encode())
         if not resume:
             excluded = []
             for path in (args.config, *(answers.get(k) for k in (q.CERT, q.PRIVATE, q.PFX))):
@@ -468,9 +474,10 @@ def install(args):
             STEP = "retained app check"
             for prefix, reason in refused_apps.items():
                 app = q.APPS[prefix][0]
-                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET")) != "active":
+                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET"), timeout=60) != "active":
                     raise Problem(f"{prefix}CLIENT_ID — {reason} Cannot verify an active replacement for {app}. "
-                                  "Restore the original registration or the matching credential volume and encryption key. "
+                                  f"If the saved ID is wrong, correct it in {ENV}. Otherwise "
+                                  "restore the original registration or the matching credential volume and encryption key. "
                                   "See docs/INSTALL.md before retrying.")
                 print(f"attention  Microsoft refused the original {app} registration. Using the saved replacement.")
         if not bundle and (JOURNAL / "retained").exists():
@@ -535,7 +542,8 @@ SQL"""
 
 
 def show_connection(url=""):
-    dates = guest.output(*shell(CONNECTION_QUERY))
+    # The metadata check starts a container. Never read another installation with the same project name.
+    dates = guest.output(*shell(CONNECTION_QUERY), timeout=60) if guest.project_matches(ROOT) else None
     if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
         print("Microsoft app status unavailable. Check the MSP switch, credential storage and database access, then run status again.")
         if url:

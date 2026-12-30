@@ -34,10 +34,10 @@ def command(root, operation, *args):
     return shlex.join([*prefix, str(Path(__file__).resolve().parent / (operation + ".sh")), *args])
 
 
-def output(*args):
+def output(*args, timeout=12):
     try:
         return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, check=True,
-                              text=True, timeout=12).stdout.strip()
+                              text=True, timeout=timeout).stdout.strip()
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
 

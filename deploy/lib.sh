@@ -374,14 +374,15 @@ staff_query() {
     -v tenant="$(env_value AZURE_AD_TENANT_ID)" -v client="$(env_value AZURE_AD_CLIENT_ID)" "$@" 2>/dev/null
 }
 
-# Inspect the installed credentials even when the API service is down. Never
-# build a missing image or mistake a newly created empty volume for the original.
+# Inspect the installed credentials even when the API service is down. The two
+# inspections come first: a missing image is never built or pulled, and a new empty
+# volume never passes for the original. Compose 2.26 has no --pull for run.
 app_metadata() {
   local image=styrimp-api
   grep -q '^STYRIMP_VERSION=' "$STYRIMP_ENV_FILE" || image=skye-api
   docker image inspect "$image:$(env_value STYRIMP_VERSION)" >/dev/null || return 1
   docker volume inspect "${STYRIMP_PROJECT}_client_secrets" >/dev/null || return 1
-  compose run --rm --no-deps --pull never -T api --client-secrets "$@" </dev/null
+  compose run --rm --no-deps -T api --client-secrets "$@" </dev/null
 }
 
 # Only versions with the strict staff check can have a replacement. Read the

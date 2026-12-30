@@ -392,6 +392,7 @@ APPS = {
     "AZURE_AD_": ("STYRIMP - MSP", "https://graph.microsoft.com/.default"),
     "PARTNER_CENTER_": ("STYRIMP - Partner Center", "https://api.partnercenter.microsoft.com/.default"),
 }
+SECRET_REFUSALS = [refusal for refusal in REFUSALS.values() if refusal[0] == "CLIENT_SECRET"]
 CONSENT = "consent"
 RESOURCE = "resource"
 
@@ -497,10 +498,12 @@ def check_credentials(a, unattended, *, resume=False, retained_refusals=None, dr
                 print(message)
                 if not ask(PARTNER_TENANT, a, False, edit=True, correcting=True, draft=draft):
                     return False
-            if retained_refusals is not None:
-                retained_refusals.pop(prefix, None)  # A directory correction rechecks both apps.
             result = token_check(a, prefix, scope)
             checked[prefix] = result is True
+            # Only an answer that proves the registration exists settles an earlier refusal.
+            # Without an answer, or with an unclear one, the refusal stands.
+            if retained_refusals is not None and (result is True or result in SECRET_REFUSALS):
+                retained_refusals.pop(prefix, None)
             if result is True:
                 print(f"passed     {app} received a token.")
                 break

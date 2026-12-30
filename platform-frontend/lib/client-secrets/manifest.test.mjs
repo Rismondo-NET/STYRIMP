@@ -83,6 +83,7 @@ for (const [app, name, mutate] of [
   [portal, "acct", m => m.optionalClaims.accessToken = m.optionalClaims.accessToken.filter(c => c.name !== "acct")],
   [portal, "amr", m => m.optionalClaims.accessToken = m.optionalClaims.accessToken.filter(c => c.name !== "amr")],
   [portal, "acct", m => m.optionalClaims = { idToken: [{ name: "acct" }, { name: "amr" }] }],
+  [portal, "acct", m => m.optionalClaims.accessToken.push({ name: "acct" })],
   [portal, "No idtyp in user tokens", m => m.optionalClaims.accessToken.push({ name: "idtyp", additionalProperties: ["include_user_token"] })],
   [portal, "Account type", m => m.signInAudience = "AzureADandPersonalMicrosoftAccount"],
   [portal, uri, m => m.web.redirectUris = [uri.replace("https", "http")]],

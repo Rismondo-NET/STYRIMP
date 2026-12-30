@@ -102,13 +102,13 @@ case "$*" in
  *"logs "*) echo "error token fixture_hidden_value"; cat "$STYRIMP_INSTALL_ROOT/styrimp.env" ;;
  compose*"ps -a "*) echo running ;;
  *"exec -T caddy wget "*) [[ $BLOCK != stopped ]] ;;
- *"run --rm --no-deps --pull never -T api --client-secrets staff-binding --activated-at")
+ *"run --rm --no-deps -T api --client-secrets staff-binding --activated-at")
    case "$BLOCK" in
      pending) exit 1 ;;
      unreadable) echo fixture_hidden_value ;;
      *) echo installation ;;
    esac ;;
- *"run --rm --no-deps --pull never -T api --client-secrets active-replacement "*)
+ *"run --rm --no-deps -T api --client-secrets active-replacement "*)
    case "$BLOCK ${!#}" in
      *msp-active*" AZURE_AD_CLIENT_SECRET"|*partner-active*" PARTNER_CENTER_CLIENT_SECRET") echo active ;;
      *unreadable*) echo fixture_hidden_value ;;
@@ -564,8 +564,24 @@ Path.lstat = different_owner
             out = self.invoke(args=args, block=block, ok=False)
             self.assertIn("Cannot verify an active replacement", out)
             self.assertIn("docs/INSTALL.md", out)
+            self.assertIn(f"correct it in {self.env}", " ".join(out.split()))
             self.assertNotIn("up -d", self.calls.read_text())
         self.assertIn("Using the saved replacement", self.invoke(args=AUTO, block="7000112,msp-active"))
+
+    def test_retained_refusal_outlives_an_unreachable_microsoft(self):
+        bundle = self.bundle()
+        bundle.write_text("good")
+        for args in (AUTO, AUTO + ["--images", str(bundle)]):
+            self.invoke(args=args)
+            self.invoke("uninstall", lines=["uninstall"])
+            self.calls.write_text("")
+            for block in ("700016", "unreachable", "malformed"):
+                self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block=block, ok=False))
+            self.assertNotIn("up -d", self.calls.read_text())
+            # A rejected secret proves that the original registration is back.
+            self.assertNotIn("saved replacement", self.invoke(args=args, block="7000215"))
+            self.assertIn("up -d", self.calls.read_text())
+            self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
 
     def test_fresh_resume_cannot_use_retained_replacement(self):
         self.invoke(args=AUTO, block="700016,msp-active", ok=False)
@@ -1084,6 +1100,9 @@ def cleanup_imports():
             self.assertIn("status unavailable", state)
             self.assertIn("/msp/login", state)
             self.assertNotIn("Microsoft apps connected", state)
+        self.calls.write_text("")
+        self.assertIn("status unavailable", self.invoke("status", block="foreign"))
+        self.assertNotIn("staff-binding", self.calls.read_text())
         state = self.invoke("status", block="stopped")
         self.assertIn("not ready", state)
         self.assertIn("Showing saved Microsoft results only", state)

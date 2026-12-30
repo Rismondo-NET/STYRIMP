@@ -187,16 +187,16 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       "Admins and users. Sign-in does not need it to be Admins only, but Admins only keeps the consent with administrators, as the guide says." + others)
     const accessClaims = claimEntries("accessToken")
     const claims = accessClaims.map(item => item.name)
+    const acct = claims.filter(name => name === "acct").length
     if (customer) {
       const place = " In Manifest, optionalClaims.accessToken."
-      rule("blocks", "acct", claims.includes("acct"), "Missing. Customer sign-in needs acct too: without it STYRIMP cannot tell a member of the customer’s directory from an outside account and refuses the sign-in. Add acct." + place)
+      rule("blocks", "acct", acct === 1, acct ? "Listed twice. If Entra issues two values, STYRIMP refuses the sign-in. Remove the duplicate." + place : "Missing. Customer sign-in needs acct too: without it STYRIMP cannot tell a member of the customer’s directory from an outside account and refuses the sign-in. Add acct." + place)
       rule("blocks", "amr", claims.includes("amr"), "Missing. Without it STYRIMP cannot see multifactor authentication and refuses the sign-in. Add amr." + place)
       // Microsoft: idtyp reaches user tokens only with include_user_token. Without it, it marks app-only tokens.
       rule("blocks", "No idtyp in user tokens", !accessClaims.some(item => item.name === "idtyp" && hasProperty(item, "include_user_token")),
         "idtyp is set to appear in user tokens (include_user_token). STYRIMP refuses tokens that carry idtyp. Remove idtyp or its include_user_token property." + place)
       rule("recommended", "email", claims.includes("email"), "Missing. STYRIMP uses it only as the address for updates. Add email." + place)
     } else {
-      const acct = claims.filter(name => name === "acct").length
       if (acct === 1) add("matches", "acct", "")
       else if (!acct) add("staff", "acct claim missing", "Not in the access token. Staff sign-in is refused without it. Open Token configuration > Add optional claim, " +
         "select Access, choose acct and select Add. Then sign out of STYRIMP and sign in again.")
