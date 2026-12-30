@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Platform.Core.Entities;
@@ -16,7 +17,7 @@ public sealed record DeviceMoveRequest(MoveSelection[] Devices, string TargetDev
 internal sealed record MoveState(int Row, string Provider, string DeviceId, string Source, string Target,
     bool CreateTarget, bool NotProven)
 {
-    public string Step { get; set; } = "pending";
+    [JsonRequired] public string Step { get; set; } = "pending";
     public bool Restoring { get; set; }
     // Older journals lack this marker and may already have removed the last device.
     public bool ExistingGroupsOnly { get; init; }
@@ -30,15 +31,40 @@ internal sealed record MoveState(int Row, string Provider, string DeviceId, stri
     public DateTimeOffset? Next { get; set; }
     public DateTimeOffset? SettleUntil { get; set; }
     public int Checks { get; set; }
-    public Dictionary<string, int> WriteAttempts { get; init; } = [];
+    [JsonRequired] public Dictionary<string, int> WriteAttempts { get; init; } = [];
     public bool LastInventoryEmpty { get; set; }
     public string? Refusal { get; set; }
 
     private const string Prefix = "pc-move-v1:";
     public string Encode() => Prefix + JsonSerializer.Serialize(this);
-    public static MoveState Read(string value) => value.StartsWith(Prefix, StringComparison.Ordinal)
-        ? JsonSerializer.Deserialize<MoveState>(value[Prefix.Length..]) ?? throw new InvalidDataException("The move checkpoint is empty.")
-        : throw new InvalidDataException("The move checkpoint is missing.");
+    private static readonly JsonSerializerOptions CheckpointOptions = new()
+    {
+        RespectRequiredConstructorParameters = true, AllowDuplicateProperties = false
+    };
+
+    public static MoveState Read(string value) => TryRead(value) ?? throw new InvalidDataException("The move checkpoint is unreadable.");
+
+    internal static MoveState? TryRead(string? value)
+    {
+        if (value == null || !value.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        try
+        {
+            var state = JsonSerializer.Deserialize<MoveState>(value[Prefix.Length..], CheckpointOptions);
+            if (state == null || state.Row is < 1 or > 100 || string.IsNullOrWhiteSpace(state.Provider) ||
+                string.IsNullOrWhiteSpace(state.DeviceId) || string.IsNullOrWhiteSpace(state.Source) ||
+                string.IsNullOrWhiteSpace(state.Target) || state.WriteAttempts == null ||
+                state.Step is not ("pending" or "removing" or "removed" or "registration_sent" or "registering" or
+                    "checking_registration" or "profile_sent" or "assigning" or "checking_profile" or "restoring" or
+                    "moved" or "restored" or "failed" or "restore_failed" or "unconfirmed" or "skipped"))
+                return null;
+            return state;
+        }
+        catch (JsonException)
+        {
+            // Parser errors may contain checkpoint data. Do not propagate or log them.
+            return null;
+        }
+    }
 }
 
 internal sealed record MoveMember(string Group, PartnerCenterBatchDeviceResult Device);
@@ -179,7 +205,7 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
         if (await db.AutopilotBatches.AnyAsync(b => b.CustomerId == customerId &&
             b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && b.Status == "importing", token))
             throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                "Another move is in progress. Check its results before starting a new move.");
+                "Another move is in progress. Check its results in Operations before starting a new move.");
 
         // A separate removal may already have published its intent under the same lock.
         // Match the one-hour in-flight window used when switching the integration app.

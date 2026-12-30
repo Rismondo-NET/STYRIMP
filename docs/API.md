@@ -753,7 +753,8 @@ Rules:
 - A separate removal returns 409 `MOVE_RUNNING` while a move for this customer uses the
   group as a source or destination. Wait for the move to finish in Operations. If the
   unfinished move's groups cannot be read, the same conflict blocks all separate
-  removals for that customer. Check Operations before trying again.
+  removals for that customer until the worker or recovery check closes the move.
+  Check Operations before trying again.
 - A device found in another Device Group returns `403`
 - A missing device is returned as a per-device failed result
 - HTTP 200 includes one result per distinct device in request order. `success` means removed,
@@ -912,7 +913,17 @@ Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source 
 For a `restore_failed` or `unconfirmed` move, or a `failed` row reporting a missing device,
 check all groups and pending requests in Partner Center.
 Wait for pending requests to finish and check again. Register the device again only if it is still
-missing, then verify its deployment profile. The row message identifies the original group.
+missing, then verify its deployment profile. The row message identifies the original group
+when it can be read.
+
+If a move checkpoint cannot be read or a row is missing, details show an `unconfirmed`
+result with instructions to check registration and profile in Partner Center. Unavailable
+device and source IDs are null. The destination and serial are empty when unavailable.
+The worker checks the whole move before contacting Microsoft. It closes a damaged move
+as `failed` without a provider call, keeps finished results and marks unfinished results
+`unconfirmed`. A single audit event records the closure. With jobs enabled, the recovery
+check runs every ten minutes and can also close an unlocked move after at least 15 minutes
+without progress. It skips a move while another worker holds its lock.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.
 
 The Operations list shows `succeeded + failed` as checked, out of `total`. Only `succeeded` counts

@@ -107,7 +107,11 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
             .Union(db.AutopilotBatches.Where(b => b.Status != "importing" && inFlight.Contains(b.Id)).Select(b => b.Id));
         var running = await runningIds.CountAsync(token);
         var unknown = await db.AutopilotBatches.CountAsync(b => !runningIds.Contains(b.Id) &&
-            (b.Status == "importing" || db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
+            (b.Status == "importing" ||
+                // A missing row cannot carry an unknown reason. Its closure event survives.
+                b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && db.AuditEvents.Any(e =>
+                    e.CustomerId == b.CustomerId && e.TargetId == b.Id && e.Action == "autopilot.move.journal_unreadable") ||
+                db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
                 d.ImportStatus == "submitted" ||
                 b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && d.GraphImportId != null &&
                 d.GraphImportId.Contains("\"Step\":\"unconfirmed\"")))), token);
@@ -149,20 +153,42 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
     {
         var summary = await Summaries(Operations(customerId).Where(b => b.Id == operationId)).SingleOrDefaultAsync(token);
         if (summary == null) return null;
-        var devices = await db.AutopilotDevices.AsNoTracking().Where(d => d.BatchId == operationId)
+        var devices = await db.AutopilotDevices.AsNoTracking().Where(d => d.BatchId == operationId).OrderBy(d => d.Id)
             .Select(d => new { d.GraphImportId, d.Serial, d.ImportStatus, d.UserErrorReason }).ToListAsync(token);
-        var results = devices.Select(d =>
+        var results = new List<DeviceOperationResult>();
+        var unknown = new Queue<string>();
+        var used = new HashSet<int>();
+        foreach (var device in devices)
         {
-            if (summary.Kind == "move")
+            if (summary.Kind == "upload")
             {
-                var state = MoveState.Read(d.GraphImportId!);
-                return new DeviceOperationResult(state.Row, state.DeviceId, d.Serial, state.Source, state.Target,
-                    state.Step, d.UserErrorReason, state.NotProven);
+                var upload = UploadTracking.Read(device.GraphImportId!);
+                results.Add(new(upload.Row, null, device.Serial, null, upload.Target,
+                    device.UserErrorReason == DeviceOperations.Unknown ? "unconfirmed" : device.ImportStatus, device.UserErrorReason, false));
+                continue;
             }
-            var upload = UploadTracking.Read(d.GraphImportId!);
-            return new DeviceOperationResult(upload.Row, null, d.Serial, null, upload.Target,
-                d.UserErrorReason == DeviceOperations.Unknown ? "unconfirmed" : d.ImportStatus, d.UserErrorReason, false);
-        }).OrderBy(d => d.Row);
-        return new { operation = summary, results };
+
+            var state = MoveState.TryRead(device.GraphImportId);
+            if (state == null || state.Row > summary.Total || !used.Add(state.Row))
+            {
+                unknown.Enqueue(device.Serial);
+                continue;
+            }
+            var stopped = device.UserErrorReason == DeviceOperations.Unknown;
+            results.Add(new(state.Row, state.DeviceId, device.Serial, state.Source, state.Target,
+                stopped ? "unconfirmed" : state.Step, stopped ? MoveJournal.CheckRegistration : device.UserErrorReason, state.NotProven));
+        }
+
+        // Preserve known row numbers. Fill gaps without exposing a damaged checkpoint
+        // or inventing a device identity for a missing database row.
+        if (summary.Kind == "move")
+        {
+            var total = Math.Max(devices.Count, Math.Min(summary.Total, 100));
+            for (var row = 1; row <= total; row++)
+                if (!used.Contains(row))
+                    results.Add(new(row, null, unknown.TryDequeue(out var serial) ? serial : "", null, "",
+                        "unconfirmed", MoveJournal.CheckRegistration, false));
+        }
+        return new { operation = summary, results = results.OrderBy(d => d.Row) };
     }
 }

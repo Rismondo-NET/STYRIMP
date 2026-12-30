@@ -298,27 +298,16 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                     Journals = dbContext.AutopilotDevices.Where(d => d.BatchId == b.Id)
                         .Select(d => d.GraphImportId).ToArray()
                 }).ToListAsync(cancellationToken);
-            try
+            foreach (var move in moves)
             {
-                foreach (var move in moves)
-                {
-                    if (move.Total == 0 || move.Journals.Length != move.Total) throw new InvalidDataException();
-                    foreach (var journal in move.Journals)
-                    {
-                        var state = MoveState.Read(journal ?? throw new InvalidDataException());
-                        if (string.IsNullOrWhiteSpace(state.Source) || string.IsNullOrWhiteSpace(state.Target))
-                            throw new InvalidDataException();
-                        if (string.Equals(state.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(state.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase))
-                            throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                                "A move is using this device group. Wait for it to finish in Operations before removing devices.");
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is InvalidDataException or JsonException)
-            {
-                throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                    "The groups used by an unfinished move could not be checked. Review the move in Operations before removing devices.");
+                var states = MoveJournal.ReadAll(move.Total, move.Journals);
+                if (states == null)
+                    throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                        "STYRIMP could not read an unfinished move. Check Operations after the next recovery check. Removals are blocked until the move closes.");
+                if (states.Any(state => string.Equals(state.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(state.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase)))
+                    throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                        "A move is using this device group. Wait for it to finish in Operations before removing devices.");
             }
         }
     }

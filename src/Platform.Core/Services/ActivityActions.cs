@@ -58,6 +58,7 @@ public static class ActivityActions
         ["autopilot.partner_center.devices.moved"] = new("devices", ActivityAudience.Customer, "Requested a device move.", "devices"),
         ["autopilot.partner_center.devices.move_rollback"] = new("devices", ActivityAudience.Customer, "Tried to undo a device move.", "devices"),
         ["autopilot.upload.result"] = new("devices", ActivityAudience.Customer, "Finished a device upload.", "devices"),
+        ["autopilot.move.journal_unreadable"] = new("devices", ActivityAudience.Customer, "Stopped a device move because its progress could not be read. Check the devices in Partner Center.", "devices"),
         ["autopilot.move.requested"] = new("devices", ActivityAudience.Customer, "Requested a device move.", "devices"),
         ["autopilot.move.device_result"] = new("devices", ActivityAudience.Customer, "Finished moving a device.", "devices"),
         ["autopilot.move.restore_requested"] = new("devices", ActivityAudience.Customer, "Started restoring a device to its original group.", "devices"),

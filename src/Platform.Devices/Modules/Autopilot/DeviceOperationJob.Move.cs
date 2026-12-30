@@ -8,17 +8,16 @@ namespace Platform.Devices.Modules.Autopilot;
 
 public sealed partial class DeviceOperationJob
 {
-    private const string CheckRegistration = "The move is unconfirmed. Check both Device Groups and the deployment profile in Partner Center before making another change.";
+    private const string CheckRegistration = MoveJournal.CheckRegistration;
     private const string CheckProfile = "Registration was found, but the deployment profile is unconfirmed. Check the profile in Partner Center.";
     private const string CheckMissing = "At the last complete check this device was not registered in any Device Group.";
     private const string Stopped = "The move stopped at an earlier device. This device was left unchanged.";
 
     private static readonly TimeSpan SettleTime = TimeSpan.FromMinutes(2);
 
-    private async Task<DateTimeOffset?> MoveAsync(AutopilotBatch batch, Customer customer, AutopilotDevice[] rows, CancellationToken token)
+    private async Task<DateTimeOffset?> MoveAsync(AutopilotBatch batch, Customer customer, MoveJournal.Row[] rows, CancellationToken token)
     {
-        var remaining = rows.Where(d => d.ImportStatus is "pending" or "submitted")
-            .Select(d => (Device: d, State: MoveState.Read(d.GraphImportId!))).OrderBy(x => x.State.Row).ToArray();
+        var remaining = rows.Where(r => r.Device.ImportStatus is "pending" or "submitted").ToArray();
         var (row, state) = remaining.First();
         // Old checkpoints did not distinguish a throttled DELETE from failed sign-in.
         // An attempt warrants a read and cautious guidance, never automatic registration.
@@ -40,7 +39,7 @@ public sealed partial class DeviceOperationJob
         var started = clock.Now;
         try
         {
-            var removals = rows.Where(d => d.ImportStatus == "success").Select(d => MoveState.Read(d.GraphImportId!))
+            var removals = rows.Where(r => r.Device.ImportStatus == "success").Select(r => r.State)
                 .Append(state).Where(s => s.Step != "pending" || s.DeleteThrottled == true)
                 .ToLookup(s => s.Source, s => s.DeviceId, StringComparer.OrdinalIgnoreCase);
             inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token, removals);
