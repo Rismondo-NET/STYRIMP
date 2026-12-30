@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.17 · next release
+## 0.4.18 · next release
 
 ### New
 
@@ -15,6 +15,12 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - STYRIMP shows administrator consent as **Not verified**. A sign-in attempt or request alone does not prove it.
 - Lists and counts leave out accounts from another tenant than the customer's. Such an account stays visible in **People** as **Unknown**.
 - Only partner administrators can open the details of a customer with its people.
+
+## 0.4.17 · 30.12.2026
+
+### Fixed
+
+- **Updates work again on installations from April 2026.** Updating to 0.4.15 or 0.4.16 stopped at the database step with "This database needs a newer version of STYRIMP". Restoring a backup of such an installation stopped the same way. The check now recognizes the first database baseline, which these installations recorded twice. The failed update changed no data and went back to the previous version. If this happened to you, update to this version directly. Databases of a really newer version are still refused.
 
 ## 0.4.16 · 30.12.2026
 

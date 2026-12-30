@@ -18,6 +18,49 @@ namespace Platform.Tests;
 
 public sealed class RenewalMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
 {
+    private const string OldBaseline = "20260414214951_AddBaselineTables", Baseline = "20260416064336_AddBaselineTables";
+
+    // Installations of April 2026 have both baselines in their history. 0.4.15 and 0.4.16 refused to update them.
+    [Fact]
+    public async Task Twice_recorded_baseline_updates_and_every_other_unknown_history_is_refused()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var isolated = new DatabaseFactory();
+        await isolated.InitializeAsync();
+        var customer = (await isolated.AddCustomerAsync()).Customer.Id;
+        await isolated.UseDatabaseAsync(async db =>
+        {
+            var check = new DatabaseVersionCheck(db);
+            async Task Is(bool expected, string sql)
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(token);
+                await db.Database.ExecuteSqlRawAsync(sql, token);
+                Assert.Equal(expected, await check.CompatibleAsync());
+                await tx.RollbackAsync(token);
+            }
+            string Add(string id) => $"""INSERT INTO "__EFMigrationsHistory" VALUES ('{id}','10');""";
+            await db.GetService<IMigrator>().MigrateAsync("20261230050447_AddLicenseSeatObservations", token);
+            await db.Database.ExecuteSqlRawAsync(Add(OldBaseline), token);
+            for (var updated = false; ; updated = true)
+            {
+                Assert.True(await check.CompatibleAsync());
+                await Is(false, Add("20991231235959_Future"));
+                await Is(false, Add("20260414214951_addbaselinetables"));
+                await Is(false, Add("20260414214952_AddBaselineTables"));
+                await Is(false, $"""DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = '{Baseline}'""");
+                if (updated) break;
+                await db.Database.MigrateAsync(token);
+                await db.Database.MigrateAsync(token);
+            }
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync(token));
+            var history = (await db.Database.GetAppliedMigrationsAsync(token)).ToArray();
+            Assert.Contains(OldBaseline, history);
+            Assert.Equal(db.Database.GetMigrations().Count() + 1, history.Length);
+            Assert.True(await db.Customers.AnyAsync(c => c.Id == customer, token));
+            return 0;
+        });
+    }
+
     [Fact]
     public async Task Upgrade_keeps_old_rows_and_isolates_new_work_until_safe_downgrade()
     {
