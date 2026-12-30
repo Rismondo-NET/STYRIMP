@@ -51,9 +51,11 @@ These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=
 
 ## 2. Register two apps
 
-Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
+Follow [App registrations](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md) for partner directory members. Add `acct` to access tokens and assign `Partner.Admin` to an administrator. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center **App management**.
 
-For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. Use its own addresses from the sheet or add it after installation. Customer roles for that app are assigned in STYRIMP.
+Customer access requires [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). You can add it later. Request v2 access tokens with `acct` and `amr` for membership and MFA. Guests cannot sign in. Assign customer roles in STYRIMP.
+
+For each sign-in app, copy its exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
 
 Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 
@@ -93,7 +95,7 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | --- | --- |
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
-| Microsoft asks for admin approval or shows a consent message | Grant admin consent in STYRIMP - MSP ([step 8](APP-MSP.md#register-the-app)) |
+| Microsoft asks for admin approval or shows a consent message | Review the requested permissions and verify MSP consent ([step 8](APP-MSP.md#register-the-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
@@ -233,7 +235,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ### Organisation sign-in
 
-1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
+1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. With **Admins only**, members cannot consent themselves. Until the customer’s administrator consents, they see **Administrator approval needed**.
 2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. They then see **Pending approval** with their account and organisation, which they can pass to you. STYRIMP emails you about a request only when **Settings > Notifications** has a mail server and a recipient. It never emails the person about your decision, so tell them to choose **Check again** or sign in again after you approve them. A person of a customer whose sign-in is off, or of an unknown organisation, sees **Access refused** and creates no request.
 3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
@@ -470,7 +472,7 @@ to the partner. It never issues customer invoices. It starts off. Enable it
 separately from Azure costs under **Billing > Microsoft invoices**, as described
 in [Microsoft invoices](PARTNER-INVOICES.md), or with the
 [partner invoice API](API.md#microsoft-partner-invoices). Background jobs must run.
-The integration app needs the same Graph PartnerBilling.Read.All consent as
+STYRIMP - Partner Center uses the same Graph application permission `PartnerBilling.Read.All` as
 [Azure costs](AZURE-COSTS.md).
 
 STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)

@@ -549,12 +549,12 @@ def show_connection(url=""):
     if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
         print("Microsoft app status unavailable. Check the MSP switch, credential storage and database access, then run status again.")
         if url:
-            print("Sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+            print("Sign in as a partner directory member with Partner.Admin at", url.rstrip("/") + "/msp/login")
         return
     staff, partner = dates.split("|")
     if not staff:
         print("Waiting for first sign-in")
-        print("Next, sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+        print("Next, sign in as a partner directory member with Partner.Admin at", url.rstrip("/") + "/msp/login")
     elif not partner:
         print(f"Administrator signed in on {staff} UTC. Waiting for a saved Partner Center result.")
         print("Next, open Overview and add your first customer.")

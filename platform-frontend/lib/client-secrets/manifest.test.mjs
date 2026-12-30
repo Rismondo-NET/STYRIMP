@@ -62,8 +62,6 @@ for (const [app, name, mutate] of [
   [msp, "access_as_user", m => m.api.oauth2PermissionScopes.push({ ...m.api.oauth2PermissionScopes[0], id: clientId })],
   [msp, "Account type", m => m.signInAudience = "AzureADandPersonalMicrosoftAccount"],
   [msp, "Groups as roles", m => { m.groupMembershipClaims = "ApplicationGroup"; m.optionalClaims.accessToken.push({ name: "groups", additionalProperties: ["emit_as_roles"] }) }],
-  [msp, "Audience format", m => { m.api.requestedAccessTokenVersion = null; m.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] }) }],
-  [msp, "Audience format", m => { m.api.requestedAccessTokenVersion = 1; m.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] }) }],
   [msp, "Access token version", m => m.api.requestedAccessTokenVersion = 3],
   [msp, uri, m => m.web.redirectUris = []],
   [msp, uri, m => { m.web.redirectUris = []; m.spa = { redirectUris: [uri] } }],
@@ -100,6 +98,33 @@ for (const [app, name, mutate] of [
   assert.ok(row(result, "blocks", name).detail.length > 20)
 })
 
+test("Partner Center sign-in settings are for owner review only, including those from App management", () => {
+  const m = {
+    appId: clientId, web: { redirectUris: [uri], implicitGrantSettings: { enableIdTokenIssuance: true } },
+    spa: { redirectUris: [second] }, isFallbackPublicClient: true, identifierUris: ["api://" + clientId],
+  }
+  const result = checkManifest(JSON.stringify(m), partner, [])
+  assert.deepEqual(names(result, "recommended"), ["Web redirects", "SPA and mobile addresses", "Implicit grant", "Public client flows", "Exposed API"])
+  assert.deepEqual(summarize(result, partner.key).groups.map(group => group.level), ["recommended"])
+  for (const item of result.rows.filter(item => item.level === "recommended"))
+    assert.match(item.detail, /client credentials.*App management.*owner/)
+  assert.ok(!JSON.stringify(result).includes("example.test"))
+
+  const other = run({ appId: clientId, publicClient: { redirectUris: [uri] },
+    web: { implicitGrantSettings: { enableAccessTokenIssuance: true } },
+    api: { oauth2PermissionScopes: [{ id: scope, isEnabled: true }] } }, partner)
+  assert.deepEqual(names(other, "recommended"), ["SPA and mobile addresses", "Implicit grant", "Exposed API"])
+  assert.deepEqual(blocks(other), [])
+})
+
+test("Partner Center ignores empty platforms, disabled flows and API defaults", () => {
+  const result = run({ appId: clientId, web: { redirectUris: [], implicitGrantSettings: {
+    enableIdTokenIssuance: false, enableAccessTokenIssuance: false } },
+    spa: { redirectUris: [] }, publicClient: { redirectUris: [] }, isFallbackPublicClient: false,
+    identifierUris: [], api: { requestedAccessTokenVersion: 2, oauth2PermissionScopes: [] } }, partner)
+  assert.deepEqual(summarize(result, partner.key).groups, [])
+})
+
 test("the Partner Center billing entry of the wrong type affects Azure usage and invoice import only", () => {
   const item = { id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Scope" }
   const m = { appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess: [item] }] }
@@ -110,6 +135,21 @@ test("the Partner Center billing entry of the wrong type affects Azure usage and
   assert.equal(headline(result, partner), "Nothing in this manifest blocks access · 1 recommendation")
   item.type = "Role"
   assert.deepEqual(names(run(m, partner), "recommended"), [])
+})
+
+test("Partner Center reports delegated Graph scopes even alongside the billing application role", () => {
+  const grant = { id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Role" }
+  const delegated = ["e1fe6dd8-ba31-4d61-89e7-88639da4683d", graphScopes.openid,
+    "8804798e-5934-4e30-8ce3-ef88257cecd4"].map(id => ({ id, type: "Scope" }))
+  const check = resourceAccess => run({ appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess }] }, partner)
+  const result = check([grant, ...delegated])
+  assert.deepEqual(blocks(result), [])
+  assert.ok(names(result, "matches").includes("PartnerBilling.Read.All"))
+  assert.deepEqual(names(result, "recommended"), ["Extra permissions"])
+  assert.match(row(result, "recommended", "Extra permissions").detail, /^3 not used by STYRIMP.*Delegated PartnerBilling.Read.All/)
+  const alone = check([delegated[2]])
+  assert.deepEqual(blocks(alone), [])
+  assert.deepEqual(names(alone, "recommended"), ["PartnerBilling.Read.All"])
 })
 
 // Works today: each of these stays out of group 1, whatever else is set.
@@ -328,9 +368,13 @@ test("claims that look similar but do not change tokens stay quiet", () => {
   plain.optionalClaims.accessToken.push({ name: "idtyp", additionalProperties: [] })
   assert.deepEqual(blocks(run(plain, portal)), [])
   assert.ok(names(run(plain, portal), "matches").includes("No idtyp in user tokens"))
-  const v2 = good()
-  v2.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] })
-  assert.deepEqual(blocks(run(v2)), [])
+  // MspAppTrial.IsAudience accepts the bare client ID for both active and trial apps.
+  for (const version of [null, 1, 2]) {
+    const staff = good()
+    staff.api.requestedAccessTokenVersion = version
+    staff.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] })
+    assert.deepEqual(blocks(run(staff)), [])
+  }
   const noGroups = good()
   noGroups.optionalClaims.accessToken.push({ name: "groups", additionalProperties: ["emit_as_roles"] })
   assert.deepEqual(blocks(run(noGroups)), [])
