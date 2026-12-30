@@ -239,7 +239,9 @@ test("setup reuses the MSP directory and offers expiry dates after sign-in or wi
     const steps = descendants(guide).find(item => item.props?.steps).props.steps
     const instructions = steps.map(step => renderToStaticMarkup(step.content)).join("")
     assert.match(instructions, /APP-REGISTRATION.md#clean-up-an-existing-app/)
-    assert.doesNotMatch(instructions, /Remove User.Read/i)
+    if (app.key === "PARTNER_CENTER_CLIENT_SECRET")
+      assert.match(instructions, /Grant admin consent applies the whole list and removes unlisted tenant-wide grants/)
+    else assert.match(instructions, /app you just created, remove the default User\.Read now.*existing app, follow/)
     return renderToStaticMarkup(steps.at(-1).content)
   })
   assert.match(staff, /tenant ID, client ID and Value in the installer/)

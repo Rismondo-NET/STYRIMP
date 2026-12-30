@@ -126,6 +126,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
   const off = (flag: unknown) => flag == null || flag === false
   const api = object(m.api) ? m.api : {}
+  const hasBillingRole = partner && requested(graph, billing, "Role")
   if (partner) {
     const unusedSetting = (name: string) => add("recommended", name,
       "STYRIMP uses client credentials only and does not use this setting. App management may have added it. Review it with the app’s owner before making changes.")
@@ -136,7 +137,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     if (array(m.identifierUris).length || objects(api.oauth2PermissionScopes).length) unusedSetting("Exposed API")
     add("separate", "Account type", audience + ". Keep the account type created by Partner Center. Verify the App ID under App management.")
     if (access.some(item => item.id === billing || item.id === billingDelegated))
-      rule("recommended", "PartnerBilling.Read.All", requested(graph, billing, "Role"),
+      rule("recommended", "PartnerBilling.Read.All", hasBillingRole,
         "Only Azure usage and the Microsoft invoice import are affected: they cannot be read with this entry. Partner Center licenses and devices keep working. Choose Microsoft Graph > Application permissions in " + permissions + "." + others)
     else add("separate", "Azure usage and invoices", "PartnerBilling.Read.All is absent. Add Microsoft Graph > Application in API permissions only for Azure usage or the Microsoft invoice import.")
     add("separate", "Partner Center access", "Check the web app and key in App management. No delegated permission or redirect is required.")
@@ -265,10 +266,11 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   }
   // Consent grants everything the app lists, for the customer app in every customer directory.
   const own = access.find(item => item.resource === id && item.type === "Scope" && item.id === guid(objects(api.oauth2PermissionScopes).find(scope => scope.value === "access_as_user")?.id))
-  const expected = (item: typeof access[number]) => item.resource === graph && (item.type === "Scope"
-      ? Object.values(graphScopes).includes(item.id) || item.id === userRead : partner && item.id === billing)
-    || !partner && !!own && item === own
-  const unused = access.filter(item => !expected(item) && !(partner && (item.id === billing || item.id === billingDelegated)))
+  const expected = (item: typeof access[number]) => partner
+    ? item.resource === graph && item.type === "Role" && item.id === billing
+    : item === own || item.resource === graph && item.type === "Scope" && (Object.values(graphScopes).includes(item.id) || item.id === userRead)
+  // Without the billing role, the dedicated billing finding already explains a wrong entry.
+  const unused = access.filter(item => !expected(item) && !(partner && !hasBillingRole && (item.id === billing || item.id === billingDelegated)))
   // The Partner Center app gets entries for other APIs from App management. They are not a finding.
   const managed = partner ? unused.filter(item => item.resource !== graph) : []
   const extra = unused.filter(item => !managed.includes(item))
@@ -281,11 +283,12 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   const applications = extra.filter(item => item.type !== "Scope").length
   const total = extra.length + " not used by STYRIMP" + (applications ? ", " + applications + " of them not delegated" : "")
   const invite = extra.some(item => item.resource === graph && item.id === userInvite) ? " They include User.Invite.All." : ""
+  const delegatedBilling = partner && extra.some(item => item.id === billingDelegated) ? " Delegated PartnerBilling.Read.All is unused even when the application permission is present." : ""
   const otherApis = !customer && !partner && extra.some(item => item.resource !== graph) ? " Entries for other APIs, such as the Partner Center user_impersonation permissions, are not used by sign-in either." : ""
   if (extra.length) add(customer ? "review" : "recommended", "Extra permissions", customer
     ? total + "." + invite + " Every customer administrator who consents grants everything this app lists, in the customer’s own directory. Review these entries with the app’s owner before sharing the consent link. " +
       "Removing an entry does not revoke a grant already given: in each customer directory, check Enterprise apps > Permissions."
-    : total + "." + invite + otherApis + " " + (!partner && applications ? "Consent in the partner directory would grant them too. " : "") +
+    : total + "." + invite + delegatedBilling + otherApis + " " + (!partner && applications ? "Consent in the partner directory would grant them too. " : "") +
       "Review them with the app’s owner instead of removing them at once. Removing an entry does not revoke consent already granted: check Enterprise apps > Permissions.")
   add("separate", "Consent and expiry", "Check admin and user grants in Enterprise apps > Permissions" + (customer ? ", including each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
   return { rows, warning, ...(incomplete.length && { incomplete }) }

@@ -27,8 +27,9 @@ already in place, go to step 5. Neither sign-in app needs a change.
    `PartnerBilling.Read.All`, then choose **Add permissions**.
 4. Have a **Privileged Role Administrator** or **Global Administrator** review the
    request and [existing grants](APP-REGISTRATION.md#clean-up-an-existing-app).
-   Grant only approved access in the partner directory. A delegated permission
-   cannot be used with client credentials.
+   **Grant admin consent** applies the whole list and [removes unlisted tenant-wide grants](https://learn.microsoft.com/entra/identity/enterprise-apps/restore-permissions).
+   First list every tenant-wide permission you need to keep. If any cannot be listed,
+   stop and [grant only the billing role through Microsoft Graph](https://learn.microsoft.com/graph/api/serviceprincipal-post-approleassignedto?view=graph-rest-1.0).
 5. Check the Microsoft Graph row for `PartnerBilling.Read.All`. **Type** should be
    **Application** and **Status** should show **Granted for <tenant>**. A successful token
    request alone cannot establish billing access. Verify it with the first successful

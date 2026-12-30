@@ -89,11 +89,11 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    1. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
    2. **Add a permission > My APIs**. Choose **STYRIMP - MSP**, then **Delegated permissions**, select `access_as_user` and choose **Add permissions**.
 
-   Review the [five delegated permissions](#permissions). For any extra entry, including a default `User.Read`, follow [Clean up an existing app](APP-REGISTRATION.md#clean-up-an-existing-app).
+   In an app you just created, remove the [default `User.Read`](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-access-web-apis) now. For an existing app, follow [Clean up an existing app](APP-REGISTRATION.md#clean-up-an-existing-app). Review the [five delegated permissions](#permissions).
 
    **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
 
-8. **Verify consent.** Check **Enterprise apps > the app > Permissions**. For a new app with only the five approved entries, choose **Grant admin consent for \<directory name>** under **API permissions**. Verify the grant in your partner directory. For an existing app, check what is missing before granting anything.
+8. **Verify consent.** Check **Enterprise apps > the app > Permissions**. For a new app with only the five approved entries, choose **Grant admin consent for \<directory name>** under **API permissions**. Verify the grant in your partner directory. For an existing app, check [which grants to preserve](APP-REGISTRATION.md#clean-up-an-existing-app) before using this button.
 
 9. **Create the secret.** See [Create the secret](#create-the-secret).
 

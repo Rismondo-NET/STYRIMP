@@ -42,7 +42,8 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
   if (partner) return [register,
     { title: "Check app-only access", content: <>
       <p>STYRIMP uses client credentials only. Keep the settings from App management. No redirect, exposed API or delegated permission is needed. Price lists are uploaded manually. {cleanupLink}</p>
-      <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator reviews the request and grants partner-wide billing access. Check existing grants first.</p>
+      <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. Ask a Privileged Role Administrator or Global Administrator to review partner-wide billing access.</p>
+      <p>Grant admin consent applies the whole list and removes unlisted tenant-wide grants. If a required grant cannot be listed, use Microsoft Graph to grant only the billing permission.</p>
       <Value label="Optional application permission" value="PartnerBilling.Read.All" />
     </> },
     { title: "Enter the key in STYRIMP", content: <>
@@ -79,7 +80,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
       <p>STYRIMP requests these scopes at sign-in and renewal. List them under API permissions &gt; Add a permission &gt; Delegated permissions for predictable admin consent. Email is optional.</p>
       {Object.keys(graphScopes).map(value => <Value key={value} label="Microsoft Graph" value={value} />)}
       <Value label="My APIs · this app" value="access_as_user" />
-      <p>STYRIMP does not use User.Read. Before changing existing entries or grants, follow the steps in {cleanupLink}.</p>
+      <p>In an app you just created, remove the default User.Read now. For an existing app, follow {cleanupLink}.</p>
       <p>{customer ? "Review the full list before sending each customer’s consent link. Their administrator grants consent in their directory." : "Have a Cloud Application Administrator review and grant the approved permissions in the partner directory. In Enterprise apps, require assignment and assign Partner Admin to two members under Users and groups."}</p>
     </> },
     { title: "Enter the credentials in STYRIMP", content: <>

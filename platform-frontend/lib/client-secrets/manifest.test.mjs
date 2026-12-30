@@ -136,6 +136,21 @@ test("the Partner Center billing entry of the wrong type affects Azure usage and
   assert.deepEqual(names(run(m, partner), "recommended"), [])
 })
 
+test("Partner Center reports delegated Graph scopes even alongside the billing application role", () => {
+  const grant = { id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Role" }
+  const delegated = ["e1fe6dd8-ba31-4d61-89e7-88639da4683d", graphScopes.openid,
+    "8804798e-5934-4e30-8ce3-ef88257cecd4"].map(id => ({ id, type: "Scope" }))
+  const check = resourceAccess => run({ appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess }] }, partner)
+  const result = check([grant, ...delegated])
+  assert.deepEqual(blocks(result), [])
+  assert.ok(names(result, "matches").includes("PartnerBilling.Read.All"))
+  assert.deepEqual(names(result, "recommended"), ["Extra permissions"])
+  assert.match(row(result, "recommended", "Extra permissions").detail, /^3 not used by STYRIMP.*Delegated PartnerBilling.Read.All/)
+  const alone = check([delegated[2]])
+  assert.deepEqual(blocks(alone), [])
+  assert.deepEqual(names(alone, "recommended"), ["PartnerBilling.Read.All"])
+})
+
 // Works today: each of these stays out of group 1, whatever else is set.
 for (const [app, name, mutate] of [
   [msp, "My APIs · access_as_user", m => m.requiredResourceAccess[1].resourceAccess[0].id = clientId],

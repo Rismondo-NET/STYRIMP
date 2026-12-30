@@ -65,7 +65,11 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
 
 5. **Optional: Azure usage and invoices.** Decide this first: `PartnerBilling.Read.All` lets the app read billing data of the **whole partner account**, including customers that are not in STYRIMP. Every integration that uses this app gets the same access. With a shared app, its owners must agree.
 
-   Check existing grants first. If needed, add **API permissions > Add a permission > Microsoft Graph > Application permissions > PartnerBilling.Read.All**. Have a Privileged Role Administrator or Global Administrator review the full request and grant only approved access in the partner directory. Verify **Type** Application and the grant under **Enterprise apps > Permissions**. Follow [Azure costs](AZURE-COSTS.md) or [Microsoft invoices](PARTNER-INVOICES.md) to enable and test each feature.
+   Check existing grants first. If needed, add **API permissions > Add a permission > Microsoft Graph > Application permissions > PartnerBilling.Read.All**. Have a Privileged Role Administrator or Global Administrator review the full request in the partner directory.
+
+   **Grant admin consent** applies the whole list and [removes unlisted tenant-wide grants](https://learn.microsoft.com/entra/identity/enterprise-apps/restore-permissions). First list every tenant-wide permission you need to keep. If any cannot be listed, stop and [grant only the billing role through Microsoft Graph](https://learn.microsoft.com/graph/api/serviceprincipal-post-approleassignedto?view=graph-rest-1.0).
+
+   Verify **Type** Application and the grant under **Enterprise apps > Permissions**. Follow [Azure costs](AZURE-COSTS.md) or [Microsoft invoices](PARTNER-INVOICES.md) to enable and test each feature.
 
 ## Permissions
 
