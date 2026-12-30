@@ -21,9 +21,10 @@ export async function customerApp() {
     const pair = await readCustomerApp()
     const clientId = pair.clientId?.trim().toLowerCase()
     const clientSecret = pair.clientSecret
-    if (!clientId && !clientSecret) return null
-    if (guid(clientId) && clientSecret && clientId !== process.env.AZURE_AD_CLIENT_ID?.trim().toLowerCase() &&
-        clientId !== process.env.PARTNER_CENTER_CLIENT_ID?.trim().toLowerCase()) return { clientId, clientSecret }
+    // Installation values that cannot be used are a fault to report, not an app that was never set up.
+    const installed = process.env.CUSTOMER_PORTAL_CLIENT_ID?.trim() || process.env.CUSTOMER_PORTAL_CLIENT_SECRET?.trim()
+    if (!clientId && !clientSecret && !installed) return null
+    if (guid(clientId) && clientSecret) return { ...pair, clientId, clientSecret }
   } catch { /* Never fall back to installation values after a storage error. */ }
   if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check STYRIMP - Customer Portal in Settings and its encrypted storage.")
   runtime.customerConfigWarned = true
@@ -130,6 +131,7 @@ export async function customerStatus(access: string, method: "POST" | "GET", sen
 export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof customerApp>>>, secure: boolean, send = fetch, problem: (state: "consent" | "mfa" | "denied" | "failed" | "account") => void = () => {}): NextAuthConfig {
   const root = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET
   if (!root) throw new Error("Missing session secret.")
+  const sessionKey = app.clientId + (app.generation ? ":" + app.generation : "")
   const scope = "openid profile email offline_access api://" + app.clientId + "/access_as_user"
   async function renew(access: string, refreshToken: string) {
     try {
@@ -153,11 +155,11 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
   }
   return {
     basePath: "/api/customer-auth", trustHost: true, cookies: customerCookies(secure),
-    secret: createHmac("sha256", root).update("customer:" + app.clientId).digest("base64url"),
+    secret: createHmac("sha256", root).update("customer:" + sessionKey).digest("base64url"),
     logger: { error() { console.warn("Customer authentication could not be completed.") } },
     pages: { error: "/customer-access", signIn: "/login" },
     providers: [{
-      id: "customer", name: "Customer", type: "oidc", issuer: authority + "/v2.0", ...app,
+      id: "customer", name: "Customer", type: "oidc", issuer: authority + "/v2.0", clientId: app.clientId, clientSecret: app.clientSecret,
       client: { token_endpoint_auth_method: "client_secret_post" },
       checks: ["pkce", "state", "nonce"], [customFetch]: customerFetch(send, () => problem("consent"), () => problem("account")),
       authorization: { url: authority + "/oauth2/v2.0/authorize", params: { scope, prompt: "select_account" } },
@@ -167,7 +169,7 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
     }],
     events: {
       signOut(event) {
-        if ("token" in event && event.token) forgetRefresh(app.clientId, event.token)
+        if ("token" in event && event.token) forgetRefresh(sessionKey, event.token)
       },
     },
     callbacks: {
@@ -175,7 +177,7 @@ export function customerConfig(app: NonNullable<Awaited<ReturnType<typeof custom
         return baseUrl + authDestination(baseUrl, url, "organisation")
       },
       async jwt({ token, account, user }) {
-        if (!account) return refreshCustomer(app.clientId, token, () => renew(String(token.accessToken), String(token.refreshToken)))
+        if (!account) return refreshCustomer(sessionKey, token, () => renew(String(token.accessToken), String(token.refreshToken)))
         if (!account.access_token || !account.expires_at) throw new Error("Incomplete sign-in.")
         const status = await customerStatus(account.access_token, "POST", send)
         if (status === "mfa" || status === "denied" || status === "failed") {

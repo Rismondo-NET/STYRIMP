@@ -41,9 +41,9 @@ public sealed class ActivityActionTests
             // concatenate a fixed prefix with a phase, including reconciliation.
             foreach (Match call in Regex.Matches(code, @"await SubmitWriteAsync\s*\((?:[^,]+,){5}\s*([^,)]+),"))
                 AddLiterals(call.Groups[1].Value.Trim());
-            if (file.EndsWith("ClientSecretRotationService.cs"))
+            if (file.EndsWith("ClientSecretRotationService.cs") || file.EndsWith("AppReplacementService.cs"))
             {
-                foreach (Match call in Regex.Matches(code, @"await WriteAuditAsync\(operation,\s*([^,)]+),"))
+                foreach (Match call in Regex.Matches(code, @"await WriteAuditAsync\((?:operation|op),\s*([^,)]+),"))
                 {
                     var phase = call.Groups[1].Value;
                     if (phase == "phase") phase = Regex.Match(code, @"var phase = ([^;]+);").Groups[1].Value;

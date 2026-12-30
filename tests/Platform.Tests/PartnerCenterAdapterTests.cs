@@ -458,7 +458,7 @@ public sealed class PartnerCenterAdapterTests
 
     private sealed class Secrets : IRuntimeClientSecrets
     {
-        public CurrentClientSecret GetCurrent(string key) => new("synthetic-secret", Guid.Empty);
+        public CurrentClientSecret GetCurrent(string key) => new("synthetic-secret", Guid.Empty, "00000000-0000-0000-0000-000000000002");
     }
 
     private sealed class ClientFactory(HttpMessageHandler handler) : IHttpClientFactory

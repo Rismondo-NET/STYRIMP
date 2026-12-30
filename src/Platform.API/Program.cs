@@ -69,7 +69,15 @@ builder.Services.AddHttpClient("Flytimp", client =>
     client.Timeout = TimeSpan.FromSeconds(10);
     client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
 }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(FlytimpClient.Handler);
-builder.Services.AddHttpClient("ClientSecretValidation").RemoveAllLoggers();
+builder.Services.AddHttpClient("ClientSecretValidation", client => client.MaxResponseContentBufferSize = 1024 * 1024)
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddScoped<IAppReplacementChecks, AppReplacementChecks>();
+// The addresses hold customer IDs, so requests are not logged.
+builder.Services.AddHttpClient("PartnerCenter").RemoveAllLoggers()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+
+builder.Services.AddSingleton<PartnerCenterTokenCache>();
+builder.Services.AddScoped<IPartnerCenterAdapter, PartnerCenterAdapter>();
 builder.Services.AddSingleton<EncryptedClientSecretStore>();
 builder.Services.AddSingleton<IRuntimeClientSecrets>(sp => sp.GetRequiredService<EncryptedClientSecretStore>());
 builder.Services.AddScoped<IClientSecretValidator, ClientSecretValidator>();
@@ -78,6 +86,7 @@ builder.Services.AddScoped<ClientSecretRotationService>();
 builder.Services.AddDbContext<PlatformDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<StaffMembershipProof>();
 
 builder.Services.AddSingleton(new AccessRecordStore(builder.Configuration["ACCESS_RECORD_ROOT"] ??
     Path.Combine(AppContext.BaseDirectory, "access-record")));
@@ -132,10 +141,6 @@ builder.Services.AddCustomerAuthentication(tenantId);
 builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
 builder.Services.AddAuthorization();
 builder.Services.AddCertificateServices(builder.Configuration);
-// The addresses hold customer IDs, so requests are not logged.
-builder.Services.AddHttpClient("PartnerCenter").RemoveAllLoggers()
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-
 // Only successful Azure subscription reads are cached. Access is resolved on every request.
 builder.Services.AddMemoryCache();
 
@@ -161,9 +166,7 @@ if (hangfireServerEnabled)
     builder.Services.AddHangfireServer();
 }
 
-builder.Services.AddSingleton<PartnerCenterTokenCache>();
 builder.Services.AddSingleton<CustomerDiscoveryCache>();
-builder.Services.AddScoped<IPartnerCenterAdapter, PartnerCenterAdapter>();
 builder.Services.AddScoped<IPartnerCenterDeviceDiscoveryService, PartnerCenterDeviceDiscoveryService>();
 builder.Services.AddScoped<IAutopilotPartnerCenterSyncService, AutopilotPartnerCenterSyncService>();
 // Local requests must remain usable without initializing a provider client.
@@ -907,6 +910,7 @@ app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
 app.MapWebhookRoutes();
 app.MapClientSecretRoutes();
+app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, message));
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
@@ -943,6 +947,7 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     try
     {
         var currentUser = await identityAccessService.GetCurrentUserAsync(input, cancellationToken);
+        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken);
         return Results.Ok(new
         {
             userId = currentUser.UserId,

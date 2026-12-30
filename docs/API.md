@@ -836,7 +836,8 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
   is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
-  and profile assignment. The counters and deadlines survive a restart. Connection failures,
+  and profile assignment. A local credential read failure or a change of credentials during sign-in
+  leaves the write attempt available for a later inventory check and retry. The counters and deadlines survive a restart. Connection failures,
   timeouts and 5xx responses after dispatch only trigger read checks.
 
 `GET .../operations` returns `items` with the latest 20 tracked operations and any active move.
@@ -1410,7 +1411,11 @@ without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
-Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
+Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is the current administrator’s `Member`, `Guest` or `Unknown` classification. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator. `access.staffConfirmationCurrent` is true while it is at most seven days old.
+
+After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. A renewed token of an open session counts, because Microsoft issues it with the current role and claim. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. This check never changes access or blocks sign-in.
+
+The other nullable UTC timestamps are
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
 STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
@@ -1426,20 +1431,28 @@ access shown may belong to a previous credential.
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
-The staff and integration entries include non-secret `tenantId` and `clientId` from their existing
-`AzureAd` or `PartnerCenter` configuration, respectively. An unconfigured ID is
-`null`. These read-only IDs identify the Entra app registration; replacement
-does not change them. The example IDs above are synthetic.
+Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers installation values and, for replaceable apps, the shared replacement snapshot. It also covers the original credential file while that file supplies the active app. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
 
-The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
-home tenant and the current customer client ID (null when absent). Every entry includes
-`revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-With encrypted storage enabled, the opaque UUID covers both the file and its
-installation credentials. After an installation credential changes, reload before
-checking, replacing, editing expiry or removing an override. A stale request returns
-409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
-separate encrypted file and revision. If a file is unreadable, its entries are unavailable
-until recovery. The other file remains usable.
+The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. `replacement.originalUnreadable` reports a damaged original file separately. An active replacement remains usable for checks, rotation, expiry corrections, going back and finishing. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+
+### POST /api/v1/admin/client-secrets/{key}/app/{step}
+
+Exact `Partner.Admin` only. The console requires a same-origin request. Keys are `PARTNER_CENTER_CLIENT_SECRET` and `CUSTOMER_PORTAL_CLIENT_SECRET`. MSP replacement returns 400. Each request requires a JSON object with `expectedRevision` from the entry. Only `prepare` takes additional fields. Unknown, missing and duplicate fields are rejected. The maximum is 32 KiB for preparation and 4 KiB for other steps.
+
+| Step | Effect |
+| --- | --- |
+| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
+| `review` | Refreshes impact for a prepared change or for going back. Records `client_secret.reviewed` without checking credentials. |
+| `discard` | Removes the preparation. |
+| `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
+| `back` | Checks the previous pair and restores it. A failed check leaves the current pair active. Only SSH can skip this check. |
+| `finish` | Keeps the new pair and removes the previous pair from replacement storage. |
+
+Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, running `deviceOperations`, which block the switch, `unknownDeviceOperations`, which do not, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
+
+Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center `switch` and `back` recheck for running device operations under the writer lock immediately before publication. Unfinished moves and automatically tracked uploads block the change. Upload and removal requests without an outcome also block it for one hour. A removal starts no further device after 30 minutes and reports the rest as `not_attempted`. Every request, including the wait for a token, ends after 20 minutes. So nothing can still be sending after that hour. Older unresolved requests, manual and legacy imports and unconfirmed results are reported as unknown and do not block a switch. Lock contention returns 409 and leaves the current app unchanged. SSH `force-back` and clear commands report the counts and proceed even if work is running.
+
+Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. Step messages omit client and tenant IDs. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
 
 ### POST /api/v1/admin/client-secrets/{key}/check
 
@@ -1453,7 +1466,7 @@ Further attempts return 429 with `Retry-After`. Other errors match replacement.
 ### PUT /api/v1/admin/client-secrets/{key}
 
 `key` must be `AZURE_AD_CLIENT_SECRET`, `PARTNER_CENTER_CLIENT_SECRET` or `CUSTOMER_PORTAL_CLIENT_SECRET`.
-Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs.
+Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs. After first setup it must match the current app. Use the app steps above to change IDs.
 The API validates that pair in the partner home tenant with the Graph `.default` scope.
 JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
 (future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
@@ -1491,7 +1504,7 @@ are refused. Success returns the same metadata as GET with a fresh revision.
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
-Both use the same encrypted journal, actor and audit phases as replacement.
+Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. A different installation client ID returns 409 `APP_REPLACEMENT_REQUIRED`. Use the app replacement steps to change IDs. Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`
@@ -1559,7 +1572,7 @@ change whose access record could not be written returns 503 with
 ## Attention
 
 - `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
-- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. Only exact Partner.Admin receives `staffCheckRequired: true` while the configured MSP app and tenant have no staff confirmation, or while an update is ready and the latest confirmation is older than seven days. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
 
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
@@ -2401,6 +2414,7 @@ arithmetic. A trailing question mark below means the value can be null.
 | GET | `/{number}/csv` | Audited UTF-8 CSV attachment of all matching rows |
 | GET | `/{number}/reconciliation` | Reconciliation object |
 | GET | `/unusual?month=YYYY-MM-01` | Change report for a closed month |
+| GET | `/customers/{customerId}/history` | Billed cost of one customer in two months. Optional `from` and `to` as YYYY-MM. |
 
 Both line and CSV reads accept optional query filters `customerId`,
 `tenantId`, `subscriptionId` and `chargeType` together. Charge types ignore case. Other filters are exact. CSV includes pricing currency and exchange rate. The number starts with
@@ -2440,3 +2454,54 @@ after changes. A queued request runs on the next available five-minute tick.
   show nonzero subtotal changes against it by
   `{subscriptionId, productId, skuId, chargeType, delta}`, including charges
   that disappeared. With no cost baseline the array is empty.
+
+### Billed cost history
+
+`GET /customers/{customerId}/history?from=YYYY-MM&to=YYYY-MM` shows what Microsoft
+billed the partner for one customer in two months. It reads only stored invoice
+lines of verified invoices (`complete` is true). It never uses seats, price lists or
+markup, estimates nothing and has no customer route or export. Give both `from` and
+`to` or neither. They must be two different months of the 24 kept, `from` first, and
+not later than the current UTC month. Otherwise the answer is 400. An unknown
+customer returns 404. Without months, the two latest months that have verified
+invoices are used.
+
+A month is the month in which the invoice was issued (`invoiceDate`), as in the
+change report. The charge period of a line plays no part. Amounts are line subtotals
+before tax in the currency of the invoice. Currencies are never added or compared.
+
+- `{customerId, from?, to?, months, rows, totals, truncated, omitted, unassigned}`.
+  `from` and `to` are null when fewer than two months have verified invoices, and
+  then `rows`, `totals` and `unassigned` are empty.
+- `months` always lists the 24 kept months, oldest first, as `{month, state, invoices,
+  unverified, currencies, soFar}`. State is `data` (at least one verified invoice),
+  `unverified` (invoices exist but none is verified) or `none`. `currencies` are those
+  of the verified invoices. Unverified invoices are left out of every figure.
+- `rows` are empty unless both chosen months have state `data`. A row is one
+  `{currency, frequency, productId, skuId, productName, skuName, from, to, difference}`.
+  `frequency` is `monthly`, `once` (annual, annually, yearly, triennial or triennially,
+  billed in full up front) or `other` (anything else, including none). Rows of different
+  frequencies are never merged. Lines without a product or SKU ID are grouped by their names
+  as well. `from` and `to` are null when that month has no verified
+  invoice in the row's currency: that is no data, not zero. `difference` is `to` minus
+  `from`, or null if either is null. A month with invoices in the currency but no line
+  for the product has `lines` 0 and amount 0.
+- A side is `{amount, lines, credit, creditLines, change, changeLines, quantity}`.
+  `amount` is the sum of all lines, so credits and other charges are part of it.
+  A credit is a line with a negative subtotal or a credit reason. `change` covers every
+  other line whose charge type is not `new`, `renew` or `cycleCharge`, for example added
+  seats or a type STYRIMP does not know. `credit` and `change` are the parts of `amount` that these lines
+  contribute. `quantity` sums the billable quantity (else the quantity) of regular
+  non-credit lines only, and is null when there is none.
+- `totals` has one `{currency, frequency, from, to, fromLines, toLines, difference}` per
+  currency and frequency, over all lines, also those beyond the rows returned.
+- Rows with a difference come first, then the others, each by the absolute change, largest
+  first, and limited to 500.
+  `truncated` is true and `omitted` counts the products left out of the rows.
+- `unassigned` lists, for each chosen month that has some,
+  `{month, lines, invoices, numbers}`: lines of verified invoices that matched no customer
+  in STYRIMP when they were imported, with up to five invoice numbers, most lines first. They are never
+  assigned to the requested customer. Open the invoice lines to see them.
+
+Both reads happen in one repeatable-read transaction and the answer is marked `no-store`.
+

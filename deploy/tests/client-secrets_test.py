@@ -47,7 +47,7 @@ class ClientSecretRecoveryTests(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
             "args = sys.argv[1:]\n"
-            "body = sys.stdin.read() if 'run' in args and 'replace' in args else ''\n"
+            "body = sys.stdin.read() if 'run' in args and ('replace' in args or 'prepare' in args) else ''\n"
             "with open(os.environ['TEST_DOCKER_LOG'], 'a') as log:\n"
             "    log.write(json.dumps({'args': args, 'stdin': body}) + '\\n')\n"
             "sys.exit(0)\n"
@@ -139,6 +139,34 @@ class ClientSecretRecoveryTests(unittest.TestCase):
         call, = self.container_calls(calls)
         self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
         self.assertEqual(call["args"][call["args"].index("--client-id") + 1], app)
+
+    def test_app_preparation_is_silent_and_msp_is_refused_before_docker(self):
+        code, output, calls = self.run_script(["prepare", KEY, "--reason", "Test"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("MSP cannot be replaced", output)
+        self.assertEqual(calls, [])
+        code, output, calls = self.run_script(
+            ["prepare", "PARTNER_CENTER_CLIENT_SECRET", "--client-id", "10000000-0000-0000-0000-000000000001",
+             "--expires-at", "2030-01-31T23:59:59Z", "--reason", "Prepare app"],
+            [("New client secret: ", SYNTHETIC_SECRET), ("Repeat client secret: ", SYNTHETIC_SECRET)])
+        self.assertEqual(code, 0, output)
+        self.assert_secret_not_exposed(output, calls)
+        call, = self.container_calls(calls)
+        self.assertIn("prepare", call["args"])
+        self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
+
+    def test_clear_app_forwards_only_a_replaceable_key_without_prompting(self):
+        for key in (KEY, "all", "apps", "INVALID"):
+            code, _, calls = self.run_script(["clear-app", key, "--reason", "Recovery"])
+            self.assertNotEqual(code, 0)
+            self.assertEqual(calls, [])
+        key = "CUSTOMER_PORTAL_CLIENT_SECRET"
+        code, output, calls = self.run_script(["clear-app", key, "--reason", "Recovery"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("New client secret:", output)
+        call, = self.container_calls(calls)
+        self.assertEqual(call["args"][-5:], ["--client-secrets", "clear-app", key, "--reason", "Recovery"])
+        self.assertEqual(call["stdin"], "")
 
     def test_clear_all_forwards_recovery_reason_without_prompting(self):
         code, output, calls = self.run_script(["clear", "all", "--reason", "Recover corrupted encrypted store"])

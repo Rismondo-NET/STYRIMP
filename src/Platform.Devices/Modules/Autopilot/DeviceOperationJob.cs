@@ -12,6 +12,7 @@ public class DeviceOperationClock
     public virtual DateTimeOffset Now => DateTimeOffset.UtcNow;
     public virtual Task DelayAsync(TimeSpan delay, CancellationToken token) =>
         Task.Delay(delay > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : delay, token);
+    public virtual CancellationTokenSource Deadline(TimeSpan time) => new(time);
 }
 
 public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCenterAdapter adapter,
@@ -71,7 +72,7 @@ public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCen
         customer.AllowedModules.Contains("autopilot") && customer.ProviderId() == provider;
 
     private static bool ReadFailure(Exception ex, CancellationToken token) => !token.IsCancellationRequested &&
-        (PartnerCenterFailure.Is(ex, token) || ex is TimeoutException or OperationCanceledException or IOException);
+        (PartnerCenterFailure.Is(ex, token) || ex is ClientSecretException or TimeoutException or OperationCanceledException or IOException);
 
     private async Task<DateTimeOffset?> UploadAsync(AutopilotBatch batch, Customer customer, AutopilotDevice[] rows, CancellationToken token)
     {
@@ -92,6 +93,17 @@ public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCen
             {
                 answer = await adapter.GetBatchJobStatusAsync(tracking.Provider, tracking.Path, token);
                 retryAfter = answer.RetryAfter;
+            }
+            catch (ClientSecretException ex) when (!token.IsCancellationRequested)
+            {
+                // Nothing was sent. Give the reserved attempt back and continue after the repair.
+                await db.AutopilotDevices.Where(d => d.BatchId == batch.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.PollCount, d => d.PollCount - 1), token);
+                var next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+                leader.GraphImportId = (tracking with { Next = next }).Encode();
+                batch.UpdatedAt = clock.Now;
+                await db.SaveChangesAsync(token);
+                return next;
             }
             catch (Exception ex) when (ReadFailure(ex, token))
             {

@@ -21,7 +21,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   }))
   const setup = { connected: state !== "empty", customer: !first, synced: !first, prices: false,
     backup: state === "partial" ? null : !first, configured: state !== "empty", signIn: false, approved: false }
-  const data = { readAt: "2026-04-20T18:15:00Z", customers: customers.map(({ id, name, status }, i) => ({
+  const data = { staffCheckRequired: state === "staff", readAt: "2026-04-20T18:15:00Z", customers: customers.map(({ id, name, status }, i) => ({
     id, name, status, oldestPendingAt: !calm && i === 1 ? readAt : null,
     devices: { syncedAt: readAt, unidentified: 0 },
     licenses: { licensesSyncEnabled: true, licensesLastSyncSuccessAt: readAt, hasSubscriptions: true,

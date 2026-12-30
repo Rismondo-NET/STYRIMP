@@ -103,12 +103,25 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
     [InlineData("delete-exception", "success,not_attempted,not_attempted", 1)]
     [InlineData("delete-limit", "success,success,failed", 3)]
     [InlineData("delete-refused", "failed,failed,failed", 3)]
+    [InlineData("delete-slow", "success,success,not_attempted", 2)]
+    [InlineData("delete-stuck", "success,unconfirmed,not_attempted", 1)]
     public async Task Removal_reports_and_audits_each_device(string failure, string statuses, int attempts)
     {
         var (customer, partner, root) = await StartAsync(["autopilot"], "active");
         provider.Failure = failure;
         if (failure == "delete-exception")
             provider.BeforeDelete = id => id == "1" ? throw new Platform.Core.Services.ClientSecretException("private", "raw-private") : Task.CompletedTask;
+        if (failure == "delete-slow")
+        {
+            var clock = factory!.Services.GetRequiredService<DeviceOperationClock>();
+            provider.BeforeDelete = id => id == "1" ? clock.DelayAsync(TimeSpan.FromMinutes(31), Token) : Task.CompletedTask;
+        }
+        if (failure == "delete-stuck")
+        {
+            // Waiting for a token can hang without any request timeout.
+            ((Clock)factory!.Services.GetRequiredService<DeviceOperationClock>()).Limit = TimeSpan.FromSeconds(1);
+            provider.BeforeDelete = id => id == "1" ? Task.Delay(Timeout.Infinite, provider.DeleteToken) : Task.CompletedTask;
+        }
         var response = await RemoveAsync(partner, root);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
@@ -116,7 +129,8 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
         Assert.Equal(["2", "1", "3"], results.Select(r => r.GetProperty("deviceId").GetString()));
         Assert.Equal(statuses.Split(','), results.Select(r => r.GetProperty("status").GetString()));
         Assert.Equal(attempts, provider.Writes.Count);
-        Assert.False(provider.DeleteCanBeCancelled);
+        // A closed browser does not cancel a removal, only the deadline does.
+        Assert.Equal(((Clock)factory!.Services.GetRequiredService<DeviceOperationClock>()).Issued, provider.DeleteToken);
         Assert.DoesNotContain("raw-private", body.GetRawText());
         if (failure == "delete-limit") Assert.Equal(245, body.GetProperty("retryAfterSeconds").GetInt32());
         var operation = body.GetProperty("operationId").GetGuid();
@@ -235,7 +249,16 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
     private sealed class Clock : DeviceOperationClock
     {
         private DateTimeOffset now = DateTimeOffset.UtcNow;
+        public TimeSpan? Limit { get; set; }
+        public CancellationToken Issued { get; private set; }
         public override DateTimeOffset Now => now;
+        public override CancellationTokenSource Deadline(TimeSpan time)
+        {
+            Assert.Equal(TimeSpan.FromMinutes(20), time);
+            var source = new CancellationTokenSource(Limit ?? time);
+            Issued = source.Token;
+            return source;
+        }
         public override Task DelayAsync(TimeSpan delay, CancellationToken token) { now += delay; return Task.CompletedTask; }
     }
 
