@@ -118,7 +118,7 @@ public static partial class CustomerListRoutes
         }).RequireAuthorization();
     }
 
-    private const int MaxFilterTags = 10;
+    private const int MaxFilterTags = 5;
 
     /// <summary>`tags` is a JSON list of up to 10 tags, `untagged` is "true". Both are optional.</summary>
     internal static bool TryTags(IQueryCollection q, out string[] tags, out bool untagged)

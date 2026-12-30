@@ -260,7 +260,7 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         Assert.Equal(2, page.GetProperty("items").GetArrayLength());
         foreach (var bad in new[] { "tags=notjson", "tags=" + Uri.EscapeDataString("{}"), "tags=" + Uri.EscapeDataString("[]"), "tags=" + Uri.EscapeDataString("[\"\"]"),
             "tags=" + Uri.EscapeDataString("[\"a\\u0000\"]"), "tags=" + Uri.EscapeDataString("[1]"), "untagged=yes", "untagged=false&untagged=true",
-            Filter(Enumerable.Range(1, 11).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
+            Filter(Enumerable.Range(1, 6).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/v1/admin/customers/page?" + bad, Token)).StatusCode);
         var many = Enumerable.Range(0, 60).Select(n => new Customer
         {

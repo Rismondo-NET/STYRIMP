@@ -2,7 +2,7 @@
 export const maxTags = 10
 export const maxTagLength = 32
 /** Tags in one filter. The API refuses more. */
-export const maxFilterTags = 10
+export const maxFilterTags = 5
 
 export type TagUse = { name: string; customers: number }
 
@@ -11,8 +11,10 @@ const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u
 // Compares like the API: one character at a time, so ß stays ß and both forms of the Greek sigma match.
 // A letter outside ASCII never equals an ASCII letter, for example the dotless ı and I.
 const fold = (text: string) => [...text].map(char => {
-  const upper = char.toUpperCase()
-  return upper.length === char.length && (upper > "\x7f" || char <= "\x7f") ? upper : char
+  let other = char.toUpperCase()
+  // Some letters become two in upper case, for example ᾀ and ᾈ. Those pairs share a lower case letter.
+  if ([...other].length > 1) other = char.toLowerCase()
+  return [...other].length === 1 && (other > "\x7f" || char <= "\x7f") ? other : char
 }).join("")
 const same = (a: string, b: string) => fold(a) === fold(b)
 
