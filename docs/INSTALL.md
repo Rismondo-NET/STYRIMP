@@ -57,7 +57,7 @@ or host overrides stop the operation. Settings in the environment file switch
 to the new spelling individually when saved. Leave existing keys in place
 during an update so the old release can restart after a failed trial.
 
-### Two separate app registrations
+### App registrations for installation and customer access
 
 Print your addresses with `--prepare` as shown under [Install](#install). Then follow [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
 for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
@@ -68,7 +68,7 @@ Use a separate client ID for each app. Existing registrations keep their names, 
 
 For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
 As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
-The first step lists each Web redirect URI of this installation. Check that Entra has all of them,
+The first step lists each HTTPS Web redirect URI of this installation. Check that Entra has all of them,
 then choose **Enter app details**. Enter **Client (application) ID**, **Secret value** and **Expiry date**,
 then choose **Check and save**. STYRIMP checks the pair with Microsoft
 and uses it immediately. Changing the ID ends sessions for the previous app.
@@ -109,13 +109,16 @@ Turn on sign-in for the customer before sending the consent link to their admini
 
 | Feature | Access to configure |
 | --- | --- |
-| Browser sign-in and session renewal | STYRIMP - MSP requests [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) `openid` for identity, `profile` for user claims, `email` for the address when available and `offline_access` for token refresh. Under **API permissions > Add a permission > My APIs**, choose the exposed delegated `access_as_user` scope for the STYRIMP API. |
-| Sign-in and client secret validation | Neither requires a Microsoft Graph application permission. Validation requests a token without reading Graph data. The customer Graph importer remains paused. |
+| Staff and customer sign-in | Each app needs its own enabled `api://<client ID>/access_as_user`, exact HTTPS **Web** callbacks and the `acct` access token claim. Guests cannot sign in. Customer Portal requires v2 access tokens, `mfa` in `amr` and no `idtyp` in user tokens. |
+| Sign-in and renewal | Both apps request their own delegated scope and `openid`, `profile`, `email` and `offline_access` dynamically. Email is optional. [List the scopes for admin consent](APP-REGISTRATION.md#sign-in-requirements). Verify grants in the partner directory for MSP and in each customer directory for Customer Portal. |
+| Sign-in and client secret validation | Neither needs a Microsoft Graph application permission. Validation requests a token without reading data. Sign-in uses neither `User.Read` nor `User.Invite.All`. |
+| License price lists | [Manual upload](PRICE-LISTS.md) only. No app permission needed. |
 | Customer lookup, licence catalogue and subscription discovery, Azure inventory | In a direct-bill or indirect-provider CSP account, follow [Partner Center API setup](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center). Under **Settings > Account settings > App management**, register STYRIMP - Partner Center for Partner Center API access. Use its registered client ID and key as the Partner Center values in the installer. The adapter requests `https://api.partnercenter.microsoft.com/.default` with client credentials to read customers, products, SKUs, availability, subscriptions and Azure entitlements. |
 | Autopilot inventory and jobs | STYRIMP - Partner Center reads device batches, devices and job status. Enabling writes also allows device registration, removal and profile updates. Microsoft documents [new batch upload](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) with App+User authentication. STYRIMP uses app-only authentication, which is not confirmed for these calls. Leave writes disabled until verified. |
 
-In **API permissions**, have an administrator review the requested scopes and
-grant admin consent for the approved access. A successful token request alone
+Partner Center uses client credentials only. No delegated permission is needed.
+[Review existing grants](APP-REGISTRATION.md#clean-up-an-existing-app) before changes.
+A successful token request alone
 does not verify any Partner Center operation. See Microsoft’s guides to [exposing an API](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis),
 [app roles](https://learn.microsoft.com/entra/identity-platform/howto-add-app-roles-in-apps)
 and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent).
@@ -124,12 +127,12 @@ and [admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/g
 
 | Feature | App | API | Type | Permission | Consent |
 | --- | --- | --- | --- | --- | --- |
-| Azure costs sync | STYRIMP - Partner Center | Microsoft Graph | Application | `PartnerBilling.Read.All` | Partner tenant administrator with Privileged Role Administrator or Global Administrator |
+| Azure usage sync or Microsoft invoice import | STYRIMP - Partner Center | Microsoft Graph | Application | `PartnerBilling.Read.All` | Partner tenant administrator with Privileged Role Administrator or Global Administrator |
 
-This grants read-only billing access for the entire partner account. The sync uses its own
-Graph token, separate from the Partner Center token. STYRIMP - MSP stays unchanged.
-After consent, a partner administrator enables sync under **Billing > Azure sync**.
-Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has not been verified.
+This grants read-only billing access for the entire partner account. Both features
+share this grant and use a Graph token separate from the Partner Center token.
+Enable and verify [Azure costs](AZURE-COSTS.md) and [Microsoft invoices](PARTNER-INVOICES.md)
+independently. Live behaviour has not been verified.
 
 ## Install
 
@@ -149,10 +152,12 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 
 2. **Passed** means the probe succeeded. Review **attention** and fix every
    **blocked** check. On a VM missing Docker, add `--install-docker` to both
-   commands. This first step installs nothing. Enter the console DNS name and
-   HTTPS port. For an occupied port, enter another or free it and type **check again**.
-   Enter an external DNS name only for a different application proxy address.
-   Setup saves these answers. Repeat `--prepare` to correct them.
+   commands. This first step installs nothing. Enter the console DNS name.
+   Setup uses HTTPS port 443 and HTTP port 80. For an occupied port, enter
+   another or free it and type **check again**. For a different application proxy
+   name, a separate customer name or custom ports, use `--prepare --advanced`.
+   Select a port by number to edit it. Setup saves the addresses. Repeat
+   `--prepare` to correct them.
 3. [Register the apps](APP-REGISTRATION.md) using the printed sheet. Copy each
    Web redirect URI into the app named above it. Keep the tenant ID, client IDs,
    secret values and expiry dates safe. The Customer Portal app can wait.
@@ -160,14 +165,19 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    add `--install-docker`. Review the Docker repository, packages and service change
    before confirming. This step may leave packages and a running Docker service
    after interruption.
-5. Press Enter to keep the addresses. Choose **pem** or
-   **pfx** for your CA certificate. Choose **internal** only for a lab. Complete
-   both required app sections. Enter each expiry date as DD.MM.YYYY or skip it
-   to record later. Setup fills in the HTTP port, Partner Center tenant, device
-   changes, background jobs, release source, encryption key and the optional
-   Customer Portal app with defaults. Change any of them in the summary. Compare the summary addresses with Entra. Enter an item number
-   to change it, **cancel** to discard saved answers or **install** to approve the
+5. Press Enter to continue with the saved answers. Choose **pem** or **pfx**
+   for your CA certificate. Choose **internal** only for a lab. Enter the partner
+   tenant ID, then the client ID and secret for each app. Both use the same
+   directory. Compare the summary addresses with Entra. Type a numbered item
+   to edit it, **cancel** to discard saved answers or **install** to approve the
    listed exposure, files, downloads and services.
+
+Add `--advanced` to the installation command to enter expiry dates (DD.MM.YYYY),
+additional host names, device and job settings, release source, GitHub token,
+encryption key or the Customer Portal app. You can also edit both ports by
+number in the advanced summary. By default setup generates the encryption
+key, leaves device changes off, starts background jobs and uses public releases.
+Record missing expiry dates in **Settings > App registrations** to get reminders.
 
 For a read-only check, use `--check` instead of `--prepare`. Both check guest
 connectivity to the main build hosts without downloading images or proving
@@ -182,25 +192,41 @@ resolves only to loopback addresses or entries in `/etc/hosts`.
 A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
-After approval and before installing, setup requests a token from
-`login.microsoftonline.com` for each required app. It uses the Graph scope for STYRIMP - MSP
-and the Partner Center scope for STYRIMP - Partner Center. A token
-does not confirm user roles, admin consent or Partner Center access. If
-Microsoft rejects the tenant, app or secret with a known error, guided setup
-returns to the review menu so you can edit the relevant item or cancel.
-Unattended setup stops. The token check connects directly and ignores proxy
-settings. If Microsoft is unreachable
-or the response is inconclusive, setup reports **Credentials were not checked**
-and continues. When Microsoft is reachable, sign in at `/msp/login` as **Partner.Admin**
-to check STYRIMP - MSP. Open **Customers > Add customer** and check that the Partner Center
-list loads to verify STYRIMP - Partner Center. You can cancel without adding a customer.
+Guided setup requests a token from `login.microsoftonline.com` as soon as
+you enter each required app’s secret. It uses the Graph scope for STYRIMP - MSP
+and the Partner Center scope for STYRIMP - Partner Center. Before installing,
+make sure **acct** is in the MSP app’s **access tokens**. Without it every
+administrator is refused. The token check cannot verify this claim, staff roles,
+consent or Partner Center access.
+
+If Microsoft rejects a secret, the client ID may belong to another app.
+Paste the replacement at the prompt, which hides what you enter. Type **client**
+to correct the ID or **tenant** to correct the shared directory. If both client IDs
+are already saved in reverse, type **swap** when offered. For MSP, use the
+secret **Value**. For Partner Center, use the **Key** from App management.
+If you supplied an expiry date, setup asks for the new secret’s date.
+Changing the directory rechecks both apps once you have entered their secrets.
+
+A new registration or consent change may take time to reach Microsoft.
+If Microsoft cannot find the requested service, check the tenant ID. For MSP,
+verify consent. For Partner Center, check the web app in **App management**. Press Enter to retry, type **later** to pause or **back** to
+correct a value.
+
+The check connects directly and ignores proxy settings. If Microsoft is
+unreachable or the response is inconclusive, guided setup retries only the
+unchecked apps when you type **install**. If you correct a value at this
+point, review the summary again. If a check still cannot finish, setup
+warns you and continues. Sign in and open **Overview > Find customers**
+to check access after installation.
 
 ### Unattended installation
 
 Copy `deploy/answers.env.example` to a mode 0600 file outside the release.
 Keep private keys and exports outside the release too. Fill in the same keys
 and run the following from the extracted release. The command accepts the
-settings and defaults without prompting. Adding `--install-docker` also approves
+settings and defaults without prompting. It checks both required apps after the
+summary and stops on a known invalid tenant, client ID or secret. Optional keys
+work without `--advanced`. Adding `--install-docker` also approves
 the Docker repository, packages and service changes. Remove the answers file
 securely after success. Set `STYRIMP_HOSTNAME` explicitly. Setup reads answers
 from the file and ignores exported answer variables. Unknown keys stop setup.
@@ -223,10 +249,10 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --config /root/answers.env
 Save a protected copy of `$ROOT/styrimp.env` off the guest now. If setup
 generated the encryption key, this file holds its only copy.
 
-1. **Installed** means the local stack and helpers were set up. **Local ready**
-   means the API checked PostgreSQL and storage and the web login page answered
-   from Caddy. **Waiting for Entra setup or verification** remains until you
-   confirm sign-in. Local readiness does not confirm Microsoft access.
+1. **Machine installed** means the API checked PostgreSQL and storage, the
+   web login page answered from Caddy and setup installed the host helpers.
+   **Waiting for first sign-in** means there is no recorded administrator
+   sign-in for this MSP app and partner directory yet.
 2. For internal TLS, obtain the public root over a trusted guest session.
    Compare its SHA-256 fingerprint with the installer output before trusting
    the public root on a lab client. Check the browser certificate chain and
@@ -238,28 +264,22 @@ generated the encryption key, this file holds its only copy.
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```
 
-3. In Entra **Enterprise applications > STYRIMP - MSP > Users and groups**,
-   assign **Partner Admin** (`Partner.Admin`) to a directory member. Add `acct` to the MSP app’s
-   access tokens. Confirm consent and open `/msp` at the printed console URL. For a redirect mismatch, compare the scheme, DNS name,
-   port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
-   For a role-required screen, check the assignment in the partner directory
-   and sign out and back in to refresh the token.
-4. Sign in as **Partner.Admin** and open **Customers**. View one approved test
-   customer. On a fresh installation, add only an authorized test tenant,
-   leaving device changes disabled. Adding a customer creates a local record
-   after Partner Center verification. Inspect the customer read-only and
-   confirm the expected tenant before considering setup ready. No test order
-   or device registration is necessary.
+3. Sign in as a member with **Partner.Admin** at the printed `/msp/login`
+   address. If sign-in fails, see [the usual errors](APP-MSP.md#usual-errors).
+4. On **Overview**, choose **Find customers**. Check the tenant before adding
+   your first authorised customer. Leave device changes off. This saves the
+   result of the Partner Center verification.
 5. Daily backups start disabled. Turn them on in **Settings > Backups** and
    arrange secure off-guest copies.
 
 ### Resume, inspect and remove
 
 **During the questions**, run the same command again. Setup shows when the
-answers were saved. Press Enter to keep each value or type **restart** when
-offered to start over. Enter the app secrets, their expiry dates and the PFX password again. Set a
-GitHub token or custom encryption key again in the summary. None of these go
-into the saved answers.
+answers were saved. Press Enter to reuse them or type **restart** to start
+over. Setup rechecks the saved answers. Supply secrets and the PFX password
+again. With `--advanced`, press Enter to keep each suggestion and re-enter
+expiry dates, a GitHub token or a custom encryption key if used. None of these
+sensitive values or dates go into the draft.
 
 Guided setup saves each accepted non-secret answer in `/var/lib/styrimp-setup`
 (mode 0700), in a root-only file (0600) per installation path. It ignores
@@ -276,11 +296,29 @@ resume and reuses the saved configuration, keys and database. It rechecks
 both saved app credentials. If Microsoft rejects one, rerun without
 `--non-interactive` to correct the rejected field. For an unknown application,
 check both the tenant ID and the client ID. Type **cancel** to keep the saved
-answers and resume later. When reinstalling over retained data, an invalid or
-expired bootstrap secret produces a warning because the console may hold a
-newer secret. Tenant and app errors still stop installation. After building,
-low build space and unavailable build hosts are warnings. A configured proxy
-or registry mirror may satisfy a download even when the direct check fails.
+answers and resume later. If Microsoft reports a consent or service lookup
+problem during resume, setup warns you and continues with the saved settings.
+Verify the directory, MSP consent and Partner Center web app before use. When reinstalling over
+retained data, an invalid or expired bootstrap secret produces a warning
+because the console may hold a newer secret. Tenant errors still stop setup.
+
+If Microsoft cannot find the original MSP or Partner Center registration or
+reports it disabled, setup checks for an active replacement for that app.
+This check runs after the matching image is built or loaded and before services
+start. With a readable replacement, setup warns you and continues. It does
+not test the replacement with Microsoft. A preparation or an unconfirmed MSP
+switch is insufficient. If the check fails, setup names the file with the saved
+settings. Correct a wrong client ID there. Setup does not ask for it in this case.
+A refusal stays on record across retries and a plain uninstall until Microsoft
+finds the app or you change its ID. If the server cannot reach Microsoft directly
+or Microsoft reports a service lookup problem, verify in Entra that the app is active, delete `$ROOT/.updater/refused-apps` and retry.
+If the ID is right, restore or re-enable the original registration, or recover the matching credential
+volume and encryption key from backup. Retry the same release. After setup,
+sign in as **Partner.Admin** and verify Partner Center access.
+
+After building, low build space and unavailable build hosts are warnings.
+A configured proxy or registry mirror may satisfy a download even when the
+direct check fails.
 
 For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
@@ -308,8 +346,24 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 ```
 
 Status reports version, service states, local readiness, served certificate
-expiry, latest backup dump timestamp and unfinished journals. A dump alone
-does not establish that the full backup set passed verification. Diagnostics
+expiry, latest backup dump timestamp and unfinished journals. On a completed
+installation it checks saved Microsoft results without contacting Microsoft.
+This uses the installed API image even when the API service is stopped.
+While waiting for the first sign-in, status prints the full staff sign-in address.
+The address stays out of the diagnostics file. After an administrator signs in,
+status shows the UTC date and waits for a saved Partner Center result.
+**Microsoft apps connected** shows both UTC dates once the database holds
+an administrator sign-in for the current MSP app since its latest activation
+and a successful customer verification, license sync or device sync. After
+switching or returning to an app, sign in again as **Partner.Admin**. While
+a switch is unconfirmed or the active app cannot be read, status reports
+that the result is unavailable. Just viewing the customer
+list can update Overview in memory, so status may still be waiting. The dates
+describe past successes. They do not guarantee that credentials still work.
+If the database check fails, status reports that the result is unavailable.
+
+A dump alone does not establish that the full backup set passed verification.
+Diagnostics
 writes a root-only JSON report under `.updater/`. The only allowed configuration
 field is the version. The report excludes raw logs and private command output.
 Inspect the report before sharing. Never send the answers, environment or raw logs.
@@ -533,14 +587,14 @@ Internal users keep the console host name (for example `https://styrimp.corp.con
    - Pre-authentication: Microsoft Entra ID
    - **Translate URLs in headers: No.** The connector then routes to the internal URL but passes the external host name as the `Host` header, so the console builds sign-in redirects back to the external URL ([Microsoft guidance](https://learn.microsoft.com/entra/identity/app-proxy/conceptual-deployment-plan)).
    - Translate URLs in application body: No (the console uses relative links).
-3. In STYRIMP - MSP, add both Web redirect URIs shown for the console and external name in **Settings > App registrations**.
+3. For each sign-in app, copy its HTTPS Web redirect URIs for both the console and external name from **Settings > App registrations**.
 4. Use a certificate from your CA for the console host name so the connector can validate the backend.
 
 Internal and remote sessions are separate: a user who switches between the two URLs signs in once on each.
 
 ### Identical internal and external URLs
 
-Microsoft's preferred setup ([application proxy FAQ](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-faq)) uses one host name everywhere, in a domain verified in your Entra tenant: internal DNS points to the host, public DNS has a CNAME to the application proxy address (split-brain DNS), the app uses a custom domain with its PFX, and only one redirect URI is needed. Leave **External host name** empty.
+Microsoft's preferred setup ([application proxy FAQ](https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-faq)) uses one host name everywhere, in a domain verified in your Entra tenant: internal DNS points to the host, public DNS has a CNAME to the application proxy address (split-brain DNS), the app uses a custom domain with its PFX, and only one redirect URI per sign-in app is needed. Leave **External host name** empty.
 
 ### Optional customer host name
 
@@ -1194,15 +1248,23 @@ The assigned user and group tag set in Intune can be lost.
   checks the same locked journal. Uploads accepted for manual checking stay submitted.
 - A lost write response is reconciled by reading Microsoft. A 429 or failed sign-in before dispatch
   allows a retry after the requested delay and fresh inventory checks, up to 40 attempts per device
-  and step. If all registration attempts are blocked, the device needs immediate manual registration.
-- A rejected registration triggers restoration to the source group. Only a confirmed move allows work on
+  and step. Check the result in Operations if the worker exhausts those attempts.
+- A move requires an existing destination and at least one device left in each source group. A rejected
+  registration or missing destination after removal triggers an attempt to return the device to its
+  original group. New moves cannot recreate a missing group. When upgrading, an older move that
+  already removed a device can make one attempt to create its requested new destination if both
+  groups are gone, or recreate a missing source during return. Check Operations before intervening.
+  Separate removals from either group are blocked during a move. Only a confirmed move allows work on
   the next device. Even a successful restoration stops the operation and leaves later devices unchanged.
   Review the refused device and start a new move without it.
 - Disabling background jobs pauses queued work until the server runs again. Turning off writes stops further
   provider changes, **including automatic recovery after a delete**. When the worker sees the switch off,
   it closes the affected move and skips the remaining rows. Turning writes back on does not replay a closed move.
-- For an unconfirmed outcome, check both groups and the deployment profile in Partner Center. Wait for any
-  outstanding Microsoft job to finish before making changes. If the device is absent, an authorized administrator
+- If a device disappears while waiting for removal, including after a 429, the move stops without
+  registering it automatically. For a missing device, failed return or unconfirmed outcome,
+  check all groups, pending requests and the deployment
+  profile in Partner Center. Wait for any outstanding Microsoft job to finish and check again.
+  If the device is still absent, an authorized administrator
   must re-register it using the saved identity, recreate the original group if needed, restore the saved profile,
   and verify the assigned user and group tag in Intune. Do not replay a stale database backup against live devices.
 
@@ -1236,8 +1298,10 @@ the original credential can authenticate before deleting the saved override.
 If validation fails the saved secret stays active. Both actions are audited.
 
 The console warns partner administrators from 30 days before the recorded expiry
-and after expiry. Guided setup asks for each secret’s expiry date. In an answers file,
-use these optional fields with DD.MM.YYYY dates. Older installations can omit all three.
+and after expiry. After signing in, choose **Record expiry date** in
+**Settings > App registrations**. Use `--advanced` to enter dates during setup.
+In an answers file, use these optional fields with DD.MM.YYYY dates.
+Older installations can omit all three.
 
 | App | Optional expiry setting |
 | --- | --- |
@@ -1283,7 +1347,7 @@ If the first preparation was interrupted and only a damaged `msp-app.pending.jso
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app AZURE_AD_CLIENT_SECRET --reason "Clear interrupted first preparation"
 ```
 
-**Rolling back to 0.4.19** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
+**Rolling back to 0.4.19 or 0.4.20** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
 

@@ -9,8 +9,8 @@ STYRIMP uses three app registrations in your partner directory. Two are required
 
 | App | What it does | Needed | When it fails | Guide |
 | --- | --- | --- | --- | --- |
-| **STYRIMP - MSP** | Signs in members of your partner staff. Carries their STYRIMP roles | Always | Staff cannot sign in. Customer organisation sign-in continues. Recovery runs over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
-| **STYRIMP - Partner Center** | Reads customers, licenses, subscriptions, Azure entitlements and devices. With one more permission it also reads Azure costs | Always | New customers cannot be checked and syncs stop. Sign-in keeps working | [Set up STYRIMP - Partner Center](APP-PARTNER-CENTER.md) |
+| **STYRIMP - MSP** | Signs in members of your partner staff. Carries their STYRIMP roles | Always | Staff cannot sign in. Customer organisation sign-in continues. Restore app settings in Entra. Recover a failed secret over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
+| **STYRIMP - Partner Center** | Reads customers, licenses, subscriptions, Azure entitlements and devices. With one additional permission it can read Azure usage and Microsoft invoice lines | Always | New customers cannot be checked and syncs stop. Sign-in keeps working | [Set up STYRIMP - Partner Center](APP-PARTNER-CENTER.md) |
 | **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Required for customer sign-in | Organisation sign-in stops. Staff continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
 
 The names are suggestions for Entra. An app that already exists keeps its name, its IDs and its assignments. STYRIMP finds an app by its client ID, never by its name. Older guides and installations call the first two the sign-in app and the Partner Center (integration) app, and the third the customer app.
@@ -21,18 +21,27 @@ The names are suggestions for Entra. An app that already exists keeps its name, 
 | --- | --- |
 | Staff only | STYRIMP - MSP and STYRIMP - Partner Center |
 | Customer sign-in through their organisation | All three |
-| Azure costs from Microsoft | STYRIMP - Partner Center with `PartnerBilling.Read.All`. See [Azure costs](AZURE-COSTS.md) |
+| [Azure usage](AZURE-COSTS.md) or [Microsoft invoice import](PARTNER-INVOICES.md) | STYRIMP - Partner Center with the Microsoft Graph application permission `PartnerBilling.Read.All` |
 
 Each app has its own client ID. Create all three in the same partner directory. STYRIMP compares tenant IDs to recognise your staff, and it refuses a Customer Portal client ID that equals one of the other two.
+
+## Sign-in requirements
+
+Guests cannot sign in. Both sign-in apps need the `acct` access token claim to identify members (`0`). Customer Portal also needs v2 access tokens with `mfa` in `amr` and no `idtyp` in user tokens. Entra calls these [optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference). STYRIMP checks the values in the token.
+
+- Copy each app’s exact [HTTPS Web redirect](https://learn.microsoft.com/entra/identity-platform/reply-url), including the port and path. Both apps use the authorisation code flow with PKCE.
+- Expose and enable each app’s own `api://<client ID>/access_as_user`. **Admins only** is recommended to restrict consent.
+- STYRIMP requests that scope and four [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) at sign-in and renewal. It uses `openid` for sign-in, `profile` for identity claims, `offline_access` for renewal and `email` for an address when available. Email is optional.
+- List all five as delegated permissions for [admin consent in the portal](https://learn.microsoft.com/entra/identity-platform/consent-types-developer). A missing list entry alone does not prove a grant is missing. Listing a scope neither exposes it nor grants consent.
 
 ## First installation or later
 
 **First installation**
 
-1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name, HTTPS port and any external name. Keep the printed sheet. Repeat the command to correct an address.
+1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name. Add `--advanced` for custom ports or more host names. Keep the printed sheet. Repeat the command to correct an address.
 2. Set up [STYRIMP - MSP](APP-MSP.md). Copy the Web addresses under its name on the sheet. Keep the tenant ID, client ID, secret **Value** and expiry date safe. The Secret ID will not work.
 3. Set up [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Note the client ID, key and expiry date.
-4. Run `sudo ./deploy/install.sh` and keep the addresses with Enter. It asks for both apps and for the expiry date of each secret. You may skip a date. STYRIMP then shows "Record the expiry date" until you enter it.
+4. Run `sudo ./deploy/install.sh` and keep the addresses with Enter. It asks for both apps. Add `--advanced` to record expiry dates now. You may skip a date. STYRIMP then shows "Record the expiry date" until you enter it.
 
 **Adding customer sign-in later.** STYRIMP keeps running while you do this:
 
@@ -97,14 +106,29 @@ Use **Replace secret** for a new secret on the same app. To change the client ID
 
 **Check secret**, **Replace secret** and expiry corrections always apply to the app currently in use. A prepared pair stays separate. Installation credentials are unavailable while a replacement is prepared or in use. The original installation and credential files remain intact for older releases. Keep the original credentials valid if you may roll back the software.
 
+## Clean up an existing app
+
+1. **Identify the app.** Match the active client ID to **App registrations** and the service principal under **Enterprise apps** in each directory. For Partner Center, also check **App management**. Ask both sets of owners about other clients, installations and scheduled jobs. Review sign-in logs.
+2. **Prepare recovery.** Keep an Entra admin center session open. Verify a second administrator can sign in and manage the app. Record settings, resource IDs, permission types, assignments and redirects without secret values or tokens. Under **Enterprise apps > the app > Permissions**, record **Admin consent** and individual **User consent** grants. Read the grant IDs with Microsoft Graph or PowerShell. For Customer Portal, repeat in each customer directory with its administrator.
+3. **Add missing settings first.** [Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/restore-permissions) applies the entire configured list and removes unlisted tenant-wide grants. Before using the button, list every recorded tenant-wide permission you need to keep and review the full request. If any cannot be listed or the request includes unapproved access, stop and [grant just the missing approved permission with Microsoft Graph](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent). If a delegated grant for that API exists, [update it](https://learn.microsoft.com/graph/api/oauth2permissiongrant-update?view=graph-rest-1.0) with existing and new scopes together. Verify both admin and individual grants in each affected directory.
+4. **Test with fresh tokens.** Test a new administrator sign-in in a private window. Check staff roles, customer access and renewal as applicable. For Partner Center and Graph billing, restart the API or wait for old tokens to expire before testing reads and enabled imports. Allow 90 minutes with [Microsoft’s default 60–90 minute lifetime](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-lifetime), longer for extended lifetimes. STYRIMP stops reusing tokens five minutes before expiry. Check shared workloads with their owners.
+5. **Remove one confirmed surplus item at a time.** [Removing an entry does not revoke a grant](https://learn.microsoft.com/entra/identity-platform/howto-update-permissions). Recheck **Enterprise apps > Permissions** and revoke only confirmed surplus access. For [individual grants](https://learn.microsoft.com/entra/identity/enterprise-apps/manage-application-permissions), use Microsoft Graph or PowerShell, since the portal cannot revoke them. Target only the confirmed grant ID. [Keep required scopes](https://learn.microsoft.com/graph/api/oauth2permissiongrant-update?view=graph-rest-1.0) on that grant. Avoid the sample scripts that remove all grants. Repeat step 4 after each change.
+6. **If a test fails, stop.** Restore the setting in the open Entra session, even if staff cannot access STYRIMP. For a permission, add the entry back first, then [restore consent](https://learn.microsoft.com/entra/identity/enterprise-apps/restore-permissions) as in step 3 and retest. Use [SSH recovery](APP-MSP.md#recover-over-ssh) only for a secret problem.
+
 ## Check a manifest
 
-In **Settings > App registrations**, choose **Show setup** on an app to copy the values for this installation. The Web addresses include the console port and each configured external or customer host. Check missing host names in **Settings > General**. For Partner Center, keep the web app created by **App management** and its account type.
+In **Settings > App registrations**, choose **Show setup** on an app to copy the values for this installation. Copy the HTTPS Web addresses for each app, including the console port. Only Customer Portal uses the customer-only host. Check missing host names in **Settings > General**. For Partner Center, keep the web app created by **App management** and its account type.
 
 1. Open **Entra ID > App registrations**, select the app by client ID and choose **Manifest**. Download the Microsoft Graph JSON. For an older Azure AD Graph file, download a fresh copy.
 2. On the matching STYRIMP card choose **Check manifest**. Paste the JSON or choose the file (up to 1 MiB). The browser checks it immediately without sending or storing it. Credential fields do not appear in results. Close the dialog to clear the comparison.
-3. Review **Needs a change** in Entra. **Matches** covers only the listed setting. A **Hint** can identify an address used by another integration. Ask its owners before removing it. **Extra permissions** counts permissions STYRIMP does not use. Remove them from the customer app, because each customer's consent grants everything the app lists. If the customer app has no saved ID yet, compare the ID yourself with **Overview**.
-4. **Check separately** covers facts outside the manifest. Verify the directory, consent, assignments, key expiry and actual sign-in or sync with the app’s guide. A manifest cannot establish that access works.
+3. Read the headline, for example "Nothing in this manifest blocks sign-in · 4 recommendations", then the groups in this order. The check lists only the groups that apply:
+   - **Blocks sign-in** (**Blocks access** for Partner Center). Settings that make sign-in fail: a wrong app ID or account type (personal accounts together with work or school accounts do not support the `acct` claim), a missing or inexact callback address, `access_as_user` missing, disabled or duplicated, a wrong Application ID URI, a wrong token version where STYRIMP requires one, claims the customer app is refused without, a missing `Partner.Admin` role, staff roles that cannot be assigned to people (if neither role can be, nobody can sign in), or an MSP groups claim that emits roles. Fix these first. This is the only group in red.
+   - **Staff check**, MSP only. The `acct` claim on the access token, missing or listed twice. In this version STYRIMP refuses staff sign-in without it. The result shows the Entra steps. Sign out and sign in again afterwards. The customer app needs `acct` too: there it is under **Blocks sign-in**.
+   - **Review before customers consent**, customer app only. Check extra permissions with the owner before sharing the link. Customer administrators see the configured request in their own directory.
+   - **Recommended**. Review additional addresses, implicit grant, public client flows, consent settings, missing delegated entries, unused permissions and retired roles. A disabled `Partner.Admin` role may still have assignments. For Partner Center, sign-in settings and an exposed API may come from **App management**. A wrong `PartnerBilling.Read.All` type affects only Azure usage and invoice import. Follow [Clean up an existing app](#clean-up-an-existing-app) before changing settings.
+   - **Incomplete check** or **… not checked**. Without the console's callback addresses, or without a saved client ID, the check cannot compare everything. A finding that depends on consent (`access_as_user` not in the delegated list) or on assignments (a disabled `Partner.Admin`) cannot be settled from a manifest. The headline then says what was not checked, for example "consent not checked", and never promises that sign-in works. Without a saved client ID for the customer app, customer sign-in stays off until the app is saved.
+   An additional address never replaces a required callback. A missing callback always stays under **Blocks sign-in**, also when a similar address is listed. **Matches** covers only the listed settings. If the customer app has no saved ID yet, compare the ID yourself with **Overview**.
+4. **Check separately** covers facts outside the manifest. Verify the directory, consent, assignments, key expiry and actual sign-in or sync with the app’s guide. The check compares configuration and cannot verify access.
 
 Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft.com/entra/identity-platform/reference-microsoft-graph-app-manifest), the [older Azure AD Graph fields](https://learn.microsoft.com/entra/identity-platform/azure-active-directory-graph-app-manifest-deprecation) and [Graph permission IDs](https://learn.microsoft.com/graph/permissions-reference).
 
@@ -112,7 +136,7 @@ Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft
 
 Before you install:
 
-- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, optional claim `acct` on the access token, the two app roles `Partner.Admin` and `Partner.DeviceOperator`, Web redirects for staff hosts only, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
+- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, `acct` on the access token, the two app roles `Partner.Admin` and `Partner.DeviceOperator`, HTTPS Web redirects for staff hosts only, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
 - [ ] `Partner.Admin` assigned to at least one person, ideally two
 - [ ] STYRIMP - Partner Center: created in Partner Center **App management**, key and expiry noted
 - [ ] The two client IDs differ, the tenant IDs are the same
@@ -128,7 +152,7 @@ After the first sign-in, on **Settings > App registrations**:
 
 For customer sign-in:
 
-- [ ] STYRIMP - Customer Portal: multitenant, access token version 2, optional claims `acct`, `amr` and `email`, delegated permissions with consent in your directory
+- [ ] STYRIMP - Customer Portal: multitenant, HTTPS Web redirects, own enabled `access_as_user`, v2 access tokens with `acct` and `amr`, no `idtyp` in user tokens, delegated permissions reviewed
 - [ ] Saved in STYRIMP with its expiry date
 - [ ] Consent given in each customer directory, first person approved, **Last customer sign-in** shows a time
 

@@ -39,13 +39,15 @@ public sealed class RequestPageTests(DatabaseFactory host) : IClassFixture<Datab
         var response = await owner.Client.PostAsJsonAsync(path,
             new { actionType = "change_quantity", partnerCenterSubscriptionId = "shared", requestedQuantity = 12, productTitle = "Wrong" }, Token);
         response.EnsureSuccessStatusCode();
+        var requestId = (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        (await owner.Client.PostAsync($"{path}/{requestId}/cancel", null, Token)).EnsureSuccessStatusCode();
         var suspend = await owner.Client.PostAsJsonAsync(path,
             new { actionType = "suspend", partnerCenterSubscriptionId = "shared" }, Token);
         suspend.EnsureSuccessStatusCode();
         Assert.Equal("Example Bravo", (await suspend.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("productTitle").GetString());
         await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.Id == sub.Id)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.FriendlyName, "Renamed"), Token));
-        const string filter = "?search=Example&sort=request&direction=asc";
+        const string filter = "?status=all&search=Example&sort=request&direction=asc";
         var page = await admin.GetFromJsonAsync<JsonElement>(Page + filter, Token);
         var rows = page.GetProperty("items");
         Assert.Equal(3, rows.GetArrayLength());

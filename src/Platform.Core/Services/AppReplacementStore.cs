@@ -88,6 +88,17 @@ public sealed partial class EncryptedClientSecretStore
             entry?.Generation ?? Guid.Empty, entry?.ActivatedAt, entry?.ConfirmBy);
     }
 
+    // A prepared app, an unconfirmed switch or a return to the installation ID
+    // cannot take the place of a refused registration during reinstallation.
+    public bool HasActiveReplacement(string key)
+    {
+        if (key is not (ClientSecretKeys.AzureAd or ClientSecretKeys.PartnerCenter)) return false;
+        var msp = key == ClientSecretKeys.AzureAd;
+        return OriginalId(key) is { } original && original != Guid.Empty && ReadAppPending(msp) == null &&
+            ReadApps(msp).Apps.GetValueOrDefault(key) is { Current: { } active, ConfirmBy: null } &&
+            active.ClientId != original;
+    }
+
     // An unreadable journal also needs recovery. Its contents are never an active app.
     public bool MspJournalPending()
     {

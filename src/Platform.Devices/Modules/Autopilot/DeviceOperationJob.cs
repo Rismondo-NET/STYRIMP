@@ -45,11 +45,13 @@ public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCen
             if (batch == null) return null;
             var customer = await db.Customers.AsNoTracking().SingleAsync(c => c.Id == batch.CustomerId, token);
             var devices = await db.AutopilotDevices.Where(d => d.BatchId == id).OrderBy(d => d.Id).ToArrayAsync(token);
+            if (batch.StoragePath.StartsWith(DeviceOperations.MovePrefix, StringComparison.Ordinal))
+            {
+                var rows = await MoveJournal.ReadOrCloseAsync(batch, devices, audit, clock.Now, token);
+                return rows == null ? null : await MoveAsync(batch, customer, rows, token);
+            }
             if (devices.Length == 0 || devices.Length != batch.Total)
                 throw new InvalidDataException("The device operation is incomplete.");
-
-            if (batch.StoragePath.StartsWith(DeviceOperations.MovePrefix, StringComparison.Ordinal))
-                return await MoveAsync(batch, customer, devices, token);
             if (devices[0].GraphImportId is { } tracking && tracking.StartsWith(DeviceOperations.UploadPrefix, StringComparison.Ordinal)
                 && !tracking.StartsWith(DeviceOperations.ManualPrefix, StringComparison.Ordinal))
                 return await UploadAsync(batch, customer, devices, token);

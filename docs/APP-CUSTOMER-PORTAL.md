@@ -21,7 +21,7 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 | Task | Who |
 | --- | --- |
-| Register and configure the app | At least Application Developer in your partner directory. Granting consent there needs at least Cloud Application Administrator |
+| Register and configure the app | At least Application Developer in your partner directory |
 | Save the app in STYRIMP, turn on sign-in, approve people | A partner administrator with the exact role `Partner.Admin` |
 | Consent in a customer's directory | An administrator of that customer with at least Cloud Application Administrator, Application Administrator or Privileged Role Administrator. The app asks only for delegated permissions, which these roles may grant ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
 
@@ -29,11 +29,11 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups for this app: **Blocks sign-in** (including the claims `acct` and `amr`, no `idtyp` in user tokens and token version 2), **Review before customers consent** (permissions STYRIMP does not use, which every customer would grant) and **Recommended**. There is no staff check, because `acct` belongs under **Blocks sign-in** here. Only the first group means that sign-in fails.
 
 | You need | Why |
 | --- | --- |
-| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it in the setup summary or, once STYRIMP runs, in **Settings > Customer sign-in** |
+| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it with `--advanced` or, once STYRIMP runs, in **Settings > Customer sign-in** |
 | The host names of the console, and of the external and customer hosts if you use them | Each needs its own redirect address |
 | A test customer whose administrator can grant consent | To try the whole path once before you invite others |
 
@@ -65,11 +65,11 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Choose **Add scope**. You see `api://<client ID>/access_as_user`. STYRIMP asks for exactly this scope.
 
-   Admins only means that members of a customer can never consent to this app themselves, whatever their directory allows. Only an administrator of the customer can, with the consent link.
+   We recommend **Admins only** so that only a customer administrator can consent to this scope. STYRIMP checks the resulting token.
 
 3. **Request version 2 tokens.** Open **Manifest**. Inside `api`, set `requestedAccessTokenVersion` to `2` (`accessTokenAcceptedVersion` in the older format). Choose **Save**.
 
-   STYRIMP refuses tokens of this app that are not version 2.0. If Entra offers the OAuth 2.1 profile for new apps, you do not need it: STYRIMP uses the v2.0 endpoints, and Microsoft documents that both issue the same access tokens ([Protocol versions](https://learn.microsoft.com/entra/identity-platform/oauth-oidc-protocol-versions)).
+   The API requires a v2.0 access token. Using a v2.0 sign-in endpoint alone does not select the [access token format](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats).
 
 4. **Add the optional claims.** In the **Manifest**, set `optionalClaims.accessToken` as in [Manifest values](#manifest-values). Keep other entries that are already there. In a new app `optionalClaims` can be `null`: replace it. Choose **Save**.
 
@@ -84,12 +84,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 5. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Add every address from [Redirect addresses](#redirect-addresses). Leave the implicit grant boxes unchecked and **Allow public client flows** set to **No**.
 
 6. **Set the permissions.** Open **API permissions**.
-   1. Next to `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
-   2. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
-   3. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
-   4. Choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
-
-   You see five delegated permissions, each "Granted for \<directory name>". See [Permissions](#permissions) for why.
+   1. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
+   2. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
+   3. In an app you just created, remove the [default `User.Read`](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-access-web-apis) now. For an existing app, follow [Clean up an existing app](APP-REGISTRATION.md#clean-up-an-existing-app). Review the [five delegated permissions](#permissions) before sharing the consent link.
 
 7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**. Note the description, the **Secret ID** and the date in **Expires**: they identify this row when you delete it later.
 
@@ -164,23 +161,23 @@ Compare your **Manifest** (Microsoft Graph format) with these values after the s
 
 | API | Permission | Type | Who consents | Why |
 | --- | --- | --- | --- | --- |
-| STYRIMP - Customer Portal (this app) | `access_as_user` | Delegated | You in your directory, then an administrator in each customer directory | The token STYRIMP's API accepts for customers |
-| Microsoft Graph | `openid` | Delegated | The same consents | Sign-in |
-| Microsoft Graph | `profile` | Delegated | The same consents | Name of the person in the access request |
-| Microsoft Graph | `email` | Delegated | The same consents | Address of the person, if Microsoft has one |
-| Microsoft Graph | `offline_access` | Delegated | The same consents | Session renewal after approval |
-| Microsoft Graph | `User.Read` | Removed | | Not used |
+| STYRIMP - Customer Portal (this app) | `access_as_user` | Delegated | An administrator in each customer directory | The token STYRIMP's API accepts for customers |
+| Microsoft Graph | `openid` | Delegated | The same administrator | Sign-in |
+| Microsoft Graph | `profile` | Delegated | The same administrator | Name of the person in the access request |
+| Microsoft Graph | `email` | Delegated | The same administrator | Address of the person, if Microsoft has one |
+| Microsoft Graph | `offline_access` | Delegated | The same administrator | Session renewal after approval |
+| Microsoft Graph | `User.Read` | Delegated | None needed | Unused by STYRIMP |
 
 Why the list looks like this:
 
 - **Microsoft documents** that `openid`, `profile`, `email` and `offline_access` are OpenID Connect scopes hosted on Microsoft Graph, and that a v2.0 sign-in needs no `User.Read` to get an ID token ([Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference)). It also documents that granting tenant-wide admin consent can revoke permissions granted tenant-wide before ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)).
-- **The code implies:** STYRIMP requests exactly `openid profile email offline_access api://<client ID>/access_as_user`, reads the person from the ID token and calls no Microsoft Graph endpoint with the customer's token. Listing all five lets one admin consent cover the whole request. Whether a customer without them would see a second prompt was not checked.
-- **The code implies:** STYRIMP never signs in people of your own directory with this app. The consent in your directory is not needed for sign-in. It shows that the list is complete before a customer sees it.
+- STYRIMP requests the five scopes at sign-in and renewal. `profile` supplies identity claims. Email is optional. [Listing the scopes](APP-REGISTRATION.md#sign-in-requirements) makes admin consent predictable. STYRIMP calls no Microsoft Graph endpoint with the customer’s token and needs no Graph application permission.
+- The API checks the customer issuer and tenant, user object ID, this app’s client ID in both `aud` and `azp`, and `access_as_user` in `scp`. Consent in the partner directory is unnecessary for customer sign-in and cannot cover any customer directory.
 - **Check secret** requests an app token for Microsoft Graph in your directory with the secret and reads no data. It confirms that Microsoft accepts the secret, not that sign-in or consent work.
 
 ## Redirect addresses
 
-Register each address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
+Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
 
 Keep the redirect addresses of STYRIMP - MSP as they are.
 
@@ -206,10 +203,10 @@ Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRE
    `https://login.microsoftonline.com/<customer tenant ID>/adminconsent?client_id=<client ID>`
 
    Microsoft documents this address for [tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent#construct-the-url-for-granting-tenant-wide-admin-consent).
-3. **The administrator accepts.** They sign in, compare the app name and the client ID, check the permissions and accept. Microsoft marks an app without a verified publisher as unverified, so the client ID is what they compare. Afterwards the app appears in their **Enterprise apps** with your client ID.
+3. **The administrator accepts.** They sign in, compare the app name and the client ID, check every requested permission and accept only if all are approved. Microsoft marks an app without a verified publisher as unverified, so the client ID is what they compare. Afterwards the app appears in their **Enterprise apps** with your client ID.
 4. **Approve the first person.** Ask one member to sign in with their own account. They see that their request is waiting. Then open **Access requests**, check the person and the organisation, choose a role and approve. The person then chooses **Check again**, or signs in again.
 
-Until an administrator of the customer has consented, every member sees **Administrator approval needed** and cannot send a request. The scope is **Admins only**, so a member cannot consent, even where the customer's directory allows user consent. After consent, approval in STYRIMP is still required.
+With **Admins only**, members without consent see **Administrator approval needed** and cannot send a request. This applies even where the customer's directory allows user consent. After consent, approval in STYRIMP is still required.
 
 ## Check that it works
 
@@ -289,7 +286,7 @@ For a prompt in front of the whole administration, use a [separate customer host
 ## What only a live tenant can confirm
 
 - That tokens of this app carry `acct` and `amr` for real customers.
-- That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the whole sign-in.
+- Whether a member sees another consent prompt after the customer administrator grants the five delegated permissions.
 - How the consent request looks to a customer's administrator.
 - That two application proxy apps can share one host name with different pre-authentication.
 - Microsoft's exact menu names, messages and error codes.

@@ -9,6 +9,7 @@
 .form :global(.ui-input) { width: 100%; max-width: none; }
 .muted { color: var(--muted-foreground); font-size: var(--font-size-label); }
 .lines, .comparison { display: grid; gap: var(--space-3); min-width: 0; }
+.lines table tbody tr[aria-hidden="true"] { padding: 0; border: 0; }
 .filters { align-items: end; }
 .filters :global(.ui-input) { width: 220px; max-width: 100%; }
 .filters select { width: 220px; }

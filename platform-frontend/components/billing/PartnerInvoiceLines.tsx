@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
+import { InventoryBody } from "@/components/inventory/InventoryBody"
 import { Table, TableWrap } from "@/components/ui/table"
 import { count, date, request } from "@/lib/billing"
 import {
@@ -16,10 +17,10 @@ const never = () => () => {}
 const period = ({ chargeStart, chargeEnd }: InvoiceLine) =>
   chargeStart && chargeEnd ? `${date(chargeStart)} – ${date(chargeEnd)}` : chargeStart || chargeEnd ? date((chargeStart || chargeEnd)!) : "—"
 
-function LineRow({ line, currency, names }: { line: InvoiceLine; currency: string; names: Names }) {
+function LineRow({ line, index, currency, names }: { line: InvoiceLine; index: number; currency: string; names: Names }) {
   const credit = line.subtotal < 0 || line.creditReason
   const word = chargeWord(line.chargeType)
-  return <tr>
+  return <tr aria-rowindex={index + 2}>
     <td>{customerName(names, line.customerId, line.tenantId)}<small>{line.subscriptionId || noSubscription}</small></td>
     <td data-label="Product">{line.productName || line.productId || "—"}<small>{line.skuName || line.skuId}</small></td>
     <td data-label="Charge type">{chargeLabel(line.chargeType)}
@@ -79,7 +80,8 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
     getNextPageParam: (last, pages) => last.lines.length > 0 && pages.reduce((sum, page) => sum + page.lines.length, 0) < last.total ? pages.length + 1 : undefined,
   })
   const { hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } = list
-  const lines = list.data.pages.flatMap(page => page.lines)
+  const lines = useMemo(() => list.data.pages.flatMap(page =>
+    page.lines.map(line => ({ id: String(line.lineNumber), line }))), [list.data.pages])
   const total = list.data.pages.at(-1)!.total
   useEffect(() => {
     if (observed !== true || !end.current || !hasNextPage || isFetchingNextPage || isFetchNextPageError) return
@@ -105,7 +107,7 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
       <label><span className="field-label">Charge type</span>
         <select className="ui-input" name="chargeType" defaultValue={filters.chargeType ?? ""}>
           <option value="">All charges</option>
-          {chargeOptions(lines.map(line => line.chargeType), filters.chargeType).map(option =>
+          {chargeOptions(lines.map(({ line }) => line.chargeType), filters.chargeType).map(option =>
             <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
@@ -118,10 +120,12 @@ export default function PartnerInvoiceLines({ data, filters, names, directory, k
       {filters.tenant && <>Customer {customerName(names, undefined, filters.tenant)}. </>}
       {filters.subscription && <>Subscription {filters.subscription}.</>}
     </p>}
-    {lines.length ? <TableWrap><Table aria-label={`Lines of invoice ${invoice.invoiceNumber}`}>
-      <thead><tr><th>Customer</th><th>Product</th><th>Charge type</th><th>Charge period</th><th className="billing-number">Quantity</th>
+    {lines.length ? <TableWrap><Table aria-label={`Lines of invoice ${invoice.invoiceNumber}`} aria-rowcount={total + 1}>
+      <thead><tr aria-rowindex={1}><th>Customer</th><th>Product</th><th>Charge type</th><th>Charge period</th><th className="billing-number">Quantity</th>
         <th className="billing-number">Unit price</th><th className="billing-number">Subtotal</th><th className="billing-number">Tax</th><th className="billing-number">Total</th></tr></thead>
-      <tbody>{lines.map(line => <LineRow key={line.lineNumber} line={line} currency={invoice.currency} names={names} />)}</tbody>
+      <InventoryBody rows={lines} bounded={lines.length > pageSize} height={86} span={9}>
+        {({ id, line }, index) => <LineRow key={id} line={line} index={index} currency={invoice.currency} names={names} />}
+      </InventoryBody>
     </Table></TableWrap> : <div className="empty-panel">
       <strong>{filtered ? "No lines match these filters" : "This invoice has no lines"}</strong>
       <p>{filtered ? "Clear the filters to see every line." : "Import the invoice again with Check now."}</p>

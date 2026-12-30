@@ -40,10 +40,10 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
     public void Compares_only_the_requested_change_and_waits_for_evidence(string type, string? status, int? seats, bool match)
     {
         var item = new LicenseSubscription { Status = status, Quantity = seats, LastSeenAt = Now.AddHours(26).AddTicks(-1) };
-        var first = LicenseVerificationJob.Immediate(type, 8, item, Now, item.LastSeenAt);
+        var first = LicenseCommerceService.ImmediateOutcome(type, 8, item, Now, item.LastSeenAt);
         Assert.Equal(match ? "confirmed" : "pending", first.State);
         item.LastSeenAt = Now.AddHours(26);
-        var second = LicenseVerificationJob.Immediate(type, 8, item, Now, item.LastSeenAt);
+        var second = LicenseCommerceService.ImmediateOutcome(type, 8, item, Now, item.LastSeenAt);
         Assert.Equal(match ? "confirmed" : "differs", second.State);
     }
 
@@ -51,7 +51,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
     public void A_deleted_row_retained_from_an_older_sync_cannot_confirm_immediate_cancellation()
     {
         var item = new LicenseSubscription { Status = "deleted", LastSeenAt = Now.AddDays(-1) };
-        var check = LicenseVerificationJob.Immediate("cancel", null, item, Now.AddDays(-2), Now);
+        var check = LicenseCommerceService.ImmediateOutcome("cancel", null, item, Now.AddDays(-2), Now);
         Assert.Equal("uncheckable", check.State);
         Assert.Equal("No longer listed", check.Observed);
     }
@@ -60,8 +60,8 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
     public void Missing_is_not_proof_of_immediate_cancellation()
     {
         var item = new LicenseSubscription { Status = "not_returned" };
-        Assert.Equal("pending", LicenseVerificationJob.Immediate("cancel", null, item, Now, Now.AddHours(25)).State);
-        Assert.Equal("uncheckable", LicenseVerificationJob.Immediate("cancel", null, item, Now, Now.AddHours(26)).State);
+        Assert.Equal("pending", LicenseCommerceService.ImmediateOutcome("cancel", null, item, Now, Now.AddHours(25)).State);
+        Assert.Equal("uncheckable", LicenseCommerceService.ImmediateOutcome("cancel", null, item, Now, Now.AddHours(26)).State);
     }
 
     [Theory]

@@ -59,6 +59,8 @@ type Props<T> = {
   label: string
   storageKey: string
   rows: T[]
+  /** More local rows are arriving. Defer the chosen sort until the list is complete. */
+  partial?: boolean
   /** Server count when only a page of matching rows has loaded. */
   total?: number
   server?: {
@@ -126,11 +128,13 @@ export function Drawer({ title, children, footer, close, busy, dirty }: { busy?:
   useLayoutEffect(() => {
     const dialog = ref.current!
     const opener = rememberOpener()
+    // A scrollable heading can otherwise become the first focusable element.
+    dialog.querySelector("header button")?.setAttribute("autofocus", "")
     dialog.showModal()
     return () => { dialog.close(); returnFocus(opener) }
   }, [])
   return <dialog ref={ref} className={styles.drawer} aria-label={title} tabIndex={-1} {...dismiss} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
-    <header role="none"><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
+    <header role="none"><h2 title={title}>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>
     <OverlayGuardContext value={registry}>
       <article>{children}</article>
       <footer role="none">{footer}</footer>
@@ -184,6 +188,10 @@ function Editor({ columns, layout, defaults, apply, close }: {
 function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void; count: number }) {
   const { category, filters, search, noun, placeholder, onSearch, clear, columns } = props
   const multi = props.multi ?? []
+  const controls = useRef<HTMLDivElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const removedChip = useRef<{ index: number; button: HTMLButtonElement } | null>(null)
+  const searchField = () => controls.current?.querySelector<HTMLInputElement>("input[type=search]")
   const chips = [
     ...(search ? [{ label: search, remove: () => onSearch("") }] : []),
     ...[category, ...filters].filter(f => f.value !== (f === category ? category.initial : "")).map(f => ({
@@ -191,13 +199,23 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
     })),
     ...multi.flatMap(m => m.values.map(value => ({ label: m.chip(value), remove: () => m.change(m.values.filter(entry => entry !== value)) }))),
   ]
+  useLayoutEffect(() => {
+    if (!removedChip.current) return
+    const { index, button } = removedChip.current
+    removedChip.current = null
+    if (document.activeElement !== button && (button.isConnected || document.activeElement !== document.body)) return
+    // The following chip takes this position. At the end, step back to the previous one.
+    const next = bar.current?.children[Math.min(index, chips.length - 1)]
+    if (next instanceof HTMLElement) next.focus()
+    else (controls.current?.querySelector("summary") ?? searchField())?.focus()
+  }, [chips.length])
   return <>
     <div className={styles.toolbar}>
       <div className={styles.categories} role="group" aria-label={category.label}>
         {Object.entries(category.options).map(([key, label]) => <button key={key} type="button" aria-pressed={key === category.value}
           onClick={() => category.change(key)}>{label} <span>{category.counts[key]}</span></button>)}
       </div>
-      <div className={styles.controls}>
+      <div ref={controls} className={styles.controls}>
         <SearchField className={styles.search} label={`Search ${noun}`} placeholder={placeholder} value={search} onChange={onSearch} />
         {filters.length + multi.length > 0 && <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
           onKeyDown={event => {
@@ -227,9 +245,15 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
         <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
       </div>
     </div>
-    {chips.length > 0 && <div className={styles.bar}>
-      {chips.map(({ label, remove }, i) => <Button variant="outline" key={i} aria-label={`Remove filter ${label}`} onClick={remove}>{label}<X size={14} /></Button>)}
-      <Button variant="ghost" onClick={clear}>Clear filters</Button>
+    {chips.length > 0 && <div ref={bar} className={styles.bar}>
+      {chips.map(({ label, remove }, i) => <Button variant="outline" key={i} aria-label={`Remove filter ${label}`} onClick={event => {
+        removedChip.current = document.activeElement === event.currentTarget ? { index: i, button: event.currentTarget } : null
+        remove()
+      }}>{label}<X size={14} /></Button>)}
+      <Button variant="ghost" onClick={() => {
+        searchField()?.focus()
+        clear()
+      }}>Clear filters</Button>
     </div>}
   </>
 }
@@ -237,6 +261,13 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
 function subscribe(listener: () => void) {
   window.addEventListener("storage", listener)
   return () => window.removeEventListener("storage", listener)
+}
+
+// The header cells stick to the top. The thead element itself scrolls away with the table.
+function inSight(row: Element) {
+  const bounds = row.getBoundingClientRect()
+  const header = row.closest("table")?.querySelector("th")?.getBoundingClientRect().bottom ?? 0
+  return bounds.top >= header - 1 && bounds.bottom <= window.innerHeight + 1
 }
 
 export function InventoryTable<T extends { id: string }>(props: Props<T>) {
@@ -257,6 +288,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const sort = order?.sort ?? localSort
   const setSort = order?.change ?? setLocalSort
   const [limit, setLimit] = useState(pageSize)
+  const [partialFocus, setPartialFocus] = useState<string>()
+  const followFocus = useRef(true)
   const [localIds, setSelected] = useState(new Set<string>())
   const selected = selection?.ids ?? localIds
   const [only, setOnly] = useState(false)
@@ -264,6 +297,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const surface = useRef<HTMLDivElement>(null)
   const [launched, setLaunched] = useState<string>()
   const end = useRef<HTMLDivElement>(null)
+  const retryFrom = useRef<number | null>(null)
+  const emptyFocus = useRef<HTMLElement | null>(null)
   const query = JSON.stringify([category.value, filters.map(f => f.value), props.multi?.map(m => m.values), search, sort])
   const [previous, setPrevious] = useState(query)
   const inView = rows.filter(row => selected.has(row.id))
@@ -307,6 +342,31 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     return sort && column ? sortRows(rows, column.sort ?? column.text, sort.descending) : rows
   }, [columns, rows, sort, order])
   const results = only ? selection?.rows ?? ordered.filter(row => selected.has(row.id)) : ordered
+  // The final sort can move a focused device beyond the local page boundary.
+  if (partialFocus && !props.partial) {
+    setPartialFocus(undefined)
+    const index = results.findIndex(row => row.id === partialFocus)
+    if (index >= limit - 1) setLimit(index + 2)
+  }
+  // Someone who scrolled away from the focused row keeps their place when the final sort moves it.
+  useEffect(() => {
+    if (!props.partial) return
+    const check = () => {
+      const target = surface.current?.querySelector("tbody :focus")
+      if (target) followFocus.current = inSight(target)
+    }
+    window.addEventListener("scroll", check, { passive: true })
+    return () => window.removeEventListener("scroll", check)
+  }, [props.partial])
+  useLayoutEffect(() => {
+    if (props.partial !== false || !followFocus.current) return
+    const target = surface.current?.querySelector("tbody :focus")
+    if (!target) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === target && !inSight(target)) target.scrollIntoView({ block: "center" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [props.partial])
   const shown = server && !only ? results : results.slice(0, limit)
   const all = shown.length > 0 && shown.every(row => selected.has(row.id))
   function select(targets: T[], checked: boolean) {
@@ -320,6 +380,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     if (!next.size) setOnly(false)
   }
   const paged = Boolean(server && !only)
+  const unknownTotal = props.partial || (paged && props.total == null && (server?.loading || server?.nextCursor || server?.failure))
+  const rowCount = unknownTotal ? -1 : (only ? results.length : props.total ?? results.length) + 1
   const loadNext = !only && server?.nextCursor && !server.loading && !server.failure ? server.more : undefined
   useEffect(() => {
     if (!space || (paged ? !loadNext : limit >= results.length)) return
@@ -333,6 +395,32 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     observer.observe(end.current!)
     return () => observer.disconnect()
   }, [limit, results.length, query, space, paged, loadNext])
+
+  // Some lists also offer Clear filters in their empty state.
+  useLayoutEffect(() => {
+    if (emptyFocus.current && !emptyFocus.current.isConnected && document.activeElement === document.body)
+      surface.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus()
+    emptyFocus.current = null
+  }, [query])
+
+  useLayoutEffect(() => {
+    const start = retryFrom.current
+    if (start === null || server?.loading) return
+    retryFrom.current = null
+    const restore = () => {
+      if (document.activeElement !== end.current) return
+      const target = server?.failure ? surface.current?.querySelector<HTMLButtonElement>(":scope > [role=alert] button:enabled")
+        : surface.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${start + 2}"] [aria-haspopup=dialog]`)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+      return target
+    }
+    // The bounded body may mount the new rows in a second layout pass.
+    if (!restore() && shown.length > start) {
+      const frame = requestAnimationFrame(restore)
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [server?.loading, server?.failure, shown.length])
 
   const selectable = props.selectable !== false
   const reserved = selectable ? 82 : 38
@@ -359,16 +447,28 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     if (removed && document.activeElement === document.body)
       surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true })
   }, [removed])
-  return <div className={styles.root} ref={surface}>
+  return <div className={styles.root} ref={surface} onFocusCapture={event => {
+    emptyFocus.current = !shown.length ? event.target : null
+    if (props.partial) {
+      const row = event.target.closest("tbody tr[aria-rowindex]")
+      followFocus.current = true
+      setPartialFocus(row ? shown[Number(row.getAttribute("aria-rowindex")) - 2]?.id : undefined)
+    }
+  }}>
     {server?.exportControl?.(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
     {selectedRows.length > 0 && <div className={styles.bar}>
       <span role="status">{selectedRows.length} selected{outside > 0 && ` (${outside} outside this view)`}</span>
       {selection?.actions}
       <Button variant="outline" onClick={() => setOnly(!only)}>{only ? "Show all results" : "Show selected"}</Button>
-      <Button variant="ghost" onClick={() => selection ? selection.change([]) : select(selectedRows, false)}>Clear selection</Button>
+      <Button variant="ghost" onClick={() => {
+        const target = rows.length && selectable ? "thead [data-selection] input" : "input[type=search]"
+        surface.current?.querySelector<HTMLInputElement>(target)?.focus()
+        if (selection) selection.change([])
+        else select(selectedRows, false)
+      }}>Clear selection</Button>
     </div>}
-    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} aria-rowcount={(only ? results.length : props.total ?? results.length) + 1} data-height={layout.height}>
+    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} aria-rowcount={rowCount} data-height={layout.height}>
       <thead><tr aria-rowindex={1}>
         {selectable && <th data-selection><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
           ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
@@ -378,7 +478,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           const max = Math.max(min, Math.min(column.max, (widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
-          return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+          return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current && !props.partial ? sort.descending ? "descending" : "ascending" : undefined}>
             {column.sortable === false ? label : <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()
@@ -448,8 +548,12 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" disabled={server.waiting} onClick={server.retry}>{server.waiting ? server.label : "Retry page"}</Button></div>}
-    <div ref={end} role="status" hidden={!space}>
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" disabled={server.waiting} onClick={() => {
+      retryFrom.current = shown.length
+      end.current?.focus({ preventScroll: true })
+      server.retry()
+    }}>{server.waiting ? server.label : "Retry page"}</Button></div>}
+    <div ref={end} tabIndex={-1} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}
         {server.loading ? `Loading ${noun}...` : !server.failure && !server.nextCursor ? "End of results." : null}

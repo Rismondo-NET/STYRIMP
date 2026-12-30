@@ -133,6 +133,17 @@ public static class ActivityRoutes
         var matches = events.Select(e => new
         {
             e.Id, e.CreatedAt, e.Action, e.CustomerId, e.UserId, e.TargetId,
+            CouldNotComplete = e.Action == "licenses.commerce_action.rejected" && e.Detail != null &&
+                EF.Functions.JsonContains(e.Detail, """{"couldNotComplete":true}"""),
+            // Only fixed step labels can appear in Activity or its target search.
+            Review = e.Action == "customer.end_service.confirmed" || e.Action == "customer.end_service.undone"
+                ? e.TargetType == "subscriptions" ? "Subscriptions and auto-renewal" :
+                  e.TargetType == "azure" ? "Azure commitments" :
+                  e.TargetType == "gdap" ? "Delegated admin relationships (GDAP)" :
+                  e.TargetType == "reseller" ? "Reseller relationship" :
+                  e.TargetType == "consent" ? "Customer Portal app and consent" :
+                  e.TargetType == "guests" ? "Former guest accounts" : null
+                : null,
             Result = e.Action == "licenses.sync.skipped" ? "skipped" :
                 e.Result == "failure" || e.Result == "failed" ? "failure" :
                 e.Result == "success" || e.Result == "partial" || e.Result == "prepared" || e.Result == "requested" ? e.Result : "unknown"
@@ -158,7 +169,7 @@ public static class ActivityRoutes
                    from user in actors.DefaultIfEmpty()
                    select new
                    {
-                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result,
+                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result, e.CouldNotComplete, e.Review,
                        Actor = e.UserId == null ? "System" :
                            e.UserId == Guid.Empty ? "Unknown user" :
                            portal && (user == null || user.CustomerId != customerId || user.HomeTenantId != viewer.HomeTenantId)
@@ -198,10 +209,10 @@ public static class ActivityRoutes
                 .Select(b => (int?)b.Total).FirstOrDefault() : null
             select new
             {
-                row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
+                row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId, row.CouldNotComplete,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
-                Target = request.Label ?? tagChange.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
+                Target = row.Review ?? request.Label ?? tagChange.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
             };
         if (search.Length != 0)
             visibleRows = visibleRows.Where(row => row.Actor.ToLower().Contains(search) ||
@@ -212,7 +223,9 @@ public static class ActivityRoutes
         var items = page.Take(limit).Select(row =>
         {
             var action = ActivityActions.All.GetValueOrDefault(row.Action, ActivityActions.Unknown);
-            return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, action.Message, row.Result!,
+            var message = !row.CouldNotComplete ? action.Message :
+                portal ? ActivityActions.CouldNotComplete : ActivityActions.CouldNotCompleteForStaff;
+            return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, message, row.Result!,
                 row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
         }).ToArray();
         var nextCursor = page.Count > limit ? $"{items[^1].CreatedAt.UtcTicks:D19}-{items[^1].Id:N}" : null;

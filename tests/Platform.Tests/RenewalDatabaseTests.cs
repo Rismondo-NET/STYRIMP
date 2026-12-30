@@ -461,6 +461,26 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Fact]
+    public async Task Could_not_complete_mail_keeps_the_renewal_date_without_instructions_to_schedule()
+    {
+        var date = Today.AddDays(12);
+        var user = await Seed(date);
+        var id = user.Customer.Id;
+        var partner = await host.AddPartnerAsync();
+        var created = await user.Client.PostAsJsonAsync(Path(id), Request(date), Token);
+        var key = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        var path = $"/api/v1/admin/customers/{id}/licenses/actions/{key}/decision";
+        (await partner.PostAsJsonAsync(path, new { decision = "approve" }, Token)).EnsureSuccessStatusCode();
+        (await partner.PostAsJsonAsync(path, new { decision = "reject", note = "Choose a different term." }, Token)).EnsureSuccessStatusCode();
+        var sender = await DeliverAsync();
+        var mail = Assert.Single(sender.Messages, m => m.Body.Contains(key.ToString()) && m.Subject.Contains("could not complete"));
+        Assert.Contains(date.ToString("dd.MM.yyyy"), mail.Body);
+        Assert.Contains("Choose a different term.", mail.Body);
+        Assert.DoesNotContain("Nothing changes at Microsoft", mail.Body);
+        Assert.DoesNotContain("rejected", mail.Body);
+    }
+
+    [Fact]
     public async Task Deleting_a_rejected_request_removes_its_mail()
     {
         var date = Today.AddDays(12);

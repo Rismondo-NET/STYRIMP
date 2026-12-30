@@ -1,3 +1,4 @@
+import { externalSteps, type Confirmation, type EndServiceReport } from "../../lib/end-service.ts"
 import { customerExport, customerPage } from "./customer-page.ts"
 import { addTag, maxTags, sameTags, sortTags } from "../../lib/customer-tags.ts"
 import type { Customer } from "../../lib/billing"
@@ -11,6 +12,7 @@ export function createCustomerFixtureRequest(
   initialUsers: Record<string, CustomerProvisionedUser[]>,
   pricing?: Customer[],
 ): typeof fetch {
+  const confirmations = new Map<string, Confirmation[]>()
   const customers = structuredClone(initialCustomers)
   for (const customer of customers) Object.assign(customer, { disabledModules: ["licenses"] })
   function connection(item: CustomerListItem, state: string) {
@@ -122,10 +124,38 @@ export function createCustomerFixtureRequest(
       users[customer.id] = []
       return Response.json(customer, { status: 201 })
     }
+    if (path === "/api/v1/admin/licenses/export") return new Response("Product,Status\nExample plan,Active\n", { headers: { "Content-Type": "text/csv" } })
     const match = path.match(/^\/api\/(?:v1\/)?admin\/customers\/([^/]+)(.*)$/)
     const customer = customers.find(entry => entry.id === match?.[1])
     if (!customer || !match) return error("No customer is available for this preview action.", 404)
     const suffix = match[2]
+    if (suffix === "/licenses/actions/export") return new Response("Request,Status\nExample order,Approved\n", { headers: { "Content-Type": "text/csv" } })
+    if (suffix === "/end-service/confirmation" && method === "POST") {
+      const current = confirmations.get(customer.id) ?? []
+      const previous = current.find(row => row.step === body.step)
+      if (!externalSteps.some(([step]) => step === body.step) || typeof body.confirmed !== "boolean") return error("Choose a step.")
+      if ((previous?.revision ?? null) !== body.revision) return error("Refresh the checks.", 409)
+      const next = { step: body.step, confirmed: body.confirmed, revision: crypto.randomUUID(), by: "Robin Admin", at: new Date().toISOString() }
+      confirmations.set(customer.id, [...current.filter(row => row !== previous), next])
+      return Response.json(next)
+    }
+    if (suffix === "/end-service") {
+      const first = customer.id === customers[0]?.id
+      const checkedAt = "2026-04-20T18:00:00Z"
+      return Response.json({
+        checkedAt, customer: { ...customer, accountingLinked: first, accessHold: false, portalSignInEnabled: first },
+        requests: { waiting: first ? 2 : 0, approved: first ? 1 : 0, other: 0 }, changes: first ? 1 : 0, quotations: 0,
+        operations: { running: first ? 1 : 0, unknown: 0 }, devices: { syncedAt: customer.autopilotPartnerCenterLastSyncedAt },
+        subscriptions: { current: first, uncertain: 0, active: first ? [
+          { name: "Microsoft 365 Business Premium", commitmentEndAt: "2026-05-09T23:59:59Z" },
+          { name: "Microsoft 365 E3", commitmentEndAt: "2026-05-15T23:59:59Z" },
+        ] : [] },
+        people: { approved: first ? 1 : 0, pending: first ? 2 : 0 },
+        webhooks: { dedicated: first ? 1 : 0, shared: 1 }, credentials: { dedicated: 0, shared: 1 },
+        flytimp: software.get(customer.id)?.linked ?? false, invoices: first ? 3 : 0,
+        azureCostMonths: first ? 2 : 0, confirmations: confirmations.get(customer.id) ?? [],
+      } satisfies EndServiceReport)
+    }
     if (suffix.startsWith("/flytimp")) {
       const link = software.get(customer.id) ?? connection(customer, "not_configured")
       if (suffix === "/flytimp/test") return Response.json({ flytimpCustomerId: customer.id, flytimpCustomerName: customer.name, tenantId: customer.tenantId })
@@ -144,6 +174,7 @@ export function createCustomerFixtureRequest(
       return Response.json(customer)
     }
     if ((suffix === "/suspend" || suffix === "/reactivate") && method === "POST") {
+      if (suffix === "/reactivate" && customer.status === "suspended") confirmations.delete(customer.id)
       customer.status = suffix === "/suspend" ? "suspended" : "active"
       return Response.json(customer)
     }

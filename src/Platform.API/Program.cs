@@ -217,6 +217,7 @@ builder.Services.Configure<LicenseOptions>(options =>
 builder.Services.AddScoped<SyncScheduledAutopilotPartnerCenterDevicesJob>();
 builder.Services.AddSingleton<InventoryRefresh>();
 builder.Services.AddScoped<LicenseSyncJob>();
+builder.Services.AddScoped<FirstCustomerSync>();
 builder.Services.AddScoped<IIdentityAccessService, IdentityAccessService>();
 builder.Services.AddScoped<CustomerAdminService>();
 builder.Services.AddScoped<ICustomerAdminService>(sp => sp.GetRequiredService<CustomerAdminService>());
@@ -974,6 +975,7 @@ app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, m
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapEndServiceRoutes(JsonMessage);
 app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
@@ -1191,6 +1193,10 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
     try
     {
         var customer = await customerAdminService.CreateCustomerAsync(request.Name, request.TenantId, null, ToActorContext(requestContext), cancellationToken, request.LicenseBilling, request.AzureBilling);
+        // The customer is saved. Nothing about the first read, not even resolving it, may turn the add into an error.
+        // Setup shows what happened.
+        try { await context.RequestServices.GetRequiredService<FirstCustomerSync>().StartAsync(customer.Id, requestContext.UserId, CancellationToken.None); }
+        catch (Exception ex) { context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Setup").LogWarning("The first sync did not start ({Type}).", ex.GetType().Name); }
         return Results.Ok(customer);
     }
     catch (InvalidOperationException ex)
@@ -1617,6 +1623,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDevicesResponse(result));
     }
+    catch (DeviceListExpiredException ex)
+    {
+        return JsonError(StatusCodes.Status409Conflict, "DEVICE_LIST_EXPIRED", ex.Message);
+    }
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
@@ -1653,6 +1663,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
         return result is null
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDevicesResponse(result));
+    }
+    catch (DeviceListExpiredException ex)
+    {
+        return JsonError(StatusCodes.Status409Conflict, "DEVICE_LIST_EXPIRED", ex.Message);
     }
     catch (ArgumentException ex)
     {

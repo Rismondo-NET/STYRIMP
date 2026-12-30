@@ -75,24 +75,6 @@ public sealed partial class PartnerCenterAdapter(
         }
     }
 
-    public Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default)
-    {
-        return GetPagedCollectionAsync(
-            $"/customers/{Uri.EscapeDataString(customerId)}/deviceBatches",
-            ParseDeviceBatch,
-            cancellationToken,
-            everyItemRequired: true);
-    }
-
-    public Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default)
-    {
-        return GetPagedCollectionAsync(
-            $"/customers/{Uri.EscapeDataString(customerId)}/deviceBatches/{Uri.EscapeDataString(deviceBatchId)}/devices",
-            ParseBatchDevice,
-            cancellationToken,
-            everyItemRequired: true);
-    }
-
     public async Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
     {
         var subscriptions = await GetPagedCollectionAsync(
@@ -238,6 +220,11 @@ public sealed partial class PartnerCenterAdapter(
     private (string Path, string? Token)? NextPage(string path, JsonElement root, string? token,
         Func<PartnerCenterApiException> unreadable)
     {
+        // Compare one decoded segment at a time. An escaped slash must not change the route.
+        static bool SamePath(string actual, string expected) =>
+            actual.Split('/').Select(Uri.UnescapeDataString).SequenceEqual(
+                expected.Split('/').Select(Uri.UnescapeDataString), StringComparer.OrdinalIgnoreCase);
+
         void AddToken(string? value)
         {
             if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl) || (token is not null && token != value))
@@ -264,8 +251,7 @@ public sealed partial class PartnerCenterAdapter(
             if (uri is null || !Uri.TryCreate(expected, uri, out var target)
                 || target.Scheme != expected.Scheme || target.Authority != expected.Authority
                 || target.UserInfo.Length != 0 || target.Fragment.Length != 0
-                || !(target.AbsolutePath.Equals(expected.AbsolutePath, StringComparison.OrdinalIgnoreCase)
-                    || target.AbsolutePath.Equals(path, StringComparison.OrdinalIgnoreCase))
+                || !(SamePath(target.AbsolutePath, expected.AbsolutePath) || SamePath(target.AbsolutePath, path))
                 || (next.TryGetProperty("method", out var method) && !string.Equals(method.GetString() ?? "GET", "GET", StringComparison.OrdinalIgnoreCase)))
             {
                 throw unreadable();
@@ -332,11 +318,10 @@ public sealed partial class PartnerCenterAdapter(
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return new PartnerCenterHttpResponse(
-                        body,
-                        response.Headers.TryGetValues("MS-ContinuationToken", out var headerValues)
-                            ? headerValues.FirstOrDefault()
-                            : null, response.Headers.RetryAfter?.ToString(), response.StatusCode);
+                    var tokens = response.Headers.TryGetValues("MS-ContinuationToken", out var headerValues)
+                        ? headerValues.ToArray() : [];
+                    return new PartnerCenterHttpResponse(body, tokens.FirstOrDefault(), response.Headers.RetryAfter?.ToString(),
+                        response.StatusCode, tokens.Length > 1);
                 }
 
                 refresh?.Pause(response.Headers.RetryAfter?.ToString(), response.StatusCode == HttpStatusCode.TooManyRequests);
@@ -752,7 +737,7 @@ public sealed partial class PartnerCenterAdapter(
         string? ReadProfile(string name) => ReadNestedOptionalString(root, "companyProfile", name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
     }
 
-    private static PartnerCenterDeviceBatchResult? ParseDeviceBatch(JsonElement element)
+    private static PartnerCenterDeviceBatchResult? ParseDeviceBatch(JsonElement element, bool requireComplete)
     {
         var id = ReadId(element, "id");
         if (string.IsNullOrWhiteSpace(id))
@@ -760,12 +745,17 @@ public sealed partial class PartnerCenterAdapter(
             return null;
         }
 
+        var count = DeviceCount(element, "devicesCount", requireComplete);
+        var alternate = DeviceCount(element, "deviceCount", requireComplete);
+        if (requireComplete && count.HasValue && alternate.HasValue && count != alternate)
+            throw IncompleteDeviceList();
+
         return new PartnerCenterDeviceBatchResult
         {
             Id = id,
             Name = ReadOptionalString(element, "name") ?? id,
             CreationDate = ReadOptionalDateTimeOffset(element, "creationDate"),
-            DevicesCount = ReadOptionalInt32(element, "devicesCount"),
+            DevicesCount = count ?? alternate,
             DevicesUri = element.TryGetProperty("devicesLink", out var devicesLink)
                 ? ReadOptionalString(devicesLink, "uri")
                 : null
@@ -788,8 +778,7 @@ public sealed partial class PartnerCenterAdapter(
         var hasPolicies = element.TryGetProperty("policies", out var policies);
         var readable = (hasProfile || hasPolicies)
             && (!hasProfile || profile.ValueKind == JsonValueKind.Null || ReadId(element, "profileId") != null)
-            && (!hasPolicies || (policies.ValueKind == JsonValueKind.Array && policies.EnumerateArray().All(
-                p => ReadId(p, "key") != null && ReadId(p, "value") != null)))
+            && (!hasPolicies || ReadablePolicies(policies, explicitProfileId ?? policyAssignments.ProfileDisplay))
             && policyAssignments.ProfileDisplay?.Contains(" / ") != true
             && (!hasProfile || policyAssignments.ProfileDisplay == null || explicitProfileId == policyAssignments.ProfileDisplay);
 
@@ -809,6 +798,21 @@ public sealed partial class PartnerCenterAdapter(
         };
     }
 
+    private static bool ReadablePolicies(JsonElement policies, string? profileId)
+    {
+        if (policies.ValueKind != JsonValueKind.Array) return false;
+        foreach (var policy in policies.EnumerateArray())
+        {
+            if (policy.ValueKind != JsonValueKind.Object || ReadId(policy, "key") is not { } key ||
+                !policy.TryGetProperty("value", out var value)) return false;
+            // Microsoft returns an explicit null OOBE policy for a device awaiting assignment.
+            if (value.ValueKind == JsonValueKind.Null && key.Equals("o_o_b_e", StringComparison.OrdinalIgnoreCase)
+                && profileId == null) continue;
+            if (ReadId(policy, "value") == null) return false;
+        }
+        return true;
+    }
+
     private static (string? ProfileDisplay, string? PolicyDisplay) ReadPolicyAssignments(JsonElement element)
     {
         if (!element.TryGetProperty("policies", out var policies)
@@ -822,6 +826,7 @@ public sealed partial class PartnerCenterAdapter(
 
         foreach (var policy in policies.EnumerateArray())
         {
+            if (policy.ValueKind != JsonValueKind.Object) continue;
             var key = ReadOptionalString(policy, "key");
             var value = ReadOptionalString(policy, "value");
             if (string.IsNullOrWhiteSpace(value))
@@ -1029,5 +1034,5 @@ public sealed partial class PartnerCenterAdapter(
 
     public void Dispose() => _httpClient.Dispose();
 
-    private sealed record PartnerCenterHttpResponse(string Body, string? ContinuationToken, string? RetryAfter, HttpStatusCode StatusCode);
+    private sealed record PartnerCenterHttpResponse(string Body, string? ContinuationToken, string? RetryAfter, HttpStatusCode StatusCode, bool MultipleTokens);
 }

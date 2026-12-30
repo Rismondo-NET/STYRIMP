@@ -19,7 +19,6 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
   onStarted: (id: string) => void
 }) {
   const targets = groups.filter((group) => !devices.some((device) => device.deviceGroupId === group.deviceGroupId))
-  const [create, setCreate] = useState(!targets.length)
   const [target, setTarget] = useState("")
   const [review, setReview] = useState<string[] | null>(null)
   const [confirmed, setConfirmed] = useState(false)
@@ -27,13 +26,12 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
   const confirmation = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (review) confirmation.current?.focus() }, [review])
   const [error, setError] = useState("")
-  const duplicate = create && groups.some((group) => [group.deviceGroupId, group.deviceGroupName].some(value => value.trim().toLowerCase() === target.trim().toLowerCase()))
-  const targetName = targets.find((group) => group.deviceGroupId === target)?.deviceGroupName || target
+  const destination = targets.find((group) => group.deviceGroupId === target)
   const unproven = devices.filter((device) => review?.includes(device.id))
   const [uncertain, setUncertain] = useState(false)
   const disabledReason = uncertain ? "Move outcome unknown. Check Operations and Partner Center before trying again." :
-    !target.trim() ? "Choose a device group or enter a new name." :
-    duplicate ? "This device group already exists. Choose a different name." :
+    !targets.length ? "No other device group is available." :
+    !destination ? "Choose an existing destination group." :
     unproven.length && !confirmed ? "Confirm the registration risk to continue." : ""
 
   async function submit() {
@@ -46,7 +44,7 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
       const response = await request(basePath + (review ? "/moves" : "/moves/preflight"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(moveRequest(devices, target, create, Boolean(review && unproven.length && confirmed))),
+        body: JSON.stringify(moveRequest(devices, target, Boolean(review && unproven.length && confirmed))),
       })
       const data = await response.json().catch(() => null)
       if (review && (notConfirmed(response.status, data) || data?.error?.code === "PARTNER_CENTER_RESULT_UNKNOWN")) {
@@ -84,8 +82,8 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
     </>}>
     <div className="modal-form">
       {review ? <>
-        <p ref={confirmation} tabIndex={-1}>Microsoft will remove each device and register it again in {create ? "the new device group " : ""}<strong>{targetName}</strong>.
-          The group tag and assigned user set in the customer’s Intune can be lost. Removing the last device can also remove its device group.</p>
+        <p ref={confirmation} tabIndex={-1}>Microsoft will remove each device and register it again in <strong>{destination?.deviceGroupName || target}</strong>.
+          The group tag and assigned user set in the customer’s Intune can be lost.</p>
         {unproven.length ? <>
           <p className="notice-banner notice-banner-warning" role="alert">
             Registration is not proven for {unproven.length} of {devices.length} devices. Only the serial number, manufacturer and model are available.
@@ -98,24 +96,14 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
       </> : <>
         <label>
           <span className="field-label">Destination group</span>
-          <select className="ui-input" value={create ? "//new" : target} disabled={busy}
-            onChange={event => {
-              const next = event.target.value
-              setCreate(next === "//new")
-              setTarget(next === "//new" ? "" : next)
-              setError("")
-            }}>
+          <select className="ui-input" value={target} disabled={busy || !targets.length}
+            onChange={event => { setTarget(event.target.value); setError("") }}>
             <option value="" disabled>Choose a group</option>
             {targets.map(group => <option key={group.deviceGroupId} value={group.deviceGroupId}>{group.deviceGroupName}</option>)}
-            <option value="//new">Create new group…</option>
           </select>
         </label>
-        {create && <label>
-          <span className="field-label">New group name</span>
-          <input className="ui-input" value={target} onChange={event => setTarget(event.target.value)} disabled={busy}
-            aria-invalid={duplicate} aria-describedby="move-reason" autoComplete="off" />
-        </label>}
-        <p className="field-helper-text">{create ? "The group is created with the devices you move." : "Current groups are excluded."}</p>
+        <p className="field-helper-text">Leave at least one device in each source group so a device can be returned if registration fails.</p>
+        <p className="field-helper-text">Need a new destination? Cancel this move and open Device groups. Choose Create device group and register another device there first.</p>
         <details><summary>Selected devices ({devices.length})</summary>
           {devices.map(device => <p key={device.id}>{device.serialNumber || device.id} · {device.deviceGroupName}</p>)}
         </details>

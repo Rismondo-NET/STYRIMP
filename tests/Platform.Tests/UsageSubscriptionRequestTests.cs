@@ -79,9 +79,11 @@ public sealed class UsageSubscriptionRequestTests(DatabaseFactory host) : IClass
     public async Task Suspend_and_cancel_of_a_usage_based_item_are_still_recorded()
     {
         var owner = await host.AddCustomerAsync("Customer.LicenseManager");
-        var id = await AddAsync(owner.Customer, "MS-AZR-0145P", """{"billingType":"usage"}""");
         foreach (var action in new[] { "suspend", "cancel" })
+        {
+            var id = await AddAsync(owner.Customer, "MS-AZR-0145P", """{"billingType":"usage"}""");
             Assert.Equal(HttpStatusCode.OK, (await owner.Client.PostAsJsonAsync(Path(owner.Customer),
                 new { actionType = action, partnerCenterSubscriptionId = id }, Token)).StatusCode);
+        }
     }
 }

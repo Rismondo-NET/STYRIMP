@@ -172,29 +172,10 @@ partner comparison only. Annual terms billed monthly use 12 periods.
 - The six European currencies can coexist in one market. Only the partner billing currency applies, including for foreign customers. Customer records have no stored Partner Center
   billing country in this version. Set explicit overrides where needed.
 
-## Not enabled: needs the owner's decision
+## Microsoft access
 
-Do not grant consent. Automatic retrieval would require an app-plus-user
-grant with MFA. The candidate delegated permission is Microsoft Partner
-(also named Microsoft Dev Center) `user_impersonation`, resource application
-`4990cffe-04e8-4e8b-808a-1175604b879f`. Its applicability to price sheets
-is **unconfirmed**. The candidate Web redirect path
-`/api/partner-center/price-list/callback` on each HTTPS console host is also
-unconfirmed. The endpoint requires app + user with an Admin Agent or Sales Agent.
-Microsoft documents `updatedlicensebased` only for partners in the New Commerce
-technical preview. A future timeline can return 404 when nothing changes.
-The only documented candidate permission for this resource has wider rights.
-
-This grant can act with the user's wider permissions. Only STYRIMP's code
-restricts calls to the single price-sheet GET. Microsoft does not enforce
-that restriction. A stolen token could be used outside STYRIMP with the
-account's wider rights, potentially including purchases. A dedicated Sales
-Agent with MFA and minimal permissions is preferable to a personal partner
-administrator account. Approval and separate credential review are required
-before use. Keep the feature disabled until then.
-
-Disconnect removes the locally stored encrypted refresh token. For suspected
-exposure, revoke the account's sign-in sessions and the app's delegated grant
-in Entra, check application and sign-in activity, and secure backups. Existing
-access tokens may remain usable until expiry. The proposed API-only encrypted
-entry uses AES-256-GCM in the runtime store. Protect both the volume and key.
+STYRIMP imports files you upload. It has no automatic price-list download,
+callback or refresh token for this purpose. No app permission is needed.
+Microsoft’s [price sheet API](https://learn.microsoft.com/partner-center/developer/get-a-price-sheet)
+requires App + User. The [Partner Center app](APP-PARTNER-CENTER.md#permissions)
+uses client credentials only.

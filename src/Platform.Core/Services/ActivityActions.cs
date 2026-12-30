@@ -9,6 +9,8 @@ public static class ActivityActions
     // What the partner does to the customer's account and settings stays with the partner.
     // Only explicitly customer-visible actions can appear in the portal. Never use stored
     // action names, target types or detail JSON as a fallback for display text.
+    public const string CouldNotComplete = "Your partner could not complete an approved request.";
+    public const string CouldNotCompleteForStaff = "Could not complete an approved request.";
     public static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
 
     public static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
@@ -18,7 +20,12 @@ public static class ActivityActions
         ["flytimp.visibility"] = new("customers", ActivityAudience.Partner, "Changed software reporting visibility."),
         ["flytimp.unlinked"] = new("customers", ActivityAudience.Partner, "Unlinked FLYTIMP."),
         ["customer.created"] = new("customers", ActivityAudience.Partner, "Added the customer account.", "overview"),
+        ["setup.first_sync.started"] = new("customers", ActivityAudience.Administrator, "Started the first sync for the first customer.", "overview"),
+        ["setup.first_sync.queued"] = new("customers", ActivityAudience.Administrator, "Queued the first sync.", "overview"),
+        ["setup.first_sync.not_queued"] = new("customers", ActivityAudience.Administrator, "Could not queue the complete first sync.", "overview"),
         ["customer.verified"] = new("customers", ActivityAudience.Partner, "Verified the customer relationship.", "overview"),
+        ["customer.end_service.confirmed"] = new("customers", ActivityAudience.Administrator, "Confirmed an external step in End service."),
+        ["customer.end_service.undone"] = new("customers", ActivityAudience.Administrator, "Undid an external confirmation in End service."),
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),
         ["customer.reactivated"] = new("customers", ActivityAudience.Partner, "Reactivated the customer account.", "overview"),
         ["customer.allowed_modules.updated"] = new("customers", ActivityAudience.Partner, "Changed access to services.", "overview"),
@@ -59,6 +66,7 @@ public static class ActivityActions
         ["autopilot.partner_center.devices.moved"] = new("devices", ActivityAudience.Customer, "Requested a device move.", "devices"),
         ["autopilot.partner_center.devices.move_rollback"] = new("devices", ActivityAudience.Customer, "Tried to undo a device move.", "devices"),
         ["autopilot.upload.result"] = new("devices", ActivityAudience.Customer, "Finished a device upload.", "devices"),
+        ["autopilot.move.journal_unreadable"] = new("devices", ActivityAudience.Customer, "Stopped a device move because its progress could not be read. Check the devices in Partner Center.", "devices"),
         ["autopilot.move.requested"] = new("devices", ActivityAudience.Customer, "Requested a device move.", "devices"),
         ["autopilot.move.device_result"] = new("devices", ActivityAudience.Customer, "Finished moving a device.", "devices"),
         ["autopilot.move.restore_requested"] = new("devices", ActivityAudience.Customer, "Started restoring a device to its original group.", "devices"),
@@ -75,6 +83,7 @@ public static class ActivityActions
         ["licenses.commerce_action.approved"] = new("licenses", ActivityAudience.Customer, "Approved a request.", "orders"),
         ["licenses.commerce_action.rejected"] = new("licenses", ActivityAudience.Customer, "Rejected a request.", "orders"),
         ["licenses.commerce_action.withdrawn"] = new("licenses", ActivityAudience.Customer, "Withdrew a request.", "orders"),
+        ["licenses.commerce_action.reopened"] = new("licenses", ActivityAudience.Customer, "Reopened a completed license request.", "orders"),
         ["licenses.commerce_action.completed"] = new("licenses", ActivityAudience.Customer, "Marked a request as completed.", "orders"),
         ["licenses.commerce_action.deleted"] = new("licenses", ActivityAudience.Customer, "Deleted a request.", "orders"),
         ["licenses.favourite.added"] = new("licenses", ActivityAudience.Administrator, "Added a license to personal favourites."),

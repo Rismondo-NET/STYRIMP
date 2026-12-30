@@ -132,7 +132,11 @@ export default function AppReplacementDialog({ preview, app, revision, redirects
       {busy && <p role="status">Checking app settings…</p>}
       {entering ? <form method="post" className="modal-form" id="app-replacement" onSubmit={prepare}>
         <p>Register a separate app in the same partner directory. Keep the current app and its secret working until you verify the new one.</p>
-        {staff && <p>Use a single-tenant app. Add the access_as_user scope, the acct access token claim, both staff roles and all Web redirect addresses. Grant consent and assign Partner Admin to yourself before the trial.</p>}
+        {staff || customer ? <>
+          <p>Expose api://&lt;client ID&gt;/access_as_user, add acct to access tokens and register each exact HTTPS Web redirect. Review delegated permissions and consent.</p>
+          {staff ? <p>Use a single-tenant app. Create both staff roles and assign Partner Admin to your partner directory member account before the trial.</p>
+            : <p>Use a multitenant app for organisations. Request v2 access tokens with amr containing mfa and no idtyp in user tokens.</p>}
+        </> : <p>Use a web app from Partner Center App management. Only Azure usage or Microsoft invoice import needs the Microsoft Graph application permission PartnerBilling.Read.All.</p>}
         <label>New client (application) ID<Input name="clientId" required maxLength={36} disabled={busy} /></label>
         <label>New secret value<Input type="password" autoComplete="new-password" name="value" required maxLength={8192} disabled={busy} /></label>
         <label>Expiry date<Input name="expiry" required placeholder="DD.MM.YYYY" disabled={busy} /></label>
@@ -170,7 +174,7 @@ export default function AppReplacementDialog({ preview, app, revision, redirects
             <p>{previous ? "Going back signs all staff out." : "Switching signs you out. Sign in as a partner administrator within 30 minutes or STYRIMP returns to the previous app."}</p>
           </> : customer ? <>
             <p>Customers with sign-in on · {impact.customers ?? "Unknown"}<br />Approved people · {impact.approved ?? "Unknown"}</p>
-            <p>Everyone using organisation sign-in must sign in again. Get consent again in every customer directory. Consent is not verified. Approvals and roles stay in place.</p>
+            <p>Everyone using organisation sign-in must sign in again. Verify consent for this app in each customer directory. Consent is not verified. Approvals and roles stay in place.</p>
           </> : <>
             <p>Customers · {impact.customers ?? "Unknown"}<br />Running device operations · {impact.deviceOperations ?? "Unknown"}<br />Device operations with an unknown result · {impact.unknownDeviceOperations ?? "Unknown"}</p>
             {impact.unknownDeviceOperations !== 0 && <p>Unknown results do not block the switch. Keep the previous app until you have checked those devices in Partner Center.</p>}

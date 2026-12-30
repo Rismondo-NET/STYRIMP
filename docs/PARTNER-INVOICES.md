@@ -12,12 +12,13 @@ invoice. Compare it with Partner Center, and [import a missing invoice by number
 
 ## Entra administrator
 
-The import uses the same permission as the Azure cost sync: the Microsoft Graph application
-permission `PartnerBilling.Read.All` on the Partner Center integration app, shown in Entra as
-**STYRIMP - Partner Center**, with tenant-wide admin consent. It gives read-only access to
-billing data of the **whole partner account**. Follow [the steps for Azure costs](AZURE-COSTS.md#entra-administrator)
-once. If consent is already granted for Azure costs, nothing more is needed. The list of
-invoices is read from Partner Center with the same integration app.
+STYRIMP reads the [invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)
+from Partner Center with client credentials. For [invoice lines](https://learn.microsoft.com/graph/api/partners-billing-billedreconciliation-export?view=graph-rest-1.0),
+the same app needs the Microsoft Graph **application** permission `PartnerBilling.Read.All`
+with admin consent in the partner directory. This gives read access across the **whole
+partner account**. Reuse the Azure usage grant if present. Otherwise follow
+[the permission steps for Azure costs](AZURE-COSTS.md#entra-administrator).
+Azure sync can stay off.
 
 ## Partner administrator
 

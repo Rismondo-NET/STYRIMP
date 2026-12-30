@@ -82,7 +82,13 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
 
   // One invoice: 50 lines load with the page, the next 50 near the bottom, filters as a form, the export beside the heading.
   const invoice = base + "&invoice=INV-FIC-202611A"
-  const rows = 'document.querySelectorAll("table tbody tr").length'
+  const rows = 'document.querySelectorAll("table tbody tr[aria-rowindex]").length'
+  const bounded = async () => {
+    await wait(rows + " > 0 && " + rows + " < 50")
+    assert.equal(await evaluate('document.querySelector("table").getAttribute("aria-rowcount")'), "121")
+    const indexes = await evaluate('[...document.querySelectorAll("tbody tr[aria-rowindex]")].map(row => row.ariaRowIndex)')
+    assert.equal(new Set(indexes).size, indexes.length)
+  }
   const toEnd = 'window.scrollTo(0, document.body.scrollHeight)'
   await visit(invoice)
   await wait(text("50 of 120 lines loaded"))
@@ -96,10 +102,12 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   assert.deepEqual(await evaluate('[...document.querySelectorAll("select[name=chargeType] option")].slice(0, 2).map(o => o.innerText)'), ["All charges", "Billing period charge"])
   await evaluate(toEnd)
   await wait(text("100 of 120 lines loaded"))
-  assert.equal(await evaluate(rows), 100)
+  await bounded()
   await evaluate(toEnd)
   await wait(text("120 of 120 lines loaded") + " && " + text("End of lines."))
-  assert.equal(await evaluate(rows), 120)
+  await bounded()
+  await evaluate(toEnd)
+  await wait(`document.querySelector('tbody tr[aria-rowindex="121"]')?.innerText.includes("Line 120")`)
   assert.equal(await evaluate("document.scrollingElement.scrollTop > 0"), true, "the position stays where it was")
   await fits("lines")
   await visit(invoice + "&chargeType=convert")
@@ -130,7 +138,13 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await fits("unusual")
   await evaluate('document.querySelector("tbody button[aria-haspopup=dialog]").click()')
   await wait('document.querySelector("dialog[open]")?.innerText.includes("Lines behind it")')
-  assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("The 25 largest of 32 lines are shown")'))
+  const lines = 'document.querySelectorAll("dialog[open] li a").length'
+  assert.equal(await evaluate(lines), 25)
+  await evaluate('[...document.querySelectorAll("dialog[open] button")].find(b => b.innerText === "Show more lines").focus()')
+  await key("Enter", 13)
+  await wait(lines + " === 32")
+  assert.equal(await evaluate('document.activeElement === document.querySelectorAll("dialog[open] li a")[25]'), true)
+  assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("32 of 32 lines shown")'))
   assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("Cancellation") && document.querySelector("dialog[open]").innerText.includes("Cancellation · FICT-P3 / 2") && document.querySelector("dialog[open]").innerText.includes("cancelImmediate")'))
   await key("Escape", 27)
   await visit(base + "&view=unusual&month=2026-11-01&state=incomplete")
@@ -210,7 +224,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
     assert.equal(await evaluate(rows), 50)
     await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Retry loading lines").click()')
     await wait(text("100 of 120 lines loaded"))
-    assert.equal(await evaluate(rows), 100)
+    await bounded()
     await visit(invoice + "&state=replaced")
     await wait(more)
     await evaluate("window.originalImport = true; " + more + ".click()")

@@ -41,7 +41,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
   return <div className={styles.page}>
     <header className="portal-page-title"><h1 className="page-heading">Customer sign-in</h1></header>
     <SettingsNav active="customerSignIn" preview={preview} />
-    <p>Customers can use their own Microsoft Entra accounts to request portal access. A partner administrator must approve each person and assign one role.</p>
+    <p>Customers must sign in as members of their own organisation with multifactor authentication. Guests cannot sign in. A partner administrator must approve each person and assign one role.</p>
     {feedback}
     {error ? <ReadProblem error={error} retry={refetch} /> : !data ? <p role="status">Checking customer sign-in…</p> : <>
       {data.paused && <p className="notice-banner notice-banner-warning">Customer access is paused after a restore. <a className="summary-link" href={links.recovery}>Open access recovery</a></p>}
@@ -57,7 +57,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             {configured ? <>
               <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="STYRIMP - Customer Portal client ID" />}</div>
               <p>Expiry date · {formatDate(app.expiresAt, "Not recorded")}</p>
-              <p>First turn on sign-in for the customer below. Then send the consent link to their administrator. Review each request and assign a role in STYRIMP.</p>
+              <p>Review the app’s permissions, turn on sign-in for the customer and send their administrator the consent link. Verify consent in each customer directory. Review each request and assign a role in STYRIMP.</p>
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here.</p>}
             {secrets?.rotationEnabled ? <div className={styles.actions}>
               <Button onClick={() => edit(true)}>{configured ? "Manage app" : "Set up customer app"}</Button>

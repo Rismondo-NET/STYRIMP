@@ -32,7 +32,7 @@ export default function PartnerOverview({ me, customers, figures: inventory, set
           {snapshot.readAt && <> · Read {overviewDate(snapshot.readAt)} Vienna time</>}</p></div>
         {!starting && <a className="ui-button ui-button-default ui-button-size-default" href={links.customers}><Plus aria-hidden="true" />Add customer</a>}
       </div>
-      <FinishSetup scope={scope} setup={setup} hasCustomers={hasCustomers} customers={inventory?.single ? [inventory.single] : customers} />
+      <FinishSetup scope={scope} setup={setup} hasCustomers={hasCustomers} activeCount={active} customers={inventory?.single ? [inventory.single] : customers} />
       {showAlerts && <OverviewAttention items={snapshot.items} named />}
       {next.length > 0 && <NextSteps steps={next} userId={me.userId} />}
       {!starting && !hasCustomers && <p className="empty-panel">No customers yet. Open Customers to add your first tenant.</p>}
