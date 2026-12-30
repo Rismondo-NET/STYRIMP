@@ -271,6 +271,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
           setRefreshRequired(false)
           setActionNotice(current => current?.message === unknownWrite || current?.message === unknownRemoval
             ? { ...current, message: `Device list refreshed. Check ${current.message === unknownRemoval ? "Activity" : "Operations"} before trying again.` } : current)
+          return true
         }
       } else {
         setDevices([])
@@ -318,7 +319,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
       return
     }
 
-    await loadData(selectedCustomerId, true)
+    return loadData(selectedCustomerId, true)
   }
 
   async function loadRenamePreflight(deviceGroup: AutopilotDeviceGroup) {
@@ -499,13 +500,15 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
           <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>
-          {canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
+          {canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
             <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
               <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
             </Button> : null}
         </div>
       </header>
       {capabilities && !capabilities.canUploadToExistingDeviceGroup && !capabilities.canCreateDeviceGroup && !capabilities.canRemoveDevices ? <p className="notice-banner notice-banner-info" role="status">Registering and removing devices is turned off in this installation. Devices can only be viewed.</p> : null}
+      {canUseOperations && capabilities?.canUploadToExistingDeviceGroup && !capabilities.canCreateDeviceGroup && !deviceGroups.length && !isLoading && !isRefreshing &&
+        <p className="notice-banner notice-banner-info">No device group is available. Ask a partner administrator to create one.</p>}
       {actionNotice ? <div className={"notice-banner notice-banner-" + actionNotice.tone} role="status"><p className="notice-title">{actionNotice.title}</p><p>{actionNotice.message}</p>{actionNotice.details?.length ? <ul>{actionNotice.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul> : null}</div> : null}
 
       <div className="autopilot-workspace-tabs" role="tablist" aria-label="Autopilot workspace" onKeyDown={(event) => {
@@ -518,7 +521,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         document.getElementById("autopilot-tab-" + nextView)?.focus()
       }}>
         <button type="button" id="autopilot-tab-devices" role="tab" aria-controls="autopilot-panel-devices" tabIndex={workspaceView === "devices" ? 0 : -1} aria-selected={workspaceView === "devices"} className={workspaceView === "devices" ? "is-active" : ""} onClick={() => changeView("devices")}>Devices</button>
-        <button type="button" id="autopilot-tab-groups" role="tab" aria-controls="autopilot-panel-groups" tabIndex={workspaceView === "groups" ? 0 : -1} aria-selected={workspaceView === "groups"} className={workspaceView === "groups" ? "is-active" : ""} onClick={() => changeView("groups")}>Device Groups</button>
+        <button type="button" id="autopilot-tab-groups" role="tab" aria-controls="autopilot-panel-groups" tabIndex={workspaceView === "groups" ? 0 : -1} aria-selected={workspaceView === "groups"} className={workspaceView === "groups" ? "is-active" : ""} onClick={() => changeView("groups")}>Device groups</button>
         {canUseOperations ? <button type="button" id="autopilot-tab-operations" role="tab" aria-controls="autopilot-panel-operations"
           tabIndex={workspaceView === "operations" ? 0 : -1} aria-selected={workspaceView === "operations"}
           className={workspaceView === "operations" ? "is-active" : ""} onClick={() => changeView("operations")}>Operations</button> : null}
@@ -555,7 +558,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
       </div>}
 
       {canUseOperations && <Registration key={owner} ref={registration} customer={customerName ?? me.customer?.name}
-        groups={sortedDeviceGroups} enabled={canStartUpload} create={Boolean(capabilities?.canCreateDeviceGroup)}
+        groups={sortedDeviceGroups} enabled={canStartUpload} loading={isLoading || isRefreshing} create={Boolean(capabilities?.canCreateDeviceGroup)}
         upload={Boolean(capabilities?.canUploadToExistingDeviceGroup)} request={requestData} base={buildBasePath(mode, selectedCustomerId)}
         uncertain={() => {
           setRefreshRequired(true)

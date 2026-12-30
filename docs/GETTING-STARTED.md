@@ -244,7 +244,7 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 
 Open **Devices** for the customer and choose **Register devices**. If registration is unavailable,
 check the customer’s module access, your role and the installation’s device write setting.
-Choose a device group, or use **Device Groups > Add devices** to start with a particular group.
+Choose a device group, or use **Device groups > Add devices** to start with a particular group.
 **Create device group** creates a group with its first devices. Choose the name carefully because
 you cannot rename it later.
 
@@ -252,7 +252,8 @@ you cannot rename it later.
   Windows product ID under **Identify new rows by**. Different rows can use different methods.
 - Press Tab to move across and Enter to scan the next device. Turn off **Reuse manufacturer and model**
   when new devices have different hardware.
-- Paste cells from Excel or drop a CSV with column headings. **Templates** offers a CSV and a text-formatted
+- Paste cells from Excel or drop a CSV with column headings. A paste with headings appends new devices.
+  Without headings, paste within a single identification method. The editor ignores Assigned User and shows a notice. **Templates** offers a CSV and a text-formatted
   Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
   Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
 - **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.

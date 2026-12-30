@@ -35,10 +35,10 @@ test("CSV import rejects malformed or ambiguous columns and handles legacy encod
   assert.throws(() => decodeCsv(Uint8Array.of(0x81).buffer), /UTF-8/)
 })
 
-test("headed Excel paste respects column order and keeps previously supplied identities", () => {
+test("headed Excel paste appends new devices without merging identifiers", () => {
   const rows = read("Hardware Hash,Group Tag\nAbC,Lab")
   const result = insertRows(rows, "Model\tSerial number\tManufacturer\nX\t001\tMaker", "serial", { index: 0, column: 0 })
-  assert.equal(registrationCsv(result.rows).split("\r\n")[1], "001,,AbC,Maker,X,Lab")
+  assert.deepEqual(registrationCsv(result.rows).split("\r\n").slice(1), [",,AbC,,,Lab", "001,,,Maker,X,"])
 })
 
 test("one refusal without row details can be attributed only for a single submitted device", () => {
@@ -46,4 +46,20 @@ test("one refusal without row details can be attributed only for a single submit
   const rows = [blank("serial"), ...read("Windows Product ID\n001")]
   assert.equal(refusals(rows, undefined, message)[1].refusal, message)
   assert.equal(refusals(rows, undefined, "Check access.")[1].refusal, undefined)
+})
+
+test("a headerless paste cannot cross identity methods in either direction", () => {
+  const rows = read("Hardware Hash,Serial number,Manufacturer,Model\nHash,,,\n,001,Maker,Model")
+  for (const list of [rows, rows.slice().reverse()]) {
+    const before = registrationCsv(list)
+    assert.throws(() => insertRows(list, "001\n002", list[0].mode, { index: 0, column: 0 }), /different identification/)
+    assert.equal(registrationCsv(list), before)
+  }
+})
+
+test("empty header columns are harmless only when empty, and ignored user assignments are reported", () => {
+  const result = insertRows([], "Hardware Hash,,Assigned User,\nHash,,Example,", "serial")
+  assert.equal(result.assignedUser, true)
+  assert.equal(registrationCsv(result.rows).split("\r\n")[1], ",,Hash,,,")
+  assert.throws(() => read("Hardware Hash,\nHash,unexpected"), /unknown/)
 })

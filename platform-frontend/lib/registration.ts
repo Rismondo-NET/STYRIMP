@@ -97,7 +97,6 @@ function records(text: string, separator: string) {
       else { quoted = false; closed = true }
     } else if (c === separator || c === "\n" || c === "\r" || c === undefined) {
       record.push(value)
-      if (record.length > columns.length) throw new Error("Too many columns. Use the template. No rows changed.")
       value = ""
       closed = false
       if (c === separator) continue
@@ -120,24 +119,38 @@ export function insertRows(rows: Row[], source: string, mode: Mode, at?: { index
   const first = text.split(/[\r\n]/, 1)[0]
   const separator = at || first.includes("\t") ? "\t" : first.includes(";") ? ";" : ","
   const data = records(text, separator)
-  const keys = data[0]?.map(value => aliases.get(value.trim().toLowerCase())) ?? []
-  const named = !at || keys.some(Boolean)
-  if (named && (keys.includes(undefined) || new Set(keys).size !== keys.length))
-    throw new Error("Check for unknown or repeated columns. Use the template. No rows changed.")
-  if (named) data.shift()
+  const headings = data[0]?.map(value => value.trim().toLowerCase()) ?? []
+  const keys = headings.map(value => aliases.get(value))
+  const assignedUser = headings.includes("assigned user")
+  const named = !at || keys.some(Boolean) || assignedUser
+  if (named) {
+    data.shift()
+    const known = keys.filter(Boolean)
+    const unsupported = headings.some((name, i) => !keys[i] && name !== "assigned user" &&
+      (name || data.some(record => record[i])))
+    if (!known.length || unsupported || new Set(known).size !== known.length)
+      throw new Error("Check for unknown or repeated columns. Use the template. No rows changed.")
+  }
   if (!data.length) throw new Error("Include at least one device row.")
-  const list = at ? rows.slice() : rows.filter(row => row.edited)
-  const start = at?.index ?? list.length
+  // Headed data describes new devices. Never combine it with an existing identity.
+  const list = named ? rows.filter(row => row.edited) : rows.slice()
+  const start = named ? list.length : at!.index
   if (start + data.length > maxRows) throw new Error(limit)
+  const target = named ? keys : fields(rows[start]).slice(at!.column)
+  const startMode = named ? mode : rows[start].mode
   for (const [offset, cells] of data.entries()) {
     const index = start + offset
-    const row = { ...(list[index] ?? blank(mode, !named && reuse ? list[index - 1] : undefined)), edited: true, refusal: undefined }
-    const target = named ? keys : fields(row).slice(at?.column)
+    if (!named && list[index] && list[index].mode !== startMode)
+      throw new Error("The paste crosses different identification methods. Paste into one method at a time. No rows changed.")
     if (cells.length > target.length) throw new Error("Columns do not fit. Paste from the first cell or use the template. No rows changed.")
-    cells.forEach((value, i) => { row[target[i]!] = value })
+    const row = { ...(list[index] ?? blank(startMode, !named && reuse ? list[index - 1] : undefined)), edited: true, refusal: undefined }
+    cells.forEach((value, i) => {
+      const field = target[i]
+      if (field) row[field] = value
+    })
     if (named) row.mode = row.hardwareHash.trim() ? "hardwareHash" : row.windowsProductId.trim() ? "windowsProductId"
       : row.serialNumber || row.manufacturer || row.model || keys.includes("serialNumber") ? "serial" : keys.includes("hardwareHash") ? "hardwareHash" : "windowsProductId"
     list[index] = row
   }
-  return { rows: list, start, count: data.length }
+  return { rows: list, start, count: data.length, assignedUser }
 }

@@ -85,7 +85,7 @@ export function uploadFailures(details: unknown) {
 }
 
 /** The header holds seconds or a date. Without a usable value the API waits 30 seconds. */
-function retrySeconds(header: string | null) {
+export function retrySeconds(header: string | null) {
   const seconds = Number(header ?? NaN)
   if (header?.trim() && Number.isFinite(seconds)) return seconds
   const until = Date.parse(header ?? "")

@@ -1433,8 +1433,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .ui-table :is(.autopilot-serial, .license-console-table-product > div) { min-width: 0; }
 .license-console-product-details summary { min-height: 28px; padding-block: 6px; }
 .license-console-quantity-stepper button:focus-visible { outline-offset: -3px; }
-:is(.autopilot-groups-region :is(th, td):nth-child(2),
-    .license-console-data-table:not([aria-label="License catalogue"]) :is(th, td):nth-child(3)) { text-align: right; }
+:is(.license-console-data-table:not([aria-label="License catalogue"]) :is(th, td):nth-child(3)) { text-align: right; }
 .ui-table :is(th,td) .table-sort-button { gap: 6px; justify-content: flex-start; }
 .license-console-data-table th:nth-child(3) button { justify-content: flex-end; }
 .notice-banner-warning { flex-wrap: wrap; }

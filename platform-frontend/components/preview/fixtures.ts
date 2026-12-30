@@ -97,9 +97,22 @@ export const inventoryRequest: typeof fetch = async (input, init) => {
 }
 
 export function registrationRequest(state: string | null): typeof fetch {
+  let submissions = 0
+  let failRefresh = false
   return async (input, init) => {
     const path = new URL(String(input), "http://preview.invalid").pathname
     if (init?.method === "POST" && (path.endsWith("/devices/upload") || path.endsWith("/device-groups"))) {
+      if (state === "registration-review") {
+        submissions++
+        if (submissions === 1) return Response.json({ error: { code: "PARTNER_CENTER_NOT_SENT", message: "No change was sent. Check access." } }, { status: 502 })
+        if (submissions <= 4) return new Response("No JSON", { status: [401, 413, 400][submissions - 2] })
+        if (submissions === 5) return new Response("", { status: 429, headers: { "Retry-After": "2" } })
+        if (submissions === 6) {
+          failRefresh = true
+          return new Response("", { status: 503 })
+        }
+        return Response.json({ operationId: "preview-upload", status: "completed" })
+      }
       if (state === "row-errors") return Response.json({ error: {
         message: "Review these devices.", details: [
           { rowNumber: 2, message: "Already in another device group. Check the serial number." },
@@ -111,6 +124,10 @@ export function registrationRequest(state: string | null): typeof fetch {
       }
     }
     if (!init?.method || init.method === "GET") {
+      if (failRefresh && path.endsWith("/devices")) {
+        failRefresh = false
+        return Response.json({}, { status: 503 })
+      }
       if (state === "writes-off" && path.endsWith("/capabilities"))
         return Response.json({ ...capabilities, canUploadToExistingDeviceGroup: false, canCreateDeviceGroup: false, canRemoveDevices: false })
       if (state === "one-group" || state === "no-groups") {
