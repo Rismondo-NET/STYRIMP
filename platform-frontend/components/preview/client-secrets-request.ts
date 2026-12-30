@@ -5,7 +5,8 @@ export function buildClientSecretsFixture(state?: string | null): ClientSecretsR
   // Stable across server rendering and hydration; still relative to the current day.
   const now = Math.floor(Date.now() / 86_400_000) * 86_400_000
   return {
-    access: { inventory: new Date(now).toISOString(), costs: null, customer: configured ? new Date(now - 3600000).toISOString() : null },
+    access: { staffConfirmedAt: configured ? new Date(now).toISOString() : null,
+      staffMembership: state === "guest" ? "Guest" : configured ? "Member" : "Unknown", inventory: new Date(now).toISOString(), costs: null, customer: configured ? new Date(now - 3600000).toISOString() : null },
     revision: "preview-revision-1", rotationEnabled: state !== "disabled",
     credentials: [
       { key: "AZURE_AD_CLIENT_SECRET", installationAvailable: true, tenantId: "00000000-0000-0000-0000-000000000001", clientId: "00000000-0000-0000-0000-000000000002", configured: true, source: "environment", expiresAt: null, changedAt: null, expiresSoon: false, expired: false },

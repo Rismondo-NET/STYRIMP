@@ -73,6 +73,7 @@ Open **Settings > App registrations** as a partner administrator with the exact 
 | --- | --- | --- |
 | **Configured** | A tenant ID, a client ID and a secret are present | That Microsoft accepts them |
 | **Secret accepted by Microsoft** | STYRIMP itself sent this very secret to Microsoft and got an app token, at the time shown. **Check secret** does this on request: it requests a token for Microsoft Graph, or for Partner Center for that app, reads no data and changes nothing | That sign-in, consent or any permission works. A secret from the installation that STYRIMP never sent shows "Not checked by STYRIMP" |
+| **Staff check** | A partner administrator signed in as a member of the partner directory with this MSP app on the date shown | That every administrator is a member. A guest sees a warning even if another administrator confirmed the check |
 | **Your current sign-in**, **Last license or device sync**, **Last Azure cost sync**, **Last customer sign-in** | STYRIMP saw real work succeed with this app, at the time shown. STYRIMP - MSP shows when your current session signed in, STYRIMP - Partner Center the last sync of each kind, STYRIMP - Customer Portal the last customer sign-in | That an earlier sign-in or sync proves the new secret works |
 
 After a change, wait until a time appears. “Not seen since the change on DD.MM.YYYY” means the last recorded use was earlier. “Not seen yet” means there is no recorded use. Older staff sessions can show “Before this version was installed”.
@@ -99,7 +100,7 @@ Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft
 
 Before you install:
 
-- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, seven app roles, Web redirect address, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
+- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, optional claim `acct` on the access token, seven app roles, Web redirect address, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
 - [ ] `Partner.Admin` assigned to at least one person, ideally two
 - [ ] STYRIMP - Partner Center: created in Partner Center **App management**, key and expiry noted
 - [ ] The two client IDs differ, the tenant IDs are the same
@@ -110,6 +111,7 @@ After the first sign-in, on **Settings > App registrations**:
 - [ ] Each installation secret has an expiry date, or you recorded it
 - [ ] **Check secret** shows **Secret accepted by Microsoft** for both
 - [ ] An assigned person who is not a Global Administrator can sign in
+- [ ] In **Entra ID > App registrations > STYRIMP - MSP > Token configuration**, add `acct` to the access token. Sign out and sign in again as a partner administrator who is a directory member. **Staff check** must show a confirmation within the last seven days for the next update.
 - [ ] STYRIMP - MSP shows a time under **Your current sign-in**. STYRIMP - Partner Center shows a time under **Last license or device sync** after the first sync
 
 For customer sign-in:
