@@ -1,8 +1,8 @@
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { buildManifest } from "@/lib/client-secrets/manifest"
-import { CLIENT_SECRET_LABELS, type ClientSecretStatus } from "@/types/client-secrets"
+import { buildManifest, manifestBlocked } from "@/lib/client-secrets/manifest"
+import type { ClientSecretStatus } from "@/types/client-secrets"
 import styles from "./CopyManifest.module.css"
 
 type Props = {
@@ -28,10 +28,8 @@ export default function CopyManifest({ app, apps, redirects, onClientId }: Props
   async function copy(index: number) {
     clear()
     const entered = clientId.trim().toLowerCase()
-    const owner = entered && apps.find(other => [other.clientId, other.replacement?.previousId, other.replacement?.preparedId]
-      .some(saved => saved?.toLowerCase() === entered))
-    if (owner) return setError(`${CLIENT_SECRET_LABELS[owner.key]} already uses this app. ` + (owner.key === app.key
-      ? "Choose Check manifest in Settings > App registrations." : "Register a separate app and enter its client ID."))
+    const blocked = manifestBlocked(entered, app.key, apps)
+    if (blocked) return setError(blocked)
     let block: string
     try {
       block = (await buildManifest(app.key, entered, redirects))[index]

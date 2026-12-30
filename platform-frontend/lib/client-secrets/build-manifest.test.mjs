@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { customerRedirects } from "../general-settings.ts"
-import { buildManifest, checkManifest } from "./manifest.ts"
+import { buildManifest, checkManifest, manifestBlocked } from "./manifest.ts"
 
 const staff = "AZURE_AD_CLIENT_SECRET"
 const customer = "CUSTOMER_PORTAL_CLIENT_SECRET"
@@ -77,4 +77,18 @@ test("reject malformed inputs before generating any block", async () => {
     await assert.rejects(buildManifest(staff, clientId, urls), /HTTPS callback addresses/)
   await assert.rejects(buildManifest(customer, clientId, [callback]), /HTTPS callback addresses/)
   await assert.rejects(buildManifest(partner, clientId, [callback]), /Create this app in Partner Center/)
+})
+
+test("no manifest for an app in use, or while the saved apps cannot be read", async () => {
+  const app = (key, changes) => ({ key, clientId: null, configured: false, replacement: null, ...changes })
+  const id = n => `11111111-1111-4111-8111-11111111111${n}`
+  const apps = [app(staff, { clientId: id(1), configured: true, replacement: { state: "prepared", preparedId: id(2) } }),
+    app(partner, { clientId: id(3), configured: true, replacement: { state: "active", previousId: id("A") } }), app(customer)]
+  for (const used of [id(1), id(2), id(3), id("a")])
+    for (const key of [staff, customer]) assert.match(manifestBlocked(` ${used} `, key, apps), /already uses this app/)
+  assert.equal(manifestBlocked(id(4), customer, apps), null)
+  for (const changes of [{ unreadable: true }, { configured: true }, { replacement: { state: "unreadable" } }, { replacement: { state: "active", originalUnreadable: true } }])
+    assert.match(manifestBlocked(id(4), staff, [apps[0], app(partner, changes), apps[2]]), /cannot be read/)
+  const long = `https://${Array(4).fill("a".repeat(56)).join(".")}/api/auth/callback/azure-ad`
+  await assert.rejects(buildManifest(staff, clientId, [long]), /256 characters/)
 })

@@ -118,7 +118,10 @@ def callbacks(a, customer):
         raise Problem("Check the DNS names and HTTPS port. Use a different full name for each host.")
     origins = [address(a)] + ["https://" + host for host in hosts[1:]]
     path = "/api/customer-auth/callback/customer" if customer else "/api/auth/callback/azure-ad"
-    return [origin + path for origin in origins]
+    uris = [origin + path for origin in origins]
+    if any(len(uri) > 256 for uri in uris):
+        raise Problem("Microsoft limits a redirect address to 256 characters. Use a shorter DNS name.")
+    return uris
 
 
 def build_manifest(key, client_id, a):
@@ -162,7 +165,9 @@ def print_manifests(a):
     print("Register MSP as single tenant or Customer Portal as multitenant (work or school only).")
     print("Leave Redirect URI empty. Create the Partner Center app in Partner Center, without a manifest.")
     choices = {"1": CLIENT, "2": PORTAL}
-    used = {key: a.get(key, "").strip().lower() for key in (CLIENT, PARTNER, PORTAL)}
+    saved = {key: a.get(key, "").strip().lower() for key in (CLIENT, PARTNER, PORTAL)}
+    # Every ID of this run stays reserved for its app, also after another one is entered.
+    used = {key: {value} - {""} for key, value in saved.items()}
     while True:
         try:
             choice = input("Manifest: 1 MSP, 2 Customer Portal, Enter to finish: ").strip()
@@ -178,9 +183,12 @@ def print_manifests(a):
                     break
                 try:
                     blocks = build_manifest(key, client, a)
-                    if client.lower() in [value for other, value in used.items() if other != key]:
+                    client = client.lower()
+                    if any(client in ids for other, ids in used.items() if other != key):
                         raise Problem("This client ID belongs to another STYRIMP app. Each app needs its own registration.")
-                    used[key] = client.lower()
+                    if client == saved[key]:
+                        raise Problem("Setup already saved this app. Keep its manifest and use Check manifest or the manual steps.")
+                    used[key].add(client)
                     break
                 except Problem as error:
                     print(error)

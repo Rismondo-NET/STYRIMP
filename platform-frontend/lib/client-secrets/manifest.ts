@@ -1,6 +1,6 @@
 import template from "./manifest-template.json" with { type: "json" }
 import { hostError } from "../general-settings.ts"
-import type { ClientSecretKey, ClientSecretStatus } from "../../types/client-secrets"
+import { CLIENT_SECRET_LABELS, type ClientSecretKey, type ClientSecretStatus } from "../../types/client-secrets.ts"
 
 export const manifestLimit = 1024 * 1024
 export const roles = template.staff.appRoles.map(role => role.value)
@@ -45,6 +45,19 @@ async function definitionId(clientId: string, value: string) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-")
 }
 
+/** An app whose IDs cannot be read could be the one entered. Then no manifest is safe to offer. */
+export function manifestBlocked(id: string, app: ClientSecretKey, apps: readonly ClientSecretStatus[]) {
+  if (apps.some(({ clientId, configured, unreadable, replacement }) =>
+    unreadable || configured && !clientId || replacement?.state === "unreadable" || replacement?.originalUnreadable))
+    return "The saved apps cannot be read, so STYRIMP cannot check whether this app is in use. Resolve the warning in Settings > App registrations first."
+  const entered = id.trim().toLowerCase()
+  const owner = entered && apps.find(({ clientId, replacement }) =>
+    [clientId, replacement?.previousId, replacement?.preparedId].some(saved => saved?.toLowerCase() === entered))
+  if (!owner) return null
+  return `${CLIENT_SECRET_LABELS[owner.key]} already uses this app. ` + (owner.key === app
+    ? "Choose Check manifest in Settings > App registrations." : "Register a separate app and enter its client ID.")
+}
+
 function validCallback(uri: string, customer: boolean) {
   if (!URL.canParse(uri)) return false
   const url = new URL(uri)
@@ -63,6 +76,8 @@ export async function buildManifest(key: ClientSecretKey, clientId: string, redi
   const customer = key === "CUSTOMER_PORTAL_CLIENT_SECRET"
   if (!redirects.length || redirects.some(uri => !validCallback(uri, customer)) || new Set(redirects.map(uri => new URL(uri).hostname)).size !== redirects.length)
     throw new Error("Check the HTTPS callback addresses in Settings > General. Each needs a different valid host.")
+  if (redirects.some(uri => uri.length > 256))
+    throw new Error("Microsoft limits a redirect address to 256 characters. Use a shorter host name.")
   const { signInAudience, scope, optionalClaims } = customer ? template.customer : template.staff
   const id = await definitionId(appId, template.scope.value)
   const settings = {

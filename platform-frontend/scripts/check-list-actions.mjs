@@ -62,9 +62,11 @@ export async function checkListActions({ visit, resize, evaluate, wait, send }) 
     await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
     assert.ok(await evaluate('document.querySelector("#license-cart-title").getBoundingClientRect().bottom <= innerHeight'), width + "px cart scrolled out of view")
     if (width === 1280) {
-      const frames = () => evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+      // The page sees scrolls within a few frames as one. A person leaves and returns more slowly.
+      const pause = () => evaluate("new Promise(done => setTimeout(() => done(true), 300))")
+      await pause()
       await evaluate("scrollBy(0, -1500)")
-      await frames()
+      await pause()
       await evaluate("scrollBy(0, 1450)")
       await wait('document.body.innerText.includes("55 of 55 licenses")')
       assert.equal(await evaluate("document.activeElement.id"), "request-cart", "Loading must not need focus to leave the cart")
