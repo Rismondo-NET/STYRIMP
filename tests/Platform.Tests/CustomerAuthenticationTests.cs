@@ -166,7 +166,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         using var storage = new RotationFixture();
         using var app = Create(factory, connection, storage: storage);
         async Task Save(Guid id) => await storage.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic",
-            DateTimeOffset.UtcNow.AddDays(10), storage.Store.Read(true).Revision, null, "console", null, Token, id);
+            DateTimeOffset.UtcNow.AddDays(10), storage.Revision(true), null, "console", null, Token, id);
         await Save(Guid.Parse(portal));
         using var client = Client(app, Jwt(first.TenantId, c => c["email"] = "user@example.test"));
         using var admin = await db.AddPartnerAsync();

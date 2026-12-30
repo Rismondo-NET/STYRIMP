@@ -262,7 +262,7 @@ the number of grants removed during that run. A database trigger clears the gran
 approved and suspended states, including when an older server revokes access.
 Remove all grants and close open requests before downgrading.
 The down migration refuses otherwise and drops closed request history if allowed to proceed.
-Versions before 0.4.18 do not read the new table.
+Versions before 0.4.17 do not read the new table.
 
 ## Customer portal modules
 
