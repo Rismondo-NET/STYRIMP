@@ -32,20 +32,17 @@ Read this before changing controllers, DTOs, or frontend API calls.
 The following administration routes are always available to exact `Partner.Admin` only. Responses are private.
 The common prefix is `/api/v1/admin/customer-sign-in`.
 
-- GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
+- GET returns `configured`, total `pending`, `newGuests` (always false), `paused` (a recovery pause or review affects at least one
   customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
   `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. Optional `clientId` and `appProblem` describe the customer app. Problems are `storage` (no app and no encrypted storage), `missing` or `unreadable`, otherwise null. An installation app can be configured even without encrypted storage.
   All counts, request lists, pending dates and activity include only accounts whose tenant ID matches the customer's by GUID value, so totals and lists agree. The server checks the same approved count again before applying the change.
 
   Each customer can include `hasCustomerAccounts` (at least one approved identity with matching tenant), `hasGuestAccounts` (at least one unsuspended guest with matching home tenant), nullable `lastSignInSeen` (latest customer sign-in attempt including requests) and `lastRequestSeen` (latest request with a successful creation audit event). Both times require the customer and tenant to match. Neither identifies the app, proves portal access or verifies administrator consent.
-  Both attention routes supply `oldestPendingAt` and optional `signInUnavailable` (active customer with sign-in enabled and no readable app) per customer to administrators. Other viewers get null and false respectively.
+  For administrators, `formerGuestsOnly` flags active customers with unsuspended former guest records and no usable organisation sign-in (app missing, sign-in off or no approved person). Other viewers get false. Both attention routes supply `oldestPendingAt` and optional `signInUnavailable` (active customer with sign-in enabled and no readable app) per customer to administrators. Other viewers get null and false respectively.
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
   during a recovery pause return 409. Disabling preserves decisions and guest blocks.
-- POST `/new-guests` with `expectedEnabled` and the opposite `enabled` returns 204. It decides whether a guest
-  with a customer role in Entra, whom STYRIMP does not link to a customer yet, is set up at the first sign-in.
-  When off, `/api/auth/sync-login` answers 403 for such a guest and creates neither user nor customer. Known guests, staff and
-  customer sign-in requests are not affected. A stale value or turning it on during a recovery pause returns 409.
+- POST `/new-guests` is retired. Exact partner administrators receive 410. No setting changes.
 - GET `/requests` accepts optional `customerId`, `id`, `search` (up to 256 characters) and `state`
   (an exact identity status or `Closed` for Rejected and Revoked). Returns `counts` by status before
   filtering by state (absent means zero), `more` and up to 50 `items` in descending request time
@@ -60,24 +57,18 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
   Returns up to 50 `items`, the filtered `total`, `counts` for all three states before the state filter,
   and `nextCursor` (null at the end). Keep the same filters and order for the next page.
   Each item has `id`, `customerId`, `customer`, `customerStatus`, `paused`, `displayName`, `email`, `entraOid`
-  and nullable UTC `suspendedAt`. Active means the guest has no individual suspension. Customer restrictions still apply.
-- POST `/{customerId}/guests/{userId}` with `expectedSuspendedAt` (the exact timestamp or null)
-  and `suspended` (boolean) returns 204. Missing fields, malformed JSON, incorrect types or a non-UTC timestamp
-  return 400 with a `message`. A signed-in user without `Partner.Admin` receives 403.
-  A stale decision, changed customer link or transfer to customer sign-in
-  returns 409. Only reinstatement requires an active customer without a recovery pause.
-  Activity records `guest.suspended` or `guest.reinstated`. Suspension refuses sign-in and the next request with 403
-  regardless of token roles. The refusal reason is `guest_suspended`. No Entra account or open request changes.
-- GET `/{customerId}/guests` lists unlinked users belonging to that customer and home tenant
+  and nullable UTC `suspendedAt`. Active describes the former suspension state only. No guest has access.
+- POST `/{customerId}/guests/{userId}` is retired. Exact partner administrators receive 410. No suspension changes.
+- GET `/{customerId}/guests` lists unlinked former records belonging to that customer and home tenant. Optional `identityId` includes a record returned before upgrade for this same identity. Each record comes
   with `id`, `displayName`, `email`, `entraOid` and nullable `suspendedAt`. Email does not establish a match.
-  Linking a suspended guest returns 409. Approval without linking leaves the guest suspended.
+  Only an explicit `guestId` can continue an existing record. A different customer or home tenant, a link to another person or a suspension returns 409. Approve without the suspended record.
 
 The following customer and per-customer identity routes return 404 without a complete STYRIMP - Customer Portal registration.
 Each request uses the saved pair or, if absent, the installation pair. An unreadable customer file
 disables this sign-in. Changing or removing the app ID invalidates tokens for the old ID immediately.
 STYRIMP - Customer Portal must be distinct from STYRIMP - MSP. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
-The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
+The API checks the tenant issuer and signing key. Staff use a separate sign-in.
 Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
 
 The web service enables its internal `/api/customer-auth` routes only with a customer client ID and secret.
@@ -124,14 +115,18 @@ unavailable change returns 409. Reload the list before trying again.
 | `reactivate` | Suspended | |
 | `revoke` | Approved or Suspended | |
 | `allow-request` | Rejected or Revoked | |
-| `return-to-guest` | Approved | Requires a linked, blocked guest |
+| `return-to-guest` | Retired | 410 after the same administrator check, even without the portal app |
 
 The existing customer detail and role routes use the approved sign-in role for these people. A role
-change there expects Approved. Returning to guest sign-in restores the previous guest role workflow. Any guest suspension still applies.
+change there expects Approved. A role change for a former guest without a customer identity returns 409. Former guests receive no portal mail and cannot be assigned work. Their history, requests and audit entries remain available.
 
 ## Request context and role model
 
-- Staff and existing guests use Entra app roles in the access token. Customer portal sign-in uses the approved database role on each request.
+- STYRIMP - MSP accepts only staff. On sign-in and every request the validated access token must carry the configured partner tenant in `tid`, a matching home tenant, and an exact `Partner.Admin` or `Partner.DeviceOperator` role. Missing configuration, a guest, an unknown membership or a blocked former key is refused. A stale customer link blocks requests until a fresh eligible staff sign-in.
+- Membership requires exactly one `acct` value of `0`. A repeated `idp`, a foreign tenant in `idp` or a non-URL provider disqualifies the token even with `acct=0`. The web server checks the access token at the staff callback, on cookie reuse and on renewal. The API independently checks the validated token. No saved session, restore or upgrade marker grants an exception.
+- Only a new staff OIDC callback can remove a stale customer link. The web server marks that internal sync request with `X-STYRIMP-Staff-Callback: 1`. The browser proxy does not forward the header. The API also requires a single `iat` within the last ten minutes, with up to five minutes of clock difference. Revisiting `/signed-in` or renewing a session cannot remove a link. Restricted accounts and approved customer links remain protected.
+- A staff access refusal logs the reason category only. It creates no user or audit entry.
+- STYRIMP - Customer Portal uses the approved database role on each request. Sign-in never provisions an organisation. Add customers through the console first.
 - A customer role opens only its own areas, and only the modules enabled for its customer:
 
 | Role | Opens | May change |
@@ -143,10 +138,10 @@ change there expects Approved. Returning to guest sign-in restores the previous 
 | `Customer.Admin` | All of the above and Portal modules | All of the above and portal module choices |
 
 - The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. The change requests area separately requires the database grant described below. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
-- Staff and guests can hold several Entra roles and get the areas of all of them. Their sign-in is refused if a role is unknown. A customer signing in with their own organisation has one role assigned in STYRIMP.
+- Staff can hold several Entra roles and get the areas of all of them. Their sign-in is refused if a role is unknown. A customer signing in with their own organisation has one role assigned in STYRIMP.
 - The backend resolves the authenticated request context once per request
 - User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
-- Staff and guest login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
+- Staff login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
 - Customer suspension is enforced on every authenticated request, not only at login
 - Partner Center calls always use the credentials of STYRIMP - Partner Center, never the customer bearer token
 
@@ -175,7 +170,7 @@ For approval use `Pending` and copy the revision (normally `initial`). An explic
 a revision. Treat it as opaque. It includes the current grant so a recovery or legacy
 revocation invalidates stale grants without changing the last staff decision time (`decidedAt`).
 Omission preserves a grant on role change and defaults to false on approval.
-Suspension prevents use, revocation and return to guest clear the flag. Changes apply on the next request.
+Suspension prevents use, revocation clears the flag. Changes apply on the next request.
 
 ### Submit and review
 
@@ -904,12 +899,12 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 |--------|-------|--------|
 | GET | `/api/me` | Legacy alias of `/api/v1/me` |
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
-| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 429 with `Retry-After` when Partner Center is throttled while it confirms a new organisation (nothing is created), 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
+| POST | `/api/auth/sync-login` | Finishes staff sign-in. Creates or updates the staff record and audits it. A stale customer link requires a fresh staff callback as described above. Refused accounts get 403 before provisioning. This route never creates customers or calls Partner Center |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
-| POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
-| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
+| POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. |
+| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Former guests have no access |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
-| POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
+| POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Requires `Partner.Admin` and an exact assignable customer role. Returns 409 for a former guest record. Approve an organisation request instead |
 
 ---
 
@@ -1575,9 +1570,9 @@ without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
-Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is the current administrator’s `Member`, `Guest` or `Unknown` classification. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator. `access.staffConfirmationCurrent` is true while it is at most seven days old.
+Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is `Member`. Accounts classified as `Guest` or `Unknown` receive 403 before this route runs. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator. Future dates are ignored. `access.staffConfirmationCurrent` is true only for the last seven days.
 
-After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. A renewed token of an open session counts, because Microsoft issues it with the current role and claim. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. This check never changes access or blocks sign-in.
+After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. A renewed token of an open session counts, because Microsoft issues it with the current role and claim. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. Recording this event never grants access. A failure to record it does not block sign-in.
 
 The other nullable UTC timestamps are
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
@@ -1704,7 +1699,7 @@ Sign-in settings describe configuration only. Access holds and role checks still
 ## Customer access recovery
 
 The following routes under `/api/v1/admin/access-recovery` always require exact
-`Partner.Admin` and return `Cache-Control: no-store`. They also cover existing guests
+`Partner.Admin` and return `Cache-Control: no-store`. They also cover historical guest records
 when customer sign-in is disabled.
 
 - `GET` reads the review without changing access. The response includes `state`
@@ -1712,7 +1707,7 @@ when customer sign-in is disabled.
   `recordApplied`, `needsCheck`, `unmatched`, `total`, `revision` and `customers`.
   Each paused customer includes its ID, name, tenant ID, status, sign-in setting,
   allowed and disabled modules, people with roles and guest restrictions, guest
-  accounts with nullable `suspendedAt` and a `fingerprint`. Guest roles come from Entra at sign-in.
+  accounts with nullable `suspendedAt` and a `fingerprint`. These guest records grant no access.
 - `GET /status` returns only `{ accessPaused }` for Overview, independently of other
   alerts. A null value means the state could not be checked.
 - `POST /check` with `{ revision, fingerprints: [] }` when `needsCheck` is true
@@ -2787,4 +2782,3 @@ Access and the link are checked again after a read and before a download.
   nosniff`. PDFs are never cached. The `accounting.download` audit contains
   `revision`, `version` and `documentIdSha256`, the lowercase SHA-256 hex digest
   of the exact UTF-8 document ID. See [matching downloads](ACCOUNTING.md).
-

@@ -501,12 +501,13 @@ def install(args):
         print(fingerprint if fingerprint and re.fullmatch(r"(?i)sha256 fingerprint=[A-F0-9:]{95}", fingerprint)
               else "See docs/INSTALL.md for the guest fingerprint command.")
     q.redirects(a)
-    print("""Entra > App registrations > Authentication > Web. Add the URI above.
+    print("""In STYRIMP - MSP, add the staff redirect URI under Authentication > Web.
 Expose access_as_user. Have an admin review permissions and grant admin consent.
-Enterprise applications > Users and groups. Assign Partner Admin (Partner.Admin) to the admin.
-Other roles: Partner.DeviceOperator, Customer.Admin, Customer.Viewer,
-Customer.DeviceOperator, Customer.LicenseManager and Customer.BillingReader.
-Sign in as Partner.Admin. Open Customers and view an approved test customer.
+In Token configuration > Add optional claim > Access, add acct.
+Create only Partner.Admin and Partner.DeviceOperator. In Enterprise applications >
+Users and groups, assign Partner.Admin to a member of the partner directory.
+Customers use STYRIMP - Customer Portal. Approve their roles in STYRIMP.
+Sign in at /msp/login as Partner.Admin. Open Customers and view an approved test customer.
 If empty, add an approved test tenant with device changes off, then view it.
 Interactive sign-in and Partner Center access have not been tested. See docs/INSTALL.md.""")
 

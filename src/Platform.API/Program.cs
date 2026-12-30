@@ -25,6 +25,15 @@ using Platform.Core.Modules.Files;
 using Platform.Core.Services;
 using Platform.Devices.Modules.Autopilot;
 
+var stagedRestore = args.Contains("--stage-restore", StringComparer.OrdinalIgnoreCase);
+if (stagedRestore && (!args.Contains("--migrate", StringComparer.OrdinalIgnoreCase) ||
+    Environment.GetEnvironmentVariable("STYRIMP_STAGED_RESTORE") != "1"))
+{
+    Console.Error.WriteLine("Restore could not start safely. Use restore.sh from the installed version.");
+    Environment.ExitCode = 1;
+    return;
+}
+
 DotNetEnv.Env.Load();
 
 var accessCommand = args.FirstOrDefault() == "--access";
@@ -257,8 +266,14 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-    await migrationDbContext.Database.MigrateAsync();
-    await migrationDbContext.Access.RunAsync(args.Contains("--stage-restore") ? "stage" : "migrate");
+    if (!await StaffCutover.MigrateAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(),
+        clientId, tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore, builder.Configuration["STYRIMP_VERSION"]))
+    {
+        Console.Error.WriteLine(StaffCutover.Hold);
+        Environment.ExitCode = 1;
+        return;
+    }
+    await migrationDbContext.Access.RunAsync(stagedRestore ? "stage" : "migrate");
     Console.WriteLine("Database migrations applied.");
     return;
 }
@@ -423,7 +438,7 @@ static string[] ReadRoles(ClaimsPrincipal user)
         .Concat(user.FindAll(ClaimTypes.Role).Select(c => c.Value))
         .Where(value => !value.Equals(CustomerRoles.ChangeRequester, StringComparison.OrdinalIgnoreCase))
         .Where(value => !string.IsNullOrWhiteSpace(value))
-        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Distinct(StringComparer.Ordinal)
         .ToArray();
 }
 
@@ -451,10 +466,11 @@ static string? TryExtractTenantIdFromIssuer(string? issuer)
     return null;
 }
 
-static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
+static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user, bool staffCallback = false)
 {
     var oid = FirstClaim(user, "oid", ClaimTypes.NameIdentifier, "http://schemas.microsoft.com/identity/claims/objectidentifier");
-    var loginTid = FirstClaim(user, "tid", "http://schemas.microsoft.com/identity/claims/tenantid");
+    var tenants = user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray();
+    var loginTid = tenants.Length == 1 ? tenants[0].Value : null;
     var idp = FirstClaim(user, "idp", "http://schemas.microsoft.com/identity/claims/identityprovider");
     var resolvedTenantId = TryExtractTenantIdFromIssuer(idp) ?? loginTid;
     var email = FirstClaim(user, "preferred_username", ClaimTypes.Email, "email", "upn") ?? string.Empty;
@@ -471,6 +487,10 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
         EntraOid = oid,
         TenantId = resolvedTenantId,
         LoginTenantId = loginTid,
+        FreshStaffSignIn = staffCallback && StaffMembershipProof.FreshToken(user),
+        AccountClaims = user.FindAll("acct").Select(c => c.Value).ToArray(),
+        IdentityProviders = user.Claims.Where(c => c.Type is "idp" or "http://schemas.microsoft.com/identity/claims/identityprovider")
+            .Select(c => c.Value).ToArray(),
         Email = email ?? string.Empty,
         ContactEmail = FirstClaim(user, "email", ClaimTypes.Email),
         DisplayName = displayName ?? email ?? oid,
@@ -947,14 +967,17 @@ app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToCustomers().Ope
 
 var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
 {
-    var input = BuildAuthenticatedUserInput(context.User);
+    // Only the web server's OIDC callback marks this request. The browser proxy never forwards this header.
+    var input = BuildAuthenticatedUserInput(context.User, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
     if (input is null)
     {
+        app.Logger.LogWarning("Staff access refused: missing identity");
         return JsonMessage(StatusCodes.Status401Unauthorized, "You are not signed in.");
     }
 
     if (input.TokenRoles.Count == 0)
     {
+        app.Logger.LogWarning("Staff access refused: missing role");
         return JsonMessage(StatusCodes.Status403Forbidden, "No application role is assigned to your account.");
     }
 
@@ -962,6 +985,7 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     if (context.User.Claims.Any(c => c.Type is "roles" or ClaimTypes.Role &&
         c.Value is not ("Partner.Admin" or "Partner.DeviceOperator") && !CustomerRoles.All.Contains(c.Value, StringComparer.Ordinal)))
     {
+        app.Logger.LogWarning("Staff access refused: unknown role");
         return JsonMessage(StatusCodes.Status403Forbidden, "An application role is not recognised. Contact your administrator.");
     }
 
@@ -1402,10 +1426,9 @@ app.MapPost("/api/admin/customers/{customerId:guid}/users/{userId:guid}/role", a
             var detail = await customerAdminService.GetCustomerAsync(customerId, cancellationToken);
             return Results.Ok(detail!.Users.Single(u => u.UserId == userId));
         }
-        var user = await customerAdminService.ChangeCustomerUserRoleAsync(customerId, userId, request.Role, ToActorContext(requestContext), cancellationToken);
-        return user is null
-            ? Results.NotFound(new { message = "Customer user not found." })
-            : Results.Ok(user);
+        return await db.Users.AnyAsync(u => u.Id == userId && u.CustomerId == customerId, cancellationToken)
+            ? JsonMessage(409, "Former guest accounts have no access. Approve an organisation sign-in request to assign a role.")
+            : Results.NotFound(new { message = "Customer user not found." });
     }
     catch (InvalidOperationException ex)
     {

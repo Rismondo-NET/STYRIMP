@@ -28,6 +28,16 @@ internal static class SignInAccounts
                select u;
     }
 
+    internal static async Task<Guid[]> DependentCustomersAsync(PlatformDbContext db, IQueryable<CustomerIdentity> identities,
+        bool missingApp, CancellationToken token)
+    {
+        var guests = await GuestsAsync(db, token);
+        return await db.Customers.Where(c => c.Status == "active" &&
+            guests.Any(u => u.CustomerId == c.Id && u.GuestSuspendedAt == null) &&
+            (missingApp || !c.PortalSignInEnabled || !identities.Any(i => i.CustomerId == c.Id && i.Status == IdentityState.Approved)))
+            .Select(c => c.Id).ToArrayAsync(token);
+    }
+
     private sealed record Stored(Guid Id, string? Tenant);
     private sealed record Tenant(Guid Id, Guid Value);
 

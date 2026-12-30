@@ -20,7 +20,7 @@ All pictures show fictional data.
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
 | Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists, send quotations and enable [automatic Azure costs sync](docs/AZURE-COSTS.md). Compare what [Microsoft billed you](docs/PARTNER-INVOICES.md) per customer. Show [customer invoices](docs/ACCOUNTING.md) from your accounting system, read-only |
-| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, customer tags, app registration checks and replacement, notifications, certificate, backups, updates, API access and an activity log |
+| Administration | Customer approvals and roles in STYRIMP, staff roles in Entra ID, customer tags, app registration checks and replacement, notifications, certificate, backups, updates, API access and an activity log |
 
 **STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. STYRIMP issues no invoices and takes no payments: Billing shows estimates, Microsoft's invoices to you and, if you connect an accounting system, your invoices to customers.
 
@@ -47,18 +47,18 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, and a DNS name with a certificate. A Linux system container also works, see [part 1](docs/GETTING-STARTED.md#1-prepare). Never install STYRIMP on the hypervisor itself.
 
-1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`. If `sudo` or another tool is missing, see [part 1](docs/GETTING-STARTED.md#1-prepare).
+1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tgz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`. If `sudo` or another tool is missing, see [part 1](docs/GETTING-STARTED.md#1-prepare).
 
    ```bash
-   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
-     tar -xzf styrimp-X.Y.Z.tar.gz &&
+   sha256sum --check styrimp-X.Y.Z.tgz.sha256 &&
+     tar -xzf styrimp-X.Y.Z.tgz &&
      cd styrimp-X.Y.Z &&
      sudo ./deploy/install.sh --prepare
    ```
 
    Fix any `blocked` checks. Enter the console DNS name, HTTPS port and, if you use one, a different external name. Setup saves these answers and prints a sheet for the app registrations. To correct an address, run `--prepare` again. If the VM needs Docker, add `--install-docker` here and in step 3. Docker installation waits for your approval in step 3.
 
-2. **Register two apps.** Follow [Register the apps](docs/APP-REGISTRATION.md). Copy the Web addresses under **STYRIMP - MSP** into Entra. Create **STYRIMP - Partner Center** in Partner Center. Keep the tenant ID, client IDs, secret values and expiry dates safe. You can add **STYRIMP - Customer Portal** later.
+2. **Register two apps.** Follow [Register the apps](docs/APP-REGISTRATION.md). Copy the Web addresses under **STYRIMP - MSP** into Entra. Create **STYRIMP - Partner Center** in Partner Center. Keep the tenant ID, client IDs, secret values and expiry dates safe. **STYRIMP - Customer Portal** can wait. Customer access needs it.
 3. **Install.** Copy the certificate chain and key, or the PFX file, to the VM first. For a test, STYRIMP can create its own. Keep the proposed addresses with Enter, supply the certificate and app details and review the summary. Type `install` to approve. If you get disconnected, run the command again. Setup remembers your answers and asks for the secrets and their dates again.
 
    ```bash
@@ -67,14 +67,16 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
 
 4. **Sign in** at the address setup prints. **Overview** then shows what is left to do, up to your first customer.
 
+Customers sign in with their own organisation account, and a partner administrator approves each person. Guest sign-in has ended. Before you update an older installation, [prepare staff and move customer accounts](docs/INSTALL.md#before-updating-to-0421-or-later).
+
 [Getting started](docs/GETTING-STARTED.md) explains the same path with pictures and the usual errors.
 
 ## Documentation
 
 - [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
-- [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and the optional [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md).
+- [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md) for customer access.
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
-- [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
+- [Retire guest accounts](docs/GUEST-ISOLATION.md)
 - [Price lists, estimates and quotations](docs/PRICE-LISTS.md)
 - [Azure costs](docs/AZURE-COSTS.md) and [Microsoft invoices](docs/PARTNER-INVOICES.md)
 - [Customer invoices from an accounting system](docs/ACCOUNTING.md)

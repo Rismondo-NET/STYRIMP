@@ -9,9 +9,6 @@ namespace Platform.API.Routes;
 internal static class CustomerSignInAdminRoutes
 {
     private sealed record Position(string Key, Guid Id);
-    private sealed record GuestChange([property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset? ExpectedSuspendedAt, bool? Suspended);
-
-    private sealed record GuestSwitch(bool? ExpectedEnabled, bool? Enabled);
     private sealed record Switch(bool? ExpectedEnabled, bool? Enabled, int? ExpectedApproved);
 
     private static (Guid? ClientId, string? Problem) AppStatus(HttpContext http)
@@ -79,7 +76,7 @@ internal static class CustomerSignInAdminRoutes
             {
                 configured = appStatus.ClientId.HasValue, appStatus.ClientId, appProblem = appStatus.Problem, customers, pending = customers.Sum(c => c.pending),
                 paused = paused || customers.Any(c => c.paused),
-                newGuests = await db.AccessStates.AnyAsync(s => s.NewGuests, token)
+                newGuests = false
             });
         });
 
@@ -138,59 +135,10 @@ internal static class CustomerSignInAdminRoutes
                 page.Count > 50 ? new Position(page[49].key, page[49].Id) : null) });
         });
 
-        group.MapPost("/{customerId:guid}/guests/{userId:guid}", async (Guid customerId, Guid userId,
-            HttpContext http, PlatformDbContext db, ICustomerAccessHold hold, IAuditService audit, CancellationToken token) =>
-        {
-            if (!Admin(http)) return Denied();
-            IResult Invalid() => message(400, "Choose a change and include the previous suspension time in UTC.");
-            if (!http.Request.HasJsonContentType()) return Invalid();
-            GuestChange? input;
-            try { input = await http.Request.ReadFromJsonAsync<GuestChange>(token); }
-            catch (System.Text.Json.JsonException) { return Invalid(); }
-            if (input?.Suspended is not bool suspend || input.ExpectedSuspendedAt?.Offset is { } offset && offset != TimeSpan.Zero)
-                return Invalid();
-            IResult Changed() => message(409, "Guest access changed. Reload the guest list and check the customer and sign-in.");
-            await using var tx = await db.Database.BeginTransactionAsync(token);
-            var customer = await db.Customers.FromSql($"SELECT * FROM customers WHERE id = {customerId} FOR NO KEY UPDATE")
-                .SingleOrDefaultAsync(token);
-            if (customer == null) return Changed();
-            if (!suspend && (customer.Status != "active" || customer.AccessHold || await hold.IsHeldAsync(token)))
-                return message(409, "The customer is suspended or paused. Restore customer access before reinstating this guest.");
-            await db.Database.ExecuteSqlAsync($"SELECT 1 FROM users WHERE id = {userId} FOR NO KEY UPDATE", token);
-            var guest = await db.GuestUsers().SingleOrDefaultAsync(u => u.Id == userId && u.CustomerId == customerId, token);
-            if (guest == null || guest.GuestSuspendedAt != input.ExpectedSuspendedAt ||
-                suspend == guest.GuestSuspendedAt.HasValue) return Changed();
-
-            guest.UpdatedAt = DateTimeOffset.UtcNow;
-            guest.GuestSuspendedAt = suspend ? guest.UpdatedAt : null;
-            await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
-                suspend ? "guest.suspended" : "guest.reinstated", "User", userId, "success", new { userId }, token);
-            await tx.CommitAsync(token);
-            return Results.NoContent();
-        });
-
-        // Guests of the partner directory with a customer role in Entra. Unrelated to the approvals below.
-        group.MapPost("/new-guests", async (GuestSwitch input, HttpContext http, PlatformDbContext db,
-            ICustomerAccessHold hold, IAuditService audit, CancellationToken token) =>
-        {
-            if (!Admin(http)) return Denied();
-            if (input.Enabled is not bool enabled || input.ExpectedEnabled != !enabled)
-                return message(400, "Choose a change and include the previous setting.");
-
-            await using var tx = await db.Database.BeginTransactionAsync(token);
-            // Every access change takes this lock before it touches the state row.
-            await db.Access.LockAsync(token);
-            if (enabled && (await hold.IsHeldAsync(token) || await db.Customers.AnyAsync(c => c.AccessHold, token)))
-                return message(409, "Customer access is paused. Finish the review first, then turn on new guests.");
-            var state = await db.AccessStates.SingleOrDefaultAsync(token);
-            if (state == null || state.NewGuests != input.ExpectedEnabled)
-                return message(409, "The setting changed. Check the latest setting and try again.");
-            state.NewGuests = enabled;
-            await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
-                "new_guests.changed", "access", state.Installation, "success", new { enabled }, token);
-            await tx.CommitAsync(token);
-            return Results.NoContent();
-        });
+        IResult Retired(HttpContext http) => Admin(http)
+            ? message(410, "Guest sign-in has ended. Use organisation sign-in instead.") : Denied();
+        group.MapPost("/{customerId:guid}/guests/{userId:guid}", Retired);
+        group.MapPost("/new-guests", Retired);
 
         group.MapPost("/{customerId:guid}", async (Guid customerId, Switch input, HttpContext http,
             PlatformDbContext db, ICustomerAccessHold hold, IAuditService audit, CancellationToken token) =>
@@ -259,11 +207,11 @@ internal static class CustomerSignInAdminRoutes
             return Results.Ok(new { counts, items = rows.Take(50), more = rows.Count > 50 });
         });
 
-        group.MapGet("/{customerId:guid}/guests", async (Guid customerId, HttpContext http, PlatformDbContext db, CancellationToken token) =>
+        group.MapGet("/{customerId:guid}/guests", async (Guid customerId, Guid? identityId, HttpContext http, PlatformDbContext db, CancellationToken token) =>
         {
             if (!Admin(http)) return Denied();
-            var candidates = await db.Users.Where(u => u.CustomerId == customerId &&
-                !db.CustomerIdentities.Any(i => i.UserId == u.Id)).OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
+            var candidates = await db.GuestUsers().Where(u => u.CustomerId == customerId &&
+                !db.CustomerIdentities.Any(i => i.UserId == u.Id && i.Id != identityId)).OrderBy(u => u.DisplayName).ThenBy(u => u.Id)
                 .Select(u => new { u.Id, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId, suspendedAt = u.GuestSuspendedAt }).ToListAsync(token);
             var tenant = await db.Customers.Where(c => c.Id == customerId).Select(c => c.TenantId).SingleOrDefaultAsync(token);
             return Results.Ok(candidates.Where(u => Guid.TryParse(tenant, out var expected) &&

@@ -10,7 +10,9 @@ test("the token of the user goes to the API and nowhere else", async () => {
   assert.equal(calls.length, 1)
   assert.equal(calls[0][0], "http://api/api/auth/sync-login")
   assert.equal(calls[0][1].method, "POST")
-  assert.equal(calls[0][1].headers.Authorization, "Bearer token")
+  assert.deepEqual(calls[0][1].headers, { Authorization: "Bearer token" })
+  await finishSignIn("http://api", "token", async (...call) => { calls.push(call); return answer(200, { userId: "u" })() }, true)
+  assert.equal(calls[1][1].headers["X-STYRIMP-Staff-Callback"], "1")
 })
 
 test("a refusal keeps the reason, anything else can be tried again", async () => {

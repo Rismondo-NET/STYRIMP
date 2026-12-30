@@ -15,7 +15,11 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
     private readonly Guid clientId = Guid.TryParse(configuration["AzureAd:ClientId"], out var client) ? client : Guid.Empty;
     private readonly Guid tenantId = Guid.TryParse(configuration["AzureAd:TenantId"], out var tenant) ? tenant : Guid.Empty;
 
-    public static bool Current(DateTimeOffset? confirmedAt) => confirmedAt >= DateTimeOffset.UtcNow - Validity;
+    public static bool Current(DateTimeOffset? confirmedAt)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return confirmedAt >= now - Validity && confirmedAt <= now;
+    }
 
     public StaffMembershipClass Classify(ClaimsPrincipal user) => StaffMembership.Classify(
         user.FindAll("acct").Select(c => c.Value).ToArray(),
@@ -26,8 +30,18 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
     {
         if (clientId == Guid.Empty || tenantId == Guid.Empty) return Task.FromResult<DateTimeOffset?>(null);
         var detail = JsonSerializer.Serialize(new { clientId, tenantId });
-        return db.AuditEvents.Where(e => e.Action == Action && e.Result == "success" && e.Detail == detail)
+        var now = DateTimeOffset.UtcNow;
+        return db.AuditEvents.Where(e => e.Action == Action && e.Result == "success" && e.Detail == detail && e.CreatedAt <= now)
             .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
+    }
+
+    internal static bool FreshToken(ClaimsPrincipal user)
+    {
+        if (user.FindAll("iat").ToArray() is not [var issued] || !long.TryParse(issued.Value, out var seconds))
+            return false;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Allows the same five minutes of clock difference as the token validation.
+        return seconds <= now + 300 && seconds >= now - 600;
     }
 
     // Only after successful MSP provisioning. A session can revisit the sign-in completion page and renew
@@ -41,12 +55,8 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
                 user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray() is not [var tid] ||
                 !Guid.TryParse(tid.Value, out var loginTenant) || loginTenant != tenantId ||
                 Classify(user) != StaffMembershipClass.Member ||
-                user.FindAll("iat").ToArray() is not [var issued] || !long.TryParse(issued.Value, out var seconds))
+                !FreshToken(user))
                 return;
-
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            // Allows the same five minutes of clock difference as the token validation.
-            if (seconds > now + 300 || seconds < now - 600) return;
 
             await using var transaction = await db.Database.BeginTransactionAsync(token);
             // Serialize the check and insert across API instances, including the first sign-in.

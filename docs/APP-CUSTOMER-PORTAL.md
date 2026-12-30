@@ -1,6 +1,6 @@
 # Set up STYRIMP - Customer Portal
 
-With this app, people of a customer sign in with the account of their own organisation. They need no guest account in your directory. It is optional, and you can add it at any time. Back to the [overview of all three apps](APP-REGISTRATION.md).
+With this app, people of a customer sign in with the account of their own organisation. This app is required for customer access. You can add it after installation. [Retire guest accounts](GUEST-ISOLATION.md) explains how to move existing customers. Back to the [overview of all three apps](APP-REGISTRATION.md).
 
 **Microsoft documents** marks what Microsoft's pages state. **The code implies** marks what STYRIMP's source shows but Microsoft does not say for this case. Nothing here was tried against a live tenant.
 
@@ -8,9 +8,9 @@ With this app, people of a customer sign in with the account of their own organi
 
 - Signs in members of a customer's own directory, with multifactor authentication.
 - Opens nothing by itself. STYRIMP records an access request, and a partner administrator approves it and chooses the role. Roles in the token are ignored.
-- Refuses guests of the customer's directory, personal Microsoft accounts and people of your own partner directory. Your staff use **Partner staff** on the sign-in page.
+- Refuses guests of the customer's directory, personal Microsoft accounts and people of your own partner directory. Your staff use `/msp` on the console host.
 
-When it fails, only organisation sign-in stops. Staff and guests continue, so you fix it in the console.
+When it fails, only organisation sign-in stops. Staff continue, so you fix it in the console.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customer-portal-consent-dark.svg">
@@ -196,7 +196,7 @@ Later, **Manage app** on **Settings > Customer sign-in** opens the same dialog f
 
 You see **Sign in with your organisation** on the sign-in page, and the card under **Settings > App registrations** shows **Configured** Yes with the client ID.
 
-Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
+Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Set up customer organisation sign-in](INSTALL.md#set-up-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
 
 ## Consent in each customer directory
 
@@ -227,7 +227,7 @@ Until an administrator of the customer has consented, every member sees **Admini
 | **Pending approval** | The request is saved and waits for a partner administrator. STYRIMP does not email the person about the decision | Approve it under **Access requests**, assign a role, then tell the person to choose **Check again** |
 | **Multifactor authentication needed**, also after a second sign-in | The customer does not require multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |
 | **Access refused** | Not a member of the customer's directory, `acct` missing, `idtyp` present, sign-in off for this customer, the person refused, or access paused after a restore. The page does not say which | Check steps 3 and 4, then **Settings > Customer sign-in** and **Access requests** |
-| Your own staff are refused | People of your partner directory never use this app | They choose **Partner staff** |
+| Your own staff are refused | People of your partner directory never use this app | They open `/msp` on the console host |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied, or the secret is from another app | Copy the **Value** of a secret of this app |
 | STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one and replace it |
 
@@ -245,13 +245,13 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. Wait until **Last customer sign-in** shows a time. A change of client ID also requires a fresh sign-in.
 4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.
 
-For the original registration, **Use installation values** checks the server pair before restoring it. Without a server pair, **Remove app** turns organisation sign-in off. Approvals, roles and guest sign-in stay.
+For the original registration, **Use installation values** checks the server pair before restoring it. Without a server pair, **Remove app** turns organisation sign-in off. Approvals and roles stay.
 
 ## Replace the app
 
 Register the new app with its own scope, claims, redirect addresses and secret. Follow [Replace an app](APP-REGISTRATION.md#replace-an-app). **Check app** requests a Graph token in the partner directory. Open **Check manifest for the new app** in the review dialog to compare the new client ID and redirect addresses locally.
 
-Review the number of customers with sign-in on and the number of approved people. After switching, old app tokens are refused. Everyone using organisation sign-in must sign in again. Staff and guests continue. Every customer administrator must consent to the new app. Send the updated [consent link](#consent-in-each-customer-directory) to each one. Consent remains **Not verified** even after a sign-in. Existing approvals and roles stay with the same person in the same directory.
+Review the number of customers with sign-in on and the number of approved people. After switching, old app tokens are refused. Everyone using organisation sign-in must sign in again. Staff continue. Every customer administrator must consent to the new app. Send the updated [consent link](#consent-in-each-customer-directory) to each one. Consent remains **Not verified** even after a sign-in. Existing approvals and roles stay with the same person in the same directory.
 
 Verify a fresh sign-in before finishing the change. Going back also requires a fresh sign-in. Check consent for the restored app.
 
@@ -271,7 +271,7 @@ The script asks for the Value twice without showing it, checks it with Microsoft
 
 ## With Entra application proxy
 
-The console works through one application proxy app as before. If customers without a guest account reach the portal through application proxy, Microsoft must not ask them to sign in to your directory first. Use two proxy apps with the same host name:
+The console works through one application proxy app as before. If customers reach the portal through application proxy, Microsoft must not ask them to sign in to your directory first. Use two proxy apps with the same host name:
 
 | App | Internal and external path | Pre-authentication |
 | --- | --- | --- |

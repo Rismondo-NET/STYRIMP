@@ -33,6 +33,7 @@ public static class ActivityActions
         ["access.opened"] = new("users", ActivityAudience.Administrator, "Confirmed customer access after review."),
         ["customer_sign_in.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in setting."),
         ["staff_membership.confirmed"] = new("users", ActivityAudience.Administrator, "Confirmed staff membership for the MSP app."),
+        ["staff_membership.cutover"] = new("users", ActivityAudience.Administrator, "Required directory membership for staff sign-in."),
         ["guest.suspended"] = new("users", ActivityAudience.Administrator, "Suspended guest access."),
         ["guest.reinstated"] = new("users", ActivityAudience.Administrator, "Reinstated guest access."),
         ["new_guests.changed"] = new("users", ActivityAudience.Administrator, "Changed whether new guests are set up."),
