@@ -666,17 +666,18 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
         Assert.False(late.IsCustomer);
     }
 
-    [Fact]
-    public async Task A_known_customer_still_signs_in_while_Partner_Center_is_throttled()
+    [Theory]
+    [InlineData("Partner.Admin", HttpStatusCode.OK)]
+    [InlineData("Customer.Viewer", HttpStatusCode.Forbidden)]
+    public async Task Staff_sign_in_never_depends_on_Partner_Center(string role, HttpStatusCode expected)
     {
-        var customer = await host.AddCustomerAsync("Customer.Viewer", c => c.PcLastVerifiedAt = DateTimeOffset.UtcNow.AddDays(-2));
-        host.PartnerCenter.Tenants[customer.Customer.TenantId] = new PartnerCenterCustomerResult { IsTransientError = true, IsThrottled = true, RetryAfter = "3600" };
+        var partner = role.StartsWith("Partner.", StringComparison.Ordinal);
+        var tenant = partner ? DatabaseFactory.Partner : Guid.NewGuid().ToString("D");
+        host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsTransientError = true, IsThrottled = true, RetryAfter = "3600" };
+        var client = partner ? await host.AddPartnerAsync(role) : host.CreateClient(Guid.NewGuid().ToString("D"), tenant, role);
 
-        var answer = await customer.Client.PostAsync("/api/auth/sync-login", null, Token);
-
-        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
-        var stored = await host.UseDatabaseAsync(db => db.Customers.SingleAsync(c => c.Id == customer.Customer.Id, Token));
-        Assert.True(stored.PcLastVerifiedAt < DateTimeOffset.UtcNow.AddDays(-1));
+        Assert.Equal(expected, (await client.PostAsync("/api/auth/sync-login", null, Token)).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == tenant, Token)));
     }
 
     [Theory]
@@ -701,22 +702,6 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
     [InlineData("Mon, 01 Jan 2001 00:00:00 GMT", "60")]
     public void Any_header_becomes_a_bounded_number_of_seconds(string? header, string seconds) =>
         Assert.Equal(seconds, RetryAdvice.Seconds(header));
-
-    [Fact]
-    public async Task Sign_in_of_a_new_organisation_says_when_to_try_again_instead_of_failing()
-    {
-        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, true), Token));
-        var tenant = Guid.NewGuid().ToString("D");
-        host.PartnerCenter.Tenants[tenant] = new PartnerCenterCustomerResult { IsTransientError = true, IsThrottled = true, RetryAfter = "3600" };
-        var client = host.CreateClient(Guid.NewGuid().ToString("D"), tenant, "Customer.Viewer");
-
-        var answer = await client.PostAsync("/api/auth/sync-login", null, Token);
-
-        Assert.Equal(HttpStatusCode.TooManyRequests, answer.StatusCode);
-        Assert.Equal("3600", Assert.Single(answer.Headers.GetValues("Retry-After")));
-        Assert.Equal("Partner Center is busy. Try again in about an hour.", (await answer.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("message").GetString());
-        Assert.False(await host.UseDatabaseAsync(db => db.Customers.AnyAsync(c => c.TenantId == tenant, Token)));
-    }
 
     [Theory]
     [InlineData("/api/v1/admin/customers/verify")]

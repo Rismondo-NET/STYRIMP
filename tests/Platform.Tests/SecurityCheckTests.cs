@@ -108,6 +108,8 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
 
         using var anonymous = host.Factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Route, Token)).StatusCode);
+        // This test adds its own people below.
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.ExecuteDeleteAsync(Token));
         var empty = await Read(admin);
         foreach (var key in new[] { "mail", "hooks", "requests", "signins", "idle", "unlimited" })
             Assert.True(empty[key] == "Passed", key + " returned " + empty[key]);
@@ -168,7 +170,7 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
 
         Task<int> Guest(IdentityState state, bool blocked) => host.UseDatabaseAsync(async db =>
         {
-            var i = await db.CustomerIdentities.SingleAsync(i => i.UserId != null, Token);
+            var i = await db.CustomerIdentities.SingleAsync(i => i.UserId != null && i.CustomerId == customer.Customer.Id, Token);
             (i.GuestKey, i.GuestHomeTenant, i.GuestBlocked) = (i.ObjectId.ToString(), i.TenantId.ToString(), blocked);
             (i.Status, i.Role) = (state, state == IdentityState.Approved ? "Customer.Viewer" : null);
             return await db.SaveChangesAsync(Token);
