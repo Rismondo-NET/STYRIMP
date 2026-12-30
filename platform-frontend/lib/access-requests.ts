@@ -1,14 +1,27 @@
 export function consentAddress(tenantId: string | undefined, clientId: string | null | undefined) {
   const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-  if (!tenantId || !clientId || !guid.test(tenantId) || !guid.test(clientId)) return null
-  return `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${clientId}`
+  // Older customers can have the tenant ID without dashes or in brackets.
+  const tenant = tenantId?.trim().replace(/^\{(.*)\}$|^\((.*)\)$/, "$1$2").replace(/^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/i, "$1-$2-$3-$4-$5")
+  if (!tenant || !clientId || !guid.test(tenant) || !guid.test(clientId)) return null
+  return `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${clientId}`
 }
 
-export type SignInCustomer = {
-  id: string; name: string; status: string; enabled: boolean; paused: boolean
-  pending: number; approved: number; guests: number; suspendedGuests: number; oldestPendingAt: string | null
+export type CustomerAccessSummary = { id: string; name: string; oldestPendingAt: string | null; signInUnavailable?: boolean }
+export type SignInCustomer = Omit<CustomerAccessSummary, "signInUnavailable"> & {
+  status: string; enabled: boolean; paused: boolean
+  lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean; hasCustomerAccounts?: boolean
+  pending: number; approved: number; guests: number; suspendedGuests: number
 }
-export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
+export function confirmationChanged(previous: SignInCustomer, clientId: string | null | undefined, settings: SignInSettings) {
+  const current = settings.customers.find(c => c.id === previous.id)
+  return !current || clientId !== settings.clientId || previous.enabled !== current.enabled ||
+    previous.approved !== current.approved || previous.status !== current.status || previous.paused !== current.paused
+}
+
+export type SignInSettings = {
+  clientId?: string | null; appProblem?: "unreadable" | "storage" | "missing" | null
+  configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[]
+}
 export type Person = {
   id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
   displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean

@@ -146,12 +146,202 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             Assert.Equal(Forbidden, (await client.PostAsJsonAsync($"{path}/guests/{Guid.NewGuid()}",
                 new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
         }
-        Assert.False((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("configured").GetBoolean());
+        var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.False(settings.GetProperty("configured").GetBoolean());
+        Assert.Equal("storage", settings.GetProperty("appProblem").GetString());
         Assert.Equal(NoContent, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
         Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
         Assert.Equal(Conflict, (await admin.PostAsJsonAsync(path, new { expectedEnabled = false, enabled = true }, Token)).StatusCode);
         Assert.True(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e =>
             e.CustomerId == customer.Customer.Id && e.Action == "customer_sign_in.changed", Token)));
+    }
+
+    [Fact]
+    public async Task Account_sources_and_observed_activity_follow_identity_and_tenant_even_with_the_same_address()
+    {
+        var first = (await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var second = (await db.AddCustomerAsync()).Customer;
+        var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
+        using var factory = new ApiFactory();
+        using var storage = new RotationFixture();
+        using var app = Create(factory, connection, storage: storage);
+        async Task Save(Guid id) => await storage.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic",
+            DateTimeOffset.UtcNow.AddDays(10), storage.Revision(true), null, "console", null, Token, id);
+        await Save(Guid.Parse(portal));
+        using var client = Client(app, Jwt(first.TenantId, c => c["email"] = "user@example.test"));
+        using var admin = await db.AddPartnerAsync();
+        Assert.Contains("pending", await (await client.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
+        // An installation with no app still reports the tenant history.
+        var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.Equal(JsonValueKind.Null, settings.GetProperty("clientId").ValueKind);
+        JsonElement Customer(Guid id) => settings.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == id);
+        Assert.Equal(Customer(first.Id).GetProperty("lastSignInSeen").GetDateTimeOffset(),
+            Customer(first.Id).GetProperty("lastRequestSeen").GetDateTimeOffset());
+        Assert.Equal(JsonValueKind.Null, Customer(second.Id).GetProperty("lastSignInSeen").ValueKind);
+        Assert.True(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
+        var request = await db.UseDatabaseAsync(d => d.CustomerIdentities.SingleAsync(i => i.CustomerId == first.Id, Token));
+        using var staff = Client(app, Jwt(Partner, c => c["azp"] = c["aud"] = Staff));
+        await db.UseDatabaseAsync(async d =>
+        {
+            d.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
+            return await d.SaveChangesAsync(Token);
+        });
+        var replacement = Guid.NewGuid();
+        await Save(replacement);
+        var changed = await staff.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.Equal(replacement, changed.GetProperty("clientId").GetGuid());
+        var history = changed.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == first.Id);
+        Assert.Equal(Customer(first.Id).GetProperty("lastSignInSeen").GetDateTimeOffset(), history.GetProperty("lastSignInSeen").GetDateTimeOffset());
+        Assert.False(history.TryGetProperty("consentVerified", out _));
+        var decision = new { expectedState = "Pending", role = "Customer.Viewer" };
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"/api/v1/admin/customers/{first.Id}/identities/{request.Id}/approve", decision, Token)).StatusCode);
+        async Task<JsonElement[]> People(Guid id) => (await admin.GetFromJsonAsync<JsonElement>($"/api/admin/customers/{id}", Token))
+            .GetProperty("users").EnumerateArray().ToArray();
+        var rows = await People(first.Id);
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, u => Assert.Equal("user@example.test", u.GetProperty("email").GetString()));
+        Assert.Equal("Approved", rows.Single(u => u.GetProperty("accountSource").GetString() == "customer").GetProperty("approvalStatus").GetString());
+        Assert.Single(rows, u => u.GetProperty("accountSource").GetString() == "guest");
+        Assert.Equal("guest", Assert.Single(await People(second.Id)).GetProperty("accountSource").GetString());
+        var guest = rows.Single(u => u.GetProperty("accountSource").GetString() == "guest");
+        Assert.False(guest.GetProperty("guestSuspended").GetBoolean());
+        Assert.Equal(NoContent, (await admin.PostAsJsonAsync($"{Settings}/{first.Id}/guests/{guest.GetProperty("userId").GetGuid()}",
+            new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
+        Assert.True((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
+        settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+        Assert.False(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
+        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
+        Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
+        await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.CustomerFile), "broken", Token);
+        Assert.Equal("unreadable", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
+        var alert = await staff.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{first.Id}/attention", Token);
+        Assert.True(alert.GetProperty("customers")[0].GetProperty("signInUnavailable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Counts_lists_and_account_details_include_only_the_matching_tenant_in_any_notation()
+    {
+        // Deliberately inconsistent records cannot share a recovery ledger with other tests.
+        await using var isolated = new DatabaseFactory();
+        await isolated.InitializeAsync();
+        using var admin = await isolated.AddPartnerAsync();
+        using var wrongCase = await isolated.AddPartnerAsync("partner.admin");
+        using var devices = await isolated.AddPartnerAsync("Partner.DeviceOperator");
+        var oid = Guid.NewGuid();
+        foreach (var format in new[] { "B", "N", "D", "P", "X", "short", "upper", "spaced", "mismatch" })
+        {
+            var mismatch = format == "mismatch";
+            // Leading zeros can be missing in the hexadecimal notation.
+            var tenant = format == "short" ? Guid.Parse("0a0b0c0d-0e0f-0001-0203-040506070809") : Guid.NewGuid();
+            var customer = (await isolated.AddCustomerAsync(configure: c =>
+            {
+                c.TenantId = format switch
+                {
+                    "upper" => tenant.ToString().ToUpperInvariant(), "spaced" or "short" or "mismatch" => tenant.ToString(), _ => tenant.ToString(format)
+                };
+                c.PortalSignInEnabled = true;
+            })).Customer;
+            var id = customer.Id;
+            var home = mismatch ? Guid.NewGuid() : tenant;
+            var detail = $"/api/admin/customers/{id}";
+            Assert.Equal(Forbidden, (await wrongCase.GetAsync(detail, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await devices.GetAsync(detail, Token)).StatusCode);
+            await isolated.UseDatabaseAsync(async d =>
+            {
+                var guest = await d.Users.SingleAsync(u => u.CustomerId == id, Token);
+                guest.HomeTenantId = home.ToString();
+                var odd = format == "spaced" ? $"\t{tenant} \n" : format == "short" ? " {0xa0b0c0d, 0xE 0F,0x1,{0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9}}" : null;
+                Assert.True(odd == null || Guid.Parse(odd) == tenant);
+                if (odd != null) (await d.Customers.SingleAsync(c => c.Id == id, Token)).TenantId = odd;
+                var user = new User { Id = Guid.NewGuid(), CustomerId = id, HomeTenantId = home.ToString(),
+                    EntraOid = oid.ToString(), Email = "private@example.test", DisplayName = format };
+                d.Users.Add(user);
+                var now = DateTimeOffset.UtcNow;
+                var approved = new CustomerIdentity { Id = Guid.NewGuid(), UserId = user.Id, CustomerId = id, TenantId = home,
+                    ObjectId = oid, DisplayName = format, Status = IdentityState.Approved, Role = "Customer.Viewer",
+                    CreatedAt = now, UpdatedAt = now, RequestedAt = now, LastSignInAt = now };
+                d.CustomerIdentities.AddRange(approved, new CustomerIdentity { Id = Guid.NewGuid(), CustomerId = id,
+                    TenantId = home, ObjectId = Guid.NewGuid(), Status = IdentityState.Pending, CreatedAt = now, UpdatedAt = now, RequestedAt = now });
+                d.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), CustomerId = id, TargetId = approved.Id,
+                    Action = "customer_identity.requested", Result = "success", CreatedAt = now });
+                return await d.SaveChangesAsync(Token);
+            });
+            var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
+            var row = settings.GetProperty("customers").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == id);
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("approved").GetInt32());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("pending").GetInt32());
+            Assert.Equal(!mismatch, row.GetProperty("hasGuestAccounts").GetBoolean());
+            Assert.Equal(!mismatch, row.GetProperty("hasCustomerAccounts").GetBoolean());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("guests").GetInt32());
+            foreach (var key in new[] { "lastSignInSeen", "lastRequestSeen", "oldestPendingAt" })
+                Assert.Equal(mismatch, row.GetProperty(key).ValueKind == JsonValueKind.Null);
+            var requests = await admin.GetFromJsonAsync<JsonElement>($"{Settings}/requests?customerId={id}&state=Approved", Token);
+            var guests = await admin.GetFromJsonAsync<JsonElement>($"{Settings}/guests?customerId={id}", Token);
+            Assert.Equal(mismatch ? 0 : 1, guests.GetProperty("total").GetInt32());
+            var people = (await admin.GetFromJsonAsync<JsonElement>(detail, Token)).GetProperty("users").EnumerateArray().ToArray();
+            Assert.Equal(2, people.Length);
+            if (mismatch)
+            {
+                Assert.Empty(requests.GetProperty("items").EnumerateArray());
+                Assert.All(people, person =>
+                {
+                    Assert.Equal(JsonValueKind.Null, person.GetProperty("accountSource").ValueKind);
+                    Assert.Equal("Unknown", person.GetProperty("displayName").GetString());
+                    foreach (var key in new[] { "email", "role", "entraOid" }) Assert.Empty(person.GetProperty(key).GetString()!);
+                });
+                var pending = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{id}/pending-access", Token);
+                Assert.Equal(JsonValueKind.Null, pending.GetProperty("oldestPendingAt").ValueKind);
+                foreach (var path in new[] { "/api/v1/admin/attention", $"/api/v1/customers/{id}/attention" })
+                {
+                    var alerts = await admin.GetFromJsonAsync<JsonElement>(path, Token);
+                    Assert.Equal(JsonValueKind.Null, alerts.GetProperty("customers").EnumerateArray()
+                        .Single(c => c.GetProperty("id").GetGuid() == id).GetProperty("oldestPendingAt").ValueKind);
+                }
+            }
+            else
+            {
+                var request = Assert.Single(requests.GetProperty("items").EnumerateArray());
+                Assert.Equal(tenant, request.GetProperty("tenantId").GetGuid());
+                Assert.Equal(oid, request.GetProperty("objectId").GetGuid());
+                Assert.Equal(format, Assert.Single(people, p => p.GetProperty("accountSource").GetString() == "customer").GetProperty("displayName").GetString());
+            }
+            var off = new { enabled = false, expectedEnabled = true, expectedApproved = row.GetProperty("approved").GetInt32() };
+            Assert.Equal(NoContent, (await admin.PostAsJsonAsync($"{Settings}/{id}", off, Token)).StatusCode);
+            var after = (await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("customers").EnumerateArray()
+                .Single(r => r.GetProperty("id").GetGuid() == id);
+            Assert.False(after.GetProperty("enabled").GetBoolean());
+            Assert.Equal(mismatch ? 0 : 1, after.GetProperty("approved").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task Missing_app_alert_is_only_for_active_customers_and_exact_partner_admins()
+    {
+        using var admin = await db.AddPartnerAsync();
+        using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
+        const string all = "/api/v1/admin/attention";
+        async Task<bool> Alert(HttpClient client, string path, Guid id) =>
+            (await client.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("customers").EnumerateArray()
+                .Single(c => c.GetProperty("id").GetGuid() == id).GetProperty("signInUnavailable").GetBoolean();
+        foreach (var role in Platform.Core.Models.CustomerRoles.All)
+        {
+            var customer = await db.AddCustomerAsync(role, c => c.PortalSignInEnabled = true);
+            using var viewer = customer.Client;
+            var id = customer.Customer.Id;
+            var scoped = $"/api/v1/customers/{id}/attention";
+            Assert.True(await Alert(admin, scoped, id));
+            Assert.False(await Alert(viewer, scoped, id));
+            Assert.Equal(Forbidden, (await viewer.GetAsync(all, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await viewer.GetAsync(Settings, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await viewer.GetAsync($"/api/admin/customers/{id}", Token)).StatusCode);
+            Assert.False(await Alert(devices, scoped, id));
+            Assert.False(await Alert(devices, all, id));
+            Assert.True(await Alert(admin, all, id));
+        }
+        var suspended = (await db.AddCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Status = "suspended"; })).Customer;
+        Assert.False(await Alert(admin, all, suspended.Id));
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{suspended.Id}/pending-access", Token))
+            .GetProperty("signInUnavailable").GetBoolean());
     }
 
     [Fact]
@@ -184,6 +374,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         async Task Counts(int pending, int approved)
         {
             var summary = await staff.GetFromJsonAsync<JsonElement>(Settings, Token);
+            Assert.Equal(JsonValueKind.Null, summary.GetProperty("appProblem").ValueKind);
             var entry = summary.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == customer.Id);
             Assert.Equal(pending, entry.GetProperty("pending").GetInt32());
             Assert.Equal(approved, entry.GetProperty("approved").GetInt32());

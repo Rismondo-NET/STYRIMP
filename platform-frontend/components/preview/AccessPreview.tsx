@@ -4,15 +4,17 @@ import { useState } from "react"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
 import { customerRedirects } from "@/lib/general-settings"
 import { autopilotCustomers } from "./fixtures"
+import { CustomerAccess } from "@/components/access/CustomerAccess"
 import Guests from "@/components/access/Guests"
 import AccessRequests from "@/components/access/AccessRequests"
 import CustomerSignIn from "@/components/access/CustomerSignIn"
 import { signInPath, type Action, type Person, type State } from "@/lib/access-requests"
 
-function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixture>): typeof fetch {
+export function accessFixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixture>, rows: readonly { id: string; name: string; status: string }[] = autopilotCustomers): typeof fetch {
   const credentials = createClientSecretsFixtureRequest(initial)
   let configured = initial.credentials[2].configured
-  const customers = autopilotCustomers.map((c, i) => ({
+  let clientId = initial.credentials[2].clientId
+  const customers = rows.map((c, i) => ({
     id: c.id, name: c.name, status: c.status, enabled: (configured || mode === "unreadable") && i === 0, paused: mode === "paused" || (i === 1 && configured && mode !== "ready" && mode !== "stale"),
   }))
   const states: State[] = ["Pending", "Pending", "Approved", "Suspended", "Rejected", "Revoked"]
@@ -30,12 +32,13 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
     }
   })
   const guests = Array.from({ length: mode === "pages" ? 111 : 4 }, (_, i) => {
-    const c = customers[i === 3 ? 1 : 0]
-    return { id: "guest-" + i, customerId: c.id, customer: c.name, customerStatus: c.status, paused: c.paused,
+    const c = autopilotCustomers[i === 3 ? 1 : 0]
+    return { id: "guest-" + i, customerId: c.id, customer: c.name, customerStatus: c.status, paused: customers.find(row => row.id === c.id)?.paused ?? false,
       displayName: "Example Guest " + (i + 1), email: `guest${i + 1}@example.test`, entraOid: "guest-00" + i,
       suspendedAt: (i === 3 ? "2026-12-29T10:00:00Z" : null) as string | null }
   })
   let stale = mode === "stale"
+  let reads = 0
   let newGuests = mode === "ready"
   return async (input, init) => {
     if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
@@ -47,7 +50,11 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
         return Response.json({ message: "Microsoft rejected the secret. Check its value and try again." }, { status: 400 })
       }
       const result = await credentials(input, init)
-      if (result.ok) configured = (await result.clone().json()).credentials[2].configured
+      if (result.ok) {
+        const app = (await result.clone().json()).credentials[2]
+        configured = app.configured
+        clientId = app.clientId
+      }
       return result
     }
     if (init?.method === "POST") {
@@ -81,8 +88,17 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
-    if (pathname === signInPath) return Response.json({ configured, newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
-      customers: customers.map(c => ({ ...c, guests: guests.filter(g => g.customerId === c.id).length,
+    if (pathname === signInPath && mode === "reload-failed" && !customers[0].enabled)
+      return new Response(null, { status: 503 })
+    if (pathname === signInPath && mode === "replaced")
+      clientId = "00000000-0000-0000-0000-" + String(++reads + 5).padStart(12, "0")
+    if (pathname === signInPath) return Response.json({ configured, clientId, appProblem: mode === "unreadable" ? mode : configured ? null : "missing", newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
+      customers: customers.map(c => ({ ...c,
+        hasCustomerAccounts: people.some(p => p.customerId === c.id && p.status === "Approved"),
+        hasGuestAccounts: guests.some(g => g.customerId === c.id && !g.suspendedAt),
+        lastSignInSeen: people.find(p => p.customerId === c.id)?.lastSignInAt ?? null,
+        lastRequestSeen: people.find(p => p.customerId === c.id)?.requestedAt ?? null,
+        guests: guests.filter(g => g.customerId === c.id).length,
         suspendedGuests: guests.filter(g => g.customerId === c.id && g.suspendedAt).length, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
         approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
     if (pathname === signInPath + "/guests") {
@@ -114,12 +130,16 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
 
 export default function AccessPreview({ settings, mode, customerId, guests }: { settings: boolean; guests?: boolean; mode: string; customerId?: string }) {
   const [initial] = useState(() => buildClientSecretsFixture(["missing", "validation-error", "unreadable"].includes(mode) ? mode : "configured"))
-  const [request] = useState(() => fixture(mode, initial))
+  const [request] = useState(() => accessFixture(mode, initial))
   const redirects = customerRedirects({
     consoleAddress: "https://console.example.test", revision: "preview", version: null,
     values: { externalHostname: "access.example.test", customerHostname: "customers.example.test", deviceChanges: false, backgroundJobs: true },
     lastResult: null, pending: false, recovering: false, dnsNames: null,
   })
+  if (mode === "shared") return <>
+    <CustomerAccess id={autopilotCustomers[0].id} tenant={autopilotCustomers[0].tenantId} request={request} preview />
+    <CustomerSignIn customers={autopilotCustomers} initial={{ ...initial, rotationEnabled: false }} redirects={redirects} request={request} preview />
+  </>
   if (guests) return <Guests userId="preview" customerId={customerId} request={request} preview />
   return settings ? <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview /> :
     <AccessRequests userId="preview" customerId={customerId} request={request} preview />

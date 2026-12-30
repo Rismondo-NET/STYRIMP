@@ -172,7 +172,11 @@ test("the account menu names the user and role and holds the appearance and sign
   const html = shell(["Partner.DeviceOperator"])
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))
   assert.match(html, /popoverTarget="account-menu"/i)
-  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator · Microsoft Entra<\/span>/)
+  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator<\/span><\/p>/)
+  for (const accountMethod of ["Signed in as staff", "Guest of your provider", "Your organisation's account"]) {
+    const me = { roles: ["Customer.Viewer"], displayName: "Preview User", accountMethod }
+    assert.ok(shell(me.roles, { variant: "customer", me }).includes(accountMethod.replace("'", "&#x27;")))
+  }
   assert.match(menu, /data-theme-toggle/)
   assert.match(menu, /data-sign-out/)
   assert.doesNotMatch(html.slice(0, html.indexOf("</aside>")), /data-theme-toggle|data-sign-out/)
@@ -261,4 +265,23 @@ test("the bell shows installation expiry only to exact partner administrators", 
   assert.match(shell(["Partner.Admin"], options), /STYRIMP - MSP client secret has expired/)
   for (const roles of [["partner.admin"], ["Partner.DeviceOperator"], ["Customer.Admin"]])
     assert.doesNotMatch(shell(roles, options), /STYRIMP - MSP client secret/)
+})
+
+test("server page loaders use the authenticated session kind for the same home tenant", async () => {
+  let kind = "partner"
+  const homeTenantId = "aaaaaaaa-0000-0000-0000-000000000001"
+  const partner = "bbbbbbbb-0000-0000-0000-000000000002"
+  const me = { customerId: null, homeTenantId, roles: ["Customer.Viewer"] }
+  const { loadMe, portalAccess } = load("../lib/internal-api.ts", {
+    "./account-method": { accountMethod: (organisation, customer, home) =>
+      require("../lib/account-method.ts").accountMethod(organisation, customer, home, partner) },
+    "./session-ended": require("../lib/session-ended.ts"), "./roles": require("../lib/roles.ts"),
+    "./page-session": { requirePageSession: () => ({ kind, user: me }) },
+    "next/headers": { headers: () => new Headers() }, "next/navigation": { redirect: assert.fail },
+  }, { fetch: async () => Response.json(me) })
+  assert.equal((await loadMe()).accountMethod, "Signed in as staff")
+  me.customerId = "example"
+  assert.equal((await portalAccess()).me.accountMethod, "Guest of your provider")
+  kind = "customer"
+  assert.equal((await portalAccess()).me.accountMethod, "Your organisation's account")
 })

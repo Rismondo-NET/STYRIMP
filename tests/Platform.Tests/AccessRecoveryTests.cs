@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -351,5 +353,9 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             Assert.True(await db.CustomerIdentities.AnyAsync(i => i.Status == IdentityState.Rejected, Token));
             return true;
         });
+        using var admin = await host.AddPartnerAsync();
+        var summary = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/customer-sign-in", Token);
+        var restored = summary.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == customer.Id);
+        Assert.Equal(JsonValueKind.Null, restored.GetProperty("lastRequestSeen").ValueKind);
     }
 }
