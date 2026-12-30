@@ -86,6 +86,7 @@ builder.Services.AddScoped<ClientSecretRotationService>();
 builder.Services.AddDbContext<PlatformDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<StaffMembershipProof>();
 
 builder.Services.AddSingleton(new AccessRecordStore(builder.Configuration["ACCESS_RECORD_ROOT"] ??
     Path.Combine(AppContext.BaseDirectory, "access-record")));
@@ -940,6 +941,7 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     try
     {
         var currentUser = await identityAccessService.GetCurrentUserAsync(input, cancellationToken);
+        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken);
         return Results.Ok(new
         {
             userId = currentUser.UserId,

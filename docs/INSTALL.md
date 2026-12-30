@@ -880,7 +880,7 @@ timers stay disabled on upgrade. Manual checks remain available.
    Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
-   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
+   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` or `styrimp-X.Y.Z.tgz` and its `.sha256` file.
    The stable `0.2.0` follows `0.2.0-dev.abc1234`. Older versions are never offered.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
@@ -911,6 +911,8 @@ sha256sum -c styrimp-X.Y.Z.tar.gz.sha256
 tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
 sudo ./deploy/update.sh
 ```
+
+If the release file ends in `.tgz`, use that name instead. The steps stay the same.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be

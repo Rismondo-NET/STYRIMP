@@ -197,6 +197,12 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {replacement === "active" && <p>The previous app is available. Verify access before finishing the replacement.</p>}
         {credential.replacement?.originalUnreadable && <p className="field-error-text">The original credential file cannot be read. Restore it from a backup before clearing this replacement.</p>}
         {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
+        {key === "AZURE_AD_CLIENT_SECRET" && <>
+          <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
+          {access?.staffMembership === "Guest" && <p className="field-error-text">You signed in as a guest. The next version will refuse this account. Ask a partner administrator who is a directory member to sign in.</p>}
+          {access?.staffConfirmedAt && access.staffConfirmationCurrent === false && <p>This confirmation is older than seven days. Sign out and sign in again as a partner administrator before you install the next version.</p>}
+          {access && (!access.staffConfirmedAt || access.staffMembership === "Unknown") && <p>In Entra ID &gt; App registrations &gt; STYRIMP - MSP &gt; Token configuration, add the optional claim <code>acct</code> to the access token. Then sign out and sign in again as a partner administrator who is a directory member.</p>}
+        </>}
         {customer && ready && <p>Administrator consent in each customer directory · Not verified</p>}
         {partner && ready && <p>Device write permissions · Not verified</p>}
         {replacement !== "unreadable" && next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}

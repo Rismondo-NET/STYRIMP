@@ -16,7 +16,8 @@ public static class AttentionRoutes
             if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
                 return Task.FromResult(JsonMessage(403, "You do not have access to the partner console."));
 
-            return ReadAsync(db, null, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), IsAdmin(context) && !context.CustomerConfigured(), token);
+            return ReadAsync(db, null, context.GetRequiredResolvedRequestContext(), UpdateVersion(context, updates), IsAdmin(context), IsAdmin(context) && !context.CustomerConfigured(), token,
+                IsAdmin(context) ? context.RequestServices.GetRequiredService<StaffMembershipProof>() : null);
         }).RequireAuthorization().OpenToDeviceOperators();
 
         app.MapGet("/api/v1/customers/{customerId:guid}/attention", (Guid customerId, HttpContext context, UpdateExchange updates, PlatformDbContext db, CancellationToken token) =>
@@ -40,7 +41,7 @@ public static class AttentionRoutes
 
     // Cross-module summary. Gate each projection separately, including on the partner route.
     // One query reads stored facts only. Only the condition IDs reach the response.
-    private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, bool missingApp, CancellationToken token)
+    private static async Task<IResult> ReadAsync(PlatformDbContext db, Guid? customerId, ResolvedRequestContext viewer, string? updateVersion, bool admin, bool missingApp, CancellationToken token, StaffMembershipProof? proof = null)
     {
         var accessPaused = admin && customerId == null ? await AccessRecoveryRoutes.PauseStatus(db, token) : false;
         try
@@ -152,6 +153,12 @@ public static class AttentionRoutes
                     }
                 };
             }).ToArray();
+            // Every sign-in renews the confirmation. An old one matters only once an update is ready.
+            if (proof != null && (await proof.ConfirmedAtAsync(token) is not { } confirmed ||
+                updateVersion != null && !StaffMembershipProof.Current(confirmed)))
+                return accessPaused != false
+                    ? Results.Ok(new { readAt, updateVersion, customers, accessPaused, staffCheckRequired = true })
+                    : Results.Ok(new { readAt, updateVersion, customers, staffCheckRequired = true });
             if (accessPaused != false)
                 return Results.Ok(new { readAt, updateVersion, customers, accessPaused });
             return Results.Ok(new { readAt, updateVersion, customers });

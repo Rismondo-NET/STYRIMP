@@ -45,6 +45,7 @@ internal sealed record UpdateStatus(string State, string? InstalledVersion, Upda
         "archive" => "The package contents failed validation. Ask the publisher to check the release.",
         "changed" => "The selected release has changed. Check for updates again.",
         "version" => "The installed version could not be compared. Ask the host administrator to check the release.",
+        "staff_membership" => "Staff membership could not be confirmed. Nothing was changed. Add acct to access tokens in STYRIMP - MSP, sign in again as a Partner.Admin who is a directory member and retry the update within seven days.",
         "interrupted" => "The request was interrupted. Check the update status before trying again.",
         "build" => "The new images could not be built. Check disk space and network access on the host.",
         "drain" => "Device work or background jobs may still be running. Wait for them to finish and try again.",

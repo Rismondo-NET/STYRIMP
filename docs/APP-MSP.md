@@ -63,7 +63,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. With Admins only, users cannot consent themselves. You grant consent for the whole directory in step 8.
 
-4. **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
+4. **Add the staff claim.** In **Token configuration > Add optional claim**, select **Access**, choose `acct` and select **Add**. In the manifest this puts `acct` in `optionalClaims.accessToken`. Keep the other claims. No new permission is needed.
+
+   **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
    - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
 
@@ -169,6 +171,8 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
+
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. A guest cannot confirm membership. The next version will refuse guest staff sign-ins and requires a confirmation within seven days before updating. This version changes nobody’s access.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
