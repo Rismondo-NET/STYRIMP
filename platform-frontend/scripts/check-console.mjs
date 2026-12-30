@@ -1,3 +1,4 @@
+import { checkManifestPrivacy } from "./check-manifest.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
 import { checkConnections } from "./check-connections.mjs"
@@ -157,6 +158,7 @@ async function drawer(tab) {
 }
 
 await withPreview(async newTab => {
+  await checkManifestPrivacy(newTab)
   const tab = await newTab()
   const { evaluate, send, wait, visit, resize, scheme } = tab
   const click = selector => evaluate(`document.querySelector('${selector}').click()`)

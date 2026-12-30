@@ -6,6 +6,8 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Guided app setup.** In Settings > App registrations, choose Show setup for installation-specific values, redirect addresses, permissions and consent steps.
+- **Check a manifest locally.** Paste Microsoft Graph JSON or choose a file to compare an app with STYRIMP. The browser sends and saves nothing. Consent, assignments and expiry still need a separate check.
 - **Customer sign-in on the customer page.** The page of a customer shows whether people sign in with their own account, how many wait for approval, how many are approved, and when a sign-in or request was last seen. Turn it on or off there, copy the consent link and manage the people. **Settings > Customer sign-in** keeps the setup of the app.
 - **Guest or own account at a glance.** People, the customer drawer and the account menu show whether somebody uses a guest account in your tenant or the customer's own account.
 - **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
