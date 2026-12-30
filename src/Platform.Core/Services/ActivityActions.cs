@@ -108,6 +108,7 @@ public static class ActivityActions
         ["billing.price_list.restored"] = new("billing", ActivityAudience.Partner, "Restored a previous price list.", "priceLists"),
         ["billing.price_list.failed"] = new("billing", ActivityAudience.Partner, "Could not import a price list.", "priceLists"),
 
+        ["client_secret.reviewed"] = new("settings", ActivityAudience.Administrator, "Reviewed an app replacement.", "settings"),
         ["client_secret.checked"] = new("settings", ActivityAudience.Administrator, "Checked an app secret with Microsoft.", "settings"),
         ["client_secret.prepare"] = new("settings", ActivityAudience.Administrator, "Prepared a credential change.", "settings"),
         ["client_secret.success"] = new("settings", ActivityAudience.Administrator, "Applied a credential change.", "settings"),

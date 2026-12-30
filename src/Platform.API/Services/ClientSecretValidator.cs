@@ -6,11 +6,14 @@ namespace Platform.API.Services;
 
 public sealed class ClientSecretValidator(IHttpClientFactory httpClientFactory, IConfiguration configuration) : IClientSecretValidator
 {
-    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? customerId = null)
+    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? customerId = null) =>
+        await AcquireAsync(key, value, customerId, false, cancellationToken);
+
+    internal async Task<string> AcquireAsync(string key, string value, Guid? id, bool graph, CancellationToken cancellationToken)
     {
         var isAzure = key != ClientSecretKeys.PartnerCenter;
         var tenant = configuration[isAzure ? "AzureAd:TenantId" : "PartnerCenter:TenantId"];
-        var clientId = key == ClientSecretKeys.Customer ? customerId?.ToString() : configuration[isAzure ? "AzureAd:ClientId" : "PartnerCenter:ClientId"];
+        var clientId = id?.ToString() ?? (key == ClientSecretKeys.Customer ? null : configuration[isAzure ? "AzureAd:ClientId" : "PartnerCenter:ClientId"]);
         if (!Guid.TryParse(tenant, out _) || !Guid.TryParse(clientId, out _))
         {
             throw new ClientSecretException("CREDENTIAL_CONFIGURATION_INVALID", "The application's fixed tenant or client ID is not configured correctly.");
@@ -25,7 +28,7 @@ public sealed class ClientSecretValidator(IHttpClientFactory httpClientFactory, 
             request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials", ["client_id"] = clientId, ["client_secret"] = value,
-                ["scope"] = isAzure ? "https://graph.microsoft.com/.default" : "https://api.partnercenter.microsoft.com/.default"
+                ["scope"] = isAzure || graph ? "https://graph.microsoft.com/.default" : "https://api.partnercenter.microsoft.com/.default"
             });
             using var response = await client.SendAsync(request, timeout.Token);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -53,6 +56,7 @@ public sealed class ClientSecretValidator(IHttpClientFactory httpClientFactory, 
                 throw new ClientSecretException("CREDENTIAL_VALIDATION_UNAVAILABLE",
                     "Microsoft did not confirm this client secret. Try again in a few minutes.", 502);
             }
+            return token.GetString()!;
         }
         catch (ClientSecretException)
         {

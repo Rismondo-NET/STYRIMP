@@ -27,13 +27,14 @@ function validTimestamp(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value) && Number.isFinite(Date.parse(value))
 }
 
-function decryptStore(raw, key, customer) {
+function decryptStore(raw, key, customer, environment) {
   const envelope = JSON.parse(raw)
   if (!isRecord(envelope) || envelope.version !== 1) throw new Error(STORAGE_ERROR)
   const decipher = createDecipheriv("aes-256-gcm", key, decodeBase64(envelope.nonce, 12))
-  decipher.setAAD(customer ? Buffer.from("styrimp-customer-app:v1") : STORE_AAD)
+  decipher.setAAD(customer === "apps" ? Buffer.from("styrimp-app-replacements:v1") : customer ? Buffer.from("styrimp-customer-app:v1") : STORE_AAD)
   decipher.setAuthTag(decodeBase64(envelope.tag, 16))
   const payload = JSON.parse(Buffer.concat([decipher.update(decodeBase64(envelope.ciphertext)), decipher.final()]).toString("utf8"))
+  if (customer === "apps") return validateApps(payload, environment)
   if (!isRecord(payload) || typeof payload.revision !== "string" || payload.revision === BOOTSTRAP_REVISION || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.revision) || !validTimestamp(payload.updatedAt) || !isRecord(payload.credentials)) {
     throw new Error(STORAGE_ERROR)
   }
@@ -45,24 +46,69 @@ function decryptStore(raw, key, customer) {
   return payload
 }
 
-// Node file and crypto imports keep this reader out of browser bundles.
-// No cache: sign-in, callback, and refresh observe each atomic publication.
+const customerKey = "CUSTOMER_PORTAL_CLIENT_SECRET"
+const partnerKey = "PARTNER_CENTER_CLIENT_SECRET"
+const guid = value => typeof value === "string" && value !== BOOTSTRAP_REVISION &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+
+function installationCustomerId(env) {
+  const id = env.CUSTOMER_PORTAL_CLIENT_ID?.trim().toLowerCase()
+  if (!guid(id) || !env[customerKey]?.trim() ||
+      [env.AZURE_AD_CLIENT_ID, env.PARTNER_CENTER_CLIENT_ID].some(other => other?.trim().toLowerCase() === id)) return undefined
+  return id
+}
+
+function validateApps(snapshot, env) {
+  if (!isRecord(snapshot) || !guid(snapshot.revision) || !isRecord(snapshot.apps)) throw new Error(STORAGE_ERROR)
+  const ids = new Set([env.AZURE_AD_CLIENT_ID?.trim().toLowerCase()])
+  for (const [name, app] of Object.entries(snapshot.apps)) {
+    if (![partnerKey, customerKey].includes(name) || !isRecord(app) ||
+        (app.prepared != null) !== (app.preparedAt != null) || (app.prepared && !app.prepared.expiresAt) ||
+        (app.previous && (!app.current || app.prepared)) || (app.current && !app.activatedAt) ||
+        (app.preparedAt != null && !validTimestamp(app.preparedAt)) ||
+        (app.activatedAt != null ? !validTimestamp(app.activatedAt) || !guid(app.generation) : app.generation !== BOOTSTRAP_REVISION))
+      throw new Error(STORAGE_ERROR)
+    const other = name === customerKey ? env.PARTNER_CENTER_CLIENT_ID : installationCustomerId(env)
+    for (const pair of [app.current, app.prepared, app.previous]) {
+      if (pair == null) continue
+      if (!isRecord(pair) || !guid(pair.clientId) || ids.has(pair.clientId.toLowerCase()) ||
+          other?.trim().toLowerCase() === pair.clientId.toLowerCase() || typeof pair.value !== "string" ||
+          !pair.value.trim() || pair.value.length > 8192 || (pair.expiresAt != null && !validTimestamp(pair.expiresAt)))
+        throw new Error(STORAGE_ERROR)
+      ids.add(pair.clientId.toLowerCase())
+    }
+  }
+  return snapshot
+}
+
+// Resolve both fields from one snapshot. The fixed staff app stays available for recovery.
+async function resolve(name, env) {
+  const snapshot = name === CLIENT_SECRET_KEYS[0] ? null : await readStore(env, "apps")
+  const entry = snapshot?.apps[name]
+  const generation = entry?.activatedAt ? entry.generation : undefined
+  const customer = name === customerKey
+  const original = entry?.current ? null : await readStore(env, customer)
+  const saved = entry?.current ?? original?.credentials[name]
+  if (customer && saved && !guid(saved.clientId)) throw new Error(STORAGE_ERROR)
+  const clientId = customer ? (saved ? saved.clientId.toLowerCase() : installationCustomerId(env))
+    : entry?.current?.clientId ?? (name === partnerKey ? env.PARTNER_CENTER_CLIENT_ID : env.AZURE_AD_CLIENT_ID)
+  if (customer && clientId && [env.AZURE_AD_CLIENT_ID, env.PARTNER_CENTER_CLIENT_ID,
+    ...["current", "prepared", "previous"].map(field => snapshot?.apps[partnerKey]?.[field]?.clientId)]
+    .some(id => id && id.trim().toLowerCase() === clientId.trim().toLowerCase())) throw new Error(STORAGE_ERROR)
+  return { clientId, value: saved?.value ?? (customer ? clientId && env[name].trim() : env[name]), generation,
+    revision: entry?.current ? generation : original?.revision ?? BOOTSTRAP_REVISION }
+}
+
 export async function readCurrentClientSecret(name, environment = process.env) {
   if (!CLIENT_SECRET_KEYS.includes(name)) throw new Error("This client secret cannot be changed.")
-  const payload = await readStore(environment, false)
-  const value = payload?.credentials[name]?.value ?? environment[name]
+  const { value, revision, clientId } = await resolve(name, environment)
   if (!value) throw new Error("The client secret is not configured. Use the recovery script or ask the platform administrator to configure it.")
-  return { value, revision: payload?.revision ?? BOOTSTRAP_REVISION }
+  return { value, revision, ...(clientId ? { clientId } : {}) }
 }
 
 export async function readCustomerApp(environment = process.env) {
-  const payload = await readStore(environment, true)
-  const saved = payload?.credentials.CUSTOMER_PORTAL_CLIENT_SECRET
-  if (saved) {
-    if (typeof saved.clientId !== "string" || !saved.clientId) throw new Error(STORAGE_ERROR)
-    return { clientId: saved.clientId, clientSecret: saved.value }
-  }
-  return { clientId: environment.CUSTOMER_PORTAL_CLIENT_ID, clientSecret: environment.CUSTOMER_PORTAL_CLIENT_SECRET?.trim() }
+  const { clientId, value, generation } = await resolve(customerKey, environment)
+  return { clientId, clientSecret: value, ...(generation ? { generation } : {}) }
 }
 
 async function readStore(environment, customer) {
@@ -75,7 +121,7 @@ async function readStore(environment, customer) {
     try {
       const key = decodeBase64(encodedKey, 32)
       try {
-        file = await open(join(root, customer ? "customer-app.json" : "client-secrets.json"), "r")
+        file = await open(join(root, customer === "apps" ? "app-replacements.json" : customer ? "customer-app.json" : "client-secrets.json"), "r")
       } catch (error) {
         if (error?.code !== "ENOENT") throw error
       }
@@ -83,7 +129,7 @@ async function readStore(environment, customer) {
         if ((await file.stat()).size > MAX_STORE_BYTES) throw new Error(STORAGE_ERROR)
         const raw = await file.readFile({ encoding: "utf8" })
         if (Buffer.byteLength(raw) > MAX_STORE_BYTES) throw new Error(STORAGE_ERROR)
-        payload = decryptStore(raw, key, customer)
+        payload = decryptStore(raw, key, customer, environment)
       }
     } catch {
       throw new Error(STORAGE_ERROR)

@@ -4,6 +4,8 @@ import { hasPartnerAdminRole, isSameOriginMutation } from "./client-secrets/acce
 export function settingsLimit(url: string) {
   let path = new URL(url).pathname
   try { path = decodeURIComponent(path) } catch { return 0 }
+  if (/^\/api\/v1\/admin\/client-secrets\/[^/]+\/app\/prepare\/?$/i.test(path)) return 32768
+  if (/^\/api\/v1\/admin\/client-secrets\/[^/]+\/app\//i.test(path)) return 4096
   if (/^\/api\/v1\/admin\/access-recovery(?:\/|$)/i.test(path)) return 1_450_000
   if (/^\/api\/v1\/admin\/(?:customer-sign-in(?:\/|$)|customers\/[^/]+\/identities(?:\/|$))/i.test(path)) return 4096
   if (/^\/api\/v1\/admin\/(?:general|backups|updates\/schedule|certificate\/internal|client-secrets\/[^/]+\/(?:installation|expiry|check))\/?$/i.test(path)) return 4096

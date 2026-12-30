@@ -83,7 +83,7 @@ function Steps({ app, redirects, missingHosts, general, customerSignIn }: Props)
   </>
 }
 
-function Checker({ app, redirects }: Props) {
+export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
   const [report, setReport] = useState<Report>()
   const pending = useRef(0)
   async function inspect(source: File | string) {

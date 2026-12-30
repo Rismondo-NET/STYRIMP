@@ -38,6 +38,7 @@ public sealed class ClientSecretConsumersTests
     {
         using var fixture = new RotationFixture();
         var config = FixedConfiguration();
+        fixture.Configuration["PartnerCenter:ClientId"] = config["PartnerCenter:ClientId"];
         var handler = new RecordingHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
             ? new HttpResponseMessage(HttpStatusCode.OK)
             {

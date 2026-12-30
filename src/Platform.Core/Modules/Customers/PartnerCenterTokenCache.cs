@@ -1,3 +1,5 @@
+using Platform.Core.Services;
+
 namespace Platform.Core.Modules.Customers;
 
 /// <summary>
@@ -9,6 +11,22 @@ public sealed class PartnerCenterTokenCache : IDisposable
 {
     private readonly SemaphoreSlim _signIn = new(1, 1);
     private volatile Entry? _entry;
+
+    public async Task<string> GetCurrentAsync(string resource, IRuntimeClientSecrets secrets,
+        Func<CurrentClientSecret, Task<(string Token, DateTime ExpiresAt)>> signIn, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var pair = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
+            var bearer = await GetAsync($"{resource}:{pair.ClientId}:{pair.Revision:D}", () => signIn(pair), token);
+            // Another process may have published while we waited for the cache or Microsoft.
+            var latest = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
+            if (latest.Revision == pair.Revision && latest.ClientId == pair.ClientId) return bearer;
+            Remove(bearer);
+        }
+        throw new ClientSecretException("APP_CHANGED", "The Partner Center app changed during sign-in. Reload and try again.", 409);
+    }
 
     public async Task<string> GetAsync(string key, Func<Task<(string Token, DateTime ExpiresAt)>> signIn, CancellationToken cancellationToken)
     {

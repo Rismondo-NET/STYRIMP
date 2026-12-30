@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react"
 import { sourceLink } from "@/lib/source"
 import { buildLinks } from "@/lib/navigation"
 import RegistrationGuide from "./RegistrationGuide"
-import CustomerAppDialog from "./CustomerAppDialog"
+import AppReplacementDialog from "./AppReplacementDialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { Copy } from "lucide-react"
@@ -16,7 +16,7 @@ import { accessTime, entraLink, nextStep, expiryStatus, looksLikeSecretId, secre
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus, type ClientSecretKey, type ClientSecretsResponse } from "@/types/client-secrets"
 import { formatDate, formatDateTime } from "@/lib/datetime"
 
-const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Use another app" }
+const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Replace app" }
 const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 const apps = {
   AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in staff and customer guests. If it fails, they cannot sign in or renew their sessions."],
@@ -29,6 +29,8 @@ function guideSection(key: ClientSecretKey, section: string) {
 }
 
 function actionLabel(item: ClientSecretStatus, mode: keyof typeof actions) {
+  if (mode === "switch" && item.replacement?.state === "prepared") return "Review replacement"
+  if (mode === "switch" && item.replacement?.state === "active") return "Manage replacement"
   if (mode === "expiry" && item.source === "environment") return "Record expiry date"
   if (mode === "installation" && item.key === "CUSTOMER_PORTAL_CLIENT_SECRET")
     return item.installationAvailable && !item.unreadable ? "Use installation values" : "Remove app"
@@ -156,13 +158,14 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
       const expiry = expiryStatus(credential)
       const next = nextStep(credential)
       const access = initialStatus.access
-      const canRevert = source === "override" && (customer || credential.installationAvailable)
+      const replacement = credential.replacement?.state
+      const canRevert = source === "override" && (!replacement || replacement === "none") && (customer || credential.installationAvailable)
       const modes: (keyof typeof actions)[] = []
       if (unreadable) {
-        if (customer) modes.push("installation")
+        if (customer && replacement !== "unreadable") modes.push("installation")
       } else {
         if (ready) modes.push("check", "replace", "expiry")
-        if (customer && configured) modes.push("switch")
+        if ((partner || customer) && ready && status.rotationEnabled) modes.push("switch")
         if (canRevert) modes.push("installation")
       }
       return <section key={key} className="registration" id={customer ? "customer-app-entry" : undefined} aria-labelledby={key}>
@@ -190,13 +193,19 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
             {partner && <><dt>Last Azure cost sync</dt><dd>{accessTime(credential, access?.costs)}</dd></>}
           </dl>
         </div>
+        {replacement === "prepared" && <p>Replacement checked. The current app is still in use.</p>}
+        {replacement === "active" && <p>The previous app is available. Verify access before finishing the replacement.</p>}
+        {credential.replacement?.originalUnreadable && <p className="field-error-text">The original credential file cannot be read. Restore it from a backup before clearing this replacement.</p>}
+        {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
         {key === "AZURE_AD_CLIENT_SECRET" && <>
           <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
           {access?.staffMembership === "Guest" && <p className="field-error-text">You signed in as a guest. The next version will refuse this account. Ask a partner administrator who is a directory member to sign in.</p>}
           {access?.staffConfirmedAt && access.staffConfirmationCurrent === false && <p>This confirmation is older than seven days. Sign out and sign in again as a partner administrator before you install the next version.</p>}
           {access && (!access.staffConfirmedAt || access.staffMembership === "Unknown") && <p>In Entra ID &gt; App registrations &gt; STYRIMP - MSP &gt; Token configuration, add the optional claim <code>acct</code> to the access token. Then sign out and sign in again as a partner administrator who is a directory member.</p>}
         </>}
-        {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
+        {customer && ready && <p>Administrator consent in each customer directory · Not verified</p>}
+        {partner && ready && <p>Device write permissions · Not verified</p>}
+        {replacement !== "unreadable" && next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
           <RegistrationGuide app={credential} redirects={redirects} missingHosts={missingHosts} general={links.general} customerSignIn={links.customerSignIn} />
           {customer && !unreadable && <a className="summary-link" href={links.customerSignIn + (preview && configured ? "?mode=ready" : "")}>{configured ? "Manage customer sign-in" : "Set up customer app"}</a>}
@@ -206,13 +215,14 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </footer>
       </section>
     })}
-    {selected?.key === "CUSTOMER_PORTAL_CLIENT_SECRET" && action === "switch" ?
-      <CustomerAppDialog switching app={selected} redirects={portalRedirects} request={request} close={closeDialog} saved={result => {
-        update(result)
-        setSelectedKey(null)
-        setNotice({ error: false, message: "STYRIMP - Customer Portal saved." })
-        if (!preview) router.refresh()
-      }} />
+    {selected && action === "switch" ?
+      <AppReplacementDialog app={selected} revision={selected.revision ?? status.revision} redirects={portalRedirects}
+        request={request} close={closeDialog} update={update} done={(result, message) => {
+          update(result)
+          setSelectedKey(null)
+          setNotice({ error: false, message })
+          if (!preview) router.refresh()
+        }} />
     : selected ? <Modal title={actionLabel(selected, action)} description={CLIENT_SECRET_LABELS[selected.key]} onClose={closeDialog} isBusy={saving !== null}
       footer={<><Button variant="ghost" onClick={closeDialog} disabled={saving !== null}>Cancel</Button><Button type="submit" form="replace-client-secret" disabled={formDisabled || secretIdWarning}>{saving === selected.key ? action === "check" ? "Checking secret…" : "Saving changes…" : actionLabel(selected, action)}</Button></>}>
       <form method="post" id="replace-client-secret" className="modal-form" onSubmit={event => void replaceSecret(event, selected.key)}>
@@ -230,7 +240,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </div>}
         {action === "check" ? <p>STYRIMP contacts Microsoft to request a token with the current secret. This does not change settings or test permissions. <a className="summary-link" href={guideSection(selected.key, "check-that-it-works")} target="_blank" rel="noreferrer">How to verify access</a></p> : action === "installation" && selected.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
           ? <p>{selected.unreadable ? `The saved app cannot be read and will be deleted. Staff and Partner Center secrets stay unchanged. ${selected.installationAvailable ? "Customer sign-in then uses the installation values." : "Set the app up again afterwards."}`
-            : selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app. A different client ID ends customer sessions and requires consent again." : "Customers will no longer be able to sign in with their own organisation. Their approvals and roles will stay in place."}</p>
+            : selected.installationAvailable ? "STYRIMP will check the installation values with Microsoft before removing the saved app. If the client ID differs, use Replace app instead." : "Customers will no longer be able to sign in with their own organisation. Their approvals and roles will stay in place."}</p>
           : action === "installation" ? <p>STYRIMP will check the installation secret with Microsoft first. If it works, the saved secret will be removed. This leaves both credentials in Entra unchanged.</p> : <div>
           <label className="field-label" htmlFor={`${selected.key}-expiry`}>Expiry date</label>
           <Input id={`${selected.key}-expiry`} name="expiry" type="text" placeholder="DD.MM.YYYY" required disabled={formDisabled}
