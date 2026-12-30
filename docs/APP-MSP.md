@@ -219,6 +219,8 @@ If Entra gives a member listed under **Restricted or customer-linked records** a
 5. Sign in as a member with **Partner.Admin** by the time shown on the staff login page. Without that sign-in within 30 minutes, STYRIMP automatically returns to the previous app. Keep both apps valid during this interval.
 6. Verify staff access on each host. To go back later, choose **Manage replacement > Review impact**, run a trial with the previous app and choose **Restore previous app**. Otherwise choose **Finish replacement** to remove the saved previous pair. Retire the old secret and registration in Entra only when you no longer need them for rollback.
 
+If the deadline passes before confirmation, staff sign-in and existing staff sessions stop working until the previous app is restored. Customer sign-in continues. If the automatic return stalls, check that the server can write to the credential volume. Over SSH, use `client-secrets.sh review` and then `back` for `AZURE_AD_CLIENT_SECRET` with the revision from the review.
+
 If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Version 0.4.19 always uses the original staff app, even after Finish.
 
 ## Rotate the secret without downtime

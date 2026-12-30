@@ -210,3 +210,31 @@ test("MSP activation is independent of the customer and partner store, damaged M
   assert.equal((await readCurrentClientSecret("PARTNER_CENTER_CLIENT_SECRET", env)).value, env.PARTNER_CENTER_CLIENT_SECRET)
   assert.equal((await readCustomerApp(env)).clientId, undefined)
 })
+
+test("staff readers wait for a published return after the deadline and leave customers signed in", async t => {
+  const { root, key, env } = await fixture(t)
+  const { readMspApp, MspRollbackPendingError } = await import("./store.mjs")
+  env.AZURE_AD_CLIENT_ID = randomUUID()
+  env.CUSTOMER_PORTAL_CLIENT_ID = randomUUID()
+  env.CUSTOMER_PORTAL_CLIENT_SECRET = "synthetic-customer"
+  const customer = await readCustomerApp(env)
+  const current = { clientId: randomUUID(), value: SYNTHETIC_SECRET }
+  const previous = { clientId: env.AZURE_AD_CLIENT_ID, value: env[NAME] }
+  const activatedAt = "2024-01-01T00:00:00Z"
+  const confirmBy = "2024-01-01T00:30:00Z"
+  const generation = randomUUID()
+  const write = data => writeFile(join(root, "msp-app.json"),
+    JSON.stringify(envelope({ revision: randomUUID(), apps: { [NAME]: data } }, key, "styrimp-msp-app:v1")))
+  await write({ activatedAt, generation, current, previous, confirmBy })
+  let now = Date.parse(confirmBy)
+  const read = () => readMspApp(env, () => now)
+  assert.equal((await read()).clientId, current.clientId)
+  now++
+  await assert.rejects(read(), MspRollbackPendingError)
+  await assert.rejects(readCurrentClientSecret(NAME, env), MspRollbackPendingError)
+  assert.deepEqual(await readCustomerApp(env), customer)
+  await write({ activatedAt, generation: randomUUID(), current: previous })
+  assert.equal((await read()).clientId, previous.clientId)
+  await write({ activatedAt, generation, current, previous })
+  assert.equal((await read()).clientId, current.clientId)
+})

@@ -90,10 +90,18 @@ function validateApps(snapshot, env, msp) {
   return snapshot
 }
 
+export class MspRollbackPendingError extends Error {}
+
+export function mspRollbackPending(app, now = Date.now()) {
+  return app?.confirmBy != null && now > Date.parse(app.confirmBy)
+}
+
 // Resolve both fields from one snapshot. Each sign-in app has an independent file.
-async function resolve(name, env) {
+async function resolve(name, env, clock = Date.now) {
   const snapshot = await readStore(env, name === CLIENT_SECRET_KEYS[0] ? "msp" : "apps")
   const entry = snapshot?.apps[name]
+  // The API alone publishes the return. Never select a different pair in the web reader.
+  if (name === CLIENT_SECRET_KEYS[0] && mspRollbackPending(entry, clock())) throw new MspRollbackPendingError()
   const generation = entry?.activatedAt ? entry.generation : undefined
   const customer = name === customerKey
   const original = entry?.current ? null : await readStore(env, customer)
@@ -149,8 +157,8 @@ async function readStore(environment, customer) {
   return payload
 }
 
-export async function readMspApp(environment = process.env) {
-  const { clientId, value, generation, entry } = await resolve(CLIENT_SECRET_KEYS[0], environment)
+export async function readMspApp(environment = process.env, clock = Date.now) {
+  const { clientId, value, generation, entry } = await resolve(CLIENT_SECRET_KEYS[0], environment, clock)
   if (!clientId || !value) throw new Error(STORAGE_ERROR)
   return { clientId, clientSecret: value, generation, activatedAt: entry?.activatedAt, confirmBy: entry?.confirmBy }
 }

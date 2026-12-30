@@ -1212,8 +1212,15 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         fixture.write_text(setup + marker + current + f"UPDATE audit_events SET target_id = '{app}' WHERE detail->>'clientId' = '{replacement}';\n")
         for value in (binding, "", "invalid"):
             self.trace.write_text("")
-            calls = self.invoke(PROOF_FIXTURE=str(fixture), STAFF_BINDING=value, expect=False)
-            self.assertNotRegex(calls, "build --pull|stop -t|pg_dump|--exit-code-from")
+            result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                    env=dict(environment, STAFF_BINDING=value), text=True, timeout=30)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertNotIn(TOKEN, result.stdout + result.stderr)
+            self.assertNotIn("leaked", self.trace.read_text())
+            if not value:
+                self.assertIn("damaged msp-app.pending.json and no msp-app.json", result.stderr)
+                self.assertIn("clear-app AZURE_AD_CLIENT_SECRET", result.stderr)
+            self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
         fixture.write_text(setup + current + f"UPDATE audit_events SET target_id = '{generation}';\n")
         self.invoke(PROOF_FIXTURE=str(fixture), STAFF_BINDING=binding)
         self.assert_version("0.4.22")

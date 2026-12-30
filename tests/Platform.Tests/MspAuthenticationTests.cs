@@ -264,6 +264,91 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(OK, (await after.GetAsync(Me, Token)).StatusCode);
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task Overdue_switch_refuses_both_staff_apps_until_rollback_even_when_recovery_cannot_write()
+    {
+        using var factory = new ApiFactory();
+        using var storage = new RotationFixture();
+        storage.Configuration["AzureAd:ClientId"] = Staff;
+        storage.Configuration["AzureAd:TenantId"] = Partner;
+        storage.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = portal;
+        storage.Configuration["CUSTOMER_PORTAL_CLIENT_SECRET"] = "synthetic-portal";
+        var customer = (await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
+        var clock = new Clock();
+        using var configured = Create(factory, connection, storage: storage);
+        using var app = configured.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(clock)));
+        using var previous = Client(app, StaffToken(oid));
+        var user = (await SyncAsync(previous)).GetProperty("userId").GetGuid();
+        using var portalUser = Client(app, Jwt(customer.TenantId));
+        Assert.Contains("pending", await (await portalUser.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
+        var identities = $"/api/v1/admin/customers/{customer.Id}/identities";
+        var identity = Assert.Single((await previous.GetFromJsonAsync<JsonElement[]>(identities, Token))!).GetProperty("id").GetGuid();
+        Assert.Equal(NoContent, (await previous.PostAsJsonAsync($"{identities}/{identity}/approve",
+            new { expectedState = "Pending", role = "Customer.Viewer" }, Token)).StatusCode);
+
+        const string key = ClientSecretKeys.AzureAd;
+        var next = Guid.NewGuid();
+        var actor = Guid.Parse(oid);
+        var service = new ClientSecretRotationService(storage.Store, storage.Validator, storage.Audit, new MspChecks(), clock);
+        async Task<Guid> Revision() => (await service.GetMetadataAsync(Token)).Credentials[0].Revision!.Value;
+        await service.ChangeAppAsync(key, "prepare", await Revision(), user, Token, next,
+            "synthetic", clock.Now.AddDays(40), objectId: actor);
+        var trial = await service.StartTrialAsync(await Revision(), user, actor, Token);
+        Assert.Null(await service.CompleteTrialAsync(trial.Ticket, user, actor, (_, _) => Task.FromResult<MspTrialRefusal?>(null), Token));
+        await service.ChangeAppAsync(key, "switch", await Revision(), user, Token, objectId: actor);
+        var active = storage.Store.Msp();
+        var staffToken = StaffToken("new-subject", c => c["azp"] = c["aud"] = next.ToString());
+        using var current = Client(app, staffToken);
+        clock.Now = active.ConfirmBy!.Value;
+        Assert.Equal(OK, (await current.GetAsync(Me, Token)).StatusCode);
+
+        // A directory in place of the lock prevents writes even when tests run as root.
+        var path = Path.Combine(storage.Root, "client-secrets.lock");
+        File.Move(path, path + ".saved");
+        Directory.CreateDirectory(path);
+        clock.Now = clock.Now.AddTicks(1);
+        Assert.Equal(Unauthorized, (await current.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Unauthorized, (await previous.GetAsync(Me, Token)).StatusCode);
+        current.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+        Assert.Equal(Unauthorized, (await current.PostAsync(Sync, null, Token)).StatusCode);
+        Assert.Equal(OK, (await portalUser.GetAsync(Me, Token)).StatusCode);
+
+        using var warnings = new StringWriter();
+        Assert.True(await db.UseDatabaseAsync(async d =>
+        {
+            await StaffCutover.RecordAsync(d, new AuditService(d), Guid.Parse(Staff), Guid.Parse(Partner));
+            return await StaffCutover.StartAsync(d, new AuditService(d), storage.Store, service,
+                Partner, Partner, false, false, "0.4.20", warnings);
+        }));
+        Assert.Contains("recovery is pending", warnings.ToString());
+        using var restarted = configured.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(clock)));
+        using var denied = Client(restarted, staffToken);
+        using var customerAgain = Client(restarted, Jwt(customer.TenantId));
+        Assert.Equal(Unauthorized, (await denied.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Unauthorized, (await denied.PostAsync(Sync, null, Token)).StatusCode);
+        Assert.Equal(OK, (await customerAgain.PostAsync(SignIn, null, Token)).StatusCode);
+        Assert.Equal(OK, (await customerAgain.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(active, storage.Store.Msp());
+
+        Directory.Delete(path);
+        File.Move(path + ".saved", path);
+        await service.RecoverMspAsync(Token);
+        var restored = storage.Store.Msp();
+        Assert.Equal(Guid.Parse(Staff), restored.ClientId);
+        Assert.NotEqual(active.Generation, restored.Generation);
+        Assert.Null(restored.ConfirmBy);
+        Assert.Equal(OK, (await previous.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Unauthorized, (await denied.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(OK, (await customerAgain.GetAsync(Me, Token)).StatusCode);
+    }
+
     [Fact]
     public async Task Only_a_signed_fresh_trial_by_the_same_member_can_switch_and_confirm()
     {
@@ -276,7 +361,9 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         var customer = (await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
         using var configured = Create(factory, connection, storage: storage);
-        using var app = configured.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IAppReplacementChecks, MspChecks>()));
+        var clock = new Clock();
+        using var app = configured.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+            s.AddSingleton<IAppReplacementChecks, MspChecks>().AddSingleton<TimeProvider>(clock)));
         var next = Guid.NewGuid().ToString();
         string Proposed(Action<Dictionary<string, object>>? edit = null, bool expired = false) =>
             Jwt(Partner, c => { c["azp"] = c["aud"] = next; c["scp"] = "access_as_user"; edit?.Invoke(c); }, expired: expired);
@@ -370,6 +457,8 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
             (u.EntraOid == "original-subject" || u.EntraOid == "new-subject"), Token)));
         Assert.False(UpdateGuard.MspBusy(app.Services));
         Assert.Null(storage.Store.Msp().ConfirmBy);
+        clock.Now = active.ConfirmBy.Value.AddMinutes(1);
+        Assert.Equal(OK, (await callback.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.MspFile), "broken", Token);
         Assert.True(await db.UseDatabaseAsync(d => StaffCutover.StartAsync(d, new AuditService(d), storage.Store,

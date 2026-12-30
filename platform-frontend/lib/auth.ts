@@ -5,7 +5,7 @@ import { hasOnlyKnownRoles } from "./roles"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
-import { readMspApp, staffSessionKey, type StaffApp } from "@/lib/client-secrets/store.mjs"
+import { MspRollbackPendingError, mspRollbackPending, readMspApp, staffSessionKey, type StaffApp } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
 const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`
@@ -184,6 +184,7 @@ export async function safeAuth() {
     const staff = await auth()
     return staff ? { ...staff, kind: "partner" as const } : null
   } catch (error) {
+    if (error instanceof MspRollbackPendingError) return null
     if (isRecoverableSessionError(error)) {
       console.warn("[auth] Recoverable session decode failure; treating request as signed out.")
       return null
@@ -246,13 +247,15 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
     },
     // Say why before Auth.js drops the session. The jwt callback below still refuses the same tokens.
     signIn({ account }) {
+      // The confirmation deadline can pass during an OIDC exchange or refresh.
+      if (mspRollbackPending(app)) return false
       if (mode === "customer" || !account?.access_token || staffIdentity(account.access_token)) return true
       const code = staffRefusal(decodeJwtPayload(account.access_token)?.acct)
       console.warn(`Staff sign-in refused: ${code}.`)
       return `${staffLogin}?error=${code}`
     },
     async jwt({ token, account, profile }: any) {
-      if (mode === "customer" || (account && !account.access_token)) return null
+      if (mode === "customer" || mspRollbackPending(app) || (account && !account.access_token)) return null
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
         token.idToken = account.id_token
@@ -287,7 +290,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
         Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token, app)
-      if (!current) return null
+      if (!current || mspRollbackPending(app)) return null
       const identity = current === token ? original : staffIdentity(current.accessToken)
       if (!identity || identity.oid !== original.oid) return null
       // Only a new OIDC login can clear an old customer link. Replaying /signed-in
@@ -296,7 +299,7 @@ const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecre
         const result = await finishSignIn(getPlatformApiUrl(), current.accessToken, fetch, true)
         current.staffSynced = result.state === "ready"
       }
-      return { ...current, ...identity }
+      return mspRollbackPending(app) ? null : { ...current, ...identity }
     },
     async session({ session, token }: any) {
       if (session.user) {

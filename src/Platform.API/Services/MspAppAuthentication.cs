@@ -65,6 +65,11 @@ internal static class MspAppAuthentication
                             active = active with { ClientId = id };
                         http.Features.Set(active);
                     }
+                    // A missed confirmation closes staff access even if recovery cannot write.
+                    // Only a published rollback can make the previous audience active again.
+                    if (active.ConfirmBy is { } deadline &&
+                        (http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow() > deadline)
+                        return Guid.Empty;
                     return active.ClientId;
                 }
                 catch (ClientSecretException) { return Guid.Empty; }

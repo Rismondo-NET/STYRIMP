@@ -1258,6 +1258,12 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 For [staff sign-in](APP-MSP.md#replace-the-staff-app), STYRIMP uses a separate encrypted `msp-app.json` and pending journal in the same backed-up volume. A damaged MSP file blocks staff access. Customer sign-in remains independent. Restore checks the backup with the configured encryption key and reports the staff client ID. Restoring encrypted credentials ends outstanding trials and discards saved trial proofs. Restoring an unconfirmed switch returns to the previous pair. Updates wait for confirmation or automatic return.
 
+If the first preparation was interrupted and only a damaged `msp-app.pending.json` exists, with no `msp-app.json`, the original staff app stays active but updates remain blocked. Waiting will not clear the journal. Verify that the original app and secret still work, then [connect over SSH](#recover-over-ssh-when-sign-in-is-unavailable) and run the following command. Sign in again as a **Partner.Admin** member before retrying the update.
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app AZURE_AD_CLIENT_SECRET --reason "Clear interrupted first preparation"
+```
+
 **Rolling back to 0.4.19** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.

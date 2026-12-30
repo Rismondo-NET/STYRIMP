@@ -453,7 +453,10 @@ SQL
   case "$proof" in
     t) return 0 ;;
     f) warn "Staff membership could not be confirmed. The installed version is still running. If you changed the MSP app, follow docs/APP-MSP.md and run compose up -d --no-deps web api first. Add acct to MSP access tokens. Sign out and sign in as a Partner.Admin member. Check Settings > App registrations and retry within seven days." ;;
-    *) warn "The installed version is still running. Could not read the staff check. Confirm the MSP switch or wait for automatic return. Check database access and the encrypted MSP app, then retry." ;;
+    *) warn "The installed version is still running. Could not read the staff check. Confirm the MSP switch or wait for automatic return. Check database access and the encrypted MSP app."
+       if [ "$1" = later ]; then
+         warn "If the first preparation left a damaged msp-app.pending.json and no msp-app.json, verify the original app and secret. Over SSH, use client-secrets.sh clear-app AZURE_AD_CLIENT_SECRET with --reason, then sign in again as a Partner.Admin member. See docs/INSTALL.md."
+       fi ;;
   esac
   return 1
 }
