@@ -551,7 +551,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
     [InlineData(8, "change_quantity", null, "uncheckable")]
     [InlineData(8, "reactivate", null, "differs")]
     [InlineData(8, "change_quantity", "differs", "differs")]
-    [InlineData(4, "change_quantity", "differs", "uncheckable")]
+    [InlineData(4, "change_quantity", "differs", "differs")]
     public async Task Wrong_seats_after_renewal_alert_without_dates_unless_seats_changed_again(int seats, string? later, string? stored, string state)
     {
         var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now);

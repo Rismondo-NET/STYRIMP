@@ -126,7 +126,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             LicenseVerification result;
             // Read after the later request, active, and with everything as requested.
             var corrected = previous == "differs" && sync > seatsChanged && item?.LastSeenAt == sync && item.Quantity == expected &&
-                string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) && (offer == null || RenewalOffer.From(item) == offer);
+                string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) && offer != null && RenewalOffer.From(item) == offer;
             if (seatsChanged != null)
             {
                 // A known difference stays until the later request has brought the requested total. Neither confirms the renewal.
