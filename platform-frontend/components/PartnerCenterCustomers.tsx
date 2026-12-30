@@ -62,6 +62,8 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   const { page: data, error } = list
   // Keep the table with its search and filters while a page loads or fails.
   const [last, setLast] = useState<Snapshot>()
+  if (list.denied && last) setLast(undefined)
+  if (list.denied && selected !== undefined) setSelected(undefined)
   if (data && data !== last) setLast(data)
   const relationships = Object.fromEntries((last?.relationships ?? []).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId

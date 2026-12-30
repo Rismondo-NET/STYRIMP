@@ -54,7 +54,8 @@ export default function PortalModules({ me, initial, fallback, preview = false }
 
   return <PortalShell variant="customer" active="settings" me={me} preview={preview}
     {...(!initial ? fallback : { licensesEnabled: enabled("licenses"), azureEnabled: enabled("azure"),
-      billingEnabled: enabled("costs") || enabled("azure-costs"), changesEnabled: enabled("change-requests"), autopilotEnabled: enabled("autopilot") })}
+      billingEnabled: enabled("costs") || enabled("azure-costs"), autopilotEnabled: enabled("autopilot") })}
+    changesEnabled={me.mayRequestChanges === true && (initial ? enabled("change-requests") : fallback?.changesEnabled === true)}
     title="Portal modules" subtitle="Turning off a module hides it from everyone in your organisation, including you. Your partner’s services continue unchanged. People still receive decision emails for requests they submitted.">
     {!initial ? <p role="alert" className="notice-banner notice-banner-error">Portal modules could not be loaded. <Button variant="outline" onClick={() => window.location.reload()}>Try again</Button></p>
       : !saved.length ? <div className="empty-panel">Your partner has not enabled any modules. Contact your partner to request access.</div>

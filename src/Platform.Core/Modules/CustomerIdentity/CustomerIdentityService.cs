@@ -109,7 +109,8 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         return identity;
     }
 
-    public static string DecisionRevision(DateTimeOffset? at) => at?.ToString("O") ?? "initial";
+    public static string DecisionRevision(DateTimeOffset? at, bool granted) =>
+        at == null && !granted ? "initial" : $"{at:O}:{(granted ? "granted" : "off")}";
 
     public async Task<bool> ChangeAsync(Guid customerId, Guid identityId, Guid actorId, IdentityState expected,
         IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default, string? expectedRevision = null, bool? mayRequestChanges = null)
@@ -120,7 +121,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i => i.Id == identityId), token);
         var identity = await db.CustomerIdentities.SingleOrDefaultAsync(i => i.Id == identityId && i.CustomerId == customerId, token);
         if (customer == null || identity == null || identity.Status != expected ||
-            expectedRevision != null && DecisionRevision(identity.DecidedAt) != expectedRevision ||
+            expectedRevision != null && DecisionRevision(identity.DecidedAt, identity.MayRequestChanges) != expectedRevision ||
             IdentityStates.After(expected, change) is not { } next)
             return false;
 

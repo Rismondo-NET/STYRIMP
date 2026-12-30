@@ -1,4 +1,6 @@
 using System.Data;
+using System.Globalization;
+using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -19,7 +21,7 @@ internal static class ChangeRequestRoutes
     private sealed record Create(Guid ClientKey, string? Kind, string? SubjectAddress, string? SubjectName,
         string? ContainerAddress, string? ContainerName, string? ProductId, string? Note);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    private sealed record Decision(string? Action, string? Reason);
+    private sealed record Decision(string? Action, string? Reason, string? ExpectedStatus);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Completion(string[]? Confirmed);
 
@@ -52,8 +54,9 @@ internal static class ChangeRequestRoutes
         admin.MapGet("/change-requests", (Guid? customerId, HttpContext http, PlatformDbContext db) => Page(customerId, http, db));
         var request = admin.MapGroup("/customers/{customerId:guid}/change-requests/{id:guid}");
         request.MapPost("/decision", (Guid customerId, Guid id, Decision input, HttpContext http, PlatformDbContext db, IAuditService audit) =>
-            input.Action is "approve" or "reject" ? Change(customerId, id, http, db, audit, input.Action, input.Reason)
-                : Task.FromResult(message(400, "Choose approve or reject.")));
+            input.Action is "approve" or "reject" && input.ExpectedStatus is "pending" or "approved"
+                ? Change(customerId, id, http, db, audit, input.Action, input.Reason, expectedStatus: input.ExpectedStatus)
+                : Task.FromResult(message(400, "Choose approve or reject and include the status shown.")));
         request.MapPost("/complete", (Guid customerId, Guid id, Completion input, HttpContext http, PlatformDbContext db, IAuditService audit) =>
             Change(customerId, id, http, db, audit, "complete", confirmed: input.Confirmed));
         request.MapDelete("", (Guid customerId, Guid id, HttpContext http, PlatformDbContext db, IAuditService audit) =>
@@ -86,6 +89,7 @@ internal static class ChangeRequestRoutes
                 (x.r.ContainerAddress ?? "").Contains(search) || (x.r.ContainerName ?? "").ToLower().Contains(search) ||
                 (x.r.ProductTitle ?? "").ToLower().Contains(search));
             var token = http.RequestAborted;
+            var checkAuthors = scope.IsPartnerUser && !await http.RequestServices.GetRequiredService<ICustomerAccessHold>().IsHeldAsync(token);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             var counts = await query.GroupBy(x => x.r.Status).Select(g => new { g.Key, Count = g.Count() })
                 .ToDictionaryAsync(g => g.Key, g => g.Count, token);
@@ -106,6 +110,27 @@ internal static class ChangeRequestRoutes
                     completedByName = scope.IsPartnerUser ? db.Users.Where(u => u.Id == x.r.CompletedBy && u.CustomerId == null &&
                         u.DisplayName.Trim() != "").Select(u => u.DisplayName).FirstOrDefault() : null
                 }).ToListAsync(token);
+            var authors = new HashSet<(Guid Customer, Guid User)>();
+            if (checkAuthors && rows.Count > 0)
+            {
+                var ids = rows.Select(x => x.r.CreatedByUserId).Distinct().ToArray();
+                var candidates = await (from i in db.CustomerIdentities
+                                        join u in db.Users on i.UserId equals u.Id
+                                        join c in db.Customers on i.CustomerId equals c.Id
+                                        where ids.Contains(u.Id) && u.CustomerId == c.Id && c.Status == "active" &&
+                                            !c.AccessHold && c.PortalSignInEnabled && i.Status == IdentityState.Approved && i.MayRequestChanges
+                                        select new { c.Id, c.TenantId, c.AllowedModules, c.DisabledModules, i.Role,
+                                            Tenant = i.TenantId, i.ObjectId, User = u.Id, u.HomeTenantId, u.EntraOid }).ToListAsync(token);
+                var uniqueTenants = (await db.Customers.Select(c => c.TenantId).ToListAsync(token))
+                    .Select(id => Guid.TryParse(id, out var tenant) ? tenant : Guid.Empty)
+                    .GroupBy(id => id).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet();
+                foreach (var a in candidates)
+                    if (IdentityStates.IsAssignable(a.Role) && Guid.TryParse(a.TenantId, out var tenant) && tenant == a.Tenant && uniqueTenants.Contains(tenant) &&
+                        a.HomeTenantId == tenant.ToString() && a.EntraOid == a.ObjectId.ToString() &&
+                        a.AllowedModules.Contains(Module, StringComparer.OrdinalIgnoreCase) &&
+                        !a.DisabledModules.Contains(Module, StringComparer.OrdinalIgnoreCase))
+                        authors.Add((a.Id, a.User));
+            }
             await tx.CommitAsync(token);
             var nextCursor = PageCursor.Write(Module, scope, rows.Count > 50 ? new Position(rows[49].r.CreatedAt, rows[49].r.Id) : null);
             var items = rows.Take(50).Select(x => new
@@ -116,7 +141,16 @@ internal static class ChangeRequestRoutes
                 x.r.Note, x.r.DecidedBy, x.r.DecidedAt, x.r.Reason, x.r.CompletedBy, x.r.CompletedAt, x.r.Confirmed,
                 x.r.CreatedAt, x.r.UpdatedAt, checklist = AccountRequestPolicy.Checklist(x.r.Kind)
             });
-            return Results.Ok(new { items, counts, nextCursor });
+            if (!scope.IsPartnerUser) return Results.Ok(new { items, counts, nextCursor });
+            var adminItems = items.Select(item => new
+            {
+                item.Id, item.CustomerId, item.customerName, item.CreatedByUserId, item.createdByName, item.decidedByName,
+                item.completedByName, item.Kind, item.Status, item.SubjectAddress, item.SubjectName, item.ContainerAddress,
+                item.ContainerName, item.ProductId, item.ProductTitle, item.Note, item.DecidedBy, item.DecidedAt, item.Reason,
+                item.CompletedBy, item.CompletedAt, item.Confirmed, item.CreatedAt, item.UpdatedAt, item.checklist,
+                authorCanRequest = authors.Contains((item.CustomerId, item.CreatedByUserId))
+            });
+            return Results.Ok(new { items = adminItems, counts, nextCursor });
         }
 
         async Task<IResult> Submit(Guid customerId, Create input, HttpContext http, PlatformDbContext db, IAuditService audit)
@@ -148,6 +182,9 @@ internal static class ChangeRequestRoutes
             var deleted = System.Text.Json.JsonSerializer.Serialize(new { input.ClientKey, action = "delete" });
             if (await db.AuditEvents.AnyAsync(e => e.CustomerId == customerId && e.Action == "change_request.changed" &&
                 EF.Functions.JsonContains(e.Detail!, deleted), token)) return Conflict();
+            if (await db.ChangeRequests.CountAsync(r => r.CustomerId == customerId &&
+                (r.Status == "pending" || r.Status == "approved"), token) >= 100)
+                return message(409, "This customer has 100 open requests. Close an open request before submitting another.");
             var product = license ? (await LicenseCommerceService.ChangeProductsAsync(db, customerId, token))
                 .SingleOrDefault(p => p.ProductId == input.ProductId) : null;
             if (license && product == null) return message(400, "Choose a product from the current list of active seat subscriptions.");
@@ -183,7 +220,7 @@ internal static class ChangeRequestRoutes
         }
 
         async Task<IResult> Change(Guid customerId, Guid id, HttpContext http, PlatformDbContext db, IAuditService audit,
-            string action, string? reason = null, string[]? confirmed = null)
+            string action, string? reason = null, string[]? confirmed = null, string? expectedStatus = null)
         {
             var token = http.RequestAborted;
             var user = http.GetRequiredResolvedRequestContext().UserId;
@@ -194,6 +231,8 @@ internal static class ChangeRequestRoutes
             var row = await db.ChangeRequests.SingleOrDefaultAsync(r => r.CustomerId == customerId && r.Id == id, token);
             if (row == null) return message(404, "Request not found. Refresh the list.");
             var now = DateTimeOffset.UtcNow;
+            if (expectedStatus != null && expectedStatus != row.Status)
+                return message(409, "The request status changed. Refresh the list and review it before deciding.");
             switch (action)
             {
                 case "withdraw" when row.Status == "pending":
@@ -231,9 +270,11 @@ internal static class ChangeRequestRoutes
     }
 
     private static bool Name(string? value, bool required) => required
-        ? value?.Trim().Length is > 0 and <= 120 && !value.Any(char.IsControl) : value == null;
+        ? value?.Trim().Length is > 0 and <= 120 && !value.EnumerateRunes().Any(r =>
+            Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format) : value == null;
     private static bool Text(string? value) => value == null || value.Length <= 500 &&
-        !value.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t'));
+        !value.Any(c => c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\u200E' or '\u200F' or '\u061C' ||
+            char.IsControl(c) && c is not ('\n' or '\r' or '\t'));
 
     private static async Task<bool> Lock(PlatformDbContext db, Guid customerId, HttpContext http, bool portal)
     {

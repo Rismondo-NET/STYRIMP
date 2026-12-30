@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-  addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
+  sentMessage, textProblem, addressProblem, adminCentre, allChecked, changeView, draftComplete, draftProblems, groups, keyFor, aboutOf, kindKeys, kinds, kindsOf, pageQuery, requestBody, subjectOf,
 } from "./change-requests.ts"
 
 const person = "ava@example.test"
@@ -98,4 +98,22 @@ test("the list shows the address and, below it, what else the request concerns",
   assert.equal(aboutOf({ kind: "assign_license", subjectAddress: person, productTitle: "Product X" }), "Product X")
   assert.equal(aboutOf({ kind: "add_group_member", subjectAddress: person, containerAddress: "team@example.test" }), "team@example.test")
   assert.equal(aboutOf({ kind: "disable_user", subjectAddress: person }), "")
+})
+
+test("names exclude formatting and notes and reasons exclude direction overrides", () => {
+  for (const value of ["a\u200Db", "a\u{E0001}b", "\ta"]) {
+    assert.ok(draftProblems("create_user", { subjectName: value }).subjectName)
+  }
+  for (const note of ["\u202e", "\u2066", "\u200f", "\u061c", "\u0001"]) {
+    assert.ok(textProblem(note))
+    assert.equal(draftComplete("enable_user", { subjectAddress: person, note }), false)
+  }
+  assert.equal(textProblem("Line\n\tTwo\r"), "")
+})
+
+test("retries report the current status", () => {
+  assert.match(sentMessage("completed"), /Completed/)
+  assert.match(sentMessage("cancelled"), /Withdrawn/)
+  assert.match(sentMessage("rejected"), /Rejected/)
+  assert.match(sentMessage("approved"), /Approved/)
 })

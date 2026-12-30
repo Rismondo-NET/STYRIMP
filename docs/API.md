@@ -172,7 +172,9 @@ can set the flag via the existing `approve` or `change-role` action. Send
 `{"expectedState":"Approved","expectedRevision":"<revision>","role":"Customer.Viewer","mayRequestChanges":true}`
 to `change-role`, copying the current revision and role. Use `false` to remove it.
 For approval use `Pending` and copy the revision (normally `initial`). An explicit flag requires
-a revision. Omission preserves a grant on role change and defaults to false on approval.
+a revision. Treat it as opaque. It includes the current grant so a recovery or legacy
+revocation invalidates stale grants without changing the last staff decision time (`decidedAt`).
+Omission preserves a grant on role change and defaults to false on approval.
 Suspension prevents use, revocation and return to guest clear the flag. Changes apply on the next request.
 
 ### Submit and review
@@ -191,10 +193,14 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   Success returns 200 with `{"id":"<uuid>","status":"pending"}`. An identical retry by the same
   person returns that ID and its current status, even after closure. Changed inputs, another author,
   a deleted key or an open request for the same target and action pair return 409.
+  Each customer can have 100 open requests (pending and approved combined). At the limit
+  new submissions return 409. Identical retries still return the existing request.
 - POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
-- POST `A/decision` takes `{"action":"approve"}` or `{"action":"reject","reason":"..."}`
+- POST `A/decision` takes `{"action":"approve","expectedStatus":"pending"}` or
+  `{"action":"reject","expectedStatus":"pending","reason":"..."}`
   for pending requests. A partner administrator can also reject an approved request when
-  it cannot be fulfilled. Rejection requires a nonblank reason up to 500 characters, records
+  it cannot be fulfilled, sending `expectedStatus` of `approved`. Copy the displayed status.
+  Missing or invalid status returns 400. A changed status returns 409. Rejection requires a nonblank reason up to 500 characters, records
   the latest decision and frees the target. The original approval remains in the audit history.
 - POST `A/complete` takes `{"confirmed":["tenant","...", "verified"]}` for approved requests.
   Supply exactly the distinct codes from that item's checklist, in any order. The audit event
@@ -203,7 +209,9 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
   Withdraw, decision, completion and deletion return 204. All admin routes require exact
   `Partner.Admin` and an active customer for the target request. They remain available to staff
   when the portal module is off. Invalid fields or incomplete checks return 400, denied access
-  403, missing requests 404 and state conflicts 409. Application errors carry `{message}`.
+  403, missing requests for an active customer 404 and state conflicts 409.
+  Admin writes for an unknown or suspended customer return 403. Filtering the admin
+  list by either returns an empty page with zero counts (200). Application errors carry `{message}`.
 
 | Kind | Subject address | Additional required fields |
 | --- | --- | --- |
@@ -214,7 +222,9 @@ product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Micros
 | `create_distribution_group` | Initial owner | New `containerAddress` and `containerName` |
 | `add_group_member`, `remove_group_member`, `add_group_owner`, `remove_group_owner` | Member or owner | `containerAddress` of distribution group |
 
-Names are nonblank and at most 120 characters. Addresses are trimmed and stored in lowercase.
+Names are nonblank and at most 120 characters. Names reject Unicode control and format
+characters. Notes and reasons reject bidirectional controls and control characters except
+carriage return, line feed and tab. Addresses are trimmed and stored in lowercase.
 The local part permits ASCII letters, digits, dot, hyphen and underscore up to 64 characters.
 No leading, trailing or consecutive dots. Use a dotted domain up to 48 characters. New addresses
 cannot use admin, administrator, postmaster, abuse, hostmaster, webmaster or root. The subject
@@ -241,6 +251,10 @@ subjectAddress, subjectName?, containerAddress?, containerName?, productId?, pro
 note?, decidedBy?, decidedByName?, decidedAt?, reason?, completedBy?, completedByName?, completedAt?, confirmed,
 createdAt, updatedAt, checklist
 ```
+
+Only admin items include the optional boolean `authorCanRequest`. It reflects current customer
+access, role, grant, module and recovery state. False warns staff to verify the request with
+the customer before approval. It does not prevent approval.
 
 `decidedBy` and `completedBy` are staff user IDs. Names are current display names or null if
 unavailable. The creator must belong to the request’s customer. Only partner administrators
@@ -433,7 +447,7 @@ Both pages read local audit history. These GET requests neither write events nor
 | Query parameter | Meaning |
 | --- | --- |
 | `customerId` | Partner route only. A local customer UUID |
-| `area` | `customers`, `users`, `devices`, `licenses`, `settings` or `other` |
+| `area` | `customers`, `users`, `devices`, `licenses`, `billing`, `requests` (Change requests, exact `Partner.Admin` only), `settings` or `other` |
 | `result` | `success`, `failure`, `partial`, `prepared`, `skipped`, `requested` (Started) or `unknown` |
 | `actor` | Case-insensitive part of the visible name, up to 100 characters |
 | `search` | Case-insensitive part of the visible actor or target, up to 100 characters |

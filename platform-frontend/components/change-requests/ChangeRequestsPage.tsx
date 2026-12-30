@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useCallback, useState, type ReactNode } from "react"
 import { ClipboardList, ExternalLink } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,7 +11,7 @@ import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import {
-  adminAction, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
+  sentMessage, textProblem, adminAction, adminCentre, aboutOf, allChecked, changeView, creatorOf, customerStatusLabels, customerStatusTabs, emptyCounts,
   isOpen, kindFilter, kinds, nextSteps, pageQuery, statusLabels, statusTabs, subjectOf, toolRoot, unchanged,
   type ChangeRequest, type ChangeStatus, type View,
 } from "@/lib/change-requests"
@@ -42,7 +42,22 @@ function Fact({ label, value, copy }: { label: string; value: ReactNode; copy?: 
   return value ? <div><span>{label}</span><span className={styles.value}>{value}</span>{copy && <CopyValue label={label} value={copy} />}</div> : null
 }
 
-export default function ChangeRequestsPage({ userId, audience, customerId, canCreate, initial, send = fetch }: Props) {
+export default function ChangeRequestsPage(props: Props) {
+  const [denied, setDenied] = useState(false)
+  const send = useCallback<ChangeSender>(async (path, init) => {
+    const response = await (props.send ?? fetch)(path, init)
+    if (!init?.signal?.aborted && (response.status === 401 || response.status === 403)) setDenied(true)
+    return response
+  }, [props.send])
+  // Unmount the whole view, including dialogs and drafts, on any access refusal.
+  if (denied) return <div role="alert" className="notice-banner notice-banner-error">
+    Access to change requests was refused. Check your sign-in and permissions.{" "}
+    <Button variant="outline" onClick={() => setDenied(false)}>Try again</Button>
+  </div>
+  return <RequestList {...props} send={send} />
+}
+
+function RequestList({ userId, audience, customerId, canCreate, initial, send = fetch }: Props) {
   const admin = audience === "admin"
   const [view, setView] = useState(() => changeView(initial))
   const server = useChangePages(audience, view, customerId, send)
@@ -102,7 +117,7 @@ export default function ChangeRequestsPage({ userId, audience, customerId, canCr
       const response = action === "withdraw" ? await send(`${toolRoot("customer", row.customerId)}/${encodeURIComponent(row.id)}/withdraw`, { method: "POST" })
         : action === "delete" ? await send(adminAction(row, ""), { method: "DELETE" })
         : action === "complete" ? await send(adminAction(row, "complete"), { method: "POST", headers: json, body: JSON.stringify({ confirmed: ticked[row.id] ?? [] }) })
-        : await send(adminAction(row, "decision"), { method: "POST", headers: json, body: JSON.stringify(action === "reject" ? { action, reason: reason.trim() } : { action }) })
+        : await send(adminAction(row, "decision"), { method: "POST", headers: json, body: JSON.stringify({ action, expectedStatus: row.status, reason: action === "reject" ? reason.trim() : undefined }) })
       if (response.status === 409 || response.status === 404) {
         const [now] = await Promise.all([readNow(row), server.refresh()])
         setConflict({ row, now })
@@ -152,6 +167,8 @@ export default function ChangeRequestsPage({ userId, audience, customerId, canCr
       <Fact label="Note" value={row.note} />
       <Fact label="Customer" value={admin && row.customerName} />
       <Fact label="Status" value={wording[row.status]} />
+      {admin && row.status === "pending" && row.authorCanRequest === false &&
+        <div role="alert">The author can no longer request changes. Confirm this request with the customer before approving it.</div>}
       <Fact label="Requested by" value={creatorOf(row)} />
       <Fact label="Requested" value={formatDateTime(row.createdAt)} />
       <Fact label={admin ? "Decided by" : "Decided"} value={row.decidedAt && (admin ? [row.decidedByName || "Not recorded", formatDateTime(row.decidedAt)].join(" · ") : formatDateTime(row.decidedAt))} />
@@ -224,17 +241,18 @@ export default function ChangeRequestsPage({ userId, audience, customerId, canCr
         details={row => details(row)} detailBusy={busy.length > 0} actions={buttons} />}
     {dialog && <RequestDialog title={dialogs[dialog.decision].title} submit={dialogs[dialog.decision].title}
       onClose={() => setDialog(null)} onSubmit={() => void run(dialog.row, dialog.decision)} busy={busy.includes(dialog.row.id)}
-      disabled={dialog.decision === "reject" && !reason.trim()} destructive={dialog.decision !== "withdraw"}>
+      disabled={dialog.decision === "reject" && (!reason.trim() || !!textProblem(reason))} destructive={dialog.decision !== "withdraw"}>
       <p>{admin && <>{dialog.row.customerName} · </>}<strong>{subjectOf(dialog.row)}</strong> · {kinds[dialog.row.kind].label}</p>
       {dialog.decision === "reject"
         ? <label><span className="field-label">Reason for rejection</span>
           {dialog.row.status === "approved" && <span className="field-helper-text">This request was approved. Rejecting it tells the customer why it cannot be done.</span>}
           <textarea className="ui-textarea" value={reason} onChange={event => setReason(event.target.value)} required maxLength={500} autoFocus />
+          {textProblem(reason) && <span className="field-error-text" role="alert">{textProblem(reason)}</span>}
           <span className="field-helper-text">Visible to the customer. Up to 500 characters.</span></label>
         : dialog.decision === "delete" ? <p>This permanently removes the request. The audit record remains.</p>
           : <p>Withdraw this request? Its history stays visible.</p>}
     </RequestDialog>}
     {creating && customerId && <NewChangeRequest customerId={customerId} send={send} onClose={() => setCreating(false)}
-      onSent={() => { setCreating(false); setNotice({ message: "Request sent. Your partner will review it. Nothing changes in Microsoft 365 before they make the change by hand." }); void server.refresh() }} />}
+      onSent={status => { setCreating(false); setNotice({ message: sentMessage(status) }); void server.refresh() }} />}
   </div>
 }

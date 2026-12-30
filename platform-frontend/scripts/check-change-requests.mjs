@@ -27,6 +27,23 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   }
   await resize(1440)
 
+  for (const state of ["default", "granted", "off"]) {
+    await visit("customer-modules?state=" + state)
+    await wait('document.querySelector(".portal-nav")')
+    assert.equal(await evaluate('Array.from(document.querySelectorAll(".portal-nav a")).some(a => a.textContent.trim() === "Change requests")'), state === "granted")
+  }
+  await visit("admin-change-requests?state=former&status=pending")
+  await wait(first)
+  await evaluate(first + ".click()")
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("can no longer request changes")')
+  await visit("admin-change-requests?state=denied&status=pending")
+  await wait(first)
+  await evaluate(press("tbody button", "Reject..."))
+  await wait('document.querySelector("dialog[open] textarea")')
+  await evaluate('window.dispatchEvent(new Event("focus"))')
+  await wait('document.body.innerText.includes("Access to change requests was refused")')
+  assert.equal(await evaluate('document.querySelectorAll("dialog[open], tbody tr, .autopilot-stats").length'), 0)
+
   // The counted tabs come from the server, and the menu and search know the page.
   await visit("customer-change-requests")
   await wait('document.querySelectorAll("tbody tr").length > 5')

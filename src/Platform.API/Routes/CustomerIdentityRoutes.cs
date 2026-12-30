@@ -53,7 +53,7 @@ internal static class CustomerIdentityRoutes
             return Results.Ok(await SignInAccounts.Identities(db).AsNoTracking().Where(i => i.CustomerId == customerId)
                 .OrderByDescending(i => i.RequestedAt).Select(i => new
                 {
-                    i.Id, i.UserId, i.ObjectId, i.DisplayName, i.Email, status = i.Status.ToString(), i.Role, i.MayRequestChanges, revision = CustomerIdentityService.DecisionRevision(i.DecidedAt),
+                    i.Id, i.UserId, i.ObjectId, i.DisplayName, i.Email, status = i.Status.ToString(), i.Role, i.MayRequestChanges, revision = CustomerIdentityService.DecisionRevision(i.DecidedAt, i.MayRequestChanges),
                     i.RequestedAt, i.LastSignInAt, i.DecidedAt, i.GuestBlocked
                 }).ToListAsync(token));
         });

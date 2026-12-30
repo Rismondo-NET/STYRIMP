@@ -80,6 +80,33 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.False(await Held());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Foreign_record_clears_grants_even_when_a_staff_edit_detects_it_first(bool staffFirst)
+    {
+        await using var other = new DatabaseFactory();
+        await other.InitializeAsync();
+        await other.AddCustomerAsync();
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            return true;
+        });
+        File.Copy(Path.Combine(other.AccessDirectory, "current.json"), FileName, true);
+        if (staffFirst) await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
+        else Assert.True(await Held());
+        Assert.True(await Run("startup"));
+        await AssertClearedGrantAudit();
+        Assert.True(await Run("open", Guid.Parse(c.TenantId)));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
     private async Task AssertClearedGrantAudit()
     {
         var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "access.paused")
@@ -133,7 +160,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             Assert.Contains("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
             await db.Entry(person).ReloadAsync(Token);
             Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Approved, IdentityChange.ChangeRole,
-                "Customer.Admin", token: Token, expectedRevision: CustomerIdentityService.DecisionRevision(person.DecidedAt), mayRequestChanges: false));
+                "Customer.Admin", token: Token, expectedRevision: CustomerIdentityService.DecisionRevision(person.DecidedAt, person.MayRequestChanges), mayRequestChanges: false));
             Assert.DoesNotContain("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
             // Simulate restoring the older database while keeping the current external record.
             await db.CustomerIdentities.Where(i => i.Id == person.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token);

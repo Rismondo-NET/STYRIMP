@@ -165,7 +165,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
                 // A manual reopening without trustworthy evidence must never revive an extra grant.
-                if (staged || detected || !state.RecordApplied && file.Record == null)
+                if (staged || detected || !CanApply(file.Record, state.Installation,
+                        file.Record?.Customers.Length == 0 && await db.Customers.AnyAsync(token)))
                     changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
                         .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
                 if (state.Installation == Guid.Empty)

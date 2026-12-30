@@ -5,13 +5,13 @@ import { Button } from "@/components/ui/button"
 import { formatDateTime } from "@/lib/datetime"
 import { rememberOpener, returnFocus } from "@/lib/opener"
 import {
-  draftComplete, draftProblems, groups, keyFor, kinds, kindsOf, maxName, maxNote, requestBody, toolRoot,
+  textProblem, statusLabels, type ChangeStatus, draftComplete, draftProblems, groups, keyFor, kinds, kindsOf, maxName, maxNote, requestBody, toolRoot,
   type ChangeKind, type ChangeProduct, type Draft, type GroupKey,
 } from "@/lib/change-requests"
 import type { ChangeSender } from "./useChangePages"
 import styles from "./ChangeRequests.module.css"
 
-type Props = { customerId: string; send: ChangeSender; onClose: () => void; onSent: () => void }
+type Props = { customerId: string; send: ChangeSender; onClose: () => void; onSent: (status: ChangeStatus) => void }
 type Products = { state: "loading" } | { state: "failed" } | { state: "ready"; items: ChangeProduct[] }
 
 export default function NewChangeRequest({ customerId, send, onClose, onSent }: Props) {
@@ -62,9 +62,9 @@ export default function NewChangeRequest({ customerId, send, onClose, onSent }: 
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody(kind, draft, key.current.key)),
       })
       const data = await response.json().catch(() => null)
-      if (response.ok && typeof data?.id === "string") {
+      if (response.ok && typeof data?.id === "string" && Object.hasOwn(statusLabels, data.status)) {
         key.current = undefined
-        onSent()
+        onSent(data.status)
       } else if (response.status >= 400 && response.status < 500) {
         setError(data?.message || "The request was not accepted. Check your entries and try again.")
       } else {
@@ -130,6 +130,7 @@ export default function NewChangeRequest({ customerId, send, onClose, onSent }: 
             <label className="field-label" htmlFor={`${id}-note`}>Note (optional)</label>
             <textarea id={`${id}-note`} className="ui-textarea" value={draft.note ?? ""} maxLength={maxNote} aria-describedby={`${id}-note-help`}
               onChange={event => set("note", event.target.value)} />
+            {textProblem(draft.note ?? "") && <span role="alert" className="field-error-text">{textProblem(draft.note ?? "")}</span>}
             <span id={`${id}-note-help`} className="field-helper-text">Do not enter passwords. Up to {maxNote} characters.</span>
           </div>
         </>}

@@ -7,6 +7,7 @@ export type ChangeStatus = "pending" | "approved" | "completed" | "rejected" | "
 export type ChangeCheck = { code: string; label: string }
 export type ChangeRequest = {
   id: string; customerId: string; customerName: string; createdByUserId: string; createdByName?: string | null
+  authorCanRequest?: boolean
   kind: ChangeKind; status: ChangeStatus
   subjectAddress: string; subjectName?: string | null; containerAddress?: string | null; containerName?: string | null
   productId?: string | null; productTitle?: string | null; note?: string | null
@@ -132,6 +133,16 @@ export type Draft = Partial<Record<Field["key"] | "note", string>>
 export const maxName = 120
 export const maxNote = 500
 
+export function textProblem(value: string) {
+  return /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|\p{Cc}/u.test(value.replace(/[\n\r\t]/g, ""))
+    ? "Remove hidden direction or control characters." : ""
+}
+
+export function sentMessage(status: ChangeStatus) {
+  return status === "pending" ? "Request sent. Your partner will review it. Nothing changes in Microsoft 365 before they make the change by hand."
+    : "Request already received. Current status: " + customerStatusLabels[status] + "."
+}
+
 /** The first problem of each field, or none. */
 export function draftProblems(kind: ChangeKind, draft: Draft): Partial<Record<Field["key"], string>> {
   const problems: Partial<Record<Field["key"], string>> = {}
@@ -139,7 +150,8 @@ export function draftProblems(kind: ChangeKind, draft: Draft): Partial<Record<Fi
     const value = (draft[field.key] ?? "").trim()
     if (field.key === "productId") continue
     if (field.key === "subjectName" || field.key === "containerName") {
-      if (value.length > maxName) problems[field.key] = `Use up to ${maxName} characters.`
+      if (/[\p{Cf}\p{Cc}]/u.test(draft[field.key] ?? "")) problems[field.key] = "Remove hidden formatting or control characters from the name."
+      else if (value.length > maxName) problems[field.key] = `Use up to ${maxName} characters.`
     } else problems[field.key] = addressProblem(value, field.fresh) || undefined
   }
   const subject = (draft.subjectAddress ?? "").trim().toLowerCase()
@@ -151,7 +163,7 @@ export function draftProblems(kind: ChangeKind, draft: Draft): Partial<Record<Fi
 /** Whether every field the kind needs is filled and valid. */
 export function draftComplete(kind: ChangeKind, draft: Draft) {
   const problems = draftProblems(kind, draft)
-  return kinds[kind].fields.every(field => (draft[field.key] ?? "").trim() && !problems[field.key]) && (draft.note ?? "").length <= maxNote
+  return kinds[kind].fields.every(field => (draft[field.key] ?? "").trim() && !problems[field.key]) && !textProblem(draft.note ?? "") && (draft.note ?? "").length <= maxNote
 }
 
 /** The body to send. Only the fields the kind uses are included, so no extra property is rejected. */

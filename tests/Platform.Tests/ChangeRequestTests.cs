@@ -93,6 +93,61 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
     }
 
     [Fact]
+    public async Task Recovery_invalidates_open_grant_editors_without_changing_decision_time()
+    {
+        using var factory = new ApiFactory();
+        var (c, host) = await Setup(factory);
+        using var app = host;
+        using var staff = Admin(app);
+        using var client = Client(app, Jwt(c.TenantId));
+        var url = await Approve(staff, client, c.Id, true);
+        async Task<JsonElement> Person() => Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(Identities(c.Id), Token))!);
+        var before = await Person();
+        var input = new { clientKey = Guid.NewGuid(), kind = "disable_user", subjectAddress = "account@example.test" };
+        Assert.Equal(OK, (await client.PostAsJsonAsync(Path(c.Id), input, Token)).StatusCode);
+        foreach (var action in new[] { "stage", "startup", "open" })
+            Assert.True(await db.UseDatabaseAsync(d => d.Access.RunAsync(action, token: Token)));
+        var after = await Person();
+        Assert.Equal(before.GetProperty("decidedAt").GetString(), after.GetProperty("decidedAt").GetString());
+        Assert.Equal(Conflict, (await staff.PostAsJsonAsync(url + "/change-role", new
+        {
+            expectedState = "Approved", expectedRevision = before.GetProperty("revision").GetString(),
+            role = CustomerRoles.Admin, mayRequestChanges = true
+        }, Token)).StatusCode);
+        var page = await staff.GetFromJsonAsync<JsonElement>($"{Queue}?customerId={c.Id}", Token);
+        Assert.False(Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("authorCanRequest").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Parallel_submissions_stop_at_one_hundred_open_requests_but_retries_work()
+    {
+        using var factory = new ApiFactory();
+        var (c, host) = await Setup(factory);
+        using var app = host;
+        using var staff = Admin(app);
+        using var client = Client(app, Jwt(c.TenantId));
+        await Approve(staff, client, c.Id, true);
+        var user = (await client.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid();
+        await db.UseDatabaseAsync(async d =>
+        {
+            d.ChangeRequests.AddRange(Enumerable.Range(1, 99).Select(n => new ChangeRequest
+            {
+                Id = Guid.NewGuid(), CustomerId = c.Id, CreatedByUserId = user, ClientKey = Guid.NewGuid(),
+                Kind = "enable_user", SubjectAddress = $"test{n}@example.test", CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow, Status = n == 1 ? "approved" : "pending",
+                DecidedAt = n == 1 ? DateTimeOffset.UtcNow : null, DecidedBy = n == 1 ? user : null
+            }));
+            return await d.SaveChangesAsync(Token);
+        });
+        var inputs = new[] { "one", "two" }.Select(name => new { clientKey = Guid.NewGuid(), kind = "enable_user",
+            subjectAddress = $"{name}@example.test" }).ToArray();
+        var replies = await Task.WhenAll(inputs.Select(input => client.PostAsJsonAsync(Path(c.Id), input, Token)));
+        var success = Assert.Single(replies, reply => reply.StatusCode == OK);
+        Assert.Contains("100 open requests", await Assert.Single(replies, reply => reply.StatusCode == Conflict).Content.ReadAsStringAsync(Token));
+        Assert.Equal(OK, (await client.PostAsJsonAsync(Path(c.Id), inputs[Array.IndexOf(replies, success)], Token)).StatusCode);
+    }
+
+    [Fact]
     public async Task Removal_committed_while_submission_waits_prevents_creation()
     {
         using var factory = new ApiFactory();
@@ -155,8 +210,8 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal(id, (await retry.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid());
         var url = $"{StaffPath(c.Id)}/{id}";
         Assert.Equal(NotFound, (await staff.DeleteAsync($"{StaffPath((await db.AddCustomerAsync()).Customer.Id)}/{id}", Token)).StatusCode);
-        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(url + "/decision", new { action = "reject" }, Token)).StatusCode);
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(url + "/decision", new { action = "approve" }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(url + "/decision", new { action = "reject", expectedStatus = "pending" }, Token)).StatusCode);
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(url + "/decision", new { action = "approve", expectedStatus = "pending" }, Token)).StatusCode);
         Assert.Equal(Conflict, (await client.PostAsync($"{path}/{id}/withdraw", null, Token)).StatusCode);
         Assert.Equal(Conflict, (await staff.DeleteAsync(url, Token)).StatusCode);
         var page = await staff.GetFromJsonAsync<JsonElement>($"{Queue}?customerId={c.Id}&status=approved&search=test", Token);
@@ -167,10 +222,12 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal(NoContent, (await operatorClient.PostAsJsonAsync(url + "/complete", new { confirmed = checks }, Token)).StatusCode);
         var reviewed = await staff.GetFromJsonAsync<JsonElement>($"{Queue}?customerId={c.Id}", Token);
         var partnerItem = Assert.Single(reviewed.GetProperty("items").EnumerateArray());
+        Assert.True(partnerItem.GetProperty("authorCanRequest").GetBoolean());
         Assert.Equal("Reviewer", partnerItem.GetProperty("decidedByName").GetString());
         Assert.Equal("Test user", partnerItem.GetProperty("completedByName").GetString());
         var portal = await client.GetFromJsonAsync<JsonElement>(path, Token);
         var customerItem = Assert.Single(portal.GetProperty("items").EnumerateArray());
+        Assert.False(customerItem.TryGetProperty("authorCanRequest", out _));
         Assert.Null(customerItem.GetProperty("createdByName").GetString());
         Assert.Null(customerItem.GetProperty("decidedByName").GetString());
         Assert.Null(customerItem.GetProperty("completedByName").GetString());
@@ -193,18 +250,29 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
             subjectAddress = "owner@example.test", containerName = "Test group", containerAddress = "list@example.test" };
         Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, input with { containerAddress = "ADMIN@example.test" }, Token)).StatusCode);
         Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, input with { subjectAddress = input.containerAddress }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, input with { containerName = "a\U000E0001b" }, Token)).StatusCode);
         var created = await client.PostAsJsonAsync(path, input, Token);
         Assert.Equal(OK, created.StatusCode);
         var id = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
         var box = new { clientKey = Guid.NewGuid(), kind = "create_shared_mailbox",
             subjectAddress = "LIST@example.test", subjectName = "Shared", note = new string('x', 500) };
         Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, box with { note = box.note + "x" }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await client.PostAsJsonAsync(path, box with { note = "test\u202A" }, Token)).StatusCode);
         Assert.Equal(Conflict, (await client.PostAsJsonAsync(path, box, Token)).StatusCode);
         var decision = $"{StaffPath(c.Id)}/{id}/decision";
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(decision, new { action = "approve" }, Token)).StatusCode);
-        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(decision, new { action = "reject" }, Token)).StatusCode);
-        var rejection = new { action = "reject", reason = "Use a shared mailbox." };
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(decision, new { action = "approve", expectedStatus = "pending" }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(decision, new { action = "reject", reason = "Changed" }, Token)).StatusCode);
+        Assert.Equal(Conflict, (await staff.PostAsJsonAsync(decision, new { action = "reject", expectedStatus = "pending", reason = "Changed" }, Token)).StatusCode);
+        Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(decision, new { action = "reject", expectedStatus = "approved", reason = "abc\u2066" }, Token)).StatusCode);
+        var rejection = new { action = "reject", expectedStatus = "approved", reason = "Use a shared mailbox." };
         await db.UseDatabaseAsync(d => d.Customers.Where(x => x.Id == c.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "suspended"), Token));
+        foreach (var unavailable in new[] { c.Id, Guid.NewGuid() })
+        {
+            var empty = await staff.GetFromJsonAsync<JsonElement>($"{Queue}?customerId={unavailable}", Token);
+            Assert.Empty(empty.GetProperty("items").EnumerateArray());
+            Assert.Equal(0, empty.GetProperty("counts").GetProperty("all").GetInt32());
+            Assert.Equal(Forbidden, (await staff.DeleteAsync($"{StaffPath(unavailable)}/{id}", Token)).StatusCode);
+        }
         var refused = await staff.PostAsJsonAsync(decision, rejection, Token);
         Assert.Equal(Forbidden, refused.StatusCode);
         Assert.Contains("This customer is suspended. Reactivate it before changing its requests.", await refused.Content.ReadAsStringAsync(Token));
@@ -332,6 +400,8 @@ public sealed class ChangeRequestMigrationTests(DatabaseFactory host) : IClassFi
                 """, Token);
             await d.Entry(person).ReloadAsync(Token);
             Assert.False(person.MayRequestChanges);
+            Assert.NotEqual(CustomerIdentityService.DecisionRevision(person.DecidedAt, true),
+                CustomerIdentityService.DecisionRevision(person.DecidedAt, person.MayRequestChanges));
             Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Revoked, IdentityChange.AllowRequest, token: Token));
             Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Pending, IdentityChange.Approve,
                 "Customer.Admin", token: Token));

@@ -260,7 +260,7 @@ internal static class CustomerSignInAdminRoutes
                 {
                     r.i.Id, r.i.CustomerId, customer = r.Name, r.i.TenantId, r.i.UserId, r.i.ObjectId,
                     r.i.DisplayName, r.i.Email, status = r.i.Status.ToString(), r.i.Role, r.i.MayRequestChanges, r.i.RequestedAt,
-                    r.i.LastSignInAt, r.i.DecidedAt, revision = CustomerIdentityService.DecisionRevision(r.i.DecidedAt),
+                    r.i.LastSignInAt, r.i.DecidedAt, revision = CustomerIdentityService.DecisionRevision(r.i.DecidedAt, r.i.MayRequestChanges),
                     r.i.GuestBlocked, wasGuest = r.i.GuestKey != null
                 }).ToListAsync(token);
             return Results.Ok(new { counts, items = rows.Take(50), more = rows.Count > 50 });

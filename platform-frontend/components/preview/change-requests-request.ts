@@ -51,6 +51,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     ? Array.from({ length: 130 }, (_, i) => build(i, kindKeys[i % kindKeys.length], (["pending", "approved", "completed", "rejected", "cancelled"] as const)[i % 5], customers[i % 2 ? 1 : 0]))
     : start.map(([kind, status, customer], index) => build(index, kind, status, customers[customer ?? 0]))
   const keys = new Map<string, ChangeRequest>()
+  let reads = 0
   let lost = state === "retry"
   const reply = (status: number, message?: string) => message ? Response.json({ message }, { status }) : new Response(null, { status })
 
@@ -58,6 +59,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     const url = new URL(path, "https://example.test")
     const method = init?.method ?? "GET"
     const parts = url.pathname.split("/").filter(Boolean)
+    if (state === "denied" && method === "GET" && reads++ > 0) return reply(403)
     if (state === "error" && method === "GET") return reply(503)
     if (method === "GET" && url.pathname.endsWith("/products")) return Response.json(state === "no-products" ? [] : products)
     if (method === "GET") {
@@ -73,6 +75,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
       const wanted = status ? scoped.filter(row => row.status === status) : scoped
       const from = Number(url.searchParams.get("cursor") ?? 0)
       const items = wanted.slice(from, from + 50).map(row => audience === "customer" ? { ...row, decidedByName: null, completedByName: null } : row)
+      if (state === "former" && audience === "admin") for (const item of items) item.authorCanRequest = false
       return Response.json({ items, counts, nextCursor: from + 50 < wanted.length ? String(from + 50) : null })
     }
     if (method === "POST" && parts.at(-1) === "change-requests") {
@@ -107,6 +110,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
       if (row.status !== "pending") return reply(409, "This request cannot be changed.")
       row.status = "cancelled"
     } else if (parts.at(-1) === "decision") {
+      if (row.status !== body.expectedStatus) return reply(409, "The request status changed.")
       if (row.status !== "pending" && !(row.status === "approved" && body.action === "reject")) return reply(409, "This request cannot be changed.")
       if (body.action === "reject" && !body.reason?.trim()) return reply(400, "Give a reason of up to 500 characters only when rejecting a request.")
       row.status = body.action === "approve" ? "approved" : "rejected"
