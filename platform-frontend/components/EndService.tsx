@@ -83,12 +83,12 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
 
   async function download(key: "requests" | "licenses") {
     if (busy) return
-    const controller = pending.current = new AbortController()
     setWorking(key)
     setProblem(undefined)
     try {
+      // Closing the drawer or choosing Suspend lets a started download finish.
       const response = await request(key === "requests" ? requestExport(customer.id) : exportPath(customer.id, "all"), {
-        cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
+        cache: "no-store", signal: AbortSignal.timeout(60000),
       })
       if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error()
       const link = document.createElement("a")
@@ -99,7 +99,6 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
     } catch {
       setProblem({ key, text: `Could not export ${key}. Open ${key === "requests" ? "Orders" : "Licenses"} and try a smaller selection.` })
     } finally {
-      pending.current = null
       setWorking("")
     }
   }
@@ -144,8 +143,8 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
                 {subscriptions.active.map((item, index) => <p className={styles.line} key={index}><span>{item.name}</span><span>{termEnd(item.commitmentEndAt)}</span></p>)}
               </details>}
             </>)}
-          {row("Microsoft invoices", links.billing + "&tab=invoices&view=history", data?.invoices != null ? `${data.invoices} matched` : null)}
-          {row("Azure costs", links.billing + "&tab=azure", suspended ? "Report locked" : data?.azureCostMonths != null
+          {row("Microsoft invoices", links.billing + "&tab=invoices&view=history", data?.invoices != null ? data.invoices ? `${data.invoices} matched` : "None saved in STYRIMP" : null)}
+          {row("Azure costs", links.billing + "&tab=azure", suspended ? "Report locked" : data?.azureCostMonths === 0 ? "None saved in STYRIMP" : data?.azureCostMonths != null
             ? `${data.azureCostMonths} ${data.azureCostMonths === 1 ? "month" : "months"} on file` : null)}
           {row("Customer invoices", links.billing + "&tab=customer-invoices", suspended ? "Invoices locked" :
             c?.accountingLinked === false ? "No accounting number" : "Unknown · Check accounting")}
