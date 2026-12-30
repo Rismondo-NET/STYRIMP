@@ -10,7 +10,7 @@ Members of your partner directory use this app to sign in at `/msp`. Guests cann
 - Issues the access token for STYRIMP's own API, with the scope `api://<client ID>/access_as_user`. The token carries the person's app roles.
 - Renews the session in the background with the secret.
 
-When it fails, your staff cannot sign in, partner administrators included. People who sign in with their own organisation through STYRIMP - Customer Portal can continue. The fix then runs over SSH: see [Recover over SSH](#recover-over-ssh).
+When it fails, your staff cannot sign in, partner administrators included. People who sign in with their own organisation through STYRIMP - Customer Portal can continue. Restore changed app settings in Entra. For a failed secret, see [Recover over SSH](#recover-over-ssh).
 
 ## Who does it
 
