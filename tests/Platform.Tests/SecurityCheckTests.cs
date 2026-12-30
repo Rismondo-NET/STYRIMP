@@ -220,6 +220,11 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
         await AppReplacementTests.SwitchCustomerAsync(host, fixture, Guid.NewGuid());
         Assert.Equal("Action needed", (await Read("customer")).Result);
         var active = Path.Combine(fixture.Root, EncryptedClientSecretStore.AppFile);
+        var original = Path.Combine(fixture.Root, EncryptedClientSecretStore.CustomerFile);
+        var saved = File.ReadAllBytes(original);
+        File.WriteAllText(original, "damaged");
+        Assert.Equal("Action needed", (await Read("customer")).Result);
+        File.WriteAllBytes(original, saved);
         File.WriteAllText(active, "damaged");
         Assert.Equal("Not known", (await Read("customer")).Result);
         Assert.Equal("Not known", (await Read("integration")).Result);

@@ -6,7 +6,7 @@ import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import SettingsNav from "@/components/SettingsNav"
 import { Badge } from "@/components/ui/badge"
 import { formatDateTime } from "@/lib/datetime"
-import { buildConsoleLinks } from "@/lib/navigation"
+import { buildConsoleLinks, buildLinks } from "@/lib/navigation"
 
 const destinations = {
   clientSecrets: "App registrations", notifications: "Notifications", webhooks: "Webhooks",
@@ -30,7 +30,9 @@ function result(row: SecurityCheck) {
 
 export default function SecurityChecks({ initial, preview = false }: { initial: SecurityCheck[] | null; preview?: boolean }) {
   const links = buildConsoleLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: useSearchParams().get("customerId"), preview })
-  const paths = { ...links, webhooks: links.notifications + "#webhooks" }
+  // The counts cover all customers, so this list must too.
+  const { accessRequests } = buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview })
+  const paths = { ...links, accessRequests, webhooks: links.notifications + "#webhooks" }
   return <div className="portal-page-stack">
     <header className="portal-page-title"><div><h1>Security checks</h1>
       <p>These checks cover this STYRIMP installation and customer access here. They do not assess customers’ Microsoft tenants.</p>
