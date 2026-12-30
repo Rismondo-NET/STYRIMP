@@ -207,7 +207,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         {customer.status === "active" || suspended ? <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button> : null}
       </header>
     </div>
-    {added && <p className="notice-banner notice-banner-info" role="status">{added} <a className="summary-link" href="#sync">Open sync</a></p>}
+    {added && customer.status === "active" && <p className="notice-banner notice-banner-info" role="status">{added} <a className="summary-link" href="#sync">Open sync</a></p>}
     {notice ? <p className={notice.tone === "success" ? "notice-banner notice-banner-success" : notice.tone === "info" ? "notice-banner notice-banner-info" : "notice-banner notice-banner-error"} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}{" "}
       {notice.refresh && <Button variant="outline" disabled={busy} onClick={() => void run("refresh", async () => {
         await reload()
