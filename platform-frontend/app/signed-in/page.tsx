@@ -22,9 +22,10 @@ export default async function SignedInPage({ searchParams }: { searchParams: Pro
   if (session.kind === "customer") redirect("/dashboard")
   if (!hasOnlyKnownRoles(session.user?.roles)) redirect("/role-required")
 
-  const result = await finishSignIn(getPlatformApiUrl(), (session as { accessToken?: string }).accessToken)
+  const synced = session.staffSynced ? await readMe().catch(() => null) : null
+  const result = synced ? { state: "ready" as const } : await finishSignIn(getPlatformApiUrl(), session.accessToken)
   if (result.state === "ready") {
-    const me = await readMe().catch(() => null)
+    const me = synced ?? await readMe().catch(() => null)
     if (me && !me.customerId && me.roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator"))
       redirect(returnAddress(returnTo, "admin") ?? "/dashboard")
   }

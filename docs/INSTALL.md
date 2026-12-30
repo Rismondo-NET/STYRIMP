@@ -171,7 +171,9 @@ resolves only to loopback addresses or entries in `/etc/hosts`.
 A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
-After approval and before changing the guest, setup requests a token from
+Setup requires the MSP and Partner Center apps to use the same partner directory.
+If you correct the MSP tenant during recovery, enter the matching Partner Center
+tenant when prompted. After approval and before changing the guest, setup requests a token from
 `login.microsoftonline.com` for each required app. It uses the Graph scope for STYRIMP - MSP
 and the Partner Center scope for STYRIMP - Partner Center. A token
 does not confirm user roles, admin consent or Partner Center access. If
@@ -632,8 +634,10 @@ the first migration. Keep both. The earlier entry is accepted only alongside the
 Older releases may lack this check.
 
 **Restoring into 0.4.20 or later** works even if the backup predates the staff check.
-The restored database can restart with the same MSP app and tenant. A restore gives
-no proof of staff membership for an update. If the backup lacks a matching cutover
+Use `restore.sh` from the installed release. Older scripts cannot request a staged
+migration safely and the command stops before replacing the database. The restored
+database can restart with the same MSP app and tenant, even after an update rolls
+back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
 record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
 Staff need the `acct` access token claim even on the first sign-in after restore.
 
@@ -835,10 +839,21 @@ and set up the Customer Portal app before the maintenance window.
    **Staff check**. Check for updates again and install the new version within
    seven days. Changing the MSP app ID or tenant requires a new confirmation.
 
-Both update methods check the confirmation before downtime. If it is missing,
-unreadable, expired, dated in the future or for another app or tenant, the installed
-version keeps running. Check the server clock and database access, repeat steps
-2 and 3, then retry. The manual update also reports sign-in counts when available.
+Both update methods check before building and again just before downtime.
+If the check fails, the installed version keeps running. This also applies to an
+existing installation with no staff records. The manual update reports sign-in
+counts when available. Check the database connection and server clock if the
+confirmation is unreadable, expired or dated in the future.
+
+Verify that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` identify the same
+partner directory. If you changed the MSP app or corrected the settings, follow
+[Change the MSP app on the installed version](APP-MSP.md#change-the-msp-app-on-the-installed-version)
+before signing in again. The installed services still use the old settings until
+you run `compose up -d --no-deps web api` as shown there. Repeat steps 2 and 3.
+
+The migration check allows one extra day for the backup after shutdown. This
+does not extend the seven-day window for starting an update. Once the switch is
+complete, later updates can use the recorded switch for the same app and tenant.
 
 If the console cannot offer 0.4.19, download **styrimp-0.4.19.tar.gz** and
 **styrimp-0.4.19.tar.gz.sha256** from the

@@ -20,6 +20,12 @@ namespace Platform.Core.Services
     {
         private readonly string? _partnerTenantId = configuration["PartnerCenter:TenantId"];
 
+        private AccessRejectedException Refuse(string reason, string message)
+        {
+            logger.LogWarning("Staff access refused: {Reason}", reason);
+            return new AccessRejectedException(message);
+        }
+
         private void RequireStaff(AuthenticatedUserInput input)
         {
             if (!Guid.TryParse(_partnerTenantId, out var partner) || partner == Guid.Empty ||
@@ -27,13 +33,13 @@ namespace Platform.Core.Services
                 !Guid.TryParse(input.TenantId, out var home) || home != partner ||
                 !input.TokenRoles.Any(r => r is "Partner.Admin" or "Partner.DeviceOperator") ||
                 input.TokenRoles.Any(r => r is not ("Partner.Admin" or "Partner.DeviceOperator") && !CustomerRoles.All.Contains(r)))
-                throw new AccessRejectedException("This sign-in is for partner staff. Customers must sign in through their organisation.");
+                throw Refuse("tenant or role", "This sign-in is for partner staff. Customers must sign in through their organisation.");
 
             var membership = StaffMembership.Classify(input.AccountClaims, input.IdentityProviders, _partnerTenantId!);
             if (membership == StaffMembershipClass.Guest)
-                throw new AccessRejectedException("Guest sign-in has ended. Sign in with a member account of the partner directory.");
+                throw Refuse("guest", "Guest sign-in has ended. Sign in with a member account of the partner directory.");
             if (membership != StaffMembershipClass.Member)
-                throw new AccessRejectedException("Staff membership could not be verified. Add the acct claim to access tokens in STYRIMP - MSP, then sign in again.");
+                throw Refuse("unverified membership", "Staff membership could not be verified. Add the acct claim to access tokens in STYRIMP - MSP, then sign in again.");
         }
 
         public async Task<AuthenticatedUserContext> GetCurrentUserAsync(
@@ -48,7 +54,7 @@ namespace Platform.Core.Services
             catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex, "ix_users_entra_oid_home_tenant_id"))
             {
                 // Another first sign-in stored the same record. Nothing of this attempt was kept, and the record is found now.
-                logger.LogInformation("Sign-in for tenant {TenantId} raced with another one and runs again", input.TenantId);
+                logger.LogInformation("Concurrent sign-in. Retrying once.");
                 dbContext.ChangeTracker.Clear();
                 return await SignInAsync(input, cancellationToken);
             }
@@ -64,7 +70,10 @@ namespace Platform.Core.Services
             await CheckGuestAsync(input, cancellationToken);
             if (user?.CustomerId != null && (user.GuestSuspendedAt != null ||
                 await dbContext.CustomerIdentities.AnyAsync(i => i.UserId == user.Id && (i.GuestKey == null || i.GuestBlocked), cancellationToken)))
-                throw new AccessRejectedException("This account is restricted or linked to customer sign-in. Contact your administrator.");
+                throw Refuse("restricted account", "This account is restricted or linked to customer sign-in. Contact your administrator.");
+
+            if (user?.CustomerId != null && !input.FreshStaffSignIn)
+                throw Refuse("fresh sign-in required", "Sign in again through the staff page to remove the old customer link.");
 
             var isProvisioned = user == null;
             var now = DateTime.UtcNow;
@@ -141,7 +150,7 @@ namespace Platform.Core.Services
         {
             if (await dbContext.CustomerIdentities.AnyAsync(i => i.GuestBlocked &&
                 i.GuestKey == input.EntraOid && i.GuestHomeTenant == input.TenantId, token))
-                throw new AccessRejectedException("Guest sign-in is disabled for this account. Sign in through your organisation.");
+                throw Refuse("blocked account", "Guest sign-in is disabled for this account. Sign in through your organisation.");
         }
 
         private static bool IsUniqueConstraintViolation(DbUpdateException exception, string constraintName)

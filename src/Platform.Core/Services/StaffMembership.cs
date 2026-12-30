@@ -20,6 +20,6 @@ public static class StaffMembership
                     return StaffMembershipClass.Guest;
         }
 
-        return configured && acct is ["0"] ? StaffMembershipClass.Member : StaffMembershipClass.Unknown;
+        return configured && idp.Count <= 1 && acct is ["0"] ? StaffMembershipClass.Member : StaffMembershipClass.Unknown;
     }
 }

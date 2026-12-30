@@ -53,7 +53,9 @@ public sealed class DatabaseFactory : IAsyncLifetime
         }
     }
 
-    public async ValueTask InitializeAsync()
+    public ValueTask InitializeAsync() => InitializeAsync(migrate: true);
+
+    internal async ValueTask InitializeAsync(bool migrate)
     {
         if (string.IsNullOrWhiteSpace(Server))
         {
@@ -82,6 +84,7 @@ public sealed class DatabaseFactory : IAsyncLifetime
             });
         }));
 
+        if (!migrate) return;
         await UseDatabaseAsync(async database =>
         {
             await database.Database.MigrateAsync();

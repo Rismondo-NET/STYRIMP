@@ -35,6 +35,15 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
             .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
     }
 
+    internal static bool FreshToken(ClaimsPrincipal user)
+    {
+        if (user.FindAll("iat").ToArray() is not [var issued] || !long.TryParse(issued.Value, out var seconds))
+            return false;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Allows the same five minutes of clock difference as the token validation.
+        return seconds <= now + 300 && seconds >= now - 600;
+    }
+
     // Only after successful MSP provisioning. A session can revisit the sign-in completion page and renew
     // its token first. That is sufficient: Entra issues it for this app with the current role and acct.
     public async Task TryRecordAsync(ClaimsPrincipal user, Guid userId, CancellationToken token)
@@ -46,12 +55,8 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
                 user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray() is not [var tid] ||
                 !Guid.TryParse(tid.Value, out var loginTenant) || loginTenant != tenantId ||
                 Classify(user) != StaffMembershipClass.Member ||
-                user.FindAll("iat").ToArray() is not [var issued] || !long.TryParse(issued.Value, out var seconds))
+                !FreshToken(user))
                 return;
-
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            // Allows the same five minutes of clock difference as the token validation.
-            if (seconds > now + 300 || seconds < now - 600) return;
 
             await using var transaction = await db.Database.BeginTransactionAsync(token);
             // Serialize the check and insert across API instances, including the first sign-in.

@@ -338,19 +338,18 @@ public sealed class ActivityRoutesTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal("An event was recorded.", scoped.GetProperty("message").GetString());
         Assert.Equal("unknown", scoped.GetProperty("result").GetString());
         Assert.Equal(customer.Name, scoped.GetProperty("customerName").GetString());
-        Assert.Contains(await Read(admin, Admin), item => item.GetProperty("id").GetGuid() == secret.Id);
-        foreach (var role in new[] { "Partner.DeviceOperator", "partner.admin" })
-        {
-            var client = await host.AddPartnerAsync(role);
-            var items = await Read(client, Admin + "?limit=100");
-            var ids = items.Select(item => item.GetProperty("id").GetGuid()).ToArray();
-            Assert.Equal(role == "partner.admin", ids.Contains(login.Id));
-            Assert.Equal(role == "partner.admin", ids.Contains(unknown.Id));
-            Assert.Contains(device.Id, ids);
-            Assert.DoesNotContain(secret.Id, ids);
-            Assert.DoesNotContain(futureSecret.Id, ids);
-            Assert.Empty(await Read(client, Admin + "?area=settings"));
-        }
+        var all = await Read(admin, Admin + "?limit=100");
+        foreach (var item in new[] { secret, login, unknown })
+            Assert.Contains(all, entry => entry.GetProperty("id").GetGuid() == item.Id);
+
+        using var wrongCase = await host.AddPartnerAsync("partner.admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await wrongCase.GetAsync(Admin, Token)).StatusCode);
+        using var devices = await host.AddPartnerAsync("Partner.DeviceOperator");
+        var ids = (await Read(devices, Admin + "?limit=100")).Select(item => item.GetProperty("id").GetGuid()).ToArray();
+        Assert.Contains(device.Id, ids);
+        foreach (var item in new[] { login, unknown, secret, futureSecret })
+            Assert.DoesNotContain(item.Id, ids);
+        Assert.Empty(await Read(devices, Admin + "?area=settings"));
     }
 
     [Fact]

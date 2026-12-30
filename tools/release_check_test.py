@@ -466,7 +466,9 @@ class Publication(unittest.TestCase):
                     self.run_release(False)
                 self.assertEqual(self.writes, [])
                 checksum.write_text(f"{digest}  {name}\n")
-                if version == "0.4.20":
+                if version == "0.4.21":
+                    self.releases["v0.4.18"] = dict(id=44, tag_name="v0.4.18", draft=False, prerelease=False, assets=[])
+                if version in ("0.4.20", "0.4.21"):
                     previous = dict(id=45, tag_name="v0.4.19", draft=False, prerelease=False, assets=[])
                     with self.assertRaisesRegex(SystemExit, "Publish v0.4.19"):
                         self.run_release(False)

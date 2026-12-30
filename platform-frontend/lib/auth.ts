@@ -1,4 +1,7 @@
 import { authDestination, staffLogin } from "./sign-in-return"
+import { getPlatformApiUrl } from "./api"
+import { finishSignIn } from "./finish-sign-in"
+import { hasOnlyKnownRoles } from "./roles"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
@@ -43,8 +46,26 @@ function normalizeRoles(roles: unknown): string[] {
 }
 
 function staffRoles(accessToken: string) {
-  const roles = normalizeRoles(decodeJwtPayload(accessToken)?.roles)
-  return roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
+  const claims = decodeJwtPayload(accessToken)
+  const partner = tenantId?.toLowerCase()
+  if (!claims || !partner || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(partner) ||
+      /^0[-0]+$/.test(partner) || typeof claims.tid !== "string" || claims.tid.toLowerCase() !== partner ||
+      (claims.acct !== "0" && claims.acct !== 0)) return null
+
+  // As in StaffMembership.Classify, an outside provider overrides the member claim.
+  const providers = [claims.idp, claims["http://schemas.microsoft.com/identity/claims/identityprovider"]]
+    .filter(value => value !== undefined)
+  if (providers.length > 1) return null
+  for (const provider of providers) {
+    if (typeof provider !== "string" || !/^https?:\/\//i.test(provider)) return null
+    try {
+      const path = new URL(provider).pathname
+      if (path.split("/").some(part => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(part) &&
+          part.toLowerCase() !== partner)) return null
+    } catch { return null }
+  }
+  const roles = normalizeRoles(claims.roles)
+  return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
 }
 
 function extractClaimSet(claims: Record<string, unknown> | null) {
@@ -99,7 +120,7 @@ async function refreshAccessToken(token: any) {
     if (rejectedRefresh.has(refreshed?.error)) return null
 
     if (!response.ok) {
-      throw new Error(typeof refreshed?.error_description === "string" ? refreshed.error_description : "Token refresh failed.")
+      throw new Error("Token refresh failed.")
     }
 
     if (typeof refreshed.access_token !== "string") return null
@@ -107,6 +128,7 @@ async function refreshAccessToken(token: any) {
 
     return {
       ...token,
+      staffSynced: false,
       accessToken: refreshed.access_token,
       accessTokenExpiresAt:
         typeof refreshed.expires_in === "number"
@@ -234,14 +256,25 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
         token.error = undefined
       }
 
-      // Re-read the access token even for cookies issued before the cutover. The API decides membership.
-      if (!token.accessToken || !staffRoles(token.accessToken)) return null
+      // Check the original access token on old cookies too, before attempting a refresh.
+      const originalRoles = token.accessToken && staffRoles(token.accessToken)
+      if (!originalRoles) {
+        if (account) console.warn("Staff sign-in refused: invalid role or membership.")
+        return null
+      }
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
         Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)
       if (!current) return null
-      const roles = staffRoles(current.accessToken)
-      return roles ? { ...current, roles } : null
+      const roles = current === token ? originalRoles : staffRoles(current.accessToken)
+      if (!roles) return null
+      // Only a new OIDC login can clear an old customer link. Replaying /signed-in
+      // or refreshing a cookie never sends the callback header.
+      if (account?.id_token && current === token) {
+        const result = await finishSignIn(getPlatformApiUrl(), current.accessToken, fetch, true)
+        current.staffSynced = result.state === "ready"
+      }
+      return { ...current, roles }
     },
     async session({ session, token }: any) {
       if (session.user) {
@@ -256,6 +289,7 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
         session.user.email = token.email ?? session.user.email
       }
 
+      session.staffSynced = token.staffSynced === true
       session.accessToken = token.accessToken
       session.error = token.error
 

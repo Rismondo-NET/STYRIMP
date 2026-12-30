@@ -16,6 +16,9 @@ import unittest
 DEPLOY = pathlib.Path(__file__).resolve().parent.parent
 BIN = max(pathlib.Path("/usr/lib/postgresql").glob("*/bin"), key=lambda path: int(path.parent.name))
 SERVICES = {"postgres", "api", "web", "caddy"}
+CLIENT = "00000000-0000-0000-0000-000000000001"
+TENANT = "00000000-0000-0000-0000-000000000002"
+BINDING = CLIENT + "/" + TENANT
 
 # Counts every command that changes something and cuts the power before number $CUT.
 COUNT = '''#!/bin/bash
@@ -38,7 +41,15 @@ case "$action $*" in
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
   "run "*" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore")
     [ "$POSTGRES_DB" = styrimp_restore_new ] || exit 1
-    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "ALTER DATABASE styrimp_restore_new SET styrimp.restored_msp = 'fixture'" || exit 1
+    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -v binding="$BINDING" <<'SQL' || exit 1
+BEGIN;
+SELECT set_config('styrimp.restored_msp', :'binding', true);
+DO $restore$ BEGIN
+  EXECUTE format('ALTER DATABASE %I SET styrimp.restored_msp = %L', current_database(),
+      current_setting('styrimp.restored_msp'));
+END $restore$;
+COMMIT;
+SQL
     echo "migration details $TEST_SECRET"; [ -z "${DELAY:-}" ] || { /usr/bin/sleep "$DELAY"; echo "late details"; }; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
@@ -46,7 +57,17 @@ case "$action $*" in
   "run "*"--entrypoint sh web "*) shift 6; fail web; exec sh "$@" ;;
   "run "*"--entrypoint sh caddy "*) echo "probe details" >&2; fail ready; grep -qx api "$T/running" ;;
   "stop "*) for s in "$@"; do sed -i "/^$s\$/d" "$T/running"; done ;;
-  "up -d") printf '%s\n' postgres api web caddy > "$T/running" ;;
+  "up --no-deps --force-recreate --exit-code-from migrate migrate")
+    fail update ;;
+  "up -d --no-deps api web caddy") printf '%s\n' postgres api web caddy > "$T/running" ;;
+  "up -d")
+    if [ "$CHECK_RESTART" = 1 ]; then
+      psql -XqAt -v ON_ERROR_STOP=1 -U styrimp -d styrimp -v binding="$BINDING" <<'SQL' | grep -qx t || exit 1
+SELECT coalesce(current_setting('styrimp.restored_msp', true) = :'binding', false)
+    AND EXISTS (SELECT FROM "__EFMigrationsHistory" WHERE id = 'installed');
+SQL
+    fi
+    printf '%s\n' postgres api web caddy > "$T/running" ;;
   "up "*postgres) echo postgres >> "$T/running" ;;
   "up "*"api web") case "$all" in *update-trial.yml*) ;; *) echo "jobs would run"; exit 1 ;; esac; printf '%s\n' api web >> "$T/running" ;;
 esac
@@ -77,7 +98,7 @@ class Site:
         (self.root / "current").symlink_to("releases/1.0.0")
         key = base64.b64encode(bytes(32)).decode()
         (self.root / "styrimp.env").write_text(f"POSTGRES_DB='styrimp'\nPOSTGRES_USER='styrimp'\nCLIENT_SECRETS_ENCRYPTION_KEY='{key}'\n")
-        self.environment = dict(os.environ, PATH=f"{tools}:{BIN}:/usr/bin:/bin", T=str(self.t), PGHOST=str(self.t), STYRIMP_INSTALL_ROOT=str(self.root),
+        self.environment = dict(os.environ, PATH=f"{tools}:{BIN}:/usr/bin:/bin", T=str(self.t), PGHOST=str(self.t), STYRIMP_INSTALL_ROOT=str(self.root), BINDING=BINDING,
                                 ACCESS_RECORD_ROOT=str(self.t / "record"), STORAGE_ROOT=str(self.t / "storage"), CLIENT_SECRETS_ROOT=str(self.t / "secrets"))
         self.reset("new")
         self.sets = self.t / "set"
@@ -183,9 +204,10 @@ class RestoreTests(unittest.TestCase):
         site = self.site
         root = site.root
         env = root / "styrimp.env"
-        env.write_text(env.read_text() + """STYRIMP_VERSION='0.4.20'
-AZURE_AD_CLIENT_ID='00000000-0000-0000-0000-000000000001'
-AZURE_AD_TENANT_ID='00000000-0000-0000-0000-000000000002'
+        env.write_text(env.read_text() + f"""STYRIMP_VERSION='0.4.20'
+AZURE_AD_CLIENT_ID='{CLIENT}'
+AZURE_AD_TENANT_ID='{TENANT}'
+PARTNER_CENTER_TENANT_ID='{TENANT}'
 """)
         # A legacy database with both April baseline IDs and no staff confirmation.
         site.sql("styrimp", """TRUNCATE "__EFMigrationsHistory";
@@ -199,7 +221,7 @@ AZURE_AD_TENANT_ID='00000000-0000-0000-0000-000000000002'
         self.assertIn("acct", result.stderr)
         self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory" ORDER BY id'),
                          ["20260414214951_AddBaselineTables", "20260416064336_AddBaselineTables", "installed"])
-        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), ["fixture"])
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [BINDING])
         self.assertEqual(site.sql("styrimp", "SELECT count(*) FROM audit_events"), ["0"])
         self.assertEqual((site.t / "calls").read_text().count("STYRIMP_STAGED_RESTORE=1"), 1)
 
@@ -223,6 +245,41 @@ AZURE_AD_TENANT_ID='00000000-0000-0000-0000-000000000002'
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertIn("Partner.Admin", result.stderr)
         self.assertNotRegex((site.t / "calls").read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
+
+        # A fresh sign-in makes an update eligible. Fail the trial after the real backup,
+        # then exercise the updater's own rollback, including its second pg_restore.
+        (root / "backups").chmod(0o700)
+        install = site.t / "bin/install"
+        install.write_text("""#!/bin/bash
+[[ ${!#} == "$STYRIMP_INSTALL_ROOT/"* ]] || exit 1
+if [[ "$*" == *"-g 1654"* ]]; then mkdir -p "${!#}"; exit; fi
+exec /usr/bin/install "$@"
+""")
+        install.chmod(0o700)
+        site.sql("styrimp", """INSERT INTO audit_events SELECT 'staff_membership.confirmed', 'success',
+            jsonb_build_object('clientId', split_part(current_setting('styrimp.restored_msp'), '/', 1),
+                               'tenantId', split_part(current_setting('styrimp.restored_msp'), '/', 2)), now()""")
+        result = subprocess.run(["bash", release / "deploy/update.sh"], env=dict(site.environment, FAIL="update"),
+                                capture_output=True, text=True, timeout=60)
+        self.assertIn("failed during migrate", result.stderr)
+        self.assertTrue((root / ".updater/operation/restored").exists())
+        self.assertIn("pg_restore -U", (site.t / "calls").read_text())
+        self.assertNotIn("--stage-restore", (site.t / "calls").read_text())
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [BINDING])
+        site.sql("styrimp", "UPDATE audit_events SET created_at = now() - interval '9 days'")
+        (site.t / "running").write_text("postgres\n")
+        subprocess.run(["bash", "-ec", '. "$1"; compose up -d', "test", root / "current/deploy/lib.sh"],
+                       env=dict(site.environment, CHECK_RESTART="1"), check=True, capture_output=True)
+        self.assertEqual(site.state(), "old")
+        self.assertEqual(site.sql("styrimp", "SELECT action FROM audit_events"), ["staff_membership.confirmed"])
+        result = subprocess.run(["bash", release / "deploy/update.sh"], env=site.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 42, result.stderr)
+
+        # A changed configuration must never inherit the old allowance.
+        env.write_text(env.read_text().replace(CLIENT, TENANT))
+        result = site.run(dump, "--yes", STYRIMP_IN_TRANSACTION="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(site.sql("styrimp", "SELECT current_setting('styrimp.restored_msp', true) IS NULL"), ["t"])
 
     def test_private_output_is_redacted_and_shown_only_on_failure(self):
         key = base64.b64encode(bytes(32)).decode()

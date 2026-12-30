@@ -76,7 +76,7 @@ case "$cutover" in
     if [ "$cutover" = check ]; then
       sign_in_inventory || warn "Customer and staff sign-in counts could not be checked."
     fi
-    if ! staff_confirmed "$cutover"; then staff_hold; exit 42; fi ;;
+    staff_confirmed "$cutover" || exit 42 ;;
 esac
 if [ "$new_version" = "$old_version" ] && [ "${1:-}" != --force ]; then
   die "Version $new_version is already installed. Use --force to rebuild locally and restart it. This needs internet access."

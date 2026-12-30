@@ -201,6 +201,8 @@ def validate(key, value, a):
     elif key.endswith("_ID"):
         if not re.fullmatch("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
             return "Copy the complete GUID including hyphens from Overview."
+        if key == "PARTNER_CENTER_TENANT_ID" and value.lower() != a[TENANT].lower():
+            return "Use the same partner directory for STYRIMP - MSP and STYRIMP - Partner Center."
         if key == PORTAL and value.lower() in (a.get(CLIENT, "").lower(), a.get(PARTNER, "").lower(), "00000000-0000-0000-0000-000000000000"):
             return "Use a separate STYRIMP - Customer Portal client ID."
         if key in (CLIENT, PARTNER) and value.lower() == a.get(PARTNER if key == CLIENT else CLIENT, "").lower():
@@ -342,6 +344,14 @@ def check_credentials(a, unattended, *, resume=False, retained=False):
     for prefix, app, scope in (("AZURE_AD_", "STYRIMP - MSP", "https://graph.microsoft.com/.default"),
                                ("PARTNER_CENTER_", "STYRIMP - Partner Center", "https://api.partnercenter.microsoft.com/.default")):
         while True:
+            # Guided corrections can change the MSP directory after the initial review.
+            if prefix == "PARTNER_CENTER_" and a["PARTNER_CENTER_TENANT_ID"].lower() != a[TENANT].lower():
+                message = "Use the same partner directory for STYRIMP - MSP and STYRIMP - Partner Center."
+                if unattended:
+                    raise ResumeCorrection(message)
+                print(message)
+                if not ask("PARTNER_CENTER_TENANT_ID", a, False, edit=True, correcting=True):
+                    return False
             result = token_check(a, prefix, scope)
             if result is True:
                 print(f"passed     {app} received a token.")
@@ -364,7 +374,6 @@ def check_credentials(a, unattended, *, resume=False, retained=False):
             if not resume:
                 return False
             if result == REFUSALS[700016]:
-                print("Saved tenant ID", a[prefix + "TENANT_ID"])
                 choice = input("Edit tenant or client ID? Type tenant, client or cancel [cancel]: ").strip().lower()
                 if choice not in ("tenant", "client"):
                     return False

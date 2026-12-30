@@ -119,6 +119,18 @@ esac
         self.assertIn("AZURE_AD_CLIENT_SECRET_EXPIRY='29.02.2032'", self.env.read_text())
         self.assertIn("PARTNER_CENTER_CLIENT_SECRET_EXPIRY='01.10.2031'", self.env.read_text())
 
+    def test_staff_setup_uses_one_partner_directory_and_only_staff_roles(self):
+        answers = self.base / "answers"
+        base = answers.read_text()
+        answers.write_text(base + f"PARTNER_CENTER_TENANT_ID={PARTNER}\n")
+        self.assertIn("same partner directory", self.invoke(args=AUTO, ok=False))
+        self.assertFalse(self.env.exists())
+        answers.write_text(base)
+        instructions = self.invoke(args=AUTO).split("Installed. Local API")[-1]
+        for text in ("Partner.Admin", "Partner.DeviceOperator", "Access, add acct", "STYRIMP - Customer Portal"):
+            self.assertIn(text, instructions)
+        self.assertNotIn("Customer.", instructions)
+
     def test_customer_app(self):
         portal = "10000000-0000-0000-0000-000000000004"
         with (self.base / "answers").open("a") as file:
@@ -221,10 +233,11 @@ esac
     def test_resume_wrong_tenant(self):
         self.invoke(args=AUTO, block="build", ok=False)
         corrected = "20000000-0000-0000-0000-000000000001"
-        out = self.invoke(lines=["tenant", corrected], block="700016")
-        self.assertIn("Saved tenant ID " + TENANT, out)
+        out = self.invoke(lines=["tenant", corrected, corrected], block="700016")
+        self.assertIn("same partner directory", out)
+        self.assertNotIn("Saved tenant ID", out)
         self.assertIn(f"AZURE_AD_TENANT_ID='{corrected}'", self.env.read_text())
-        self.assertIn(f"PARTNER_CENTER_TENANT_ID='{TENANT}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_TENANT_ID='{corrected}'", self.env.read_text())
 
     def test_retained_bootstrap_secret(self):
         self.invoke(args=AUTO)

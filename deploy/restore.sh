@@ -361,6 +361,16 @@ if ! in_transaction; then
   # Only the isolated copy is a staged restore. A failed update takes the separate rollback path.
   warn "After restore, staff need the acct access token claim in STYRIMP - MSP. Customers must sign in through their organisation."
   POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
+elif [ "$before" = database ]; then
+  # Rollback replaces this installation's own database. Copy only its matching restart
+  # allowance from the live database, never settings from the dump or an upgrade event.
+  staff_query -v staged="$staged" <<'SQL' || die "Could not preserve the restart settings. Check database access and resume the update."
+SELECT format('ALTER DATABASE %I SET styrimp.restored_msp = %L', :'staged', binding)
+FROM (SELECT lower(:'client' || '/' || :'tenant') AS binding) AS configured
+WHERE current_setting('styrimp.restored_msp', true) = binding
+  AND pg_input_is_valid(:'client', 'uuid') AND pg_input_is_valid(:'tenant', 'uuid')
+\gexec
+SQL
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
