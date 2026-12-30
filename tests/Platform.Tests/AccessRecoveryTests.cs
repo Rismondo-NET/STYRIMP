@@ -213,6 +213,44 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.True(await Granted());
     }
 
+    [Fact]
+    public async Task A_grant_is_refused_when_access_pauses_while_it_is_being_saved()
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var (person, actor) = await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            return ((await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token))!.Id, actor);
+        });
+        var waiting = await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Access.LockAsync(Token);
+            var grant = host.UseDatabaseAsync(other => new CustomerIdentityService(other, new AuditService(other), other.Access)
+                .ChangeAsync(c.Id, person, actor, IdentityState.Pending, IdentityChange.Approve, "Customer.Viewer",
+                    token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            // It passed the first check and waits for the lock.
+            var waiters = 0;
+            for (var i = 0; i < 400 && waiters == 0 && !grant.IsCompleted; i++)
+            {
+                await Task.Delay(50, Token);
+                waiters = await db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                    """).SingleAsync(Token);
+            }
+            Assert.Equal(1, waiters);
+            await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.HeldAt, DateTimeOffset.UtcNow), Token);
+            await tx.CommitAsync(Token);
+            return grant;
+        });
+        Assert.False(await waiting);
+        var saved = await host.UseDatabaseAsync(db => db.CustomerIdentities.AsNoTracking().SingleAsync(i => i.Id == person, Token));
+        Assert.Equal(IdentityState.Pending, saved.Status);
+        Assert.False(saved.MayRequestChanges);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -173,6 +173,12 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
                 change = change.ToString(), before = expected.ToString(), after = next.ToString(),
                 previousRole, identity.Role, previousGrant, identity.MayRequestChanges, identity.UserId, identity.GuestBlocked
             }, token);
+        if (grants)
+        {
+            // Another decision may have paused access since the first check. The commit takes the same lock.
+            await db.Access.LockAsync(token);
+            if (await db.AccessStates.AsNoTracking().AnyAsync(s => s.HeldAt != null, token)) return false;
+        }
         await tx.CommitAsync(token);
         return true;
     }
