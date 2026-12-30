@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import textwrap
+import uuid
 import warnings
 from urllib.parse import urlencode
 
@@ -17,6 +18,8 @@ import guest
 from certificate import missing_name, openssl, resolves
 from updater import REPOSITORY, TOKEN, canonical
 
+# Shared with the console, so both offer the same manifest.
+TEMPLATE = Path(__file__).resolve().parent.parent / "platform-frontend/lib/client-secrets/manifest-template.json"
 HOST = "STYRIMP_HOSTNAME"
 HTTPS = "STYRIMP_HTTPS_PORT"
 HTTP = "STYRIMP_HTTP_PORT"
@@ -108,17 +111,99 @@ def address(a):
     return "https://" + a[HOST] + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
 
 
+def callbacks(a, customer):
+    hosts = [a[HOST]] + [a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k) and (customer or k != CUSTOMER)]
+    if (any(not valid_dns(host) for host in hosts) or len(set(host.lower() for host in hosts)) != len(hosts)
+            or not re.fullmatch("[1-9][0-9]{0,4}", a[HTTPS]) or int(a[HTTPS]) > 65535):
+        raise Problem("Check the DNS names and HTTPS port. Use a different full name for each host.")
+    origins = [address(a)] + ["https://" + host for host in hosts[1:]]
+    path = "/api/customer-auth/callback/customer" if customer else "/api/auth/callback/azure-ad"
+    return [origin + path for origin in origins]
+
+
+def build_manifest(key, client_id, a):
+    app_id = client_id.strip().lower()
+    if not app_id or validate(key, app_id, {}) or app_id == str(uuid.UUID(int=0)):
+        raise Problem("Copy the Application (client) ID from Overview as a complete GUID with hyphens.")
+    template = json.loads(TEMPLATE.read_text())
+    manifest = {"appId": app_id}
+
+    def definition_id(value):
+        return str(uuid.uuid5(uuid.UUID(app_id), value))
+
+    customer = key == PORTAL
+    app = template["customer" if customer else "staff"]
+    scope = template["scope"]
+    scope_id = definition_id(scope["value"])
+    manifest["signInAudience"] = app["signInAudience"]
+    manifest["identifierUris"] = ["api://" + app_id]
+    api = manifest["api"] = {}
+    if customer:
+        api["requestedAccessTokenVersion"] = app["requestedAccessTokenVersion"]
+    api["oauth2PermissionScopes"] = [{"id": scope_id, **scope, **app["scope"]}]
+    manifest["optionalClaims"] = app["optionalClaims"]
+    if not customer:
+        manifest["appRoles"] = [{"id": definition_id(role["value"]), **role} for role in app["appRoles"]]
+    manifest["web"] = {"redirectUris": callbacks(a, customer)}
+    first = json.dumps(manifest, indent=2)
+    manifest["requiredResourceAccess"] = [
+        {"resourceAppId": template["graph"],
+         "resourceAccess": [{"id": item["id"], "type": item["type"]} for item in template["graphScopes"]]},
+        {"resourceAppId": app_id, "resourceAccess": [{"id": scope_id, "type": "Scope"}]},
+    ]
+    return [first, json.dumps(manifest, indent=2)]
+
+
+def print_manifests(a):
+    print("\nNew apps only. Pasting over an existing or shared app would drop its other settings.")
+    print("Use Check manifest and the manual steps in docs/APP-REGISTRATION.md for those apps.")
+    print("Register MSP as single tenant or Customer Portal as multitenant (work or school only).")
+    print("Leave Redirect URI empty. Create the Partner Center app in Partner Center, without a manifest.")
+    choices = {"1": CLIENT, "2": PORTAL}
+    while True:
+        try:
+            choice = input("Manifest: 1 MSP, 2 Customer Portal, Enter to finish: ").strip()
+            if not choice:
+                return
+            if choice not in choices:
+                print("Choose 1 or 2.")
+                continue
+            key = choices[choice]
+            while True:
+                client = input(FIELDS[key][0] + " from Overview (never a secret, Enter to skip): ").strip()
+                if not client:
+                    break
+                try:
+                    blocks = build_manifest(key, client, a)
+                    break
+                except Problem as error:
+                    print(error)
+            if not client:
+                continue
+            print("\nIn Entra > Manifest, check that appId matches. Replace all of the text with block 1 and save.")
+            print("Then do the same with block 2. If Entra refuses a save, reload and use the manual steps in the guide.")
+            print("\nBlock 1: sign-in, addresses and the scope")
+            print(blocks[0])
+            print("\nBlock 2: the same settings with the five delegated permissions")
+            print(blocks[1])
+            print("Review the five permissions before consent. Create the secret separately.")
+            if key == CLIENT:
+                print("Verify partner consent. Assign Partner.Admin to two directory members in Enterprise apps.")
+            else:
+                print("Each customer administrator reviews consent. Approve access and assign roles in STYRIMP.")
+        except EOFError:
+            return
+
+
 def redirects(a, prepare=False):
-    origins = [address(a)] + ["https://" + a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k)]
     if prepare:
         print("\nSTYRIMP - MSP  |  docs/APP-MSP.md")
         print("Staff must be partner directory members. Add acct to access tokens.")
     else:
         print("Web redirect URI for STYRIMP - MSP")
     # Staff never sign in on the customer host, so its address belongs only to the customer app.
-    for origin in origins:
-        if not a.get(CUSTOMER) or origin != "https://" + a[CUSTOMER]:
-            print(origin + "/api/auth/callback/azure-ad")
+    for uri in callbacks(a, False):
+        print(uri)
     if prepare:
         print("\nSTYRIMP - Partner Center  |  docs/APP-PARTNER-CENTER.md")
         print("Use App management in Partner Center. No redirect URI or delegated permission needed.")
@@ -127,8 +212,8 @@ def redirects(a, prepare=False):
     if prepare or (a.get(PORTAL) and a.get(PORTAL_SECRET)):
         if not prepare:
             print("STYRIMP - Customer Portal redirect URI", end=" ")
-        for origin in origins:
-            print(origin + "/api/customer-auth/callback/customer")
+        for uri in callbacks(a, True):
+            print(uri)
 
 
 def prepare(a, draft, advanced=False):
@@ -146,8 +231,9 @@ def prepare(a, draft, advanced=False):
             if choice.isdecimal() and len(choice) == 1 and 1 <= int(choice) <= len(keys):
                 ask(keys[int(choice) - 1], a, False, edit=True, draft=draft)
     guest.check_dns(a[HOST])
-    print("\nApp registrations — copy each exact HTTPS redirect URI into the matching app under Web.")
+    print("\nApp registrations — each HTTPS redirect URI goes under Web. New apps can use the manifests below.")
     redirects(a, prepare=True)
+    print_manifests(a)
     print("\nBring back the partner tenant ID and each app's client ID,")
     print("secret Value (Key in Partner Center) and expiry date (DD.MM.YYYY).")
     print("Keep the Value private. The Secret ID will not work.")
@@ -200,6 +286,11 @@ def check_names(chain, a):
                 raise Problem(f"Certificate does not cover {name}. Edit the DNS name or certificate.")
 
 
+def valid_dns(value):
+    return len(value) <= 253 and "." in value and not re.fullmatch(r"[0-9.]+", value) and all(
+        re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label) for label in value.split("."))
+
+
 def validate(key, value, a):
     if "'" in value or not value.isprintable():
         return "Remove single quotes and control characters."
@@ -215,9 +306,7 @@ def validate(key, value, a):
     if key in (HOST, EXTERNAL, CUSTOMER):
         if value.lower() in [a.get(k, "").lower() for k in (HOST, EXTERNAL, CUSTOMER) if k != key]:
             return "Use different names for the console, external address and customer portal."
-        if len(value) > 253 or re.fullmatch(r"[0-9.]+", value) or "." not in value or not all(
-                re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
-                for label in value.split(".")):
+        if not valid_dns(value):
             return "Enter a full DNS name without protocol, path or port."
         if key == CUSTOMER and not resolves(value):
             return "The customer name does not resolve. Check DNS and try again."

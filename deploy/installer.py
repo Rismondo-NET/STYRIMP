@@ -947,7 +947,7 @@ def main():
     parser = argparse.ArgumentParser(prog=f"deploy/{operation}.sh")
     if operation == "install":
         parser.add_argument("--check", action="store_true", help="read-only guest checks")
-        parser.add_argument("--prepare", action="store_true", help="check the guest and print app registration addresses")
+        parser.add_argument("--prepare", action="store_true", help="check the guest and print addresses and manifests for new apps")
         parser.add_argument("--advanced", action="store_true", help="include optional questions and allow custom ports")
         parser.add_argument("--config", type=Path, help="restricted KEY=value answers file")
         mode = parser.add_mutually_exclusive_group()

@@ -13,17 +13,11 @@ STYRIMP uses three app registrations in your partner directory. Two are required
 | **STYRIMP - Partner Center** | Reads customers, licenses, subscriptions, Azure entitlements and devices. With one additional permission it can read Azure usage and Microsoft invoice lines | Always | New customers cannot be checked and syncs stop. Sign-in keeps working | [Set up STYRIMP - Partner Center](APP-PARTNER-CENTER.md) |
 | **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Required for customer sign-in | Organisation sign-in stops. Staff continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
 
-The names are suggestions for Entra. An app that already exists keeps its name, its IDs and its assignments. STYRIMP finds an app by its client ID, never by its name. Older guides and installations call the first two the sign-in app and the Partner Center (integration) app, and the third the customer app.
+Names are suggestions. Register each app with a different client ID in the same partner directory.
 
 ## Which apps you need
 
-| You want | Apps |
-| --- | --- |
-| Staff only | STYRIMP - MSP and STYRIMP - Partner Center |
-| Customer sign-in through their organisation | All three |
-| [Azure usage](AZURE-COSTS.md) or [Microsoft invoice import](PARTNER-INVOICES.md) | STYRIMP - Partner Center with the Microsoft Graph application permission `PartnerBilling.Read.All` |
-
-Each app has its own client ID. Create all three in the same partner directory. STYRIMP compares tenant IDs to recognise your staff, and it refuses a Customer Portal client ID that equals one of the other two.
+Staff need MSP and Partner Center. Add Customer Portal for customer access. Only [Azure usage](AZURE-COSTS.md) and [Microsoft invoice import](PARTNER-INVOICES.md) require the optional Partner Center billing permission.
 
 ## Sign-in requirements
 
@@ -36,18 +30,22 @@ Guests cannot sign in. Both sign-in apps need the `acct` access token claim to i
 
 ## First installation or later
 
-**First installation**
+1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name. Add `--advanced` for custom ports or more host names.
+2. Register [MSP](APP-MSP.md) and use the [new app manifests](#new-app-manifests). Create [Partner Center](APP-PARTNER-CENTER.md) through App management. Keep the tenant ID, client IDs, secret Value, key and expiry dates safe.
+3. Run `sudo ./deploy/install.sh` with the saved addresses. Use `--advanced` to enter expiry dates now.
+4. Add [Customer Portal](APP-CUSTOMER-PORTAL.md) when needed. No restart is required.
 
-1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name. Add `--advanced` for custom ports or more host names. Keep the printed sheet. Repeat the command to correct an address.
-2. Set up [STYRIMP - MSP](APP-MSP.md). Copy the Web addresses under its name on the sheet. Keep the tenant ID, client ID, secret **Value** and expiry date safe. The Secret ID will not work.
-3. Set up [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Note the client ID, key and expiry date.
-4. Run `sudo ./deploy/install.sh` and keep the addresses with Enter. It asks for both apps. Add `--advanced` to record expiry dates now. You may skip a date. STYRIMP then shows "Record the expiry date" until you enter it.
+## New app manifests
 
-**Adding customer sign-in later.** STYRIMP keeps running while you do this:
+**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](#check-a-manifest) and the [staged steps](#clean-up-an-existing-app) with its owner.
 
-1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) in Entra.
-2. Save it in STYRIMP. No installer run and no restart are needed.
-3. Turn on sign-in for one customer, send the consent link to their administrator, and approve the first person.
+Register the app first. Choose it in `--prepare` or **Settings > App registrations > Show setup**. Enter the Application (client) ID from **Overview**. Generating the JSON is local. The Partner Center app has no manifest here: [App management](APP-PARTNER-CENTER.md) creates it.
+
+For MSP or Customer Portal, open **Manifest** and check the read-only `appId` matches. Use **Copy manifest 1**, paste and save to expose the scope and configure sign-in. Then save **Copy manifest 2** in the same app. It repeats the first settings and lists exactly five delegated permissions, replacing the default list. Review the saved file. Consent, assignments and credentials remain separate.
+
+**Microsoft documents** the [editor, Web addresses, roles and permission list](https://learn.microsoft.com/entra/identity-platform/reference-microsoft-graph-app-manifest), [optional claims](https://learn.microsoft.com/entra/identity-platform/optional-claims) and [API token version](https://learn.microsoft.com/graph/api/resources/apiapplication). [Expose the API](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis) before [requesting its scope](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-access-web-apis). No client is pre-authorised.
+
+**Not tested against a live directory.** Microsoft does not say whether one save accepts a new scope together with its own permission, so there are two. If Entra refuses one, reload, keep the existing IDs and finish manually for [MSP](APP-MSP.md#manual-setup) or [Customer Portal](APP-CUSTOMER-PORTAL.md#manual-setup).
 
 ## Where to click
 
@@ -117,17 +115,14 @@ Use **Replace secret** for a new secret on the same app. To change the client ID
 
 ## Check a manifest
 
-In **Settings > App registrations**, choose **Show setup** on an app to copy the values for this installation. Copy the HTTPS Web addresses for each app, including the console port. Only Customer Portal uses the customer-only host. Check missing host names in **Settings > General**. For Partner Center, keep the web app created by **App management** and its account type.
-
-1. Open **Entra ID > App registrations**, select the app by client ID and choose **Manifest**. Download the Microsoft Graph JSON. For an older Azure AD Graph file, download a fresh copy.
-2. On the matching STYRIMP card choose **Check manifest**. Paste the JSON or choose the file (up to 1 MiB). The browser checks it immediately without sending or storing it. Credential fields do not appear in results. Close the dialog to clear the comparison.
-3. Read the headline, for example "Nothing in this manifest blocks sign-in · 4 recommendations", then the groups in this order. The check lists only the groups that apply:
-   - **Blocks sign-in** (**Blocks access** for Partner Center). Settings that make sign-in fail: a wrong app ID or account type (personal accounts together with work or school accounts do not support the `acct` claim), a missing or inexact callback address, `access_as_user` missing, disabled or duplicated, a wrong Application ID URI, a wrong token version where STYRIMP requires one, claims the customer app is refused without, a missing `Partner.Admin` role, staff roles that cannot be assigned to people (if neither role can be, nobody can sign in), or an MSP groups claim that emits roles. Fix these first. This is the only group in red.
-   - **Staff check**, MSP only. The `acct` claim on the access token, missing or listed twice. In this version STYRIMP refuses staff sign-in without it. The result shows the Entra steps. Sign out and sign in again afterwards. The customer app needs `acct` too: there it is under **Blocks sign-in**.
-   - **Review before customers consent**, customer app only. Check extra permissions with the owner before sharing the link. Customer administrators see the configured request in their own directory.
-   - **Recommended**. Review additional addresses, implicit grant, public client flows, consent settings, missing delegated entries, unused permissions and retired roles. A disabled `Partner.Admin` role may still have assignments. For Partner Center, sign-in settings and an exposed API may come from **App management**. A wrong `PartnerBilling.Read.All` type affects only Azure usage and invoice import. Follow [Clean up an existing app](#clean-up-an-existing-app) before changing settings.
-   - **Incomplete check** or **… not checked**. Without the console's callback addresses, or without a saved client ID, the check cannot compare everything. A finding that depends on consent (`access_as_user` not in the delegated list) or on assignments (a disabled `Partner.Admin`) cannot be settled from a manifest. The headline then says what was not checked, for example "consent not checked", and never promises that sign-in works. Without a saved client ID for the customer app, customer sign-in stays off until the app is saved.
-   An additional address never replaces a required callback. A missing callback always stays under **Blocks sign-in**, also when a similar address is listed. **Matches** covers only the listed settings. If the customer app has no saved ID yet, compare the ID yourself with **Overview**.
+1. In **Entra ID > App registrations**, select the app by client ID and download its Microsoft Graph JSON from **Manifest**. Use a fresh download after the last save.
+2. In **Settings > App registrations**, choose **Check manifest** on the matching card. Paste the JSON or choose a file up to 1 MiB. The browser checks it locally without storing it. Credential fields stay out of results. Close to clear the comparison.
+3. Read the groups that apply.
+   - **Blocks sign-in** or **Blocks access**. Fix these first. Each Web callback must match exactly, including the port. Only Customer Portal uses the customer-only host.
+   - **Staff check**. MSP needs exactly one `acct` access token claim. Correct it and sign in again. Customer Portal reports this under **Blocks sign-in**.
+   - **Review before customers consent**. Review extra permissions with the owner before sharing any link.
+   - **Recommended**. Review extra settings, missing delegated entries and retired roles with the owner. App management may have added settings. An incorrect billing permission affects only usage and invoice imports.
+   - **Incomplete check** or **… not checked**. Compare missing IDs with **Overview** and hosts with **Settings > General**. If the customer app has no saved ID, sign-in remains off. Verify consent and assignments separately.
 4. **Check separately** covers facts outside the manifest. Verify the directory, consent, assignments, key expiry and actual sign-in or sync with the app’s guide. The check compares configuration and cannot verify access.
 
 Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft.com/entra/identity-platform/reference-microsoft-graph-app-manifest), the [older Azure AD Graph fields](https://learn.microsoft.com/entra/identity-platform/azure-active-directory-graph-app-manifest-deprecation) and [Graph permission IDs](https://learn.microsoft.com/graph/permissions-reference).
