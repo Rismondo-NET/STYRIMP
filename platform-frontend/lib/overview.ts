@@ -138,15 +138,16 @@ export function buildOverview(input: OverviewInput): Overview {
   const planSuspended = !plan && suspended.some(isAzurePlanSubscription)
   const suspendedSeated = suspended.filter((item) => !isAzurePlanSubscription(item)).length
 
-  const sync = input.licenseSync
+  const inactive = Boolean(input.customerStatus) && status(input.customerStatus) !== "active"
+  // An unknown module list hides nothing.
+  const sync = input.licenseSync && { ...input.licenseSync, syncPaused: inactive || (!input.licensesEnabled && !input.moduleError) }
   const syncedAt = sync?.licensesLastSyncSuccessAt
   const syncOff = sync?.licensesSyncEnabled === false
   const neverSynced = Boolean(all && !all.length && !syncedAt)
   // Figures are only in order when the last sync worked and the next one will run.
-  const current = Boolean(syncedAt) && !syncOff && !staleSync(sync, input.readAt) && status(sync?.licensesLastSyncStatus) === "success"
+  const current = Boolean(syncedAt) && !syncOff && !sync?.syncPaused && !staleSync(sync, input.readAt) && status(sync?.licensesLastSyncStatus) === "success"
 
   // The API answers no requests for an inactive customer.
-  const inactive = Boolean(input.customerStatus) && status(input.customerStatus) !== "active"
   const requestsEnabled = !inactive && (licensesEnabled || Boolean(azureEnabled))
   const partnerAdmin = partner && Boolean(input.partnerAdmin)
   const orders = links.orders

@@ -131,6 +131,8 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       setWorking(null)
       // The top bar and the other pages show these values too.
       if (!preview && name !== "modules" && name !== "refresh") startRefresh(() => router.refresh())
+      // The bell reads its own summary. A sync or a switch can end an alert.
+      if (!preview) window.dispatchEvent(new Event("requests-changed"))
     }
   }
 
