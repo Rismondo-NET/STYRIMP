@@ -1,7 +1,7 @@
 "use client"
 
 import InventoryUpdate from "@/components/InventoryUpdate"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AutopilotOperations, MoveDevicesDialog } from "@/components/AutopilotOperations"
 import Modal from "@/components/ui/modal"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -10,7 +10,7 @@ import { DeviceExport, DeviceInventory, useDeviceInventory } from "@/components/
 import { keepInAddress } from "@/lib/address"
 import { useBusy } from "@/lib/busy"
 import { Skeleton } from "@/components/ui/skeleton"
-import { PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, CheckCircle2, ClipboardList, FileSpreadsheet, Layers, Trash2, Upload, type LucideIcon } from "lucide-react"
+import { PlusCircle, RefreshCw, TriangleAlert, ArrowLeftRight, Layers, Trash2, type LucideIcon } from "lucide-react"
 import type {
   ApiErrorResponse,
   AutopilotCapabilitiesResponse,
@@ -19,18 +19,19 @@ import type {
   AutopilotDeviceGroupsResponse,
   AutopilotRenameDeviceGroupPreflightResponse,
   AutopilotDevicesResponse,
-  AutopilotTrackedWriteResponse,
   AutopilotDeviceGroupTransitionResponse,
 } from "@/types/autopilot"
 import { formatDateTime } from "@/lib/datetime"
-import { notConfirmed, removeDevices, unknownRemoval, unknownWrite, uploadFailures } from "@/lib/autopilot-operations"
+import { removeDevices, unknownRemoval, unknownWrite } from "@/lib/autopilot-operations"
 import { canChangeDevices } from "@/lib/navigation"
-import { buildSingleDeviceCsv, SINGLE_DEVICE_CSV_HEADER, type SingleDeviceForm as SingleDeviceFormState, type SingleDeviceIdentityMode } from "@/lib/single-device"
+import { DeviceGroups } from "@/components/devices/DeviceGroups"
+import { Registration, NEW_GROUP, type Launcher } from "@/components/devices/Registration"
 import { AutopilotDataRequests, collectAutopilotDevicePages } from "@/lib/autopilot-data"
 import type { MeResponse } from "@/types/modules"
 
 type AutopilotDevicesPageProps = {
   mode: "customer" | "admin"
+  customerName?: string
   me: MeResponse
   request?: typeof fetch
   customerId: string
@@ -42,11 +43,6 @@ type ActionNotice = {
   message: string
   details?: string[]
 }
-
-type AddDeviceEntryMode = "single" | "csv"
-
-// Never sent as an ID: it selects the name field in the upload dialog.
-const NEW_GROUP = "//new"
 
 function buildRenameNotice(result: AutopilotDeviceGroupTransitionResponse): ActionNotice {
   const tone = result.failedCount === 0 ? "success" : result.succeededCount > 0 || result.skippedCount > 0 ? "info" : "error"
@@ -80,98 +76,8 @@ function buildRenameNotice(result: AutopilotDeviceGroupTransitionResponse): Acti
   }
 }
 
-const CSV_HELP_TEXT = "Each row must use a supported Partner Center identity mode. For serial/manufacturer/model registration, manufacturer and model must match OEM or Partner Center values exactly. Friendly marketing names may fail."
-const AUTOPILOT_TEMPLATE_URL = "/api/v1/devices/autopilot/template"
-const MAX_UPLOAD_FILE_SIZE_BYTES = 10 * 1024 * 1024
 function normalizeText(value: string | null | undefined) {
   return (value || "").trim().toLowerCase()
-}
-
-function formatFileSize(bytes: number) {
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-
-  if (bytes >= 1024) {
-    return `${Math.ceil(bytes / 1024)} KB`
-  }
-
-  return `${bytes} B`
-}
-
-function validateCsvFile(file: File | null) {
-  if (!file) {
-    return null
-  }
-
-  if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
-    return "CSV uploads are limited to 10 MB. Split the file and try again."
-  }
-
-  const lowerName = file.name.toLowerCase()
-  const isCsv = lowerName.endsWith(".csv") || file.type === "text/csv" || file.type === "application/vnd.ms-excel" || file.type === ""
-  if (!isCsv) {
-    return "Choose a CSV file using the Autopilot template."
-  }
-
-  return null
-}
-
-function createEmptySingleDeviceForm(): SingleDeviceFormState {
-  return {
-    serialNumber: "",
-    windowsProductId: "",
-    hardwareHash: "",
-    manufacturer: "",
-    model: "",
-  }
-}
-
-function trimSingleDeviceForm(input: SingleDeviceFormState): SingleDeviceFormState {
-  return {
-    serialNumber: input.serialNumber.trim(),
-    windowsProductId: input.windowsProductId.trim(),
-    hardwareHash: input.hardwareHash.trim(),
-    manufacturer: input.manufacturer.trim(),
-    model: input.model.trim(),
-  }
-}
-
-function validateSingleDeviceForm(input: SingleDeviceFormState, mode: SingleDeviceIdentityMode) {
-  const trimmed = trimSingleDeviceForm(input)
-
-  if (mode === "hardwareHash") {
-    return trimmed.hardwareHash ? null : "Hardware hash is required for this identity mode."
-  }
-
-  if (mode === "windowsProductId") {
-    return trimmed.windowsProductId ? null : "Windows product ID is required for this identity mode."
-  }
-
-  if (trimmed.serialNumber && trimmed.manufacturer && trimmed.model) {
-    return null
-  }
-
-  return "To identify a device by serial number, include the serial number, manufacturer and model."
-}
-
-
-
-function isSingleDeviceModeReady(mode: SingleDeviceIdentityMode, input: SingleDeviceFormState) {
-  const trimmed = trimSingleDeviceForm(input)
-
-  switch (mode) {
-    case "hardwareHash":
-      return trimmed.hardwareHash.length > 0
-    case "windowsProductId":
-      return trimmed.windowsProductId.length > 0
-    case "serial":
-      return trimmed.serialNumber.length > 0 && trimmed.manufacturer.length > 0 && trimmed.model.length > 0
-  }
-}
-
-function createSingleDeviceCsvFile(input: SingleDeviceFormState, mode: SingleDeviceIdentityMode) {
-  return new File([buildSingleDeviceCsv(input, mode)], "single-autopilot-device.csv", { type: "text/csv;charset=utf-8" })
 }
 
 async function readJson<T>(response: Response): Promise<T | null> {
@@ -236,14 +142,10 @@ function createInlineIcon(Icon: LucideIcon) {
   }
 }
 
-const UploadIcon = createInlineIcon(Upload)
 const DeviceGroupIcon = createInlineIcon(Layers)
 const MoveIcon = createInlineIcon(ArrowLeftRight)
 const TrashIcon = createInlineIcon(Trash2)
-const FormIcon = createInlineIcon(ClipboardList)
-const CsvIcon = createInlineIcon(FileSpreadsheet)
-
-export default function AutopilotDevicesPage({ mode, me, customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
+export default function AutopilotDevicesPage({ mode, me, customerName, customerId: selectedCustomerId, request: requestData = fetch }: AutopilotDevicesPageProps) {
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const [dataRequests] = useState(() => new AutopilotDataRequests())
@@ -263,25 +165,19 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
     return tab === "groups" || (tab === "operations" && canChangeDevices(me.roles)) ? tab : "devices"
   })
   const [actionNotice, setActionNotice] = useState<ActionNotice | null>(null)
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const registration = useRef<Launcher>(null)
+  const [savedDraft, setSavedDraft] = useState({ owner: "", label: "" })
+  const owner = selectedCustomerId + ":" + me.userId
+  const draft = savedDraft.owner === owner ? savedDraft.label : ""
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
   const [isMoveModalOpen, setIsMoveModalOpen] = useState(false)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
-  const [addDeviceGroupId, setAddDeviceGroupId] = useState("")
-  const [createDeviceGroupName, setCreateDeviceGroupName] = useState("")
   const [operationId, setOperationId] = useState("")
   const [renameDeviceGroupId, setRenameDeviceGroupId] = useState("")
   const [renameSourceDeviceGroup, setRenameSourceDeviceGroup] = useState<AutopilotDeviceGroup | null>(null)
   const [renamePreflight, setRenamePreflight] = useState<AutopilotRenameDeviceGroupPreflightResponse | null>(null)
   const [isCheckingRenamePreflight, setIsCheckingRenamePreflight] = useState(false)
-  const [addEntryMode, setAddEntryMode] = useState<AddDeviceEntryMode>("single")
-  const [addFile, setAddFile] = useState<File | null>(null)
-  const [addModalError, setAddModalError] = useState<string | null>(null)
-  const [singleDeviceIdentityMode, setSingleDeviceIdentityMode] = useState<SingleDeviceIdentityMode>("hardwareHash")
-  const [singleDeviceForm, setSingleDeviceForm] = useState<SingleDeviceFormState>(createEmptySingleDeviceForm)
-  const [addTouchedFields, setAddTouchedFields] = useState<Partial<Record<keyof SingleDeviceFormState, boolean>>>({})
   const [refreshRequired, setRefreshRequired] = useState(false)
-  const [isSubmittingAdd, setIsSubmittingAdd] = useState(false)
   const [isSubmittingRemove, setIsSubmittingRemove] = useState(false)
   const [isSubmittingRename, setIsSubmittingRename] = useState(false)
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -290,23 +186,6 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
     () => [...deviceGroups].sort((left, right) => left.deviceGroupName.localeCompare(right.deviceGroupName)),
     [deviceGroups],
   )
-
-  const createDeviceGroupNameTrimmed = createDeviceGroupName.trim()
-  const createDeviceGroupAlreadyExists = useMemo(
-    () =>
-      createDeviceGroupNameTrimmed.length > 0 &&
-      sortedDeviceGroups.some(
-        (group) =>
-          normalizeText(group.deviceGroupId) === normalizeText(createDeviceGroupNameTrimmed) ||
-          normalizeText(group.deviceGroupName) === normalizeText(createDeviceGroupNameTrimmed),
-      ),
-    [createDeviceGroupNameTrimmed, sortedDeviceGroups],
-  )
-
-  const isNewGroup = addDeviceGroupId === NEW_GROUP
-  const uploadGroupReady = isNewGroup ? createDeviceGroupNameTrimmed.length > 0 && !createDeviceGroupAlreadyExists : Boolean(addDeviceGroupId)
-
-  const singleDeviceModeReady = isSingleDeviceModeReady(singleDeviceIdentityMode, singleDeviceForm)
 
   const selectedDevices = useMemo(
     () => devices.filter((device) => selectedIdSet.has(device.id)),
@@ -480,102 +359,6 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
     void loadRenamePreflight(deviceGroup)
   }
 
-  function resetAddDevicesModal() {
-    setIsAddModalOpen(false)
-    setAddEntryMode("single")
-    setSingleDeviceIdentityMode("hardwareHash")
-    setAddFile(null)
-    setAddModalError(null)
-    setSingleDeviceForm(createEmptySingleDeviceForm())
-    setAddTouchedFields({})
-  }
-
-  async function handleAddDevicesSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-
-    if (isSubmittingAdd || refreshRequired || !selectedCustomerId || !uploadGroupReady) {
-      return
-    }
-
-    let uploadFile = addFile
-
-    if (addEntryMode === "single") {
-      const validationError = validateSingleDeviceForm(singleDeviceForm, singleDeviceIdentityMode)
-      if (validationError) {
-        setAddModalError(validationError)
-        return
-      }
-
-      uploadFile = createSingleDeviceCsvFile(singleDeviceForm, singleDeviceIdentityMode)
-    }
-
-    if (!uploadFile) {
-      setAddModalError("Please choose a CSV file to upload.")
-      return
-    }
-
-    const fileValidationError = validateCsvFile(uploadFile)
-    if (fileValidationError) {
-      setAddModalError(fileValidationError)
-      return
-    }
-
-    setIsSubmittingAdd(true)
-    setActionNotice(null)
-    setAddModalError(null)
-
-    try {
-      const formData = new FormData()
-      formData.set("file", uploadFile)
-      if (isNewGroup) {
-        formData.set("deviceGroupId", createDeviceGroupNameTrimmed)
-        formData.set("deviceGroupName", createDeviceGroupNameTrimmed)
-      }
-
-      const response = await requestData(
-        `${buildBasePath(mode, selectedCustomerId)}/device-groups${isNewGroup ? "" : `/${encodeURIComponent(addDeviceGroupId)}/devices/upload`}`,
-        {
-          method: "POST",
-          body: formData,
-        },
-      )
-
-      const payload = await readJson<AutopilotTrackedWriteResponse | ApiErrorResponse>(response)
-
-      if (!payload || notConfirmed(response.status, payload)) throw new Error()
-      if (!response.ok) {
-        const message = getApiErrorMessage(payload, isNewGroup ? "Could not create the Device Group right now. Please try again." : "Could not add devices right now. Please try again.")
-        setAddModalError(message)
-        const details = uploadFailures((payload as ApiErrorResponse).error?.details)
-        setActionNotice({ tone: "error", title: isNewGroup ? "Create Device Group failed" : "Add devices failed", message, details })
-        return
-      }
-
-      const result = payload as AutopilotTrackedWriteResponse
-      if (!result.operationId && !["accepted", "success", "completed"].includes(result.status)) throw new Error()
-      if (result.operationId) showOperation(result.operationId, false)
-      else setActionNotice({
-        tone: result.status === "accepted" ? "info" : "success",
-        title: result.status === "accepted" ? "Request accepted" : isNewGroup ? "Device Group created" : addEntryMode === "single" ? "Device submitted" : "Devices submitted",
-        message: result.message || "Partner Center accepted the request.",
-        details: [
-          `Device Group: ${result.deviceGroupName || result.deviceGroupId}`,
-          `Requested devices: ${result.requestedCount}`,
-          `Status: ${result.status}`,
-        ],
-      })
-
-      resetAddDevicesModal()
-      await refreshCurrentCustomer()
-    } catch {
-      setRefreshRequired(true)
-      resetAddDevicesModal()
-      setActionNotice({ tone: "error", title: "Upload not confirmed", message: unknownWrite })
-    } finally {
-      setIsSubmittingAdd(false)
-    }
-  }
-
   function showOperation(id: string, clearSelection = true) {
     setActionNotice(null)
     setIsMoveModalOpen(false)
@@ -675,7 +458,7 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
   const assignedCount = devices.filter((device) => device.profileId || device.policyId).length
 
   // While the next customer loads, this page still belongs to the previous one.
-  useBusy(isSubmittingAdd || isSubmittingRemove || isSubmittingRename)
+  useBusy(isSubmittingRemove || isSubmittingRename)
   const canUseOperations = canChangeDevices(me.roles)
   const canWriteDevices = canUseOperations && !refreshRequired && !isRefreshing
   const canStartUpload = canWriteDevices && (sortedDeviceGroups.length > 0 || Boolean(capabilities?.canCreateDeviceGroup && !error && !isLoading))
@@ -687,27 +470,13 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
     keepInAddress({ tab: view === "devices" ? "" : view })
   }
 
-  function openUpload(entryMode: AddDeviceEntryMode, groupId = sortedDeviceGroups[0]?.deviceGroupId || (capabilities?.canCreateDeviceGroup ? NEW_GROUP : "")) {
-    setCreateDeviceGroupName("")
-    setAddDeviceGroupId(groupId)
-    setAddEntryMode(entryMode)
-    setSingleDeviceIdentityMode("hardwareHash")
-    setSingleDeviceForm(createEmptySingleDeviceForm())
-    setAddTouchedFields({})
-    setAddFile(null)
-    setAddModalError(null)
-    setIsAddModalOpen(true)
-  }
-
   useEffect(() => {
     if (searchParams.get("upload") !== "single" || isLoading) return
     // A partner link has to name the customer that receives the device.
     if (mode === "admin" && !searchParams.get("customerId")) return
     if (!canWriteDevices || !capabilities?.canUploadToExistingDeviceGroup || !sortedDeviceGroups.length) return
     const frame = window.requestAnimationFrame(() => {
-      setAddDeviceGroupId(sortedDeviceGroups[0].deviceGroupId)
-      setAddEntryMode("single")
-      setIsAddModalOpen(true)
+      registration.current?.open()
       // The request is used up, so the same link works again after the form was closed.
       const rest = new URLSearchParams(searchParams)
       rest.delete("upload")
@@ -730,8 +499,10 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
           <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>
-          {canUseOperations && capabilities?.canUploadToExistingDeviceGroup ? <><Button variant="outline" onClick={() => openUpload("single")} disabled={!canStartUpload}><PlusCircle aria-hidden="true" />Register device</Button>
-          <Button onClick={() => openUpload("csv")} disabled={!canStartUpload}><UploadIcon />Upload CSV</Button></> : null}
+          {canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
+            <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
+              <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
+            </Button> : null}
         </div>
       </header>
       {capabilities && !capabilities.canUploadToExistingDeviceGroup && !capabilities.canCreateDeviceGroup && !capabilities.canRemoveDevices ? <p className="notice-banner notice-banner-info" role="status">Registering and removing devices is turned off in this installation. Devices can only be viewed.</p> : null}
@@ -773,129 +544,24 @@ export default function AutopilotDevicesPage({ mode, me, customerId: selectedCus
               </> : null}
             </>} />}
       </div> : <div id="autopilot-panel-groups" className="autopilot-groups-region" role="tabpanel" aria-labelledby="autopilot-tab-groups">
-        <div className="autopilot-groups-heading">{canUseOperations && capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => openUpload("csv", NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create Device Group</Button> : null}</div>
+        <div className="autopilot-groups-heading">{canUseOperations && capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => registration.current?.open(NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create device group</Button> : null}</div>
         {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing}>Retry Device Groups</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
-          <div className="table-wrap"><table className="ui-table" aria-label="Device Groups"><thead><tr><th scope="col">Device Group</th><th scope="col">Devices</th><th scope="col">Created</th>{canUseOperations && <th scope="col">Actions</th>}</tr></thead><tbody>{sortedDeviceGroups.map((group) => <tr key={group.deviceGroupId}><td><span className="autopilot-group-tag" title={group.deviceGroupId}>{group.deviceGroupName}</span><div className="table-secondary-text detail-mono">{group.deviceGroupId}</div></td><td>{group.deviceCount}</td><td>{formatDateTime(group.createdAt)}</td>{canUseOperations && <td><div className="autopilot-group-actions">{capabilities?.canUploadToExistingDeviceGroup ? <Button variant="outline" size="sm" onClick={() => openUpload("single", group.deviceGroupId)} disabled={!canWriteDevices}>Quick upload</Button> : null}{capabilities?.canRenameDeviceGroup ? <Button variant="ghost" size="sm" onClick={() => openRenameModal(group)} disabled title="Renaming device groups is not enabled in this release.">Rename group</Button> : null}</div></td>}</tr>)}</tbody></table></div>}
+          <DeviceGroups userId={me.userId} groups={sortedDeviceGroups} actions={canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canRenameDeviceGroup) ?
+            group => <div className="autopilot-group-actions">
+              {capabilities.canUploadToExistingDeviceGroup && <Button variant="outline" size="sm" onClick={() => registration.current?.open(group.deviceGroupId)} disabled={!canWriteDevices}>Add devices</Button>}
+              {capabilities.canRenameDeviceGroup && <Button variant="ghost" size="sm" onClick={() => openRenameModal(group)} disabled title="Renaming device groups is not enabled in this release.">Rename group</Button>}
+            </div> : undefined} />}
         {devicesError ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesError}</p></div> : null}
       </div>}
 
-      {isAddModalOpen ? (
-        <Modal
-          title={isNewGroup ? "Create Device Group" : addEntryMode === "single" ? "Quick upload" : "Upload CSV"}
-          isBusy={isSubmittingAdd}
-          dismissible
-          // A dropped file fires no input event, so the state reports it. Otherwise the input events decide.
-          dirty={Boolean(addFile || createDeviceGroupName.trim() || Object.values(singleDeviceForm).some(value => value.trim())) || undefined}
-          description={isNewGroup ? "Partner Center creates the Device Group together with its first device." : "Add devices to a Partner Center Device Group."}
-          onClose={resetAddDevicesModal}
-          className="autopilot-modal-card quick-upload-dialog"
-          footer={<>
-            <p id="add-device-disabled-reason" className="field-helper-text" aria-live="polite">
-              {isSubmittingAdd ? "Submitting devices to Partner Center..." : isNewGroup && createDeviceGroupAlreadyExists ? "Choose another name to continue." : !uploadGroupReady ? isNewGroup ? "Enter a name for the Device Group to continue." : "Select a Device Group to continue." : addEntryMode === "csv" && !addFile ? "Choose a CSV file to continue." : addEntryMode === "single" && !singleDeviceModeReady ? singleDeviceIdentityMode === "serial" ? "Enter the serial number, manufacturer and model to continue." : singleDeviceIdentityMode === "hardwareHash" ? "Paste a hardware hash to continue." : "Enter a Windows product ID to continue." : ""}
-            </p>
-            <Button variant="ghost" onClick={resetAddDevicesModal} disabled={isSubmittingAdd}>Cancel</Button>
-            <Button form="add-devices-form" type="submit" aria-describedby="add-device-disabled-reason"
-              disabled={isSubmittingAdd || !uploadGroupReady || (addEntryMode === "csv" && !addFile) || (addEntryMode === "single" && !singleDeviceModeReady)}>
-              {isSubmittingAdd ? "Submitting devices..." : isNewGroup ? "Create Device Group" : addEntryMode === "single" ? "Add device" : "Upload devices"}
-            </Button>
-          </>}
-        >
-          <form id="add-devices-form" className="modal-form" onSubmit={(event) => void handleAddDevicesSubmit(event)}>
-            <label>
-              <span className="field-label">Device Group</span>
-              <select id="add-device-group" className="ui-input" value={addDeviceGroupId} onChange={(event) => { setAddDeviceGroupId(event.target.value); setAddModalError(null) }} required disabled={isSubmittingAdd}>
-                <option value="">Select a Device Group</option>
-                {sortedDeviceGroups.map((group) => <option key={group.deviceGroupId} value={group.deviceGroupId}>{group.deviceGroupName}</option>)}
-                {canUseOperations && capabilities?.canCreateDeviceGroup ? <option value={NEW_GROUP}>New Device Group...</option> : null}
-              </select>
-            </label>
-            {isNewGroup ? <div>
-              <label className="field-label" htmlFor="create-device-group-name">Device Group name</label>
-              <input id="create-device-group-name" className="ui-input" value={createDeviceGroupName} required autoComplete="off" disabled={isSubmittingAdd}
-                placeholder="Enter a Device Group name" aria-invalid={createDeviceGroupAlreadyExists}
-                aria-describedby={createDeviceGroupAlreadyExists ? "create-device-group-exists" : undefined}
-                onChange={(event) => { setCreateDeviceGroupName(event.target.value); setAddModalError(null) }} />
-              {createDeviceGroupAlreadyExists ? <p id="create-device-group-exists" className="field-error-text" role="alert">This Device Group already exists. Select it in the list above.</p> : null}
-            </div> : null}
-            <div>
-              <span id="add-device-method-label" className="field-label">Add</span>
-              <div className="segmented-control" role="group" aria-labelledby="add-device-method-label">
-                {(["single", "csv"] as const).map((entryMode) => <button key={entryMode} type="button" aria-pressed={addEntryMode === entryMode}
-                  className={`segmented-control-button${addEntryMode === entryMode ? " is-active" : ""}`} disabled={isSubmittingAdd}
-                  onClick={() => { setAddEntryMode(entryMode); setAddModalError(null) }}>
-                  {entryMode === "single" ? <FormIcon /> : <UploadIcon />}
-                  {entryMode === "single" ? "Single device" : "CSV file"}
-                </button>)}
-              </div>
-            </div>
-            {addEntryMode === "single" ? <div className="single-device-manual-form">
-              <fieldset className="quick-upload-identity">
-                <legend className="field-label">Identify the device by</legend>
-                {([
-                  { key: "hardwareHash", title: "Hardware hash", hint: "Use the full hash collected from the device." },
-                  { key: "windowsProductId", title: "Windows product ID", hint: "Use the trusted Windows product ID." },
-                  { key: "serial", title: "Serial number, manufacturer and model", hint: "Use the exact OEM values for all three fields." },
-                ] as const).map((option) => <label key={option.key} className={singleDeviceIdentityMode === option.key ? "quick-upload-radio is-active" : "quick-upload-radio"}>
-                  <input type="radio" name="device-identity" value={option.key} checked={singleDeviceIdentityMode === option.key} disabled={isSubmittingAdd}
-                    aria-describedby={`identity-hint-${option.key}`} onChange={() => { setSingleDeviceIdentityMode(option.key); setAddTouchedFields({}); setAddModalError(null) }} />
-                  <span><span>{option.title}</span><span id={`identity-hint-${option.key}`} className="field-helper-text">{option.hint}</span></span>
-                </label>)}
-              </fieldset>
-              <div className="quick-upload-fields">
-                {(singleDeviceIdentityMode === "hardwareHash" ? ["hardwareHash"] : singleDeviceIdentityMode === "windowsProductId" ? ["windowsProductId"] : ["serialNumber", "manufacturer", "model"]).map((name) => {
-                  const key = name as keyof SingleDeviceFormState
-                  const labels = { hardwareHash: "Hardware hash", windowsProductId: "Windows product ID", serialNumber: "Serial number", manufacturer: "Manufacturer", model: "Model" }
-                  const placeholders = { hardwareHash: "Paste the full hardware hash", windowsProductId: "Enter the Windows product ID", serialNumber: "Enter the device serial number", manufacturer: "Enter the exact OEM manufacturer", model: "Enter the exact OEM model" }
-                  const fieldError = addTouchedFields[key] && !singleDeviceForm[key].trim() ? `${labels[key]} is required. ${placeholders[key]}.` : null
-                  const props = {
-                    id: `single-device-${key}`, value: singleDeviceForm[key], disabled: isSubmittingAdd,
-                    placeholder: placeholders[key], "aria-invalid": Boolean(fieldError), "aria-describedby": fieldError ? `single-device-${key}-error` : undefined,
-                    onBlur: () => setAddTouchedFields((current) => ({ ...current, [key]: true })),
-                    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setSingleDeviceForm((current) => ({ ...current, [key]: event.target.value })); setAddModalError(null) },
-                  }
-                  return <div key={key}>
-                    <label className="field-label" htmlFor={props.id}>{labels[key]}</label>
-                    {key === "hardwareHash" ? <textarea {...props} className="ui-input ui-textarea" rows={3} /> : <input {...props} className="ui-input" />}
-                    {fieldError ? <p id={`single-device-${key}-error`} className="field-error-text" role="alert">{fieldError}</p> : null}
-                  </div>
-                })}
-              </div>
-            </div> : <div className="quick-upload-csv">
-              <div className="autopilot-file-dropzone" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-                event.preventDefault()
-                if (isSubmittingAdd) return
-                const file = event.dataTransfer.files?.[0] || null
-                const validationError = validateCsvFile(file)
-                setAddFile(validationError ? null : file); setAddModalError(validationError)
-              }}>
-                <CsvIcon className="autopilot-file-dropzone-icon" />
-                <span className="autopilot-file-dropzone-title">Drop a CSV file here</span>
-                <span className="autopilot-file-dropzone-copy">CSV · 10 MB maximum · 5,000 rows maximum</span>
-                <label className="ui-button ui-button-outline ui-button-size-default quick-upload-file-choice">
-                  Choose file
-                  <input id="add-file" className="autopilot-file-input" type="file" accept=".csv,text/csv" disabled={isSubmittingAdd} aria-label="Choose file"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] || null
-                      const validationError = validateCsvFile(file)
-                      setAddFile(validationError ? null : file); setAddModalError(validationError)
-                      event.target.value = ""
-                    }} />
-                </label>
-              </div>
-              {addFile ? <div className="autopilot-selected-file"><CheckCircle2 aria-hidden="true" /><span>{addFile.name}</span><strong>{formatFileSize(addFile.size)}</strong></div> : null}
-              <a className="summary-link autopilot-template-link" href={AUTOPILOT_TEMPLATE_URL} download><CsvIcon />Download template</a>
-            </div>}
-            <details className="single-device-requirements">
-              <summary>Partner Center requirements</summary>
-              <p className="field-helper-text">{CSV_HELP_TEXT}</p>
-              <p className="field-helper-text">CSV columns: <span className="detail-mono">{SINGLE_DEVICE_CSV_HEADER}</span></p>
-            </details>
-            {addModalError && <div className="field-error-text" role="alert">{addModalError}
-              {actionNotice?.message === addModalError && actionNotice.details?.length ? <ul>{actionNotice.details.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
-            </div>}
-          </form>
-        </Modal>
-      ) : null}
+      {canUseOperations && <Registration key={owner} ref={registration} customer={customerName ?? me.customer?.name}
+        groups={sortedDeviceGroups} enabled={canStartUpload} create={Boolean(capabilities?.canCreateDeviceGroup)}
+        upload={Boolean(capabilities?.canUploadToExistingDeviceGroup)} request={requestData} base={buildBasePath(mode, selectedCustomerId)}
+        uncertain={() => {
+          setRefreshRequired(true)
+          setActionNotice({ tone: "error", title: "Registration not confirmed", message: unknownWrite })
+        }}
+        operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} resume={label => setSavedDraft({ owner, label })} />}
 
       {isMoveModalOpen && canWriteDevices && capabilities?.canMoveDevicesBetweenGroups ? (
         <MoveDevicesDialog key={selectedCustomerId} basePath={buildBasePath(mode, selectedCustomerId)}

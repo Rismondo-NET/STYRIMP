@@ -240,6 +240,29 @@ A customer adds a product or a change to the cart and submits it. It appears in 
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
 </picture>
 
+## 10. Register Windows Autopilot devices
+
+Open **Devices** for the customer and choose **Register devices**. If registration is unavailable,
+check the customer’s module access, your role and the installation’s device write setting.
+Choose a device group, or use **Device Groups > Add devices** to start with a particular group.
+**Create device group** creates a group with its first devices. Choose the name carefully because
+you cannot rename it later.
+
+- Use the exact serial number, manufacturer and model from the OEM, or choose hardware hash or
+  Windows product ID under **Identify new rows by**. Different rows can use different methods.
+- Press Tab to move across and Enter to scan the next device. Turn off **Reuse manufacturer and model**
+  when new devices have different hardware.
+- Paste cells from Excel or drop a CSV with column headings. **Templates** offers a CSV and a text-formatted
+  Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
+  Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
+- **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.
+  Switching customer, leaving the page or reloading loses the draft. It is held only in memory.
+
+Review the destination and resolve highlighted rows. **Complete** means the required fields are filled.
+Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. After acceptance,
+open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
+Center before unlocking the draft. Sending the same devices again can duplicate a request.
+
 ## Keep it running
 
 | Task | Where |

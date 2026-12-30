@@ -1,0 +1,164 @@
+import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+
+export async function checkRegistration({ evaluate, wait, send, visit, resize, scheme }) {
+  const button = name => `[...document.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(name)})`
+  async function click(name) {
+    await wait(button(name) + " && !" + button(name) + ".disabled")
+    await evaluate(button(name) + ".click()")
+  }
+  const group = 'document.querySelector("#add-device-group")'
+  const first = 'document.querySelector("textarea")'
+  const choose = id => evaluate(`${group}.value = "${id}"; ${group}.dispatchEvent(new Event("change", { bubbles: true }))`)
+  async function start(state, audience = "admin") {
+    await visit(audience + "-devices?state=" + state)
+    await click("Register devices")
+    await wait(first)
+  }
+  const paste = text => evaluate(`(() => {
+    const data = new DataTransfer()
+    data.setData("text/plain", ${JSON.stringify(text)})
+    ${first}.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }))
+  })()`)
+  const sample = "EX-0001\tFabrikam\tAtlas 14\nEX-0002\tFabrikam\tAtlas 14"
+  async function capture(name) {
+    const dir = process.env.REGISTRATION_SCREENSHOTS
+    if (!dir) return
+    for (const theme of ["light", "dark"]) {
+      await scheme(theme)
+      await evaluate(`document.documentElement.dataset.theme = "${theme}"`)
+      for (const width of [1440, 690, 390]) {
+        await resize(width)
+        await delay(180)
+        assert.ok(await evaluate('[document.documentElement,...document.querySelectorAll(".modal-card,.modal-content")].every(el => el.scrollWidth <= el.clientWidth + 1)'), name + " overflow at " + width)
+        const { data } = await send("Page.captureScreenshot")
+        writeFileSync(join(dir, name + "-" + theme + "-" + width + ".png"), Buffer.from(data, "base64"))
+      }
+    }
+    await resize(1440)
+  }
+  await resize(1440)
+  await start("accepted")
+  assert.equal(await evaluate(group + ".value"), "")
+  await choose("preview-office")
+  await paste(sample)
+  await wait(button("Register 2 devices"))
+  await capture("modal")
+  await evaluate(first + ".focus()")
+  await evaluate('[...document.querySelectorAll(".modal-card button")].find(b => b.textContent.trim() === "Expand").click()')
+  await wait(button("Modal"))
+  assert.ok(await evaluate("document.activeElement === " + first))
+  await capture("workspace")
+  await click("Modal")
+  await click("Undo paste")
+  await paste(Array.from({ length: 5000 }, (_, i) => "EX-" + i + "\tFabrikam\tAtlas").join("\n"))
+  await wait(button("Register 5000 devices"))
+  assert.ok(await evaluate('document.querySelectorAll("textarea").length < 100'))
+  await evaluate(`document.querySelector('[aria-label="Device rows"]').scrollTop = 1000000`)
+  await wait(`document.querySelector('[aria-label="Serial number 5000"]')`)
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Serial number 5000"]').value`), "EX-4999")
+  await click("Undo paste")
+  await wait(first + '.value === ""')
+  await paste("EX-0003\tFabrikam\tAtlas 14")
+  await wait(first + '.value === "EX-0003"')
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+  await wait('document.activeElement?.ariaLabel === "Serial number 2"')
+  assert.equal(await evaluate('document.querySelector("[data-index=\\"1\\"] [data-field=manufacturer]").value'), "Fabrikam")
+  await send("Input.insertText", { text: "EX-0004" })
+  await wait(button("Register 2 devices"))
+  await choose("preview-field")
+  await click("Move draft")
+  await wait(group + '.value === "preview-field"')
+  await evaluate(`(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(["Hardware Hash\\nAAA="], "devices.csv"))
+    ${first}.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: data }))
+  })()`)
+  await click("Undo import")
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await click("Resume draft · Field devices")
+  await wait(first + '.value === "EX-0003"')
+  await click("Close draft")
+  await evaluate('document.querySelector(".customer-switcher-trigger").click()')
+  await wait('document.querySelector(\'.customer-switcher-option[aria-selected="false"]\')')
+  await evaluate('document.querySelector(\'.customer-switcher-option[aria-selected="false"]\').click()')
+  await wait('location.search.includes("customerId=")')
+  await click("Register devices")
+  await wait(first + '.value === ""')
+  await click("Close draft")
+  await visit("admin-devices?tab=groups")
+  await wait(button("Add devices"))
+  await capture("groups")
+  await click("Add devices")
+  await wait(group + '.value === "preview-field"')
+  await click("Close draft")
+  await click("Create device group")
+  await wait(group + '.value === "//new"')
+  await evaluate('document.querySelector(".modal-content input:not([type])").focus()')
+  await send("Input.insertText", { text: "Workshop laptops" })
+  await paste(sample)
+  await wait(button("Create group and register 2 devices"))
+  await capture("new-group")
+  await click("Clear list")
+  await click("Clear rows")
+  await click("Undo clear")
+  await wait(button("Create group and register 2 devices"))
+  assert.equal(await evaluate('window.dispatchEvent(new Event("beforeunload", { cancelable: true }))'), false)
+  await choose("preview-office")
+  await click("Start empty")
+  await click("Close draft")
+  await start("no-groups")
+  await choose("//new")
+  await wait('document.querySelector(".modal-content input:not([type])")')
+  await evaluate('document.querySelector(".modal-content input:not([type])").focus()')
+  await send("Input.insertText", { text: "Workshop laptops" })
+  await paste(sample)
+  await click("Create group and register 2 devices")
+  await click("Done")
+  await start("one-group", "customer")
+  assert.equal(await evaluate(group + ".value"), "preview-office")
+  await paste(sample)
+  await wait(button("Register 2 devices"))
+  await evaluate(`(() => {
+    window.submissions = 0
+    const original = FormData.prototype.set
+    FormData.prototype.set = function (...args) {
+      if (args[0] === "file") window.submissions++
+      return original.apply(this, args)
+    }
+    const submit = ${button("Register 2 devices")}
+    submit.click()
+    submit.click()
+  })()`)
+  await wait(button("Open Operations"))
+  assert.equal(await evaluate("window.submissions"), 1)
+  await capture("result")
+  await click("Open Operations")
+  await wait('document.querySelector("#autopilot-tab-operations")?.ariaSelected === "true"')
+  await visit("admin-devices?state=writes-off")
+  await wait('document.body.innerText.includes("turned off")')
+  assert.ok(await evaluate("!" + button("Register devices")))
+  for (const state of ["row-errors", "unconfirmed"]) {
+    await start(state)
+    await choose("preview-office")
+    await paste(sample)
+    await click("Register 2 devices")
+    if (state === "row-errors") {
+      await wait('document.querySelectorAll(\'textarea[aria-invalid="true"]\').length === 2')
+      await capture(state)
+    } else {
+      await wait('document.body.innerText.includes("outcome unknown")')
+      await capture("unknown")
+      await click("Close draft")
+      await click("Resume draft · Office laptops")
+      await wait(first)
+      assert.ok(await evaluate(button("Register 2 devices") + ".disabled"))
+      await click("I checked both · unlock draft")
+    }
+    await choose("preview-field")
+    await click("Start empty")
+    await click("Close draft")
+  }
+}

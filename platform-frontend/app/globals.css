@@ -243,7 +243,7 @@ a {
 .table-sort-indicator {
   color: var(--table-sort-indicator); font-size: var(--font-size-caption);
 }
-:where(.ui-table tbody tr:hover), .autopilot-file-dropzone:hover, :where(.ui-table tbody tr:hover td) {
+:where(.ui-table tbody tr:hover), :where(.ui-table tbody tr:hover td) {
   background: var(--table-row-hover);
 }
 .table-skeleton-checkbox, .table-skeleton-cell {
@@ -274,48 +274,11 @@ a {
 :where(.autopilot-modal-card) .ui-button {
   border-radius: 0.4375rem;
 }
-.segmented-control-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; border: 0;
-  border-radius: 0.6rem; background: transparent; color: var(--muted-foreground); font: inherit; font-weight: var(--weight-semibold);
-  padding: 0.75rem 0.95rem; cursor: pointer; transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
-}
-.segmented-control-button:where(:hover) {
-  color: var(--foreground); transform: none;
-}
-:where(.segmented-control-button).is-active {
-  background: var(--card); color: var(--foreground); box-shadow: var(--panel-shadow);
-}
-:where(.single-device-requirements summary) {
-  cursor: pointer; font-weight: var(--weight-semibold); color: var(--foreground);
-}
-:where(.single-device-requirements[open] summary) {
-  margin-bottom: 0.7rem;
-}
-:where(.single-device-requirements) .field-helper-text:first-of-type {
-  margin-top: 0;
-}
 .autopilot-devices-page-admin {
   width: 100%; justify-self: stretch;
 }
 :where(.license-console-empty-card) .license-empty-state-icon {
   display: none;
-}
-.autopilot-selected-file {
-  display: inline-flex; align-items: center; gap: var(--space-2); justify-content: space-between; width: 100%;
-  padding: var(--space-3); border: 1px solid var(--success-foreground); border-radius: var(--radius); background: var(--muted-surface); color: var(--success-foreground);
-  font-size: var(--font-size-label);
-}
-.autopilot-template-link {
-  display: inline-flex; align-items: center; gap: var(--space-2);
-}
-:where(.segmented-control) button.is-active {
-  background: var(--card); box-shadow: none;
-}
-.autopilot-file-input {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0);
-}
-:where(.autopilot-selected-file span) {
-  min-width: 0; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 :where(.license-empty-state-icon svg) {
   width: 1.1rem; height: 1.1rem; stroke: currentColor; stroke-width: 1.7; fill: none;
@@ -558,13 +521,6 @@ button, input, select, textarea {
   height: auto; font-size: var(--font-size-body); font-weight: var(--weight-regular); color: var(--foreground); background: var(--card);
   border-color: var(--input); box-shadow: none;
 }
-.segmented-control {
-  display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; padding: 0.35rem; background: var(--secondary);
-  border: 1px solid var(--border); border-radius: var(--radius);
-}
-.single-device-requirements {
-  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted-surface); box-shadow: none;
-}
 .autopilot-devices-page {
   min-width: 0; display: flex; flex-direction: column; position: static; gap: 16px;
 }
@@ -579,19 +535,7 @@ button, input, select, textarea {
   overflow: hidden; border-radius: calc(var(--radius) + 0.2rem); padding: 0; background: var(--card); border: 1px solid var(--border);
   box-shadow: none;
 }
-.autopilot-file-dropzone-copy {
-  margin: 0; line-height: 1.45; font-size: var(--font-size-caption); color: var(--muted-foreground);
-}
-.autopilot-file-dropzone {
-  display: grid; place-items: center; gap: var(--space-2); min-height: 11rem; padding: var(--space-5);
-  color: var(--foreground); cursor: pointer; text-align: center; background: var(--card); border: 1px dashed var(--input);
-  border-radius: var(--radius);
-}
-.autopilot-file-dropzone-icon {
-  width: 2rem; height: 2rem; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border);
-  border-radius: var(--radius); box-shadow: none;
-}
-.autopilot-file-dropzone-title, :where(.license-console-empty-card strong) {
+:where(.license-console-empty-card strong) {
   margin: 0; color: var(--foreground); font-size: var(--font-size-label); font-weight: var(--weight-semibold);
 }
 :where(.license-pill).neutral {
@@ -753,9 +697,6 @@ h2, h3 {
 .autopilot-group-actions {
   display: flex; gap: 8px; justify-content: flex-end;
 }
-:where(.segmented-control button) {
-  font-size: var(--font-size-label); font-weight: var(--weight-regular); border-radius: 4px;
-}
 .license-console-data-table {
   width: 100%; min-width: 840px; table-layout: fixed;
 }
@@ -836,19 +777,8 @@ b {
 :where(.license-console-empty-card > span) {
   font-size: var(--font-size-caption); line-height: 1.5; color: var(--muted-foreground);
 }
-:where(.autopilot-modal-card) .single-device-manual-form {
-  display: flex; flex-direction: column; gap: 16px; padding: 0; border: 0;
-  background: transparent;
-}
 :where(.autopilot-modal-card) .field-helper-text {
   margin: 0; line-height: 1.5;
-}
-:where(.autopilot-modal-card) .single-device-requirements {
-  border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 14px 0 0; background: transparent;
-  font-size: var(--font-size-caption); color: var(--muted-foreground);
-}
-:where(.autopilot-modal-card .single-device-requirements summary) {
-  cursor: pointer; margin-bottom: 8px;
 }
 :where(.modal-close svg) {
   width: 18px; height: 18px;
@@ -1057,33 +987,6 @@ button, input, select, textarea { font-family: inherit; }
   :where(.license-draft-list) .license-console-span-full { grid-column: 1 / -1; }
 }
 
-/* Quick upload keeps the group, method and identity in reading order. */
-.quick-upload-dialog { width: min(100%, 600px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
-:where(.quick-upload-dialog) .modal-content { overflow-y: auto; min-height: 0; }
-:where(.quick-upload-dialog) .modal-header, :where(.quick-upload-dialog) .modal-footer { flex-shrink: 0; }
-:where(.quick-upload-dialog) .segmented-control { width: auto; gap: 4px; padding: 4px; }
-:where(.quick-upload-dialog) .segmented-control-button { padding: 6px 12px; min-height: 32px; white-space: nowrap; font-weight: var(--weight-regular); border-radius: 4px; }
-.quick-upload-identity { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; }
-:where(.quick-upload-identity) legend { margin-bottom: 8px; }
-.quick-upload-radio { display: flex; align-items: start; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); cursor: pointer; background: var(--card); }
-.quick-upload-radio + .quick-upload-radio { border-top: 0; }
-.quick-upload-radio:first-of-type { border-radius: 6px 6px 0 0; }
-.quick-upload-radio:last-of-type { border-radius: 0 0 6px 6px; }
-.quick-upload-radio.is-active { background: var(--surface-selected); }
-:where(.quick-upload-radio) input { margin: 4px 0 0; flex-shrink: 0; accent-color: var(--foreground); }
-:where(.quick-upload-radio) > span { display: grid; gap: 2px; }
-:where(.quick-upload-radio) .field-helper-text { font-size: var(--font-size-caption); }
-.quick-upload-fields, .quick-upload-csv { display: grid; gap: 16px; }
-:where(.quick-upload-dialog) .single-device-requirements summary { font-weight: var(--weight-regular); text-decoration: underline; text-underline-offset: 3px; }
-:where(.quick-upload-dialog) .modal-footer { flex-wrap: wrap; }
-:where(.quick-upload-dialog .modal-footer) .field-helper-text { flex: 1 0 100%; font-size: var(--font-size-caption); }
-:where(.quick-upload-dialog .modal-footer) .ui-button:disabled { opacity: 1; background: var(--muted-surface); color: var(--muted-foreground); border-color: var(--border); }
-.quick-upload-file-choice { position: relative; overflow: hidden; cursor: pointer; }
-:where(.quick-upload-file-choice) input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.quick-upload-file-choice:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
-:where(.quick-upload-dialog) .autopilot-file-dropzone { min-height: 180px; cursor: default; }
-:where(.quick-upload-dialog) .autopilot-selected-file { min-width: 0; }
-:where(.quick-upload-dialog .autopilot-selected-file) span { overflow-wrap: anywhere; min-width: 0; }
 
 .license-workspace-with-cart { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: start; }
 .license-request-cart { position: sticky; top: 24px; display: flex; flex-direction: column; max-height: calc(100dvh - 48px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow: hidden; }
@@ -1163,7 +1066,6 @@ button, input, select, textarea { font-family: inherit; }
   .license-request-cart { position: static; max-height: none; }
 }
 @media (max-width: 650px) {
-  :where(.quick-upload-dialog) .modal-header, :where(.quick-upload-dialog) .modal-content, :where(.quick-upload-dialog) .modal-footer { padding: 16px; }
   :where(.license-review-dialog .license-draft-list) .license-console-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
@@ -1529,7 +1431,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .ui-table :is(.autopilot-serial, .autopilot-group-tag, .detail-mono, .license-console-table-product strong) { overflow-wrap: anywhere; }
 .ui-table :is(.autopilot-serial, .autopilot-group-tag) { white-space: normal; }
 .ui-table :is(.autopilot-serial, .license-console-table-product > div) { min-width: 0; }
-.license-console-product-details summary, .single-device-requirements summary { min-height: 28px; padding-block: 6px; }
+.license-console-product-details summary { min-height: 28px; padding-block: 6px; }
 .license-console-quantity-stepper button:focus-visible { outline-offset: -3px; }
 :is(.autopilot-groups-region :is(th, td):nth-child(2),
     .license-console-data-table:not([aria-label="License catalogue"]) :is(th, td):nth-child(3)) { text-align: right; }
@@ -1542,7 +1444,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .modal-backdrop .modal-content { overflow-y: auto; min-height: 0; }
 .modal-backdrop :is(.modal-header,.modal-footer) { flex-shrink: 0; }
 .modal-close { border-radius: var(--radius); display: inline-grid; place-items: center; padding: 0; }
-.autopilot-file-dropzone:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (max-width: 900px) {
   .portal-context .customer-switcher-popover { inset-inline: 16px; max-width: 420px; }
   .customer-switcher .customer-switcher-trigger { min-height: 44px; }
@@ -1558,14 +1459,14 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
   .modal-close, .search-clear, .license-cart-product .ui-button { min-width: 44px; min-height: 44px; }
   .search-field .ui-input, .customer-switcher-search .ui-input { min-height: 46px; padding-right: 46px; }
   .ui-input, .ui-textarea, .autopilot-modal-card .ui-input { font-size: var(--font-size-heading-card); min-height: 44px; }
-  .ui-button, .autopilot-page-actions .ui-button, .license-console-data-table .ui-button, .quick-upload-dialog .segmented-control-button { min-height: 44px; height: auto; font-size: var(--font-size-body); }
+  .ui-button, .autopilot-page-actions .ui-button, .license-console-data-table .ui-button { min-height: 44px; height: auto; font-size: var(--font-size-body); }
   .ui-button { white-space: normal; padding-block: 5px; }
   .table-sort-button { min-height: 44px; }
   .ui-table input[type="checkbox"]:not(.customers-switch) { width: 28px; height: 28px; }
   .license-console-quantity-stepper { width: 146px; height: 46px; }
   .license-console-quantity-stepper .license-console-quantity-button { height: 44px; flex-basis: 44px; }
   .license-console-quantity-stepper .license-console-quantity-input { height: 44px; font-size: var(--font-size-heading-card); }
-  .license-console-product-details summary, .single-device-requirements summary { min-height: 40px; padding-block: 10px; }
+  .license-console-product-details summary { min-height: 40px; padding-block: 10px; }
   .autopilot-workspace-tabs { overflow-x: auto; gap: 16px; }
   .autopilot-workspace-tabs button:focus-visible { outline-offset: -3px; }
   .autopilot-page-actions { justify-content: flex-start; }
@@ -1620,7 +1521,6 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
   .autopilot-group-actions .ui-button { padding-inline: 4px; white-space: normal; }
   .autopilot-workspace-tabs { justify-content: space-between; gap: 8px; }
   .autopilot-page-actions { gap: 8px; }
-  .quick-upload-dialog .segmented-control { flex-wrap: wrap; }
 }
 
 /* Azure subscriptions */

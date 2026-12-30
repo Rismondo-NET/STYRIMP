@@ -95,3 +95,31 @@ export const inventoryRequest: typeof fetch = async (input, init) => {
   }
   return fixtureRequest(input, init)
 }
+
+export function registrationRequest(state: string | null): typeof fetch {
+  return async (input, init) => {
+    const path = new URL(String(input), "http://preview.invalid").pathname
+    if (init?.method === "POST" && (path.endsWith("/devices/upload") || path.endsWith("/device-groups"))) {
+      if (state === "row-errors") return Response.json({ error: {
+        message: "Review these devices.", details: [
+          { rowNumber: 2, message: "Already in another device group. Check the serial number." },
+          { rowNumber: 3, message: "Already in this device group. Remove this row." },
+        ],
+      } }, { status: 409 })
+      if (["accepted", "one-group", "no-groups"].includes(state ?? "")) {
+        return Response.json({ operationId: "preview-upload", status: "accepted" }, { status: 202 })
+      }
+    }
+    if (!init?.method || init.method === "GET") {
+      if (state === "writes-off" && path.endsWith("/capabilities"))
+        return Response.json({ ...capabilities, canUploadToExistingDeviceGroup: false, canCreateDeviceGroup: false, canRemoveDevices: false })
+      if (state === "one-group" || state === "no-groups") {
+        const list = groups.slice(0, state === "one-group" ? 1 : 0)
+        if (path.endsWith("/device-groups")) return Response.json({ items: list, totalCount: list.length })
+        const items = devices.filter(device => device.deviceGroupId === list[0]?.deviceGroupId)
+        if (path.endsWith("/devices")) return Response.json({ items, totalCount: items.length, hasMore: false, nextCursor: null, deviceGroupCount: list.length })
+      }
+    }
+    return fixtureRequest(input, init)
+  }
+}

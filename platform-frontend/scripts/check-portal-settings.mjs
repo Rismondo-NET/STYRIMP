@@ -17,7 +17,7 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
   await visit("customer-devices?role=viewer")
   await wait('document.querySelector("tbody tr")')
   await noSelection()
-  assert.ok(await evaluate(`!${button("Register device")} && !${button("Upload CSV")}`))
+  assert.ok(await evaluate(`!${button("Register devices")}`))
   await visit("flytimp")
   await wait('document.querySelector("tbody tr")')
   await noSelection()
