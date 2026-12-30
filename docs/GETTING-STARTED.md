@@ -42,7 +42,7 @@ Press Enter for every other question to keep its default. STYRIMP then creates t
 
 ## 2. Register two apps
 
-Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Create the roles before you assign `Partner.Admin`. For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
+Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Create the roles before you assign `Partner.Admin`. Add the optional claim `acct` to the access token of STYRIMP - MSP as well ([step 4](APP-MSP.md#register-the-app)). After you sign in, **Settings > App registrations** shows the date of the **Staff check**. For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
@@ -72,6 +72,8 @@ Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.
 5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For the optional STYRIMP - Customer Portal app, open **Settings > App registrations**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
+
+These commands use the standard folder `/opt/styrimp`. For another folder, or if an older `/opt/skye` installation exists on the same VM, put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo`, as described in [Installation and operation](INSTALL.md#start-here).
 
 ## 4. Sign in
 
@@ -138,7 +140,7 @@ If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks 
 
 ### Label customers with tags
 
-Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Open a customer and choose **Edit tags**, type a tag and press Enter, or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
+Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Select a customer to open its details at the side, choose **Edit tags**, type a tag and press Enter (or choose **Add tag**), or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
 
 **Add filter > Tag** shows customers with any of the chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
 
@@ -148,7 +150,7 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customers-dark.png">
-  <img alt="Customers page with a list of fictional customers and their services" src="images/customers-light.png">
+  <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
 On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, renewal dates and until when a subscription can be cancelled.
@@ -190,7 +192,18 @@ for the customer and save an estimate in **Billing → Licenses**. Review and
 send it from **Billing → Quotations**. Customers answer in the portal.
 An accepted quotation needs a separate staff action to create local requests.
 
+In the license shop, select the star next to a license to keep it, and switch on
+**Favourites** to show only those. Favourites are saved per person and customer, so
+they follow you to every device. See [License shop](PRICE-LISTS.md#license-shop).
+
 For optional [Azure costs](AZURE-COSTS.md), arrange consent for STYRIMP - Partner Center, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
+
+### Optional customer invoices
+
+If you keep invoices in an accounting system, STYRIMP can show them read-only under **Billing > Customer invoices**.
+A partner administrator sets up the connection in **Settings > Accounting**, links each customer's number and turns on
+**Invoices** under **Portal permissions** for the customers who may see them. See [Customer invoices](ACCOUNTING.md).
+STYRIMP issues no invoices and takes no payments.
 
 ### Optional software reporting
 
@@ -252,7 +265,7 @@ The guest sees only their own tenant, only the services you switched on, and onl
 
 ## 9. Handle a request
 
-A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Approve it, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
+A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">
@@ -261,10 +274,11 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 
 ### Reduce seats or end a subscription at renewal
 
-Open the subscription, choose **Change seats** or **Cancel subscription** and check
-the date beside **At renewal**. For a reduction, enter the new total with at least
-one seat remaining. Choose **Now** for an immediate request. If the date is unavailable,
-sync licenses and check automatic renewal and any open request in **Orders**.
+In **Licenses > Subscriptions**, choose **Request change** on the subscription. In the
+request cart, set **Change type** to **Seat change** or **Cancellation** and check the
+date beside **At renewal**. For a reduction, enter the new total in **Seats** with at least
+one seat remaining. Choose **Now** for an immediate request. Then choose **Review and submit**.
+If the date is unavailable, sync licenses and check automatic renewal and any open request in **Orders**.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
@@ -348,6 +362,7 @@ making any further changes. Active operations refresh automatically every ten se
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |
+| Review security | **Settings > Security checks** lists app expiry dates, backups, mail encryption, API credentials and customer access. Open a row for the evidence and the next step. It covers this installation, not your customers' Microsoft tenants |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
 | Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |

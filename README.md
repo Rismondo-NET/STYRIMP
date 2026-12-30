@@ -15,14 +15,14 @@ All pictures show fictional data.
 
 | Area | What you can do |
 | --- | --- |
-| Licenses | See every subscription with renewal dates and cancellation deadlines, browse the price list and send a request |
-| Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message |
+| Licenses | See every subscription with renewal dates and cancellation deadlines, browse the price list, keep favourites and send a request. Save a non-binding quotation that the customer accepts or declines |
+| Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message. Customers also ask for changes to people, licenses, mailboxes and groups. Staff make them by hand in Microsoft 365 and mark them done |
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
-| Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
-| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, notifications, certificate, backups, updates, API access and an activity log |
+| Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists, send quotations and enable [automatic Azure costs sync](docs/AZURE-COSTS.md). Compare what [Microsoft billed you](docs/PARTNER-INVOICES.md) per customer. Show [customer invoices](docs/ACCOUNTING.md) from your accounting system, read-only |
+| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, customer tags, app registration checks and replacement, notifications, certificate, backups, updates, API access and an activity log |
 
-**STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.
+**STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. STYRIMP issues no invoices and takes no payments: Billing shows estimates, Microsoft's invoices to you and, if you connect an accounting system, your invoices to customers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/subscriptions-dark.png">
@@ -62,7 +62,9 @@ For customer access, we recommend a separate customer portal app. People sign in
 - [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and the optional [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md).
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
 - [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
-- [Price lists and estimates](docs/PRICE-LISTS.md)
+- [Price lists, estimates and quotations](docs/PRICE-LISTS.md)
+- [Azure costs](docs/AZURE-COSTS.md) and [Microsoft invoices](docs/PARTNER-INVOICES.md)
+- [Customer invoices from an accounting system](docs/ACCOUNTING.md)
 - [API](docs/API.md), including read-only access for other systems
 - [Changelog](CHANGELOG.md)
 

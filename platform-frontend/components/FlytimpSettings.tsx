@@ -175,7 +175,7 @@ function ConnectionDetails({ row, addresses, request, reload, preview }: {
         <input className="ui-input" name="address" type="url" required disabled={busy} list="flytimp-addresses" value={address}
           onChange={event => setAddress(event.target.value)} placeholder="https://software.example.com" /></label>
       <datalist id="flytimp-addresses">{addresses.map(url => <option key={url} value={url} />)}</datalist>
-      {row.linked && <p className="table-secondary-text">Changing the address or FLYTIMP customer turns off portal visibility. You can enable it again in Portal access.</p>}
+      {row.linked && <p className="table-secondary-text">Changing the address or FLYTIMP customer turns off portal visibility. You can enable it again in Portal permissions.</p>}
       <label className="customer-field"><span className="field-label">Credential</span>
         <input className="ui-input" name="credential" type="password" autoComplete="new-password" required disabled={busy} maxLength={4096} /></label>
       <label className="customer-field"><span className="field-label">Expiry date (optional)</span>
