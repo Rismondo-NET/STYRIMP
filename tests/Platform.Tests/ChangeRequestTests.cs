@@ -186,6 +186,11 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         {
             using var user = await db.AddPartnerAsync(role);
             Assert.Equal(Forbidden, (await user.GetAsync(Queue, Token)).StatusCode);
+            var modules = await user.GetAsync("/api/v1/modules", Token);
+            if (modules.IsSuccessStatusCode)
+                Assert.False(Assert.Single((await modules.Content.ReadFromJsonAsync<JsonElement[]>(Token))!, m =>
+                    m.GetProperty("key").GetString() == "change-requests").GetProperty("enabled").GetBoolean());
+            else Assert.NotEqual("Partner.admin", role);
             Assert.Equal(Forbidden, (await user.DeleteAsync($"{StaffPath(guest.Customer.Id)}/{Guid.NewGuid()}", Token)).StatusCode);
         }
     }

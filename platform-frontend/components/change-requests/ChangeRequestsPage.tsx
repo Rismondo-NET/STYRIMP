@@ -145,7 +145,9 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
     return <>
       {(row.status === "pending" || (close && row.status === "approved")) &&
         <Button size="sm" variant="outline" onClick={() => ask(row, "reject", close)}>Reject...</Button>}
-      {row.status === "pending" && <Button size="sm" variant={close ? "default" : "outline"} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
+      {/* The drawer warns that the author lost the right, so approval happens only there. */}
+      {!close && row.status === "pending" && row.authorCanRequest === false && <span className={styles.muted}>Open to review</span>}
+      {row.status === "pending" && (close || row.authorCanRequest !== false) && <Button size="sm" variant={close ? "default" : "outline"} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
       {close && row.status === "approved" && <Button size="sm" disabled={!allChecked(row, ticked[row.id])}
         onClick={() => { close(); void run(row, "complete") }}>Mark completed</Button>}
     </>
@@ -200,7 +202,7 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
     { key: "creator", label: "Requested by", width: 160, min: 110, max: 420, sortable: false as const, text: creatorOf },
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, sortable: false as const, text: row => formatDateTime(row.createdAt) },
     { key: "actions", label: "Actions", width: 180, min: 130, max: 420, sortable: false as const,
-      text: row => row.status === "pending" ? admin ? "Approve or reject" : mine(row) ? "Withdraw" : "" : row.status === "approved" && admin ? "Open to complete" : "",
+      text: row => row.status === "pending" ? admin ? row.authorCanRequest === false ? "Open to review" : "Approve or reject" : mine(row) ? "Withdraw" : "" : row.status === "approved" && admin ? "Open to complete" : "",
       cell: row => {
         const content = buttons(row)
         return content ? <div className={styles.actions}>{content}</div> : row.status === "approved" && admin ? <span className={styles.muted}>Open to complete</span> : "—"

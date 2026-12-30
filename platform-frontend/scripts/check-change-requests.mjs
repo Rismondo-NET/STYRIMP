@@ -34,8 +34,11 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   }
   await visit("admin-change-requests?state=former&status=pending")
   await wait(first)
+  assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("Open to review")'))
+  assert.equal(await evaluate('[...document.querySelectorAll("tbody button")].filter(b => b.textContent.trim() === "Approve").length'), 0)
   await evaluate(first + ".click()")
   await wait('document.querySelector("dialog[open]")?.innerText.includes("can no longer request changes")')
+  assert.ok(await evaluate('[...document.querySelectorAll("dialog[open] button")].some(b => b.textContent.trim() === "Approve")'))
   await visit("admin-change-requests?state=denied&status=pending")
   await wait(first)
   await evaluate(press("tbody button", "Reject..."))
