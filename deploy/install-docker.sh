@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called after guest review by installer.py.
+# Called after guest review by installer.py. In a system container the administrator runs it directly.
 set -euo pipefail
 install_docker() {
   umask 022
@@ -31,3 +31,12 @@ install_docker() {
   systemctl enable --now docker
 }
 
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  . "$(dirname "$0")/lib.sh"
+  require_root
+  ! command -v docker >/dev/null 2>&1 || die "Docker is already installed. Continue with install.sh."
+  install_docker
+  docker run --rm hello-world >/dev/null || die "Docker is installed but cannot start containers here. Ask your hosting team to allow nested containers, or use a dedicated Linux VM."
+  log "Docker works. Continue with install.sh."
+fi

@@ -15,8 +15,8 @@ See [names in older installations](#names-in-older-installations) if you are not
 
 Use a dedicated Linux VM. Run every operation inside
 that guest. A system container with working local Docker also
-works. In a container, install Docker Engine and the Compose plugin yourself from
-download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the installer again.
+works. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first. It installs Docker Engine
+from download.docker.com and starts a test container. The container needs nesting, and keyctl if it is unprivileged.
 If Docker cannot run there, use a dedicated Linux VM from your hosting team.
 The following are supported installer targets and capacity recommendations.
 Installation, backup, restore and removal were rehearsed on x86-64 in system containers with

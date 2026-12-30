@@ -35,7 +35,7 @@ sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
   sudo ./deploy/install.sh --prepare
 ```
 
-Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container, install Docker Engine and the Compose plugin yourself from download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the check again. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
+Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
 
 Enter the console DNS name and HTTPS port. Leave the external DNS name empty unless you use a different name through application proxy. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
 
