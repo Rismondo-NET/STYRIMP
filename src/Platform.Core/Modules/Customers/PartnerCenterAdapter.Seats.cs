@@ -19,9 +19,8 @@ public sealed record RenewalOffer(string Product, string Sku, string Term, strin
 
     public static RenewalOffer? From(LicenseSubscription item)
     {
-        var offer = item.OfferId?.Split(':', StringSplitOptions.TrimEntries);
-        return offer is [var product, var sku, ..] &&
-            (item.SkuId == null || string.Equals(sku, item.SkuId.Trim(), StringComparison.OrdinalIgnoreCase))
+        return item.OfferId?.Contains(':') == true &&
+            LicenseCommerceService.SeatKey(item)?.Split(':') is [var product, var sku]
             ? From(product, sku, item.TermDuration, item.BillingCycle) : null;
     }
 }

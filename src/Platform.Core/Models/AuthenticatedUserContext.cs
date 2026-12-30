@@ -189,10 +189,17 @@ public class LicenseCatalogTermSummary
 public sealed record LicenseVerification(string State, DateTimeOffset? ReadAt = null, string? Observed = null,
     string? Reason = null, long? ExpectedTotal = null, bool WaitingForSync = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool MatchesAtLastCheck = false);
+    bool MatchesAtLastCheck = false,
+    // Evidence was missing. A newer license sync can still settle the check.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool ChecksAgain = false);
+
+public sealed record VisibleLicenseChange(string Observed, DateTimeOffset ReadAt);
 
 public class LicenseCommerceActionSummary
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public VisibleLicenseChange? AlreadyVisible { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LicenseVerification? Verification { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

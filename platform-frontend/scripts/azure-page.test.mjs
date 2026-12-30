@@ -242,6 +242,15 @@ test("a decision counts only while the request is unchanged and the right remain
   assert.equal(table.stillOpen([row], row, "complete"), false)
 })
 
+test("completion closes if Orders loses or replaces the evidence while the dialog is open", () => {
+  const request = { id: "seats", customerId: "a", status: "approved", canComplete: true, updatedAt: "2026-12-19T08:13:00Z" }
+  const visible = { ...request, alreadyVisible: { observed: "14 seats", readAt: "2026-12-19T09:00:00Z" } }
+  assert.ok(table.stillOpen([visible], visible, "complete"))
+  assert.ok(!table.stillOpen([request], visible, "complete"))
+  const next = { ...visible, alreadyVisible: { ...visible.alreadyVisible, readAt: "2026-12-19T10:00:00Z" } }
+  assert.ok(!table.stillOpen([next], visible, "complete"))
+})
+
 test("unknown filters in the address fall back to the open requests", async () => {
   for (const value of ["__proto__", "constructor", "nothing"]) {
     const done = { id: "done", customerId: "a", actionType: "buy", status: "executed", confirmationNote: "Delivered", updatedAt: "2026-12-19T08:13:00Z" }

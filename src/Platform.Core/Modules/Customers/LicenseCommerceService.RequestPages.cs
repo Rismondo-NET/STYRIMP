@@ -111,11 +111,12 @@ public sealed partial class LicenseCommerceService
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                                   .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
                           }).ToListAsync(token);
-        var checks = await RenewalChecksAsync(rows.Select(r => r.action), token);
+        var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
             var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title,
-                !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id));
+                !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id),
+                checks.Visible.GetValueOrDefault(r.action.Id));
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });

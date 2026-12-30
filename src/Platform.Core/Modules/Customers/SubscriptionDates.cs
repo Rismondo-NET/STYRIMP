@@ -69,10 +69,10 @@ public readonly record struct SubscriptionDates(DateTimeOffset? TermEnd, bool No
             var day = ReadDate(root, name, true);
             var instant = ReadDate(root, name + "Time");
             value = instant ?? day;
-            if (root.TryGetProperty(name, out var field) && day is not { Year: < 9999 } ||
+            if (root.TryGetProperty(name, out _) && day is not { Year: < 9999 } ||
                 root.TryGetProperty(name + "Time", out _) && instant is not { Year: < 9999 }) return false;
-            return day == null || instant == null || day == instant ||
-                field.GetString()!.Length == 10 && day.Value.UtcDateTime.Date == instant.Value.UtcDateTime.Date;
+            // The inclusive end day can be midnight in one field and 23:59:59 in the other.
+            return day == null || instant == null || day.Value.UtcDateTime.Date == instant.Value.UtcDateTime.Date;
         }
         var valid = Read("commitmentStartDate", out start) & Read("commitmentEndDate", out end);
         start = start?.AddTicks(-(start.Value.Ticks % 10)); // PostgreSQL microseconds

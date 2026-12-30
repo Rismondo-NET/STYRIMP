@@ -213,6 +213,7 @@ public sealed partial class LicenseCommerceService(
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);
+        await RecordChangesAsync(customerId, now, cancellationToken);
         // The customer lock excludes concurrent renewal decisions. Capture drift even if the
         // next successful inventory returns to the original values before the hourly job.
         var renewals = await RenewalWorkflow.Open(dbContext).Where(a => a.CustomerId == customerId && a.RenewalReviewAt == null)

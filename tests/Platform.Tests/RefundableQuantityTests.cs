@@ -81,11 +81,19 @@ public sealed class RefundableQuantityTests
         Assert.Equal("differs", Check(26));
     }
 
+    [Fact]
+    public async Task Midnight_and_last_second_of_the_same_UTC_day_are_the_same_commitment_end()
+    {
+        var details = await Detail(new { commitmentEndDate = "2023-12-27T00:00:00Z", commitmentEndDateTime = "2023-12-27T23:59:59Z",
+            scheduledActions = new[] { new { actionType = "Cancel" } } });
+        Assert.Equal("cancel", details.EndOfTerm.State);
+        Assert.Equal(DateTimeOffset.Parse("2023-12-27T23:59:59Z"), details.CommitmentEnd);
+    }
+
     [Theory]
     [InlineData("bad", "2026-12-31T23:59:59Z")]
     [InlineData("2026-12-31", "2027-01-31T23:59:59Z")]
     [InlineData("2026-12-31", "bad")]
-    [InlineData("2026-12-31T12:00:00Z", "2026-12-31T23:59:59Z")]
     public async Task Invalid_commitment_dates_cannot_be_repaired_by_another_field(string commitmentEndDate, string commitmentEndDateTime)
     {
         var details = await Detail(new { commitmentEndDate, commitmentEndDateTime,

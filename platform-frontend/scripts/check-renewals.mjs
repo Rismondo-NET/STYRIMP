@@ -250,6 +250,36 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   assert.ok(!(await evaluate(text("main"))).includes("renewal request"), "customers get no renewal alerts")
 }
 
+export async function checkApprovedVisible({ visit, resize, scheme, evaluate, wait }) {
+  const hint = "Partner Center already shows this change"
+  const drawer = 'document.querySelector("dialog[open]")'
+  const chip = `document.querySelector('tbody [title="${hint}"]')`
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    for (const width of [390, 690, 1440]) {
+      await resize(width)
+      await visit("admin-orders?state=renewals&requestId=visible-seats")
+      await wait(drawer)
+      const details = await evaluate(drawer + ".innerText")
+      for (const value of [hint, "14 seats", "20.04.2026, 19:00", "Mark completed..."])
+        assert.ok(details.includes(value), theme + " " + width + " " + value)
+      assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth && document.documentElement.scrollWidth <= innerWidth`))
+      assert.doesNotMatch(details, /Approved, to order/)
+      await wait(chip)
+      assert.equal(await evaluate(chip + ".innerText"), "Already visible")
+    }
+  }
+  await evaluate(`Array.from(${drawer}.querySelectorAll('button')).find(b => b.innerText === "Mark completed...").click()`)
+  await wait('document.querySelector("dialog[open] textarea")')
+  assert.ok((await evaluate(drawer + ".innerText")).includes(hint))
+  await evaluate('document.querySelector("dialog[open] .modal-footer [type=submit]").click()')
+  await wait('document.body.innerText.includes("Request marked as completed.")')
+  await visit("customer-orders?state=renewals&requestId=visible-seats")
+  await wait(drawer)
+  assert.doesNotMatch(await evaluate("document.body.innerText"), /Already visible|Partner Center already shows|Mark completed/)
+  await scheme("light")
+}
+
 // Exercise only the fictional console. The preview records would-be submissions as performance marks.
 export async function checkRenewalPlanner({ visit, resize, scheme, evaluate, wait }) {
   const row = name => `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("${name}"))`

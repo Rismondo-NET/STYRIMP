@@ -319,6 +319,16 @@ to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carrie
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
 
+### Check an approved license change
+
+In **Orders**, open a request marked **Already visible**. **Partner Center already shows
+this change** means a sync after approval found the requested seat count or status.
+Check the value and time before you choose **Mark completed**. For a renewal, the hint
+appears only after the term ends. Add a note if the request needs review.
+
+STYRIMP never marks a request completed for you. If the hint is missing, check Partner
+Center before making a change. The last sync may be too old or the evidence unclear.
+
 ### Check a completed license change
 
 In **Orders**, choose **Completed** and open the request. Staff see the **Partner Center check**
@@ -326,11 +336,14 @@ for changes to existing license subscriptions. STYRIMP checks the next successfu
 and reads the scheduled action for changes at renewal.
 
 - **Matches at last check** shows when the schedule matched. STYRIMP keeps checking
-  until renewal because the schedule can change.
+  until renewal because the schedule can change. It then waits for the next license sync.
 - **Not visible yet** means STYRIMP is waiting for evidence. Refresh licenses if the
   sync is out of date.
-- **Differs** stays in Overview until a check matches. Compare the request with
-  Partner Center. A failed check or another order leaves the alert in place.
+- **Ended, waiting for deletion** means Microsoft reports the subscription as
+  disabled or expired. STYRIMP keeps checking each sync for deletion.
+- **Differs** stays in Overview until a check matches. For example, a subscription
+  requested for cancellation is still active the day after renewal. Check Partner
+  Center. STYRIMP keeps checking even if staff complete another order.
 - **Confirmed by Partner Center** means the change took effect. For a renewal,
   STYRIMP checks the new term and seat count or verifies deletion for the requested
   term. Only then does the customer see **Confirmed by Microsoft**.
