@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Called after guest review by installer.py. In a system container the administrator runs it directly.
 set -euo pipefail
+NESTING="In a system container, the host must allow nesting, and keyctl if the container is unprivileged. If both are on, update the host. Then run this script again, or use a dedicated Linux VM."
 install_docker() {
   umask 022
   local os_id os_like codename
@@ -28,15 +29,15 @@ install_docker() {
       ;;
     *) die "Automatic Docker installation supports RHEL/Rocky/Alma, Debian and Ubuntu. Install Docker Engine manually." ;;
   esac
-  systemctl enable --now docker
 }
 
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   . "$(dirname "$0")/lib.sh"
   require_root
-  ! command -v docker >/dev/null 2>&1 || die "Docker is already installed. Continue with install.sh."
-  install_docker
-  docker run --rm hello-world >/dev/null || die "Docker is installed but cannot start containers here. Ask your hosting team to allow nested containers, or use a dedicated Linux VM."
+  # Run it again after changing the container settings. An installed Docker is kept and only tested.
+  if ! command -v docker >/dev/null 2>&1; then install_docker; fi
+  systemctl enable --now docker || die "Docker is installed but does not start here. $NESTING"
+  docker run --rm hello-world >/dev/null || die "Docker is installed but cannot start a test container. Check that it can reach Docker Hub. $NESTING"
   log "Docker works. Continue with install.sh."
 fi

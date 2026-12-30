@@ -87,9 +87,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    1. Next to `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
    2. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
    3. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
-   4. Choose **Grant admin consent for <directory name>** and confirm with **Yes**.
+   4. Choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
 
-   You see five delegated permissions, each "Granted for <directory name>". See [Permissions](#permissions) for why.
+   You see five delegated permissions, each "Granted for \<directory name>". See [Permissions](#permissions) for why.
 
 7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**. Note the description, the **Secret ID** and the date in **Expires**: they identify this row when you delete it later.
 

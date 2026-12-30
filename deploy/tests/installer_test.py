@@ -412,6 +412,7 @@ Path.lstat = different_owner
         self.assertIn("download.docker.com", blocked)
         self.assertIn("deploy/install-docker.sh", blocked)
         self.assertNotIn("Will install after review", blocked)
+        self.assertNotIn("Container guest detected", blocked)
         self.assertIn("attention", self.invoke(args=["--check", "--install-docker"], block="missing,compose"))
         self.assertIn("blocked", self.invoke(args=["--check"], block="foreign", ok=False))
         self.assertFalse(self.root.exists())
@@ -1221,6 +1222,33 @@ def cleanup_imports():
     def test_docker_package_umask(self):
         body = (DEPLOY / "install-docker.sh").read_text().split("  local os_id")[0]
         self.assertIn("umask 022", body)
+
+    def test_docker_script_repeats_the_test_after_host_changes(self):
+        tools = self.base / "docker-tools"
+        tools.mkdir()
+        calls = self.base / "docker-calls"
+        def tool(name, body):
+            (tools / name).write_text("#!/bin/sh\n" + body)
+            (tools / name).chmod(0o755)
+        tool("id", "echo 0\n")
+        tool("systemctl", f'echo "systemctl $*" >> {calls}\nexit ${{SERVICE:-0}}\n')
+        tool("docker", f'echo "docker $*" >> {calls}\nexit ${{CONTAINER:-0}}\n')
+        for name in ("apt-get", "dnf"):
+            tool(name, "exit 9\n")
+        def script(**env):
+            return subprocess.run([DEPLOY / "install-docker.sh"], text=True, capture_output=True, timeout=20,
+                                  env={"PATH": f"{tools}:{os.environ['PATH']}", **env})
+        for failure, text in (({"SERVICE": "1"}, "does not start here"), ({"CONTAINER": "1"}, "cannot start a test container")):
+            refused = script(**failure)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn(text, refused.stderr)
+            self.assertIn("nesting", refused.stderr)
+        # The administrator changes the container settings and runs the same command again.
+        calls.unlink()
+        works = script()
+        self.assertEqual(works.returncode, 0, works.stderr)
+        self.assertIn("Docker works", works.stdout)
+        self.assertIn("docker run --rm hello-world", calls.read_text())
 
     def test_uninstall_scope(self):
         self.invoke(args=AUTO)

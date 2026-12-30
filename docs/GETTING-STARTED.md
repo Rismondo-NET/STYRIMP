@@ -26,16 +26,24 @@ flowchart LR
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
-Download the archive and checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Replace X.Y.Z with the version. Stop if the first command does not say `OK`.
+A small Debian or Ubuntu system often lacks `sudo` and other tools these commands need. As root, install them first:
 
 ```bash
+apt-get update && apt-get install -y sudo python3 openssl tzdata curl ca-certificates
+```
+
+Download the archive and checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Replace X.Y.Z with the version. Stop if the checksum command does not say `OK`.
+
+```bash
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz.sha256
 sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
   tar -xzf styrimp-X.Y.Z.tar.gz &&
   cd styrimp-X.Y.Z &&
   sudo ./deploy/install.sh --prepare
 ```
 
-Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
+Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If the script reports a problem with both on, update the host, restart the container and run the script again. It keeps an installed Docker and repeats the test. If local Docker still cannot run there, ask your hosting team for a dedicated Linux VM.
 
 Enter the console DNS name and HTTPS port. Leave the external DNS name empty unless you use a different name through application proxy. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
 

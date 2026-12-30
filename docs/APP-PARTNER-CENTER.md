@@ -65,9 +65,9 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
 
 5. **Optional: Azure costs.** Decide this first: `PartnerBilling.Read.All` lets the app read billing data of the **whole partner account**, including customers that are not in STYRIMP. Every integration that uses this app gets the same access. With a shared app, its owners must agree.
 
-   In the same app open **API permissions > Add a permission > Microsoft Graph > Application permissions**. Select `PartnerBilling.Read.All` and choose **Add permissions**. Then a Privileged Role Administrator or Global Administrator chooses **Grant admin consent for <directory name>** and confirms with **Yes**.
+   In the same app open **API permissions > Add a permission > Microsoft Graph > Application permissions**. Select `PartnerBilling.Read.All` and choose **Add permissions**. Then a Privileged Role Administrator or Global Administrator chooses **Grant admin consent for \<directory name>** and confirms with **Yes**.
 
-   You see `PartnerBilling.Read.All` with **Type** Application and "Granted for <directory name>". Then follow [Azure costs](AZURE-COSTS.md) to turn on the sync.
+   You see `PartnerBilling.Read.All` with **Type** Application and "Granted for \<directory name>". Then follow [Azure costs](AZURE-COSTS.md) to turn on the sync.
 
 ## Permissions
 

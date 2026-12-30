@@ -285,7 +285,7 @@ def check(root, answers, install_docker, resume, check_only, unattended, built=F
             "Use --install-docker if absent, or start the local default daemon. " + VM), adding)
     report(output("docker", "compose", "version") is not None, "Docker Compose plugin",
            "Will install after review." if adding else "Install the Docker Compose plugin.", adding)
-    if container:
+    if container and not missing:
         report(False, "Container guest detected", "If local Docker cannot run here, ask your hosting team for a dedicated Linux VM.", engine)
     data = output("docker", "info", "-f", "{{.DockerRootDir}}") if engine else "/var/lib/docker"
     image_space = IMAGE_MIB if bundle else 4096

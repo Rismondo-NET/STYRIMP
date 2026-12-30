@@ -44,7 +44,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    | Field | Value |
    | --- | --- |
    | Name | `STYRIMP - MSP` |
-   | Supported account types | **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**) |
+   | Supported account types | **Single tenant only - \<your tenant>** (older portals: **Accounts in this organizational directory only**) |
    | Redirect URI | Leave empty. You add it in step 6 |
 
    Choose **Register**. You see the **Overview** page. Copy **Application (client) ID** and **Directory (tenant) ID**.
@@ -100,9 +100,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
 
-8. **Grant admin consent.** On the same page choose **Grant admin consent for <directory name>** and confirm with **Yes**.
+8. **Grant admin consent.** On the same page choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
 
-   You see "Granted for <directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
+   You see "Granted for \<directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
 
 9. **Create the secret.** See [Create the secret](#create-the-secret).
 

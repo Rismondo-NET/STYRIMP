@@ -347,7 +347,8 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None):
         print(error)
         if key in (CERT, PRIVATE, PASS, PFX):
             print("Type review to correct another item or change certificate mode.")
-        previous, value = value, None
+        # Enter alone keeps the last typed value, so check again still knows it.
+        previous, value = value or previous, None
 
 
 REFUSALS = {
