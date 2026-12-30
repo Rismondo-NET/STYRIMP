@@ -83,14 +83,15 @@ function OperationDetail({ groups, basePath, request, id, refresh }: Source & { 
   if (!detail || error === unavailable) return issue || <p role="status">Loading device results...</p>
   const { operation, results } = detail
   const { failed, unconfirmed, restored, skipped } = resultCounts(results)
+  const stopped = unconfirmed > 0 && operation.status !== "importing"
   return <>
     {issue}
     <div><span>Result</span><Result row={operation} /></div>
     <div><span>Operation ID</span>{id}<CopyValue label="operation ID" value={id} /></div>
     <div><span>Started</span>{formatDate(operation.createdAt)} · {formatTime(operation.createdAt)}</div>
     <section className={styles.details}>
-      <h3>{unconfirmed ? "Check stopped · results unconfirmed" : checked(operation) === operation.total ? "Check finished" : "Check progress"}</h3>
-      {!unconfirmed && <Progress row={operation} />}
+      <h3>{stopped ? "Check stopped · results unconfirmed" : checked(operation) === operation.total ? "Check finished" : "Check progress"}</h3>
+      {!stopped && <Progress row={operation} />}
       <p role="status">{operation.succeeded} {operation.kind === "move" ? "moved" : "registered"} · {failed} failed · {unconfirmed} unconfirmed{restored > 0 && " · " + restored + " restored"}{skipped > 0 && " · " + skipped + " skipped"}</p>
       {operation.status === "importing" && <p>You can close this page and return to Operations.</p>}
       {(unconfirmed > 0 || operation.status === "submitted") && <p className="notice-banner notice-banner-warning" role="alert">

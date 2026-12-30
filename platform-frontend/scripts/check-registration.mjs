@@ -114,6 +114,21 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await choose("preview-office")
   await click("Start empty")
   await click("Close draft")
+  await start("accepted")
+  await evaluate(`(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(["Device Serial Number,Windows Product ID,Hardware Hash\\nEX-0009,,AAA="], "devices.csv"))
+    ${first}.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: data }))
+  })()`)
+  const hash = 'document.querySelector("[data-field=hardwareHash]")'
+  const serial = 'document.querySelector("[data-field=serialNumber]")'
+  await wait(hash + ' && ' + serial + '?.value === "EX-0009"')
+  await evaluate(hash + ".focus()")
+  for (const text of ["B", "C"]) await send("Input.insertText", { text })
+  await wait("!" + serial)
+  await click("Undo edit")
+  await wait(serial + '?.value === "EX-0009" && ' + hash + '.value === "AAA="')
+  await click("Close draft")
   await start("no-groups")
   await choose("//new")
   await wait('document.querySelector(".modal-content input:not([type])")')

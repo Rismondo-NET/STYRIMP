@@ -281,7 +281,9 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
           change={(index, field, value) => {
             const next = rows.slice()
             next[index] = editRow(rows[index], { [field]: value })
-            replace(next)
+            // Typing goes on after the first character cleared the other identifiers, so their Undo has to stay.
+            if (undo?.label === "edit" && rows.every((row, i) => i === index || row === undo.rows[i])) setRows(next)
+            else replace(next, next[index].cleared && !rows[index].cleared ? "edit" : "")
           }}
           remove={index => replace(rows.filter((_, i) => i !== index), "removal")}
           advance={index => {
