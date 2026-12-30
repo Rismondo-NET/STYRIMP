@@ -35,14 +35,16 @@ test("configured apps match, nothing is grouped, headline says so", () => {
     assert.equal(result.error, undefined)
     for (const level of ["blocks", "staff", "recommended"]) assert.deepEqual(names(result, level), [], app.key + level)
     assert.ok(names(result, "separate").length)
-    assert.equal(headline(result, app), (app === partner ? "Nothing blocks access" : "Nothing blocks sign-in") + " · No recommendations")
+    assert.equal(headline(result, app), (app === partner ? "Nothing in this manifest blocks access" : "Nothing in this manifest blocks sign-in") + " · No recommendations")
   }
   for (const version of [null, 1]) {
     const m = good()
     m.api.requestedAccessTokenVersion = version
     assert.deepEqual(blocks(run(m)), [])
   }
-  assert.match(JSON.stringify(run(good(portal), { ...portal, clientId: null })), /No client ID saved/)
+  const noId = run(good(portal), { ...portal, clientId: null })
+  assert.match(JSON.stringify(noId), /No client ID is saved.*Customer sign-in stays off until the app is saved/)
+  assert.deepEqual(noId.incomplete, ["client ID could not be compared"])
   assert.match(JSON.stringify(checkManifest(JSON.stringify(good()), msp, [])), /Console address unavailable/)
 })
 
@@ -68,6 +70,9 @@ for (const [app, name, mutate] of [
   [msp, uri, m => m.web.redirectUris = [uri + "/"]],
   [msp, "Partner.Admin", m => m.appRoles[0].value = "partner.Admin"],
   [msp, "Partner.Admin", m => m.appRoles.push({ ...m.appRoles[0] })],
+  [msp, "Partner.Admin", m => m.appRoles[0].allowedMemberTypes = ["Application"]],
+  [msp, "Staff roles", m => m.appRoles.forEach(role => role.allowedMemberTypes = ["Application"])],
+  [msp, "Staff roles", m => m.appRoles = []],
   [portal, "Application ID", m => m.appId = scope],
   [portal, "Account type", m => m.signInAudience = "AzureADMyOrg"],
   [portal, "Account type", m => m.signInAudience = "PersonalMicrosoftAccount"],
@@ -101,7 +106,7 @@ test("the Partner Center billing entry of the wrong type affects Azure usage and
   assert.deepEqual(blocks(result), [])
   assert.deepEqual(names(result, "recommended"), ["PartnerBilling.Read.All"])
   assert.match(row(result, "recommended", "PartnerBilling.Read.All").detail, /Only Azure usage and the Microsoft invoice import are affected.*licenses and devices keep working/)
-  assert.equal(headline(result, partner), "Nothing blocks access · 1 recommendation")
+  assert.equal(headline(result, partner), "Nothing in this manifest blocks access · 1 recommendation")
   item.type = "Role"
   assert.deepEqual(names(run(m, partner), "recommended"), [])
 })
@@ -112,7 +117,6 @@ for (const [app, name, mutate] of [
   [msp, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
   [portal, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
   [msp, "Partner.Admin", m => m.appRoles[0].isEnabled = false],
-  [msp, "Partner.Admin", m => m.appRoles[0].allowedMemberTypes = ["Application"]],
   [msp, "Implicit grant", m => m.web.implicitGrantSettings.enableIdTokenIssuance = true],
   [msp, "Implicit grant", m => m.web.implicitGrantSettings.enableAccessTokenIssuance = true],
   [msp, "Public client flows", m => m.isFallbackPublicClient = true],
@@ -147,7 +151,7 @@ for (const [app, name, mutate] of [
   assert.deepEqual(blocks(result), [])
   assert.deepEqual(names(result, "staff"), [])
   assert.ok(names(result, "recommended").includes(name), JSON.stringify(names(result, "recommended")))
-  assert.match(headline(result, app), /^Nothing blocks (sign-in|access) · \d+ recommendations?$/)
+  assert.match(headline(result, app), /^Nothing in this manifest blocks (sign-in|access)( · (consent|assignments) not checked)* · \d+ recommendations?$/)
 })
 
 test("real MSP installation where every sign-in works: nothing blocks, five recommendations", () => {
@@ -161,7 +165,7 @@ test("real MSP installation where every sign-in works: nothing blocks, five reco
   assert.deepEqual(blocks(result), [])
   assert.deepEqual(names(result, "recommended").sort(), ["Additional address", "Customer app roles", "Implicit grant",
     "OpenID Connect permissions", "Who can consent to access_as_user"])
-  assert.equal(headline(result), "Nothing blocks sign-in · 5 recommendations")
+  assert.equal(headline(result), "Nothing in this manifest blocks sign-in · 5 recommendations")
   assert.match(row(result, "recommended", "OpenID Connect permissions").detail, /openid, profile, email, offline_access.*no fault.*needs openid, profile and offline_access\. email is optional.*predictable.*once/)
   assert.match(row(result, "recommended", "Customer app roles").detail, /no longer used/)
   assert.doesNotMatch(row(result, "recommended", "Customer app roles").detail, /\bAdd\b/)
@@ -173,7 +177,7 @@ test("real Customer Portal installation: four OpenID Connect permissions are one
   const result = run(m, portal)
   assert.deepEqual(blocks(result), [])
   assert.deepEqual(names(result, "recommended"), ["OpenID Connect permissions"])
-  assert.equal(headline(result, portal), "Nothing blocks sign-in · 1 recommendation")
+  assert.equal(headline(result, portal), "Nothing in this manifest blocks sign-in · 1 recommendation")
   const summary = summarize(result, portal.key)
   assert.deepEqual(summary.groups.map(group => group.level), ["recommended"])
 })
@@ -196,7 +200,8 @@ test("the staff check stands alone and says what happens without acct", () => {
   both.optionalClaims = { accessToken: [] }
   both.appRoles = []
   assert.match(headline(run(both)), /^1 setting blocks sign-in · acct claim missing/)
-  assert.deepEqual(summarize(run(both), msp.key).groups.map(group => group.level), ["blocks", "staff", "recommended"])
+  assert.deepEqual(summarize(run(both), msp.key).groups.map(group => group.level), ["blocks", "staff"])
+  assert.deepEqual(blocks(run(both)), ["Staff roles"])
   // The customer app has no staff check: its acct belongs to group 1.
   const customerClaims = good(portal)
   customerClaims.optionalClaims.accessToken = []
@@ -244,7 +249,7 @@ test("extra permissions of the customer app have a level of their own, in the he
     assert.ok(!names(result, "recommended").includes("Extra permissions"))
     const summary = summarize(result, portal.key)
     assert.deepEqual(summary.groups.map(group => group.level), ["review", "recommended"])
-    assert.equal(summary.headline, "Nothing blocks sign-in · 1 item to review first · 1 recommendation")
+    assert.equal(summary.headline, "Nothing in this manifest blocks sign-in · 1 item to review first · 1 recommendation")
     const detail = summary.groups[0].rows[0].detail
     assert.match(detail, /^1 not used by STYRIMP/)
     assert.match(detail, /every customer administrator who consents grants everything this app lists/i)
@@ -267,8 +272,11 @@ test("retired roles are never asked for", () => {
     for (const item of result.rows) assert.doesNotMatch(item.name + " " + item.detail, /(add|create|assign)[^.]*(Customer\.|guest)/i)
   }
   assert.deepEqual(roles, ["Partner.Admin", "Partner.DeviceOperator"])
-  assert.deepEqual(blocks(run({ ...good(), appRoles: [] })), ["Partner.Admin"])
-  assert.deepEqual(names(run({ ...good(), appRoles: [] }), "recommended"), ["Partner.DeviceOperator"])
+  assert.deepEqual(blocks(run({ ...good(), appRoles: [] })), ["Staff roles"])
+  const adminOnly = good()
+  adminOnly.appRoles = adminOnly.appRoles.slice(1)
+  assert.deepEqual(blocks(run(adminOnly)), ["Partner.Admin"])
+  assert.deepEqual(names(run(adminOnly), "recommended"), [])
 })
 
 test("results are named, counted and ordered by group", () => {
@@ -335,7 +343,7 @@ test("without the expected callback addresses no address finding appears and the
   m.spa = { redirectUris: ["https://other.example.test"] }
   for (const addresses of [[], undefined]) {
     const result = checkManifest(JSON.stringify(m), msp, addresses ?? [])
-    assert.equal(result.incomplete, true)
+    assert.deepEqual(result.incomplete, ["callback addresses not checked"])
     assert.deepEqual(blocks(result), [])
     assert.ok(!names(result, "recommended").includes("Additional address"))
     assert.ok(!JSON.stringify(result.rows).includes("not use"))
@@ -366,7 +374,7 @@ test("MSP: unused delegated permissions are reviewed with the owner, never plain
   assert.match(extra, /^3 not used by STYRIMP\. They include User\.Invite\.All\. Entries for other APIs, such as the Partner Center user_impersonation permissions, are not used by sign-in either\./)
   assert.match(extra, unusedWording)
   assert.match(row(result, "recommended", "User.Read").detail, /Review it with the app’s owner instead of removing it at once\. Removing the entry does not revoke consent already granted/)
-  assert.equal(headline(result), "Nothing blocks sign-in · 2 recommendations")
+  assert.equal(headline(result), "Nothing in this manifest blocks sign-in · 2 recommendations")
   assert.ok(!JSON.stringify(result.rows).includes("44444444"))
 })
 
@@ -390,9 +398,13 @@ test("Partner Center: entries from App management are no finding, in no colour, 
   ] }
   const result = run(m, partner)
   for (const level of ["blocks", "staff", "review", "recommended"]) assert.deepEqual(names(result, level), [], level)
-  assert.equal(headline(result, partner), "Nothing blocks access · No recommendations")
-  const note = row(result, "separate", "Entries from App management").detail
-  assert.match(note, /legacy Azure AD Graph.*Partner Center APIs.*do not replace them with Microsoft Graph permissions/)
+  assert.equal(headline(result, partner), "Nothing in this manifest blocks access · No recommendations")
+  const note = row(result, "separate", "Legacy Azure AD Graph entries").detail
+  assert.match(note, /legacy Azure AD Graph.*usually come with the web app from App management.*do not replace them with Microsoft Graph permissions/)
+  // Only the legacy resource is described by origin. Any other API is unknown and goes back to the owner.
+  const unknown = row(result, "separate", "Entries for other APIs").detail
+  assert.match(unknown, /origin is not known.*Ask the app’s owner/)
+  assert.doesNotMatch(unknown, /App management/)
   assert.doesNotMatch(JSON.stringify(result.rows), /Directory\.|Add .* Microsoft Graph > Delegated/)
   // A Graph entry that nothing uses stays an ordinary recommendation.
   m.requiredResourceAccess[2].resourceAccess.push({ id: clientId, type: "Role" })
@@ -415,4 +427,74 @@ test("customer sign-in needs acct too, and no text claims a permission for a gue
     const text = JSON.stringify(bare.rows) + JSON.stringify(summarize(bare, app.key))
     assert.doesNotMatch(text, /guest[^."]*permission|permission[^."]*guest|User\.Read\.All|Add (a )?guest/i)
   }
+})
+
+// One rule for the whole class of mistake: a result that is incomplete or that depends on consent or assignments
+// never starts with an unconditional all-clear. It says what was not checked.
+const noClientId = app => ({ ...app, clientId: null })
+const states = [
+  ["callback addresses unavailable", msp, good(), [], /callback addresses not checked/],
+  ["callback addresses unavailable (customer)", portal, good(portal), [], /callback addresses not checked/],
+  ["no saved client ID (customer)", noClientId(portal), good(portal), [uri], /client ID could not be compared/],
+  ["no saved client ID (MSP)", noClientId(msp), good(), [uri], /client ID could not be compared/],
+  ["no saved client ID (Partner Center)", noClientId(partner), { appId: clientId }, [uri], /client ID could not be compared/],
+  ["access_as_user not in the delegated list (MSP)", msp, (() => { const m = good(); m.requiredResourceAccess.pop(); return m })(), [uri], /consent not checked/],
+  ["access_as_user not in the delegated list (customer)", portal, (() => { const m = good(portal); m.requiredResourceAccess.pop(); return m })(), [uri], /consent not checked/],
+  ["Partner.Admin disabled", msp, (() => { const m = good(); m.appRoles[0].isEnabled = false; return m })(), [uri], /assignments not checked/],
+  ["everything at once", noClientId(msp), (() => { const m = good(); m.requiredResourceAccess.pop(); m.appRoles[0].isEnabled = false; return m })(), [],
+    /^(?=.*client ID could not be compared)(?=.*callback addresses not checked)(?=.*consent not checked)(?=.*assignments not checked)Incomplete check/],
+]
+for (const [label, app, manifest, addresses, caveat] of states) test("never an unconditional all-clear: " + label, () => {
+  const result = checkManifest(JSON.stringify(manifest), app, addresses)
+  const summary = summarize(result, app.key)
+  assert.deepEqual(blocks(result), [], "nothing else is wrong in this state")
+  assert.match(summary.headline, caveat)
+  assert.doesNotMatch(summary.headline, /^Nothing in this manifest blocks (sign-in|access)( · \d+ recommendations?| · No recommendations)?$/)
+  for (const group of summary.groups) {
+    assert.doesNotMatch(group.intro, /works today/i)
+    for (const item of group.rows.filter(row => row.unchecked)) assert.doesNotMatch(item.detail, /works today|sign-in works/i)
+  }
+})
+
+test("only a complete result without consent or assignment findings says nothing in this manifest blocks sign-in", () => {
+  for (const [app, manifest] of [[msp, good()], [portal, good(portal)], [partner, { appId: clientId }]]) {
+    const result = checkManifest(JSON.stringify(manifest), app, [uri])
+    assert.equal(result.incomplete, undefined)
+    assert.ok(result.rows.every(row => !row.unchecked))
+    assert.equal(summarize(result, app.key).headline, "Nothing in this manifest blocks " + (app === partner ? "access" : "sign-in") + " · No recommendations")
+  }
+  // A real blocker is never softened by a caveat: it leads, the caveat follows.
+  const m = good()
+  m.requiredResourceAccess.pop()
+  m.api.oauth2PermissionScopes[0].isEnabled = false
+  assert.equal(headline(checkManifest(JSON.stringify(m), noClientId(msp), [])), "1 setting blocks sign-in · client ID could not be compared · callback addresses not checked · No recommendations")
+})
+
+test("staff roles: assignable to people decides whether anybody can sign in", () => {
+  const both = good()
+  both.appRoles.forEach(role => role.allowedMemberTypes = ["Application"])
+  const result = run(both)
+  assert.deepEqual(blocks(result), ["Staff roles"])
+  assert.match(row(result, "blocks", "Staff roles").detail, /nobody can sign in to the partner console/)
+  const adminOnly = good()
+  adminOnly.appRoles[0].allowedMemberTypes = ["Application"]
+  assert.deepEqual(blocks(run(adminOnly)), ["Partner.Admin"])
+  assert.match(row(run(adminOnly), "blocks", "Partner.Admin").detail, /No administrator can be assigned/)
+  // Existing assignments of a disabled role keep working: advice, with assignments unchecked.
+  const disabled = good()
+  disabled.appRoles[0].isEnabled = false
+  assert.deepEqual(blocks(run(disabled)), [])
+  assert.equal(row(run(disabled), "recommended", "Partner.Admin").unchecked, "assignments not checked")
+  const operatorOnly = good()
+  operatorOnly.appRoles[0].allowedMemberTypes = ["Application"]
+  operatorOnly.appRoles = [operatorOnly.appRoles[0], operatorOnly.appRoles[1]]
+  assert.ok(!blocks(run(operatorOnly)).includes("Staff roles"))
+})
+
+test("Partner Center: entries of unknown APIs are not given an origin", () => {
+  const m = { appId: clientId, requiredResourceAccess: [{ resourceAppId: "44444444-4444-4444-4444-444444444444", resourceAccess: [{ id: scope, type: "Scope" }] }] }
+  const result = run(m, partner)
+  assert.equal(row(result, "separate", "Legacy Azure AD Graph entries"), undefined)
+  assert.doesNotMatch(row(result, "separate", "Entries for other APIs").detail, /App management|legacy|usually come/)
+  assert.deepEqual(names(result, "recommended"), [])
 })

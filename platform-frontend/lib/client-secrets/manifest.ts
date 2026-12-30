@@ -9,6 +9,7 @@ export const graphScopes = {
   offline_access: "7427e0e9-2fba-42fe-b0c0-848c9e6a8182", // Public Microsoft permission ID, gitleaks:allow
 }
 const graph = "00000003-0000-0000-c000-000000000000"
+const azureAdGraph = "00000002-0000-0000-c000-000000000000" // Windows Azure Active Directory, Microsoft Learn: Azure AD Graph permissions
 const billing = "7c3e1994-38ff-4412-a99b-9369f6bb7706"
 const billingDelegated = "8804798e-5934-4e30-8ce3-ef88257cecd4"
 const userRead = "e1fe6dd8-ba31-4d61-89e7-88639da4683d"
@@ -21,12 +22,14 @@ const others = " Check other uses of this app before you change it."
 
 /**
  * Where a finding belongs. "blocks" and "staff" (the acct claim of the MSP app) are what makes sign-in fail.
- * "review" is the customer app listing permissions every customer would grant. "recommended" works today.
+ * "review" is the customer app listing permissions every customer would grant. "recommended" is advice.
  * "separate" is what a manifest cannot show.
  */
 export type Level = "blocks" | "staff" | "review" | "recommended" | "matches" | "separate"
-export type Row = { level: Level; name: string; detail: string }
-export type Report = { error?: string; warning?: string; incomplete?: boolean; rows: Row[] }
+/** `unchecked` names what a finding depends on and the manifest cannot show. The headline then never promises success. */
+export type Row = { level: Level; name: string; detail: string; unchecked?: string }
+/** `incomplete` lists what could not be compared. The result is then never an all-clear. */
+export type Report = { error?: string; warning?: string; incomplete?: string[]; rows: Row[] }
 type Fields = Record<string, unknown>
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value)
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -91,7 +94,8 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     return { rows, warning, error: "This is the older Azure AD Graph format. " + download }
   if (!("appId" in m || "signInAudience" in m || "api" in m || "web" in m)) return { rows, warning, error: download }
 
-  const add = (level: Level, name: string, detail: string) => { rows.push({ level, name, detail }) }
+  const incomplete: string[] = []
+  const add = (level: Level, name: string, detail: string, unchecked?: string) => { rows.push({ level, name, detail, ...(unchecked && { unchecked }) }) }
   /** A setting that matches is listed as such, otherwise it lands in the given group. */
   function rule(level: Level, name: string, matches: boolean, problem: string) {
     if (matches) add("matches", name, "")
@@ -104,10 +108,14 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   const partner = app.key === "PARTNER_CENTER_CLIENT_SECRET"
   const audience = ["AzureADMyOrg", "AzureADMultipleOrgs", "AzureADandPersonalMicrosoftAccount", "PersonalMicrosoftAccount"]
     .find(value => value === m.signInAudience) || "Missing or unknown"
-  if (app.clientId || !id) rule("blocks", "Application ID", !!id && id === app.clientId?.toLowerCase(),
-    "The Application (client) ID in this file is not the one saved in STYRIMP (" + (app.clientId || "no client ID saved") +
+  if (app.clientId) rule("blocks", "Application ID", !!id && id === app.clientId.toLowerCase(),
+    "The Application (client) ID in this file is not the one saved in STYRIMP (" + app.clientId +
     "). You may have downloaded another app’s manifest. Compare Overview.")
-  else add("separate", "Application ID", "No client ID saved yet. Compare Overview with Settings > Customer sign-in.")
+  else {
+    incomplete.push("client ID could not be compared")
+    add("separate", "Application ID", "No client ID is saved, so the file could not be compared with the app in STYRIMP. " +
+      (customer ? "Customer sign-in stays off until the app is saved in Settings > Customer sign-in. Compare Overview there." : "Compare Overview with the card in Settings > App registrations."))
+  }
   const access = objects(m.requiredResourceAccess).flatMap(resource =>
     objects(resource.resourceAccess).map(item => ({ resource: guid(resource.resourceAppId), id: guid(item.id), type: item.type })))
   const requested = (resource: string, permission: string, type: string) => !!resource && !!permission &&
@@ -128,7 +136,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     const personalToo = audience === "AzureADandPersonalMicrosoftAccount"
     if (ok) add("matches", "Account type", "")
     else if (works) add("recommended", "Account type",
-      "This app also accepts accounts of other directories. STYRIMP signs in at your partner directory and checks the directory of every sign-in, so sign-in works. Choose single tenant." + others)
+      "This app also accepts accounts of other directories. STYRIMP signs in at your partner directory and checks the directory of every sign-in, so this is no fault. Choose single tenant." + others)
     else if (personalToo) add("blocks", "Account type",
       "This app accepts personal Microsoft accounts together with work or school accounts. Microsoft does not support optional claims for such apps, and STYRIMP needs the acct claim. " +
       (customer ? "Choose work or school accounts in any organizational directory (multitenant)." : "Choose single tenant.") + " In Manifest, signInAudience.")
@@ -139,6 +147,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     const addresses = array(web.redirectUris)
     const platforms = [m.spa, m.publicClient].flatMap(platform => object(platform) ? array(platform.redirectUris) : [])
     // Without the expected addresses nothing can be called missing or additional.
+    if (!redirects.length) incomplete.push("callback addresses not checked")
     if (!redirects.length) add("separate", "Web redirects", "Console address unavailable. The callback and additional addresses were not checked. Check Settings > General, then check the manifest again.")
     for (const uri of redirects) {
       if (addresses.includes(uri)) { add("matches", uri, ""); continue }
@@ -175,7 +184,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       (!scope ? "Missing" : scopes.length > 1 ? "Duplicate" : scope.isEnabled !== true ? "Disabled" : "Invalid scope ID") +
       ". STYRIMP asks for this scope at every sign-in. In Expose an API, keep one enabled scope named access_as_user.")
     if (scopeUsable) rule("recommended", "Who can consent to access_as_user", scope?.type === "Admin",
-      "Admins and users. Sign-in works. Admins only keeps the consent with administrators, as the guide says." + others)
+      "Admins and users. Sign-in does not need it to be Admins only, but Admins only keeps the consent with administrators, as the guide says." + others)
     const accessClaims = claimEntries("accessToken")
     const claims = accessClaims.map(item => item.name)
     if (customer) {
@@ -211,14 +220,20 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
         const found = find(name)
         return !found.length ? "Missing or different spelling" : found.length > 1 ? "Duplicate" : found[0].isEnabled !== true ? "Disabled" : "Not for Users/Groups"
       }
+      const forUsers = (name: string) => find(name).length === 1 && array(find(name)[0].allowedMemberTypes).includes("User")
       const admin = find("Partner.Admin")
-      if (usable("Partner.Admin")) add("matches", "Partner.Admin", "")
-      else if (admin.length === 1) add("recommended", "Partner.Admin", problem("Partner.Admin") + ". " + (admin[0].isEnabled !== true
-        ? "Microsoft keeps a disabled role in the tokens of people already assigned, so they can still sign in, but nobody new can be assigned. "
-        : "") + "In App roles, enable it for Users/Groups so administrators can be assigned." + others)
-      else add("blocks", "Partner.Admin", problem("Partner.Admin") + ". Without this exact role nobody can sign in as administrator. In App roles, create it for Users/Groups. Values are case-sensitive.")
-      rule("recommended", "Partner.DeviceOperator", usable("Partner.DeviceOperator"),
-        problem("Partner.DeviceOperator") + ". Only people with this role use it, so administrators are not affected. In App roles, create it for Users/Groups to assign it.")
+      if (!forUsers("Partner.Admin") && !forUsers("Partner.DeviceOperator"))
+        add("blocks", "Staff roles", "Neither Partner.Admin nor Partner.DeviceOperator can be assigned to people: each is missing, duplicated or allowed only for applications. " +
+          "STYRIMP refuses anyone without one of them, so nobody can sign in to the partner console. In App roles, create them for Users/Groups. Values are case-sensitive.")
+      else {
+        if (usable("Partner.Admin")) add("matches", "Partner.Admin", "")
+        else if (admin.length === 1 && !forUsers("Partner.Admin")) add("blocks", "Partner.Admin", "Allowed only for applications. No administrator can be assigned. In App roles, set Allowed member types to Users/Groups.")
+        else if (admin.length === 1) add("recommended", "Partner.Admin", "Disabled. Microsoft keeps a disabled role in the tokens of people already assigned, so they can still sign in, but nobody new can be assigned. " +
+          "In App roles, enable it so administrators can be assigned." + others, "assignments not checked")
+        else add("blocks", "Partner.Admin", problem("Partner.Admin") + ". Without this exact role nobody can sign in as administrator. In App roles, create it for Users/Groups. Values are case-sensitive.")
+        rule("recommended", "Partner.DeviceOperator", usable("Partner.DeviceOperator"),
+          problem("Partner.DeviceOperator") + ". Only people with this role use it, so administrators are not affected. In App roles, create it for Users/Groups to assign it.")
+      }
       if (roles.some(name => array(find(name)[0]?.allowedMemberTypes).some(type => type !== "User")))
         add("recommended", "App role member types", "A STYRIMP role is also allowed for applications. Only users and groups need it. Set Allowed member types to Users/Groups." + others)
       if (entries.some(role => typeof role.value === "string" && role.value.startsWith("Customer.")))
@@ -237,7 +252,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       if (requested(id, guid(scope?.id), "Scope")) add("matches", "My APIs · access_as_user", "")
       else add("recommended", "My APIs · access_as_user",
         "Not listed as Delegated, or listed with a different scope ID. An existing consent keeps working, but Grant admin consent cannot grant a permission that is not listed, " +
-        "and whether people can consent themselves depends on your directory’s settings. In " + permissions + " > Add a permission > My APIs, choose this app and its delegated access_as_user, grant admin consent and verify the grant.")
+        "and whether people can consent themselves depends on your directory’s settings. In " + permissions + " > Add a permission > My APIs, choose this app and its delegated access_as_user, grant admin consent and verify the grant.", "consent not checked")
     }
     if (access.some(item => item.resource === graph && item.id === userRead))
       add("recommended", "User.Read", "STYRIMP does not use this permission: profile data comes from the sign-in claims. Review it with the app’s owner instead of removing it at once. " +
@@ -253,8 +268,12 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
   // The Partner Center app gets entries for other APIs from App management. They are not a finding.
   const managed = partner ? unused.filter(item => item.resource !== graph) : []
   const extra = unused.filter(item => !managed.includes(item))
-  if (managed.length) add("separate", "Entries from App management", "Entries for other APIs, such as the legacy Azure AD Graph or the Partner Center APIs, come with the web app from App management. " +
+  // Only the resource whose ID Microsoft documents is described as legacy. For every other API the origin is not known.
+  const legacy = managed.filter(item => item.resource === azureAdGraph)
+  if (legacy.length) add("separate", "Legacy Azure AD Graph entries", "Entries for the legacy Azure AD Graph (Windows Azure Active Directory) usually come with the web app from App management. " +
     "STYRIMP signs in with its key and uses none of them. Leave them to the app’s owner and do not replace them with Microsoft Graph permissions.")
+  if (managed.length > legacy.length) add("separate", "Entries for other APIs", "Entries for other APIs are listed and their origin is not known. STYRIMP signs in with its key and uses none of them. " +
+    "Ask the app’s owner what they are for before you change anything. Do not replace them with Microsoft Graph permissions.")
   const applications = extra.filter(item => item.type !== "Scope").length
   const total = extra.length + " not used by STYRIMP" + (applications ? ", " + applications + " of them not delegated" : "")
   const invite = extra.some(item => item.resource === graph && item.id === userInvite) ? " They include User.Invite.All." : ""
@@ -265,14 +284,14 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     : total + "." + invite + otherApis + " " + (!partner && applications ? "Consent in the partner directory would grant them too. " : "") +
       "Review them with the app’s owner instead of removing them at once. Removing an entry does not revoke consent already granted: check Enterprise apps > Permissions.")
   add("separate", "Consent and expiry", "Verify grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
-  return { rows, warning, ...(!partner && !redirects.length && { incomplete: true }) }
+  return { rows, warning, ...(incomplete.length && { incomplete }) }
 }
 
 const groupTitles = (partner: boolean): Record<"blocks" | "staff" | "review" | "recommended", { title: string; intro: string }> => ({
   blocks: { title: partner ? "Blocks access" : "Blocks sign-in", intro: partner ? "Access fails while these are set this way." : "Sign-in fails while these are set this way. Fix them first." },
   staff: { title: "Staff check", intro: "STYRIMP proves that staff are members of your partner directory, not guests, with the acct claim. In this version staff sign-in is refused without it, with the message that staff membership could not be verified." },
   review: { title: "Review before customers consent", intro: "These do not stop sign-in. They matter because the customer app is consented to in every customer directory." },
-  recommended: { title: "Recommended", intro: "These work today. Changing them is tidier or safer. Check other uses of the app before you remove something." },
+  recommended: { title: "Recommended", intro: "None of these is a fault of the manifest by itself. Changing them is tidier or safer. Check other uses of the app before you remove something." },
 })
 
 /** What the person sees: one headline by result and the findings in groups. */
@@ -282,15 +301,14 @@ export function summarize(report: Report, key: string) {
   const [blocks, staff, review, recommended] = [of("blocks"), of("staff"), of("review"), of("recommended")]
   const noun = partner ? "access" : "sign-in"
   const staffText = staff.map(row => row.name).join(", ")
-  const unchecked = report.incomplete ? "callback addresses not checked" : ""
-  const lead = [
-    blocks.length ? blocks.length + (blocks.length === 1 ? " setting blocks " : " settings block ") + noun
-      : staff.length ? "Staff check: " + staffText : report.incomplete ? "Incomplete check" : "Nothing blocks " + noun,
-    blocks.length && staff.length ? staffText : "",
-    unchecked,
-  ].filter(Boolean).join(" · ")
+  const incomplete = report.incomplete ?? []
+  // One rule: only a complete result without consent-dependent findings may say nothing is wrong. Otherwise it says what was not checked.
+  const caveats = [...incomplete, ...new Set(report.rows.map(row => row.unchecked).filter((text): text is string => !!text))]
+  const lead = blocks.length ? blocks.length + (blocks.length === 1 ? " setting blocks " : " settings block ") + noun
+    : staff.length ? "Staff check: " + staffText : incomplete.length ? "Incomplete check" : "Nothing in this manifest blocks " + noun
   const count = (list: Row[], one: string, many: string) => list.length + (list.length === 1 ? one : many)
-  const headline = [lead, review.length ? count(review, " item to review first", " items to review first") : "",
+  const headline = [lead, blocks.length && staff.length ? staffText : "", ...caveats,
+    review.length ? count(review, " item to review first", " items to review first") : "",
     recommended.length ? count(recommended, " recommendation", " recommendations") : "No recommendations"].filter(Boolean).join(" · ")
   const titles = groupTitles(partner)
   const groups = ([["blocks", blocks], ["staff", staff], ["review", review], ["recommended", recommended]] as const)
