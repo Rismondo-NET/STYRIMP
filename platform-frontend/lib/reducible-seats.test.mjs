@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
-const renewal = "2027-03-14T00:00:00Z"
+const renewal = "2027-03-14"
 const window = { quantity: 2, until: "2027-01-02T23:30:00Z" }
 const report = { reported: true, total: 2, windows: [window] }
 
@@ -15,8 +15,8 @@ test("only positive lower targets on quantity changes need a read", () => {
 
 test("seat deadlines use Vienna dates and expire while the cart remains open", () => {
   assert.equal(seatNotice(report, 2, null, now), "Up to 2 seats can be returned until 03.01.2027.")
-  assert.match(seatNotice(report, 5, renewal, now), /Only 2 of these 5.*03.01.2027.*renewal on 14.03.2027/)
-  assert.match(seatNotice(report, 2, null, Date.parse(window.until)), /^No seats.*renewal\.$/)
+  assert.equal(seatNotice(report, 5, renewal, now), "Only 2 of these 5 seats can be returned now (2 until 03.01.2027). The renewal date is 14.03.2027.")
+  assert.equal(seatNotice(report, 2, null, Date.parse(window.until)), "No seats can be returned now.")
   const windows = [window, { quantity: 1, until: "2027-01-04T12:00:00Z" }]
   assert.match(seatNotice({ ...report, windows }, 3, null, now), /3 seats.*2 until 03.01.2027, 1 until 04.01.2027/)
 })
@@ -35,9 +35,12 @@ test("auto-renew off alone does not mean a subscription ends", () => {
   assert.match(seatNotice(report, 5, renewal, now, false), /^Only 2 of these 5 .*Auto-renew is off. Check what happens at term end\.$/)
 })
 
-test("an unknown renewal setting promises no renewal", () => {
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, null), "No seats can be returned now. The current term ends on 14.03.2027.")
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, null, now, null), "No seats can be returned now.")
+test("only a confirmed future renewal date is named and no return is promised", () => {
+  const none = { ...report, total: 0, windows: [] }
+  for (const date of [null, "2027-01-01", "2027-02-29", "2027-03-13T23:59:59Z"])
+    assert.equal(seatNotice(none, 1, date, now), "No seats can be returned now.")
+  assert.equal(seatNotice(none, 1, renewal, now, null), "No seats can be returned now.")
+  assert.equal(seatNotice(none, 1, renewal, now), "No seats can be returned now. The renewal date is 14.03.2027.")
 })
 
 test("totals without dates, missing reports and failed reads are distinct", () => {

@@ -169,21 +169,23 @@ public sealed class RenewalPlannerTests(DatabaseFactory host) : IClassFixture<Da
         var admin = await host.AddPartnerAsync();
         var device = await host.AddPartnerAsync("Partner.DeviceOperator");
         var id = customer.Customer.Id;
-        var provider = Guid.NewGuid().ToString();
+        var subscriptionId = Guid.NewGuid();
+        var provider = subscriptionId.ToString("D");
+        var compact = subscriptionId.ToString("N");
         var item = new LicenseSubscription
         {
             Id = Guid.NewGuid(), CustomerId = id, PartnerCenterSubscriptionId = provider, Status = "active",
             Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY", SkuId = "0001",
             TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = now,
             CommitmentEndAt = new DateTimeOffset(date.AddDays(-1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
-            RawPayload = JsonSerializer.Serialize(new { id = provider, billingType = "license", commitmentStartDate = date.AddMonths(-12),
+            RawPayload = JsonSerializer.Serialize(new { id = compact, billingType = "license", commitmentStartDate = date.AddMonths(-12),
                 commitmentEndDate = date.AddDays(-1) })
         };
         LicenseSeatObservation History(Guid customerId, int quantity) => new()
         {
             CustomerId = customerId, Month = month, FormatVersion = 1,
             ReadAt = new DateTimeOffset(month.AddDays(10).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
-            Rows = JsonSerializer.Serialize(new[] { new StoredSeat(provider.ToUpperInvariant(), "PRODUCT:0001", "Test", quantity) })
+            Rows = JsonSerializer.Serialize(new[] { new StoredSeat(compact.ToUpperInvariant(), "PRODUCT:0001", "Test", quantity) })
         };
         await host.UseDatabaseAsync(db =>
         {
@@ -218,6 +220,9 @@ public sealed class RenewalPlannerTests(DatabaseFactory host) : IClassFixture<Da
         var created = await admin.PostAsJsonAsync(actions, request, Token);
         created.EnsureSuccessStatusCode();
         var requestId = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        // An older request may store the same subscription GUID without hyphens.
+        await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == requestId)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.PartnerCenterSubscriptionId, compact), Token));
         var blocked = await Row(admin, path);
         Assert.Equal(requestId, blocked.GetProperty("renewalPlan").GetProperty("openRequestId").GetGuid());
         Assert.False(blocked.GetProperty("renewalRequest").GetProperty("possible").GetBoolean());

@@ -481,16 +481,6 @@ export default function LicenseWorkbench({
   const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
 
   const rows = base ? page?.items ?? noSubscriptions : filteredSubscriptions
-  useEffect(() => {
-    if (preview) return
-    // Refresh at the next cancellation deadline, and at least once a minute for the calendar filter.
-    const next = [...rows, ...checked].reduce((at, item) => {
-      const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
-      return deadline > now ? Math.min(at, deadline) : at
-    }, now + 60_000)
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [rows, checked, now, preview])
 
   function setTab(nextTab: TabKey) {
     const next = new URLSearchParams(searchParams.toString())
@@ -546,7 +536,8 @@ export default function LicenseWorkbench({
     ? checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId) : undefined
 
   function offerChanged(draft: LicenseBasketDraft, item: LicenseSubscriptionSummaryItem) {
-    return (item.offerId ?? "") !== (draft.targetOfferId ?? "") || (item.skuPartNumber ?? "") !== draft.targetSkuId
+    return (!!draft.targetOfferId && item.offerId !== draft.targetOfferId) ||
+      (!!draft.targetSkuId && item.skuPartNumber !== draft.targetSkuId)
   }
 
   // A saved change can outlive the subscription state that allowed it. Never silently change the request.
@@ -570,17 +561,38 @@ export default function LicenseWorkbench({
   const reportFor = useReducibleSeats(seatBase, Array.from(reductions.values(), entry => entry.item),
     JSON.stringify(Array.from(reductions.values(), entry => entry.count)))
 
+  let nextReturn = Infinity
+  for (const { item } of reductions.values()) {
+    const report = reportFor(item)
+    if (!report) continue
+    for (const window of report.windows) {
+      const until = Date.parse(window.until) + (report.clockOffset ?? 0)
+      if (until > now) nextReturn = Math.min(nextReturn, until)
+    }
+  }
+  useEffect(() => {
+    if (preview) return
+    // Wake at either deadline and at least once a minute for the calendar filter.
+    const next = [...rows, ...checked].reduce((at, item) => {
+      const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
+      return deadline > now ? Math.min(at, deadline) : at
+    }, Math.min(nextReturn, now + 60_000))
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [rows, checked, now, preview, nextReturn])
+
   function timing(draft: LicenseBasketDraft) {
     if (draft.source !== "subscription") return null
     const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     // At renewal there is no cancellation period to explain.
-    if (renewalChoice(draft.actionType, draft.requestedQuantity, item, draft.timing).atRenewal) return null
+    const choice = renewalChoice(draft.actionType, draft.requestedQuantity, item, draft.timing)
+    if (choice.atRenewal) return null
     const deadline = item ? changeNotice(item, draft.actionType, draft.requestedQuantity, now) : null
     const reduction = reductions.get(draft.id)
     if (!reduction) return deadline
-    const { item: { autoRenewEnabled, noEndDate, termEnd }, count } = reduction
+    const { item: { autoRenewEnabled }, count } = reduction
     const report = preview ? previewSeats?.(reduction.item) ?? null : reportFor(reduction.item)
-    const seats = seatNotice(report, count, noEndDate ? null : termEnd ?? null, now, autoRenewEnabled ?? null)
+    const seats = seatNotice(report, count, choice.date, now, autoRenewEnabled ?? null)
     // Without a number from Microsoft the cancellation deadline is still the best hint.
     return report?.reported || !deadline ? seats : `${deadline} ${seats}`
   }

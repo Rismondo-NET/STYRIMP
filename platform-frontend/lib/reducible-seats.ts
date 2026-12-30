@@ -1,4 +1,5 @@
-import { formatDate } from "./datetime.ts"
+import { formatDate, viennaDayNumber } from "./datetime.ts"
+import { renewalDay } from "./renewal-requests.ts"
 
 export type SeatReport = {
   endOfTerm?: { state: string; quantity?: number | null }
@@ -204,7 +205,7 @@ export function reductionSize(action: string, quantity: string, current?: number
     ? current - target : 0
 }
 
-export function seatNotice(report: SeatReport | null | undefined, requested: number, termEnd: string | null, now: number, renews: boolean | null = true) {
+export function seatNotice(report: SeatReport | null | undefined, requested: number, renewalDate: string | null, now: number, renews: boolean | null = true) {
   if (report === undefined) return "Checking how many seats can be returned…"
   if (!report) return "Seat availability is temporarily unavailable."
   if (report.notChecked || seatExpiry(report) <= now) return "Returnable seats · Not checked"
@@ -215,10 +216,14 @@ export function seatNotice(report: SeatReport | null | undefined, requested: num
   const total = report.windows.length ? windows.reduce((sum, w) => sum + w.quantity, 0) : report.total
   const deadlines = windows.map(w => `${w.quantity} until ${formatDate(w.until)}`).join(", ")
   if (total < requested) {
-    const when = termEnd && Date.parse(termEnd) + (report.clockOffset ?? 0) > now ? ` on ${formatDate(termEnd)}` : ""
-    if (!renews) return `${total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.` : "No seats can be returned now."}${renews === null ? when && ` The current term ends${when}.` : " Auto-renew is off. Check what happens at term end."}`
-    if (!total) return `No seats can be returned now. Try again at renewal${when}.`
-    return `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}. The rest is possible at renewal${when}.`
+    const available = total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.`
+      : "No seats can be returned now."
+    if (renews === false) return `${available} Auto-renew is off. Check what happens at term end.`
+    const day = Date.parse(renewalDate + "T00:00:00Z")
+    if (renews && day / 86_400_000 > viennaDayNumber(now - (report.clockOffset ?? 0)) &&
+        new Date(day).toISOString().slice(0, 10) === renewalDate)
+      return `${available} The renewal date is ${renewalDay(renewalDate)}.`
+    return available
   }
   const until = windows.length === 1 ? ` until ${formatDate(windows[0].until)}` : windows.length ? ` (${deadlines})` : " now"
   return `Up to ${total} ${total === 1 ? "seat" : "seats"} can be returned${until}.`

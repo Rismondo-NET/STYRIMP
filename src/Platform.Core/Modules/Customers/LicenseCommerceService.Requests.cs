@@ -172,11 +172,10 @@ public sealed partial class LicenseCommerceService
             if (input.ActionType == "change_quantity")
                 expectedTotal = input.RequestedQuantity ?? (long?)subscription!.Quantity + input.RequestedSeatDelta;
             if (!string.IsNullOrWhiteSpace(subscription!.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
-            var id = subscription.PartnerCenterSubscriptionId.ToLowerInvariant();
-            var conflict = await OpenLicenseRequests(customerId).AnyAsync(a =>
-                a.PartnerCenterSubscriptionId!.ToLower() == id && (input.AtRenewal || a.RenewalDate != null), cancellationToken);
+            var open = await OpenLicenseRequests(customerId).Where(a => input.AtRenewal || a.RenewalDate != null)
+                .Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(cancellationToken);
             now = (clock ?? TimeProvider.System).GetUtcNow();
-            if (conflict)
+            if (open.Contains(subscription.PartnerCenterSubscriptionId, PartnerCenterAdapter.SubscriptionIdComparer.Instance))
                 throw new LicenseRequestRejectedException("This subscription already has an open request. Check Orders before requesting another change.");
             change = RequestedChange.Capture(customer, subscription, input, expectedTotal, now);
             if (input.AtRenewal)

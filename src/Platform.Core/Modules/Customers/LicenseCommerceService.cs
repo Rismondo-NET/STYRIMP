@@ -43,7 +43,7 @@ public sealed partial class LicenseCommerceService(
         var customer = await dbContext.Customers.Where(c => c.Id == customerId)
             .Select(c => new { c.Status, c.PartnerCenterId, c.TenantId, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
         var open = (await OpenLicenseRequests(customerId).Select(a => new { a.PartnerCenterSubscriptionId, a.Id, a.CreatedAt })
-            .ToListAsync(token)).ToLookup(a => a.PartnerCenterSubscriptionId!, StringComparer.OrdinalIgnoreCase);
+            .ToListAsync(token)).ToLookup(a => a.PartnerCenterSubscriptionId!, PartnerCenterAdapter.SubscriptionIdComparer.Instance);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var history = planner ? await LastMonthAsync(customerId, now, token) : null;
         return items.Select(item =>

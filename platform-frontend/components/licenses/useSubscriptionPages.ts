@@ -49,7 +49,12 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
     if (!Array.isArray(result?.items)) throw new Error()
     return result
   })
-  const lookup = useRead(base && draftIds.length ? scope + JSON.stringify(draftIds) : null,
+  // A live page can see a sync before the header does. Keep that time across filters.
+  const [inventoryAt, setInventoryAt] = useState(0)
+  const latest = server.page?.items.reduce((at, item) =>
+    Math.max(at, Date.parse(item.renewalPlan?.syncedAt ?? item.lastSeenAt) || 0), inventoryAt) ?? inventoryAt
+  if (latest > inventoryAt) setInventoryAt(latest)
+  const lookup = useRead(base && draftIds.length ? JSON.stringify([base, Math.max(latest, Date.parse(synced ?? "") || 0), draftIds]) : null,
     signal => lookupSubscriptions(base!, draftIds, send, signal))
   return {
     server: { ...server, nextCursor: server.page?.nextCursor ?? null },
