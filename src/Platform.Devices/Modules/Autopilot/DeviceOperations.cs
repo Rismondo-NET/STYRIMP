@@ -96,26 +96,29 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
 
     // Only running work blocks an app switch. Unknown results may never resolve, so they are reported instead.
     // Uploads start as failed before dispatch. Their audit request covers the gap until the outcome commits.
-    public static async Task<(int Running, int Unknown)> CountForSwitchAsync(PlatformDbContext db, CancellationToken token)
+    public static async Task<(int Running, int Unknown)> CountForSwitchAsync(PlatformDbContext db, CancellationToken token,
+        Guid? customerId = null)
     {
-        var inFlight = db.AuditEvents.Where(r => r.TargetType == "AutopilotBatch" &&
+        var batches = db.AutopilotBatches.Where(b => customerId == null || b.CustomerId == customerId);
+        var inFlight = db.AuditEvents.Where(r => (customerId == null || r.CustomerId == customerId) && r.TargetType == "AutopilotBatch" &&
             (r.Action == "autopilot.partner_center.devices.uploaded" || r.Action == "autopilot.partner_center.device_group.created") &&
             r.Result == "requested" && r.CreatedAt > DateTimeOffset.UtcNow.AddHours(-1) &&
-            !db.AuditEvents.Any(f => f.Action == r.Action && f.TargetId == r.TargetId &&
+            !db.AuditEvents.Any(f => (customerId == null || f.CustomerId == customerId) && f.Action == r.Action && f.TargetId == r.TargetId &&
                 (f.Result == "success" || f.Result == "failure"))).Select(r => r.TargetId);
-        var runningIds = db.UnfinishedOperations().Select(b => b.Id)
-            .Union(db.AutopilotBatches.Where(b => b.Status != "importing" && inFlight.Contains(b.Id)).Select(b => b.Id));
+        var runningIds = db.UnfinishedOperations().Where(b => customerId == null || b.CustomerId == customerId).Select(b => b.Id)
+            .Union(batches.Where(b => b.Status != "importing" && inFlight.Contains(b.Id)).Select(b => b.Id));
         var running = await runningIds.CountAsync(token);
-        var unknown = await db.AutopilotBatches.CountAsync(b => !runningIds.Contains(b.Id) &&
+        var unknown = await batches.CountAsync(b => !runningIds.Contains(b.Id) &&
             (b.Status == "importing" || db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
                 d.ImportStatus == "submitted" ||
                 b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && d.GraphImportId != null &&
                 d.GraphImportId.Contains("\"Step\":\"unconfirmed\"")))), token);
-        var removals = await db.Database.SqlQueryRaw<bool>("""
+        var removals = await db.Database.SqlQuery<bool>($"""
             SELECT bool_or(r.result = 'requested' AND r.created_at > now() - interval '1 hour') AS "Value" FROM audit_events r
-            WHERE r.action = 'autopilot.partner_center.devices.removed' AND
+            WHERE ({customerId}::uuid IS NULL OR r.customer_id = {customerId}::uuid)
+              AND r.action = 'autopilot.partner_center.devices.removed' AND
               ((r.result = 'requested' AND NOT EXISTS (
-                 SELECT 1 FROM audit_events f WHERE f.action = r.action AND f.target_id = r.target_id
+                 SELECT 1 FROM audit_events f WHERE ({customerId}::uuid IS NULL OR f.customer_id = {customerId}::uuid) AND f.action = r.action AND f.target_id = r.target_id
                    AND f.result IN ('success','failure')))
                OR (r.result = 'failure' AND jsonb_path_exists(r.detail,
                  '$.results[*] ? (@.Status == "unconfirmed" || @.status == "unconfirmed")')))

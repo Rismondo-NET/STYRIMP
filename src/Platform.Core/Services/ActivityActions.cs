@@ -24,6 +24,8 @@ public static class ActivityActions
         ["setup.first_sync.queued"] = new("customers", ActivityAudience.Administrator, "Queued the first sync.", "overview"),
         ["setup.first_sync.not_queued"] = new("customers", ActivityAudience.Administrator, "Could not queue the complete first sync.", "overview"),
         ["customer.verified"] = new("customers", ActivityAudience.Partner, "Verified the customer relationship.", "overview"),
+        ["customer.end_service.confirmed"] = new("customers", ActivityAudience.Administrator, "Confirmed an external step in End service."),
+        ["customer.end_service.undone"] = new("customers", ActivityAudience.Administrator, "Undid an external confirmation in End service."),
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),
         ["customer.reactivated"] = new("customers", ActivityAudience.Partner, "Reactivated the customer account.", "overview"),
         ["customer.allowed_modules.updated"] = new("customers", ActivityAudience.Partner, "Changed access to services.", "overview"),

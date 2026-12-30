@@ -430,6 +430,8 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with a `Retry-After` of whole seconds and a message that names the wait, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
 | POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, a throttled provider 429 with `Retry-After` and a message that names the wait (the customer was not created), another unavailable provider 502 |
+| GET | `/api/v1/admin/customers/{customerId}/end-service` | Exact `Partner.Admin`. Local checks for one customer, including a suspended customer. See [End service](#end-service). |
+| POST | `/api/v1/admin/customers/{customerId}/end-service/confirmation` | Exact `Partner.Admin`. Record or undo a manual review of one external step. |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
@@ -458,6 +460,27 @@ Route notes:
 - Device Groups are not documented as Intune `groupTag` or Entra `OrderID`
 
 ---
+
+### End service
+
+Both routes use `Cache-Control: no-store`, return 403 without the exact administrator role and 404 for an unknown customer. If the customer record cannot be read or a confirmation cannot be saved, the route returns 503. Neither route contacts a provider, starts a sync or changes service status.
+
+The GET returns `checkedAt` (UTC) and `customer` with `id`, `status`, `portalSignInEnabled`, `accessHold`, `allowedModules`, `licensesCommerceMode`, `licensesSyncEnabled`, `autopilotPartnerCenterSyncEnabled`, nullable `licensesLastSyncSuccessAt` and `licensesLastSyncStatus`, and `accountingLinked` (a customer number is saved). The following fields are read independently. A failed check returns null for that field. Counts refer to saved records even while access is suspended.
+
+| Field | Meaning |
+| --- | --- |
+| `requests` | License and Azure orders. `waiting` and `approved` include renewals. `other` includes failed, in-progress and unrecognised states. Completed, rejected and withdrawn orders are excluded. |
+| `changes`, `quotations` | Counts of pending or approved Microsoft 365 changes and of draft or unexpired sent or accepted quotations awaiting conversion. |
+| `operations` | Device operations with `running` and `unknown` counts, including uploads, moves and removals. |
+| `devices` | Nullable `syncedAt` and `failedAt` for the device inventory. |
+| `subscriptions` | `active` lists saved active names and UTC term ends as `{ name, commitmentEndAt }`. Null means unknown, year 9999 means no end date. `uncertain` counts missing states, records not seen in the last sync (except explicit `deleted` records) and `not_returned`. `current` is false with any uncertainty, a failed last attempt, a missing or future sync or a snapshot older than 48 hours. |
+| `people` | Counts of `approved` and `pending` organisation accounts. Approval can outlast access. |
+| `webhooks`, `credentials` | Enabled, unexpired webhooks and unrevoked, unexpired API credentials with customer read permissions. `dedicated` counts those for this customer alone. `shared` includes all-customer access and credentials covering this and other customers. |
+| `azureCostMonths` | Number of distinct monthly Azure cost snapshots with rows for this customer. |
+| `flytimp`, `invoices` | Whether a FLYTIMP link exists and the number of distinct complete Microsoft invoices with matched lines. No accounting documents or balances are fetched. |
+| `confirmations` | Latest successful event per reviewed step, including undos, as `{ step, confirmed, revision, by, at }`. The revision is an audit event UUID. The staff display name can be null. After a successful `customer.reactivated` event, the checklist ignores earlier confirmations and undos for that customer and Activity keeps their history. |
+
+POST takes `{ step, confirmed, revision }`. Use one of `subscriptions`, `azure`, `gdap`, `reseller`, `consent` or `guests`. Send `true` for a manual confirmation and `false` to undo it. Supply the latest revision, or null for a first confirmation. Invalid steps or missing decisions return 400. A stale revision or an already recorded state returns 409. Refresh before retrying. Success returns `{ step, confirmed }` and records `customer.end_service.confirmed` or `customer.end_service.undone` in the administrator audit history. These entries record staff decisions only. Suspension and reactivation use their existing routes and require no confirmations.
 
 ## Inventory refresh
 
@@ -506,7 +529,7 @@ Example customer response
 }
 ```
 
-`id` identifies the event. Partner responses also include `customerId` and `customerName` when available. `target` is a local device count, request description, affected customer user’s display name or null. Each visible request transition uses the local product or subscription name and seat count or change when available. Live requests include `requestId` for opening the matching order. After deletion the query projects only the allowed request fields from the deletion event and omits the ID. `destination` is a page key (`overview`, `devices`, `subscriptions`, `orders`, `settings`, `general`, `notifications`, `certificate`, `api`, `backups`, `updates`, `billing`, `region`, `priceLists`, `markup`) or null. Clients build links for the customer on that row and omit links to unavailable modules.
+`id` identifies the event. Partner responses also include `customerId` and `customerName` when available. `target` is a local device count, request description, affected customer user’s display name, reviewed End service step or null. Each visible request transition uses the local product or subscription name and seat count or change when available. Live requests include `requestId` for opening the matching order. After deletion the query projects only the allowed request fields from the deletion event and omits the ID. `destination` is a page key (`overview`, `devices`, `subscriptions`, `orders`, `settings`, `general`, `notifications`, `certificate`, `api`, `backups`, `updates`, `billing`, `region`, `priceLists`, `markup`) or null. Clients build links for the customer on that row and omit links to unavailable modules.
 
 Messages and audiences are defined in `ActivityActions.cs`. Activity in both portals distinguishes a partner who could not complete an approved request from a rejection before approval. Unknown actions have a neutral partner-only description. The query never returns raw audit detail JSON, provider responses, decision notes or confirmation notes. Display names reflect current records. `failed` and `failure` both appear as `failure`. A successful submission records the request only. It does not confirm registration or a Microsoft purchase. A null `nextCursor` means the last page.
 
