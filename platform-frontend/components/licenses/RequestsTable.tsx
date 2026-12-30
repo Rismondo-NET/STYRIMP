@@ -149,7 +149,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const { items, counts } = server
   const expiry = (row: RequestItem) => Date.parse(row.alreadyVisible!.readAt) + 48 * 60 * 60 * 1000
   // Expire the advice even while a refresh is waiting for the network.
-  const now = useServerNow(undefined, [...items, ...(server.linked ? [server.linked] : [])].filter(row => row.alreadyVisible).map(expiry))
+  const now = useServerNow(server.serverTime, [...items, ...(server.linked ? [server.linked] : [])].filter(row => row.alreadyVisible).map(expiry))
   const current = (row: RequestItem) => row.alreadyVisible && (server.stale || !(expiry(row) > now))
     ? { ...row, alreadyVisible: undefined } : row
   const rows = items.map(current)

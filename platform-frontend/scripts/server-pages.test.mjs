@@ -118,3 +118,17 @@ test("the server clock moves on at once when a deadline passed before its timer 
   t.mock.timers.tick(1)
   assert.ok(now() >= server + 10)
 })
+
+test("an answer that arrives late does not turn the server's time back", async () => {
+  const { outputText } = ts.transpileModule(fs.readFileSync(new URL("../lib/server-clock.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+  let time
+  const react = { useState: () => [time, next => { time = next(time) }], useCallback: run => run }
+  const exports = {}
+  vm.runInNewContext(outputText, { exports, require: () => react, Date })
+  const [, read] = exports.useAnswerTime(async date => ({ headers: new Headers(date ? { date } : {}) }))
+  await read("Fri, 01 Jan 2027 12:00:05 GMT")
+  await read("Fri, 01 Jan 2027 12:00:03 GMT")
+  await read("")
+  assert.equal(time, "2027-01-01T12:00:05.999Z")
+})

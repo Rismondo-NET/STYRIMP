@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 /** `base` is the server time at `at`, the moment on the browser's clock when the answer arrived. */
 type Clock = { readAt: string | null | undefined; at: number; base: number; now: number }
@@ -11,9 +11,25 @@ const start = (readAt?: string | null): Clock => {
   return { readAt, at, base, now: base }
 }
 
+/** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
+export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999
+
+/** Sends as `send` does and keeps the server's time of the newest answer. An older answer that arrives late does not turn it back. */
+export function useAnswerTime<A extends unknown[]>(send: (...request: A) => Promise<Response>) {
+  const [time, setTime] = useState<string>()
+  // The list hooks read again when their sender changes, so this one stays the same.
+  const read = useCallback(async (...request: A) => {
+    const response = await send(...request)
+    const at = headerTime(response.headers?.get("date"))
+    if (Number.isFinite(at)) setTime(previous => previous && Date.parse(previous) >= at ? previous : new Date(at).toISOString())
+    return response
+  }, [send])
+  return [time, read] as const
+}
+
 /**
  * The time of the server, counted on from the moment the page was read, so a wrong clock in the browser changes nothing.
- * It moves on at each of the given instants (milliseconds since 1970, in the server's time), when the window gets the focus
+ * It moves on at each of the given instants (milliseconds since 1970, in the server's time),
  * at least every `every` milliseconds if given, when the window gets the focus and when the tab becomes visible again.
  * Without `readAt` it is the clock of the browser.
  */

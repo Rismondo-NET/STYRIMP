@@ -252,8 +252,9 @@ test("server time governs the planner and return windows even on a fast or slow 
   const tick = clock(t)
   for (const skew of [3600_000, -3600_000]) {
     const server = Date.now() + skew
-    const windows = [{ quantity: 3, until: new Date(server + 500).toISOString() }]
-    const reading = { ...report, readAt: new Date(server - 119_000).toISOString(), reported: true, total: 3, windows }
+    // The HTTP date has whole seconds, and its second counts as over: 999 ms.
+    const windows = [{ quantity: 3, until: new Date(server + 1499).toISOString() }]
+    const reading = { ...report, readAt: new Date(server - 118_001).toISOString(), reported: true, total: 3, windows }
     let calls = 0
     const reader = new RenewalReader(async () => {
       calls++

@@ -1,4 +1,5 @@
 import { formatDate, viennaDayNumber } from "./datetime.ts"
+import { headerTime } from "./server-clock.ts"
 import { renewalDay } from "./renewal-requests.ts"
 
 export type SeatReport = {
@@ -43,9 +44,9 @@ export const notChecked: SeatReport = { reported: false, total: null, windows: [
 
 export function receivedSeats(report: SeatReport, serverDate: string | null | undefined, now: number): SeatReport {
   if (report.renewalInProgress) return { ...report, receivedAt: now }
-  const server = Date.parse(serverDate ?? "")
+  const server = headerTime(serverDate)
   if (!Number.isFinite(server)) return report
-  // HTTP dates have second precision. The response cannot predate its reading.
+  // The response cannot predate its reading.
   return { ...report, clockOffset: now - Math.max(server, Date.parse(report.readAt ?? "") || 0) }
 }
 

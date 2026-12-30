@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
+import { useAnswerTime } from "@/lib/server-clock"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import type { OwnershipItem } from "./catalog"
 import { lookupSubscriptions, type SubscriptionSender } from "./subscription-lookup"
@@ -9,8 +10,8 @@ import { lookupSubscriptions, type SubscriptionSender } from "./subscription-loo
 type Page = ServerPage<Item> & { current: number; syncedAt?: string | null; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null; readAt?: string | null } }
 type Ownership = { items: OwnershipItem[]; total: number; hasAzurePlan: boolean }
 const defaultSort = { key: "default", descending: false }
-/** Rows of two syncs must not be listed together. Only the window filter has this field. */
-const generation = (page: Page) => page.returnWindow?.syncedAt ?? ""
+/** Rows of two syncs must not be listed together. */
+const generation = (page: Page) => page.syncedAt ?? page.returnWindow?.syncedAt ?? ""
 const newest = (page: Page) => ({ returnWindow: page.returnWindow, syncedAt: page.syncedAt })
 
 function useRead<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>) {
@@ -32,15 +33,7 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   draftIds: string[], synced?: string | null, send: SubscriptionSender = fetch) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" })
-  // Every answer brings the server's clock, so deadlines do not depend on the browser's. The header has whole seconds: count the
-  // second as over, so a deadline ends early rather than late.
-  const [serverTime, setServerTime] = useState<string>()
-  const read = useCallback<SubscriptionSender>(async (...request) => {
-    const response = await send(...request)
-    const date = Date.parse(response.headers.get("date") ?? "")
-    if (Number.isFinite(date)) setServerTime(new Date(date + 999).toISOString())
-    return response
-  }, [send])
+  const [serverTime, read] = useAnswerTime(send)
   const server = useServerPages<Item, Page>(base + "/page", query.toString(), read, { enabled: !!base && list, generation, newest })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()

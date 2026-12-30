@@ -47,7 +47,7 @@ export async function checkSubscriptions({ visit, resize, evaluate, wait }) {
     await evaluate(`(() => {
       const json = Response.json
       Response.json = (data, init) => {
-        if (data.items) data = { ...data, items: [], syncedAt: "2026-04-20T18:00:00Z" }
+        if (data.items) data = { ...data, items: [], nextCursor: null, syncedAt: "2026-04-20T18:00:00Z" }
         if (data[0]?.id !== "inventory-90") return json(data, init)
         Response.json = json
         return new Promise(resolve => { window.releaseLookup = () => resolve(json([{ ...data[0], quantity: 75 }])) })

@@ -465,8 +465,8 @@ export default function LicenseWorkbench({
   const answered = page?.returnWindow
   const windowAnswer = useMemo(() => renewal === "window" ? base ? answered : { syncNeeded: false, syncedAt: lastSyncAt } : undefined, [renewal, base, answered, lastSyncAt])
   const previewNow = previewTime === undefined ? undefined : new Date(previewTime).toISOString()
-  const now = useServerNow(base && renewal === "window" && page?.returnWindow?.readAt || pages.serverTime || previewNow,
-    [...(base ? page?.items ?? noSubscriptions : subscriptions), ...checked].map(item => Date.parse(item.cancellationAllowedUntilDate ?? ""))
+  const now = useServerNow(pages.serverTime ?? page?.returnWindow?.readAt ?? previewNow,
+    [...(base ? page?.items ?? noSubscriptions : subscriptions), ...checked].flatMap(item => [Date.parse(item.cancellationAllowedUntilDate ?? ""), Date.parse(item.lastSeenAt ?? "") + 48 * 3_600_000 + 1])
       .concat(Date.parse(windowAnswer?.syncedAt ?? "") + 48 * 3_600_000 + 1), 60_000)
   const checking = !!base && draftIds.length > 0 && !pages.lookup.data
   const current = base ? activeTab === "subscriptions" ? pages.current : pages.ownership.data?.total

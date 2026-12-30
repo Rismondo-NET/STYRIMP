@@ -61,6 +61,8 @@ export function cancellationLabel(item: Subscription, now: number) {
   // Without a term there is nothing to cancel by a date, as with Azure.
   if (!Number.isFinite(deadline)) return renewalSort(item) == null ? null : "Cancellation deadline unknown"
   if (deadline <= now) return "Cancellation period ended"
+  // A sync that is too old, or that no longer saw the subscription, cannot say that the deadline still holds.
+  if (!freshSync(item.lastSeenAt, now)) return "Cancellation deadline out of date"
   return `Can be cancelled until ${formatDateTime(deadline)}`
 }
 
@@ -69,6 +71,7 @@ export function changeNotice(item: Subscription, action: string, quantity: strin
   if (action !== "cancel" && !reduction) return null
   const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
   const label = !Number.isFinite(deadline) ? "Cancellation deadline unknown."
+    : deadline > now && !freshSync(item.lastSeenAt, now) ? "The cancellation deadline is out of date."
     : deadline > now ? `The subscription cancellation period is open until ${formatDateTime(deadline)}.`
     : "Cancellation period ended. Changes usually have to wait until renewal."
   const seats = reduction ? " Seats added mid-term have a separate seven-day rule for reductions." : ""

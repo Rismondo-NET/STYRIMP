@@ -211,7 +211,7 @@ test("rows on screen stop being open at their deadline and at the age limit, als
 })
 
 test("a cancellation deadline is open until its time", () => {
-  const item = { status: "active", cancellationAllowedUntilDate: hours(2), termEnd: hours(500) }
+  const item = { status: "active", lastSeenAt: synced, cancellationAllowedUntilDate: hours(2), termEnd: hours(500) }
   const now = Date.parse(readAt)
   assert.match(cancellationLabel(item, now), /^Can be cancelled until 02\.01\.2027, 15:00$/)
   assert.equal(cancellationLabel(item, now + 2 * 3_600_000), "Cancellation period ended", "at the deadline")

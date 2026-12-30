@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { InventorySort } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
+import { useAnswerTime } from "@/lib/server-clock"
 import type { RequestItem, RequestSender, View } from "./RequestsTable"
 
 type Page = ServerPage<RequestItem> & { linked: RequestItem | null; types?: string[]; hasActions?: boolean
@@ -12,7 +13,8 @@ const empty: Page = { items: [], total: 0, counts: {}, linked: null, nextCursor:
 export function useRequestPages(base: string, view: View, requestId?: string, send: RequestSender = fetch, enabled = true) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" }).toString()
-  const { page = empty, ...pages } = useServerPages<RequestItem, Page>(base + "page", query, send,
+  const [serverTime, read] = useAnswerTime(send)
+  const { page = empty, ...pages } = useServerPages<RequestItem, Page>(base + "page", query, read,
     { enabled, first: requestId ? new URLSearchParams({ requestId }).toString() : "" })
   const [exportError, setExportError] = useState("")
   const [exporting, setExporting] = useState(false)
@@ -40,7 +42,7 @@ export function useRequestPages(base: string, view: View, requestId?: string, se
     }
   }
   return {
-    ...page, ...pages,
+    ...page, ...pages, serverTime,
     order: { sort, change: (next?: InventorySort) => setSort(next ?? defaultSort) },
     download, exporting, exportError,
   }
