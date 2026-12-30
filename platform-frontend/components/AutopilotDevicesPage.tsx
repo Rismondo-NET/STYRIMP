@@ -27,7 +27,7 @@ import { removeDevices, unknownRemoval, unknownWrite } from "@/lib/autopilot-ope
 import { canChangeDevices } from "@/lib/navigation"
 import { DeviceGroups } from "@/components/devices/DeviceGroups"
 import { Registration, NEW_GROUP, type Launcher } from "@/components/devices/Registration"
-import { AutopilotDataRequests, collectAutopilotDevicePages } from "@/lib/autopilot-data"
+import { AutopilotDataRequests, collectAutopilotDevicePages, type AutopilotDeviceProgress } from "@/lib/autopilot-data"
 import type { MeResponse } from "@/types/modules"
 
 type AutopilotDevicesPageProps = {
@@ -146,7 +146,11 @@ function createInlineIcon(Icon: LucideIcon) {
 const DeviceGroupIcon = createInlineIcon(Layers)
 const MoveIcon = createInlineIcon(ArrowLeftRight)
 const TrashIcon = createInlineIcon(Trash2)
-export default function AutopilotDevicesPage({ mode, me, customerName, customerId: selectedCustomerId, request = fetch }: AutopilotDevicesPageProps) {
+export default function AutopilotDevicesPage(props: AutopilotDevicesPageProps) {
+  return <CustomerDevices key={props.customerId} {...props} />
+}
+
+function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerId, request = fetch }: AutopilotDevicesPageProps) {
   const searchParams = useSearchParams()
   const pathname = usePathname()
   const wait = useRetryWait()
@@ -160,7 +164,9 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
   const [dataRequests] = useState(() => new AutopilotDataRequests())
   const [capabilities, setCapabilities] = useState<AutopilotCapabilitiesResponse | null>(null)
   const [deviceGroups, setDeviceGroups] = useState<AutopilotDeviceGroup[]>([])
-  const [devices, setDevices] = useState<AutopilotDevice[]>([])
+  const [completeDevices, setDevices] = useState<AutopilotDevice[]>([])
+  const [partial, setPartial] = useState<AutopilotDeviceProgress>()
+  const devices = partial?.items ?? completeDevices
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -207,7 +213,8 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
 
   const inventory = useDeviceInventory(devices, selectedIdSet)
 
-  const fetchAllDevices = useCallback((basePath: string, signal: AbortSignal) =>
+  const fetchDevices = useCallback((basePath: string, signal: AbortSignal,
+    publish?: (page: AutopilotDeviceProgress) => void, resume?: AutopilotDeviceProgress) =>
     collectAutopilotDevicePages(async (cursor) => {
       const params = new URLSearchParams({ limit: "200" })
       if (cursor) params.set("cursor", cursor)
@@ -216,14 +223,18 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         signal,
       })
       const payload = await readJson<AutopilotDevicesResponse | ApiErrorResponse>(response)
+      if (response.status === 401 || response.status === 403) {
+        throw new DOMException("You no longer have access to these devices. Sign in again or contact your administrator.", "NotAllowedError")
+      }
       if (!response.ok) {
         throw new Error(getApiErrorMessage(payload, "Could not load Autopilot devices right now. Please try again."))
       }
       return payload as AutopilotDevicesResponse
-    }), [requestData])
+    }, { signal, publish, resume }), [requestData])
 
   const showDevices = useCallback((id: string, list: Awaited<ReturnType<typeof collectAutopilotDevicePages>>) => {
     const groups = list.unavailableDeviceGroups
+    setPartial(undefined)
     setDevices(list.items)
     if (!groups.length) {
       const loaded = new Set(list.items.map(device => device.id))
@@ -233,34 +244,43 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     setSavedCopy(groups.length ? { id, at: groups.flatMap(group => group.snapshotSyncedAt ? [group.snapshotSyncedAt] : []).sort()[0] ?? null } : null)
   }, [])
 
-  const loadData = useCallback(async (customerId: string, refresh = false) => {
+  const loadData = useCallback(async (customerId: string, resume?: AutopilotDeviceProgress) => {
     const basePath = buildBasePath(mode, customerId)
     const request = dataRequests.start(customerId)
     const signal = request.controller.signal
 
-    if (refresh) {
-      setIsRefreshing(true)
-    } else {
-      setIsLoading(true)
+    // Devices and groups can arrive in either order. Never prune the selection
+    // against a partial page, or keep rows after an access denial.
+    async function loadDevices() {
+      let checkpoint = resume
+      try {
+        const list = await fetchDevices(basePath, signal, page => {
+          if (!dataRequests.isCurrent(request)) return
+          checkpoint = page
+          setPartial(page)
+          setSavedCopy(null)
+          setDevicesNotice(page.unavailableDeviceGroups.length ? page.message : null)
+        }, resume)
+        if (!dataRequests.isCurrent(request)) return
+        showDevices(customerId, list)
+        return !list.unavailableDeviceGroups.length
+      } catch (reason) {
+        if (!dataRequests.isCurrent(request)) return
+        if (!checkpoint || (reason instanceof DOMException && reason.name === "NotAllowedError")) {
+          setPartial(undefined)
+          setDevices([])
+          setDevicesNotice(null)
+          setSavedCopy(null)
+        }
+        setDevicesError(reason instanceof Error ? reason.message : "Could not load Autopilot devices right now. Please try again.")
+      }
     }
 
-    setError(null)
-    setDevicesError(null)
-
-    try {
-      // A device list failure must not hide Device Groups, which load independently.
-      const [capabilitiesResponse, deviceGroupsResponse, deviceListResult] = await Promise.all([
+    async function loadGroups() {
+      const [capabilitiesResponse, deviceGroupsResponse] = await Promise.all([
         requestData(`${basePath}/capabilities`, { cache: "no-store", signal }),
         requestData(`${basePath}/device-groups`, { cache: "no-store", signal }),
-        fetchAllDevices(basePath, signal).then(
-          (value) => ({ ok: true as const, value }),
-          (reason: unknown) => ({
-            ok: false as const,
-            message: reason instanceof Error ? reason.message : "Could not load Autopilot devices right now. Please try again.",
-          }),
-        ),
       ])
-
       const capabilitiesPayload = await readJson<AutopilotCapabilitiesResponse | ApiErrorResponse>(capabilitiesResponse)
       if (!capabilitiesResponse.ok) {
         throw new Error(getApiErrorMessage(capabilitiesPayload, "Could not load device capabilities right now. Please try again."))
@@ -275,50 +295,51 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
 
       setCapabilities(capabilitiesPayload as AutopilotCapabilitiesResponse)
       setDeviceGroups((deviceGroupsPayload as AutopilotDeviceGroupsResponse).items)
-      setLastRefreshedAt(new Date().toISOString())
+    }
 
-      if (deviceListResult.ok) {
-        const deviceList = deviceListResult.value
-        showDevices(customerId, deviceList)
-        if (!deviceList.unavailableDeviceGroups.length) {
-          setRefreshRequired(false)
-          setActionNotice(current => current?.message === unknownWrite || current?.message === unknownRemoval
-            ? { ...current, message: `Device list refreshed. Check ${current.message === unknownRemoval ? "Activity" : "Operations"} before trying again.` } : current)
-          return true
-        }
-      } else {
-        setDevices([])
-        setDevicesNotice(null)
-        setSavedCopy(null)
-        setDevicesError(deviceListResult.message)
+    try {
+      const [complete] = await Promise.all([loadDevices(), resume ? undefined : loadGroups()])
+      if (!dataRequests.isCurrent(request)) return
+      if (complete !== undefined) setLastRefreshedAt(new Date().toISOString())
+      if (complete) {
+        setRefreshRequired(false)
+        setActionNotice(current => current?.message === unknownWrite || current?.message === unknownRemoval
+          ? { ...current, message: `Device list refreshed. Check ${current.message === unknownRemoval ? "Activity" : "Operations"} before trying again.` } : current)
+        return true
       }
     } catch (loadError) {
       if (!dataRequests.isCurrent(request)) return
       setCapabilities(null)
       setDeviceGroups([])
+      setPartial(undefined)
       setDevices([])
       setDevicesNotice(null)
       setSavedCopy(null)
       setError(loadError instanceof Error ? loadError.message : "Could not load Autopilot devices right now. Please try again.")
+      setIsLoading(false)
+      setIsRefreshing(false)
+      dataRequests.cancel()
     } finally {
       if (dataRequests.isCurrent(request)) {
         setIsLoading(false)
         setIsRefreshing(false)
       }
     }
-  }, [dataRequests, fetchAllDevices, mode, requestData, showDevices])
+  }, [dataRequests, fetchDevices, mode, requestData, showDevices])
 
   useEffect(() => {
-    void loadData(selectedCustomerId)
-    return () => dataRequests.cancel()
+    // Skip the first request if this customer unmounts before work starts.
+    let active = true
+    queueMicrotask(() => { if (active) void loadData(selectedCustomerId) })
+    return () => { active = false; dataRequests.cancel() }
   }, [dataRequests, loadData, selectedCustomerId])
 
   async function reloadSavedDevices() {
     // A background check must not cancel an operator's refresh or clear a selection on failure.
-    if (isLoading || isRefreshing) return
+    if (isLoading || isRefreshing || partial) return
     const request = dataRequests.start(selectedCustomerId)
     try {
-      const list = await fetchAllDevices(buildBasePath(mode, selectedCustomerId), request.controller.signal)
+      const list = await fetchDevices(buildBasePath(mode, selectedCustomerId), request.controller.signal)
       if (!dataRequests.isCurrent(request)) return
       showDevices(selectedCustomerId, list)
       setLastRefreshedAt(new Date().toISOString())
@@ -327,14 +348,17 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     }
   }
 
-  async function refreshCurrentCustomer() {
+  async function refreshCurrentCustomer(resume?: AutopilotDeviceProgress) {
     if (!selectedCustomerId) {
       return
     }
     // The stored list stays on the page until Partner Center may be asked again.
     if (wait.isWaiting()) return
 
-    return loadData(selectedCustomerId, true)
+    setIsRefreshing(true)
+    setError(null)
+    setDevicesError(null)
+    return loadData(selectedCustomerId, resume)
   }
 
   async function loadRenamePreflight(deviceGroup: AutopilotDeviceGroup) {
@@ -483,7 +507,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
   // While the next customer loads, this page still belongs to the previous one.
   useBusy(isSubmittingRemove || isSubmittingRename)
   const canUseOperations = canChangeDevices(me.roles)
-  const canWriteDevices = canUseOperations && !refreshRequired && !isRefreshing
+  const canWriteDevices = canUseOperations && !refreshRequired && !isRefreshing && !isLoading && !partial
   const canStartUpload = canWriteDevices && (sortedDeviceGroups.length > 0 || Boolean(capabilities?.canCreateDeviceGroup && !error && !isLoading))
   const tabs = (["devices", "groups", "operations"] as const).filter((tab) => tab !== "operations" || canUseOperations)
   function changeView(view: typeof workspaceView) {
@@ -514,14 +538,19 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         <div>
           <h1 className="page-heading">Devices</h1>
           <div className="autopilot-stats" aria-live="polite">
-            {isLoading ? <span>Loading devices...</span> : <><span><b>{devicesError || error ? "Unavailable" : devices.length}</b> devices</span><span><b>{error ? "Unavailable" : deviceGroups.length}</b> {deviceGroups.length === 1 ? "device group" : "device groups"}</span><span><b>{devicesError || error ? "Unavailable" : assignedCount}</b> assigned</span></>}
+            {partial ? <span><b>{devices.length}</b> of {partial.totalCount} devices loaded</span>
+              : isLoading ? <span>Loading devices...</span> : <>
+                <span><b>{devicesError || error ? "Unavailable" : devices.length}</b> devices</span>
+                <span><b>{error ? "Unavailable" : deviceGroups.length}</b> {deviceGroups.length === 1 ? "device group" : "device groups"}</span>
+                <span><b>{devicesError || error ? "Unavailable" : assignedCount}</b> assigned</span>
+              </>}
             <span>Last refresh {formatDateTime(lastRefreshedAt, "Not refreshed yet")}
               {savedCopy?.id === selectedCustomerId && <InventoryUpdate customerId={selectedCustomerId} area="devices" admin={mode === "admin"} at={savedCopy.at} reload={reloadSavedDevices} />}</span>
           </div>
         </div>
         <div className="autopilot-page-actions">
-          {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
-          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId || wait.waiting}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : wait.waiting ? wait.label : "Refresh devices"}</Button>}
+          {workspaceView === "devices" && (partial || isRefreshing ? <Button variant="outline" disabled>Export CSV</Button> : <DeviceExport inventory={inventory} />)}
+          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isLoading || isRefreshing || !selectedCustomerId || wait.waiting}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : wait.waiting ? wait.label : "Refresh devices"}</Button>}
           {workspaceView !== "operations" && canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
             <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
               <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
@@ -555,9 +584,17 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
           request={requestData} initialId={operationId} refresh={operationRefresh} reload={() => setOperationRefresh(value => value + 1)} userId={me.userId} viewDevices={() => changeView("devices")} /> :
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
-        {error || devicesError ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry devices"}</Button></div> :
-          isLoading ? <TableSkeleton /> :
-          <DeviceInventory selectable={canUseOperations} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
+        {partial && <div className={"notice-banner " + (devicesError ? "notice-banner-warning" : "notice-banner-info")} role={devicesError ? "alert" : "status"}>
+          <p>{devicesError ? "The next device page could not be loaded." : "Loading more devices..."} Search, sort, filters and counts apply only to loaded devices.
+            {canUseOperations ? " Selection and export are available when loading finishes." : " Export is available when loading finishes."}</p>
+          {devicesError && <Button variant="outline" disabled={isLoading || isRefreshing || wait.waiting} onClick={() => {
+            document.getElementById("autopilot-tab-devices")?.focus({ preventScroll: true })
+            void refreshCurrentCustomer(partial)
+          }}>{wait.waiting ? wait.label : "Retry page"}</Button>}
+        </div>}
+        {error || (devicesError && !partial) ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry devices"}</Button></div> :
+          isLoading && !devices.length ? <TableSkeleton /> :
+          <DeviceInventory selectable={canUseOperations && !partial} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
             move={capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? device => {
               setMoveDevices([device])
             } : undefined}
@@ -574,7 +611,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
             </>} />}
       </div> : <div id="autopilot-panel-groups" className="autopilot-groups-region" role="tabpanel" aria-labelledby="autopilot-tab-groups">
         <div className="autopilot-groups-heading">{canUseOperations && capabilities?.canCreateDeviceGroup ? <Button variant="outline" onClick={() => registration.current?.open(NEW_GROUP)} disabled={!canStartUpload}><DeviceGroupIcon />Create device group</Button> : null}</div>
-        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry Device Groups"}</Button></div> : isLoading ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
+        {error ? <div className="empty-panel"><p className="empty-panel-title">Could not load Device Groups</p><p className="empty-panel-copy">{error}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry Device Groups"}</Button></div> : isLoading && !capabilities ? <TableSkeleton /> : sortedDeviceGroups.length === 0 ? <div className="empty-panel"><p className="empty-panel-title">No device groups</p><p className="empty-panel-copy">{canUseOperations && capabilities?.canCreateDeviceGroup ? "Create a device group with at least one valid device to start registering devices." : "Partner Center has no device groups for this customer."}</p></div> :
           <DeviceGroups userId={me.userId} groups={sortedDeviceGroups} actions={canUseOperations && (capabilities?.canUploadToExistingDeviceGroup || capabilities?.canRenameDeviceGroup) ?
             group => <div className="autopilot-group-actions">
               {capabilities.canUploadToExistingDeviceGroup && <Button variant="outline" size="sm" onClick={() => registration.current?.open(group.deviceGroupId)} disabled={!canWriteDevices}>Add devices</Button>}

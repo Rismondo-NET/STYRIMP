@@ -62,3 +62,45 @@ test("keeps unavailable group warnings from every page", async () => {
     });
     assert.deepEqual(result.unavailableDeviceGroups.map((group) => group.deviceGroupId), ["1", "2"]);
 });
+test("publishes loaded devices before reading the next page and resumes a failed cursor", async () => {
+    let progress;
+    const calls = [];
+    const publish = value => { progress = value; };
+    await assert.rejects(collectAutopilotDevicePages(async cursor => {
+        calls.push(cursor);
+        if (!cursor) return { ...page([device("one")], "a"), totalCount: 3, message: "Earlier warning",
+            unavailableDeviceGroups: [{ deviceGroupId: "offline" }] };
+        assert.deepEqual(progress.items.map(item => item.id), cursor === "a" ? ["one"] : ["one", "two"]);
+        assert.equal(progress.totalCount, 3);
+        if (cursor === "a") return { ...page([device("one"), device("two")], "b"), totalCount: 3 };
+        throw new Error("Page failed");
+    }, { publish }), /Page failed/);
+    const result = await collectAutopilotDevicePages(async cursor => {
+        calls.push(cursor);
+        return { ...page([device("three")]), totalCount: 3 };
+    }, { resume: progress, publish });
+    assert.deepEqual(calls, [null, "a", "b", "b"]);
+    assert.deepEqual(result.items.map(item => item.id), ["one", "two", "three"]);
+    assert.deepEqual(result.unavailableDeviceGroups, [{ deviceGroupId: "offline" }]);
+    assert.equal(result.message, "Earlier warning");
+    assert.equal(progress.items.length, 2, "previous snapshots stay unchanged");
+});
+test("a late page after a customer switch cannot publish rows or start another read", async () => {
+    const requests = new AutopilotDataRequests();
+    const previous = requests.start("customer-a");
+    const visible = [];
+    const calls = [];
+    await assert.rejects(collectAutopilotDevicePages(async cursor => {
+        calls.push(cursor);
+        if (!cursor) return page([device("first")], "a");
+        requests.start("customer-b");
+        return page([device("late")], "b");
+    }, { signal: previous.controller.signal, publish: list => visible.push(list.items.length) }), { name: "AbortError" });
+    assert.deepEqual(visible, [1]);
+    assert.deepEqual(calls, [null, "a"]);
+});
+test("a short final page cannot release an incomplete inventory for export", async () => {
+    await assert.rejects(collectAutopilotDevicePages(async cursor => ({
+        ...page([device(cursor ? "two" : "one")], cursor ? null : "next"), totalCount: 3,
+    })), /devices are missing/);
+});

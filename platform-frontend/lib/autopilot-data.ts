@@ -25,38 +25,55 @@ export class AutopilotDataRequests {
   }
 }
 
+export type AutopilotDeviceProgress = {
+  items: AutopilotDevicesResponse["items"]
+  totalCount: number
+  message: string | null
+  unavailableDeviceGroups: AutopilotUnavailableDeviceGroup[]
+  cursors: string[]
+}
+
 export async function collectAutopilotDevicePages(
   readPage: (cursor: string | null) => Promise<AutopilotDevicesResponse>,
+  { signal, publish, resume }: {
+    signal?: AbortSignal
+    publish?: (progress: AutopilotDeviceProgress) => void
+    resume?: AutopilotDeviceProgress
+  } = {},
 ) {
-  const devices = new Map<string, AutopilotDevicesResponse["items"][number]>()
-  const unavailableGroups = new Map<string, AutopilotUnavailableDeviceGroup>()
-  const seenCursors = new Set<string>()
-  let cursor: string | null = null
-  let totalCount = 0
-  let deviceGroupCount = 0
-  let message: string | null = null
+  const devices = new Map(resume?.items.map(device => [device.id, device]))
+  const unavailableGroups = new Map(resume?.unavailableDeviceGroups.map(group => [group.deviceGroupId, group]))
+  const seenCursors = new Set(resume?.cursors)
+  let cursor = resume?.cursors.at(-1) ?? null
+  let message = resume?.message ?? null
 
   while (true) {
+    signal?.throwIfAborted()
     const data = await readPage(cursor)
+    signal?.throwIfAborted()
     for (const device of data.items) devices.set(device.id, device)
     for (const group of data.unavailableDeviceGroups || []) unavailableGroups.set(group.deviceGroupId, group)
-    totalCount = data.totalCount
-    deviceGroupCount = data.deviceGroupCount
     message = data.message || message
 
-    if (!data.hasMore) break
+    if (!data.hasMore && devices.size < data.totalCount) {
+      throw new Error("Some devices are missing. Refresh devices to load the list again.")
+    }
+    if (!data.hasMore) return {
+      items: [...devices.values()],
+      totalCount: data.totalCount,
+      deviceGroupCount: data.deviceGroupCount,
+      message,
+      unavailableDeviceGroups: [...unavailableGroups.values()],
+    }
     if (!data.nextCursor || seenCursors.has(data.nextCursor)) {
       throw new Error("The device list could not finish loading. Refresh devices to try again.")
     }
-    seenCursors.add(data.nextCursor)
     cursor = data.nextCursor
-  }
-
-  return {
-    items: [...devices.values()],
-    totalCount,
-    deviceGroupCount,
-    message,
-    unavailableDeviceGroups: [...unavailableGroups.values()],
+    seenCursors.add(cursor)
+    // Keep an immutable checkpoint so a retry can continue at the failed page.
+    publish?.({
+      items: [...devices.values()], totalCount: data.totalCount, message,
+      unavailableDeviceGroups: [...unavailableGroups.values()], cursors: [...seenCursors],
+    })
   }
 }
