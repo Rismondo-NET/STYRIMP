@@ -132,6 +132,56 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.DoesNotContain("discard-marker", error.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invoice_from_Front_Door_is_read_without_our_token_and_a_broken_connection_is_tried_again(bool connected)
+    {
+        var day = Regions.Month.AddMonths(-1);
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => Json(request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+            ? new { access_token = "fake", expires_in = 3600 }
+            : new { totalCount = 1, items = new[] { new { id = "TEST1", invoiceDate = day, totalCharges = 8.37m, currencyCode = "EUR", documentType = "invoice", invoiceType = "OneTime" } } }));
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            sync.Enabled = true;
+            sync.Problem = null;
+            sync.FailedInvoices = [];
+            PartnerInvoiceJob.Reset(sync);
+            return await db.SaveChangesAsync(Token);
+        });
+        var downloads = 0;
+        using var fake = new Fake(request =>
+        {
+            if (request.Method == HttpMethod.Post) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted)
+                { Headers = { Location = new Uri("https://graph.microsoft.com/v1.0/reports/partners/billing/operations/op") } });
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Task.FromResult(Json(new { status = "succeeded", resourceLocation = new { partnerTenantId = partner,
+                dataFormat = "compressedJSON", rootDirectory = "https://invoices-a1b2c3d4e5f6a7b8.b01.azurefd.net/v1", sasToken = "sp=rl&sig=marker",
+                blobCount = 1, blobs = new[] { new { name = "a.gz" } } } }));
+            downloads++;
+            Assert.Equal("invoices-a1b2c3d4e5f6a7b8.b01.azurefd.net", request.RequestUri.Host);
+            Assert.Null(request.Headers.Authorization);
+            if (!connected) throw new HttpRequestException("address-marker");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip(Row(tenant))) });
+        });
+        for (var i = 0; i < 3; i++) { await Due(); await Run(fake, adapter); }
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.True(downloads > 0);
+            Assert.Empty(sync.FailedInvoices);
+            Assert.Equal(connected ? null : "temporary", sync.Problem);
+            Assert.Equal(connected, await db.Set<PartnerInvoice>().AnyAsync(x => x.InvoiceNumber == "TEST1" && x.Complete, Token));
+            await db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == "TEST1").ExecuteDeleteAsync(Token);
+            sync.Enabled = false;
+            sync.PollAt = null;
+            PartnerInvoiceJob.Reset(sync);
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
     [Fact]
     public async Task Microsoft_list_counts_roots_only_and_exports_nested_adjustment_after_throttling()
     {
@@ -329,7 +379,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
             Assert.Equal("invalid", sync.Problem);
             Assert.Equal("REFUSED1", Assert.Single(sync.FailedInvoices));
             var details = await db.AuditEvents.Where(x => x.Action == "billing.partner_invoice.failed").Select(x => x.Detail!).ToListAsync(Token);
-            Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage");
+            Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage-lookalike");
             Assert.All(details, x => Assert.DoesNotContain("discard-marker", x));
             sync.Enabled = false;
             sync.Problem = null;

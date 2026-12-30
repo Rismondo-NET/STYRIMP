@@ -2,11 +2,26 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.20 · unreleased
+## 0.4.21 · unreleased
 
 ### Fixed
 
 - **Safer device moves.** STYRIMP checks every page of the device list before removal, requires an existing destination and leaves at least one device in each source group. If a return fails or a move cannot be confirmed, Operations names the original group and explains what to check before registering again.
+
+## 0.4.20 · 30.12.2026
+
+### Fixed
+
+- **Azure sync and Microsoft invoices.** Exports that Microsoft delivers through Azure Front Door are accepted. If a firewall limits outgoing connections, also allow HTTPS to `*.azurefd.net`. Azure sync tries again by itself. Invoices that failed on the day of the update are read the next day. Any other address is still refused. The Azure support line, or the failure event of an invoice import, names its kind without the address.
+- **Azure sync status.** Each failure shows its own time and version, also while a new sync runs. The warning is laid out in one column again.
+
+### Before updating
+
+- **From 0.4.19 in the console**, first complete the **Staff check** under **Settings > App registrations**. Without it the update stops and 0.4.19 keeps running. A manual update does not need the check. See [From 0.4.19 to 0.4.20](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.20/docs/INSTALL.md#from-0419-to-0420). Guest sign-in keeps working in this version.
+
+### Changed
+
+- **App registration dialogs.** **Show setup** and **Check manifest** are up to 1040 pixels wide. Setup lists its steps on the left and shows one at a time, with the values lined up beside their labels. The check groups its results into changes, separate checks and hints. Up to 800 pixels wide, or in a low window, both fill the screen and show everything below each other.
 
 ## 0.4.19 · 30.12.2026
 

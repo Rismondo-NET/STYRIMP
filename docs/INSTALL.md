@@ -31,7 +31,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
 | Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
-| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`, or to Azure Front Door: `*.azurefd.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
 | Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Arrange for an administrator to [register the apps](APP-REGISTRATION.md), grant consent and assign users after you print the addresses. |
 
@@ -895,6 +895,23 @@ The page shows the last successful and next scheduled checks in Vienna time.
 The host checks at boot when enabled and daily at 03:00 UTC, subject to
 provider delays. It never installs releases on a timer. Existing disabled
 timers stay disabled on upgrade. Manual checks remain available.
+
+### From 0.4.19 to 0.4.20
+
+The console of 0.4.19 asks for the staff check before it installs 0.4.20. If the
+check is missing, the update stops and the installed version keeps running.
+Choose one of these:
+
+- **Confirm staff, then update in the console.** In the **STYRIMP - MSP** app
+  registration, choose **Token configuration > Add optional claim > Access**,
+  select `acct` and choose **Add**. Sign out and sign in again as a
+  **Partner.Admin** who is a member of the partner directory. **Settings > App
+  registrations** then shows the date under **Staff check**. Update within seven
+  days. The version after 0.4.20 needs this claim too.
+- **[Update manually](#update-manually).** The script in 0.4.20 does not ask for the check.
+
+From 0.4.18 or earlier, the console installs 0.4.20 without the check. Guest
+sign-in keeps working in 0.4.20.
 
 ### Update from the console
 

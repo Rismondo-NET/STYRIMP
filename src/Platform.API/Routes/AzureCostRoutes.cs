@@ -42,14 +42,15 @@ public static class AzureCostRoutes
                     status.Problem != null ? "failed" : pending ? "running" : delayed ? "waiting" : status.LastAttemptAt == null ? "never" : "ok",
                 failedPeriods = failed.Select(x =>
                 {
-                    var (stage, reason, message) = AzureSyncReason.Describe(x.Problem!);
-                    var guide = AzureSyncReason.Guide(x.Problem!);
+                    var (problem, failedAt, failedVersion) = AzureSyncReason.Read(x.Problem!);
+                    var (stage, reason, message) = AzureSyncReason.Describe(problem);
+                    var guide = AzureSyncReason.Guide(problem);
                     // A queued request clears RetryAt as soon as the worker starts.
-                    return new { x.Period, problem = AzureSyncReason.Code(x.Problem!), stage, reason, message,
+                    return new { x.Period, problem = AzureSyncReason.Code(problem), stage, reason, message,
                         nextAttemptAt = AzureCostJob.NextFor(x.PollAt, status.RequestedAt ?? x.RetryAt, DateTimeOffset.UtcNow),
                         category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link,
-                        failureCount = x.FailureCount,
-                        diagnostic = AzureSyncReason.Diagnostic(config["STYRIMP_VERSION"], x.Period, x.Problem!, status.LastAttemptAt, x.FailureCount) };
+                        failureCount = x.FailureCount, failedAt, failedVersion,
+                        diagnostic = AzureSyncReason.Diagnostic(failedVersion, x.Period, problem, failedAt, x.FailureCount) };
                 }),
                 months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })

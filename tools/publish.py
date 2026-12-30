@@ -8,9 +8,12 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+import updater
 
-PREPARATION = "v0.4.19"
-CUTOVER = "v0.4.20"
+
+PREPARATION = "v0.4.20"
+CUTOVER = "v0.4.21"
 
 
 def include_images(event):
@@ -24,7 +27,7 @@ def number(tag):
 
 def source_name(version):
     # Older console helpers select the highest .tar.gz pair across release pages.
-    # Leave 0.4.19 as their last match, even after later versions are published.
+    # Keep the preparation release as their last match.
     suffix = "tgz" if number("v" + version) >= number(CUTOVER) else "tar.gz"
     return f"styrimp-{version}.{suffix}"
 
@@ -85,11 +88,10 @@ def inspect(expected, commit):
             found[tag] = release
     own = next(tag for tag in expected if not tag.startswith("images-"))
     # A faster cutover build must never publish before the preparation release.
-    # Check again for later tags on repositories serving pre-cutover installations.
-    if own == CUTOVER or (number(own) > number(CUTOVER) and any(number(t) < number(CUTOVER) for t in stable)):
-        name = source_name(PREPARATION[1:])
-        files = stable.get(PREPARATION, {}).get("assets", [])
-        if len(files) != 2 or {a["name"] for a in files if a["state"] == "uploaded"} != {name, name + ".sha256"}:
+    if number(own) >= number(CUTOVER):
+        # The installed console must accept this release, so ask with its own rules.
+        offer = updater.candidate(stable.get(PREPARATION, {}))
+        if not offer or offer["filename"] != source_name(PREPARATION[1:]):
             raise SystemExit(f"Publish {PREPARATION} with its archive and checksum first")
     # A late repeat of an old draft must not become the latest release.
     if own not in stable and any(number(tag) > number(own) for tag in stable):
