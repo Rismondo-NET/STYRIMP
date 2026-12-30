@@ -904,6 +904,7 @@ app.MapClientSecretRoutes();
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();

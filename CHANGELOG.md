@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.19 · unreleased
+
+### New
+
+- **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
+
 ## 0.4.18 · 30.12.2026
 
 ### New

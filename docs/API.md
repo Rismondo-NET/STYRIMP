@@ -1295,6 +1295,32 @@ Example response with fictional identifiers
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
 
+## Security checks
+
+`GET /api/v1/admin/security-checks` requires the exact `Partner.Admin` role (401 without sign-in, 403 without the role).
+The response is a read-only, uncached array. Each row has a stable `id`, `name`, `result`, plain-language
+`evidence`, UTC `readAt` (start of the reading), `scope`, `nextStep` and a console `destination` key.
+The console maps the key to a local link. Results come in order **Action needed**, **Not known**, **Passed**.
+No Microsoft requests, credential checks, backup runs or recovery actions are triggered.
+
+| Check IDs | Evidence and action threshold | Destination |
+| --- | --- | --- |
+| `staff`, `integration`, `customer` | Recorded expiry of each active app secret within 30 days or already past | `clientSecrets` |
+| `mail` | Staff or customer notifications enabled without STARTTLS | `notifications` |
+| `backup` | Latest host backup attempt unsuccessful within 48 hours. Older attempts are unknown. Verification does not prove a restore. | `backups` |
+| `recovery` | Access recovery pause or review pending | `recovery` |
+| `requests` | Pending requests older than 14 days | `accessRequests` |
+| `signins` | Approved accounts with last sign-in over 90 days ago | `accessRequests` |
+| `hooks` | Enabled, unexpired webhooks assigned to suspended customers | `webhooks` |
+| `idle` | Active API credentials unused for over 90 days, counting from creation if never used | `api` |
+| `unlimited` | Active API credentials with no expiry | `api` |
+
+People counts cover matching customer tenants with active status and customer sign-in enabled, excluding guest links.
+They count stored approvals and requests, not effective permissions. Active API credentials exclude revoked and expired ones.
+A successful empty inventory has zero findings. Failed reads, missing dates, pending secret changes, future observation
+times and readings more than five minutes old give **Not known** for the affected checks. A finding that is already
+known stays **Action needed** when other dates are missing. Without a customer sign-in app the `customer` check passes. Reload to read again.
+
 ## Partner administrator client secrets
 
 Only the exact token role `Partner.Admin` can use these routes. Customer roles and
