@@ -17,7 +17,11 @@
 .amounts code, .history small { display: block; font-size: 13px; color: var(--muted-foreground); }
 .row label { min-width: 0; }
 .failures { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.failures li { display: grid; gap: 4px; }
 .failures strong { display: block; font-weight: 600; }
+.support { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.line { display: flex; flex: 1 1 280px; min-width: 0; flex-direction: column; gap: 4px; font-size: 13px; }
+.line code { padding: 8px 12px; background: var(--card); color: var(--foreground); border: 1px solid var(--input); border-radius: var(--radius); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
 @media (max-width: 1150px) {
   .history thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .page :global(.table-wrap):has(.history) { max-height: none; }

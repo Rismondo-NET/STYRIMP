@@ -1679,8 +1679,15 @@ the portal switches and include `portalVisible` after applying the customer’s 
 `failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
 `problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
 `download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
-`file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. The same fixed codes
-appear in the log and the failure event. Provider answers, addresses and identifiers never do.
+`file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. Optional additions, all fixed texts or numbers:
+`month` (`yyyy-MM`, the month the period reads), `category` (`access`, `unavailable`, `verify`, `local` or `unknown`),
+`needsAction`, `nextStep` (one step for the administrator), `link` (`permission-guide`, `app-registrations`,
+`region-settings` or `failure-guide`; the console maps it to a page or guide section), `retry`
+(`daily` or `backoff`, always by itself while sync is on), `failureCount` (this period, in a row) and
+`diagnostic` (one line for support: version, period, stage, fixed code, time of the newest attempt in UTC,
+failure count). The same fixed codes appear in the log and the failure event.
+Provider answers, addresses and identifiers never do, and never appear in `diagnostic`.
+A success with no `months` means Microsoft reported no usage. It does not show that there is none.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
 (distinct count) and `keptEarlierData`. Times are nullable UTC timestamps. Only administrators

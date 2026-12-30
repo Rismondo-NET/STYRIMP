@@ -24,7 +24,7 @@ public static class AzureCostRoutes
             return await BillingRoutes.HandleAsync(context, next);
         });
         const string sync = "/billing/azure-costs/sync";
-        admin.MapGet(sync, async (PlatformDbContext db, CancellationToken token) =>
+        admin.MapGet(sync, async (PlatformDbContext db, IConfiguration config, CancellationToken token) =>
         {
             var status = await db.Set<AzureCostSync>().AsNoTracking().SingleAsync(token);
             var months = await db.AzureCostSnapshots.AsNoTracking().OrderByDescending(x => x.Month).ToListAsync(token);
@@ -43,8 +43,13 @@ public static class AzureCostRoutes
                 failedPeriods = failed.Select(x =>
                 {
                     var (stage, reason, message) = AzureSyncReason.Describe(x.Problem!);
+                    var guide = AzureSyncReason.Guide(x.Problem!);
                     return new { x.Period, problem = AzureSyncReason.Code(x.Problem!), stage, reason, message,
-                        nextAttemptAt = x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt };
+                        nextAttemptAt = x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt,
+                        month = Regions.Month.AddMonths(x.Period == "last" ? -1 : 0).ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                        category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link, retry = guide.Retry,
+                        failureCount = x.FailureCount,
+                        diagnostic = AzureSyncReason.Diagnostic(config["STYRIMP_VERSION"], x.Period, x.Problem!, status.LastAttemptAt, x.FailureCount) };
                 }),
                 months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })

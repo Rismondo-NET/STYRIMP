@@ -4,20 +4,49 @@ import { useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { billing, count, date, month } from "@/lib/billing"
+import { buildLinks } from "@/lib/navigation"
+import { sourceLink } from "@/lib/source"
+import { emptyResult, fromLastSuccess, kinds, retryText, type SyncStatus } from "@/lib/azure-sync"
 import styles from "../azure/Costs.module.css"
 
 const path = billing + "/azure-costs/sync"
+const guide = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/AZURE-COSTS.md"
 const labels = { off: "Off", never: "Waiting for first sync", waiting: "Queued", running: "Syncing", ok: "Up to date", failed: "Sync failed" }
 const stages: Record<string, string> = {
   signin: "Sign-in", connection: "Connection", request: "Request to Microsoft", operation: "Preparation at Microsoft", manifest: "File list",
   download: "Download", file: "File check", rows: "Usage lines", storing: "Saving", unknown: "Check",
 }
-export type SyncStatus = {
-  enabled: boolean; state: keyof typeof labels; stale: boolean; problem: string | null; message: string | null
-  lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null
-  /** Absent in answers of an older API. */
-  failedPeriods?: { period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null }[]
-  months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
+export type { SyncStatus }
+
+function SupportLine({ line }: { line: string }) {
+  const [copied, setCopied] = useState("")
+  async function copy() {
+    try { await navigator.clipboard.writeText(line); setCopied("Copied.") } catch { setCopied("Select the line and copy it manually.") }
+  }
+  return <div className={styles.support}>
+    <span className={styles.line}>Support line<code>{line}</code></span>
+    <Button variant="outline" onClick={() => void copy()}>Copy line</Button>
+    <span role="status">{copied}</span>
+  </div>
+}
+
+function Failure({ item, preview }: { item: NonNullable<SyncStatus["failedPeriods"]>[number]; preview?: boolean }) {
+  const links = buildLinks({ variant: "admin", roles: [], preview })
+  const targets: Record<string, [string, string]> = {
+    "permission-guide": [guide + "#entra-administrator", "Open the permission steps"],
+    "failure-guide": [guide + "#when-a-sync-fails", "Open the troubleshooting steps"],
+    "app-registrations": [links.clientSecrets, "Open App registrations"],
+    "region-settings": [links.region, "Open Region settings"],
+  }
+  const target = item.link ? targets[item.link] : undefined
+  return <li>
+    <strong>{item.period === "last" ? "Previous billing period" : "Current billing period"} · {stages[item.stage] ?? stages.unknown}</strong>
+    <span>{item.category ? kinds[item.category] + ". " : ""}{item.message}</span>
+    {item.nextStep && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
+      {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
+    {item.retry && <span>{retryText(item, value => date(value, true))}</span>}
+    {item.diagnostic && <SupportLine line={item.diagnostic} />}
+  </li>
 }
 
 export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "licenses" | "azure" | "usage"; admin?: boolean }) {
@@ -89,10 +118,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       </div>
       {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.failedPeriods?.length ? <>
         Azure usage could not be updated. Stored estimates are unchanged for the affected period.
-        <ul className={styles.failures}>{status.failedPeriods.map(p => <li key={p.period}>
-          <strong>{p.period === "last" ? "Previous billing period" : "Current billing period"} · {stages[p.stage] ?? stages.unknown}</strong>
-          {p.message}{p.nextAttemptAt && ` Next attempt ${date(p.nextAttemptAt, true)}.`}
-        </li>)}</ul></> : status.message}</div>}
+        <ul className={styles.failures}>{status.failedPeriods.map(p => <Failure key={p.period} item={p} preview={preview} />)}</ul></> : status.message}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
@@ -100,11 +126,16 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       </div>}
       {!status.enabled && <p>Sync is off. Existing estimates stay available.</p>}
       <section><h2>Monthly snapshots</h2>
-        {!status.months.length ? <div className="empty-panel">No usage yet. Estimates appear after a successful sync with usage.</div> :
+        {status.months.length > 0 && status.problem && status.enabled && <p className="notice-banner notice-banner-info">
+          These are the last good figures{status.lastSuccessAt ? `. The last successful sync was ${date(status.lastSuccessAt, true)}` : ""}. The newest attempt failed, and STYRIMP did not change the figures of the affected period. Each row shows when it was last updated.</p>}
+        {!status.months.length ? <div className="empty-panel" role="status">{emptyResult(status) === "reported-none" ? <>
+          <strong>The last sync succeeded on {date(status.lastSuccessAt!, true)}. Microsoft reported no usage.</strong>
+          <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.nextAttemptAt ? `STYRIMP asks again ${date(status.nextAttemptAt, true)}.` : ""}</p></> :
+          "No usage yet. No sync has succeeded, so there are no estimates to show."}</div> :
           <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
             <thead><tr><th>Month</th><th>Data through</th><th>Updated (Vienna time)</th><th>Lines</th><th>Unknown customers</th></tr></thead>
             <tbody>{status.months.map(m => <tr key={m.month}>
-              <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}</td>
+              <td>{month(m.month)}<small>Provisional</small>{m.keptEarlierData && <small>Kept earlier data</small>}{fromLastSuccess(status, m.month) && <small>From the last successful sync</small>}</td>
               <td data-label="Data through">{date(m.dataThrough)}</td>
               <td data-label="Updated (Vienna time)">{date(m.syncedAt, true)}</td>
               <td data-label="Lines">{count(m.lineCount)}</td>

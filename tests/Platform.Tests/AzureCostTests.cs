@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
 using Platform.Core.Services;
 
@@ -836,6 +837,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     public async Task Missing_data_is_success_and_expired_links_restart()
     {
         var admin = await Start();
+        var snapshots = await host.UseDatabaseAsync(db => db.AzureCostSnapshots.CountAsync());
         int calls = 0;
         using var fake = new Fake(request =>
         {
@@ -852,7 +854,146 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Contains("expired", await admin.GetStringAsync(Sync, Token));
         await Due();
         await Run(fake);
-        Assert.Equal("ok", (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("state").GetString());
+        var done = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("ok", done.GetProperty("state").GetString());
+        // The console says "the sync worked, Microsoft reported no usage" from exactly this: a success time and no new month.
+        Assert.NotEqual(JsonValueKind.Null, done.GetProperty("lastSuccessAt").ValueKind);
+        Assert.Equal(snapshots, done.GetProperty("months").GetArrayLength());
+        Assert.Empty(done.GetProperty("failedPeriods").EnumerateArray());
         Assert.Equal(4, calls);
+    }
+
+    [Theory]
+    [InlineData("permission", "access", true, "permission-guide", "daily")]
+    [InlineData("permission:manifest-refused", "access", true, "permission-guide", "daily")]
+    [InlineData("signin", "access", true, "app-registrations", "daily")]
+    [InlineData("rejected", "access", true, "region-settings", "backoff")]
+    [InlineData("currency", "verify", true, "region-settings", "backoff")]
+    [InlineData("currency:row-currency", "verify", true, "region-settings", "backoff")]
+    [InlineData("invalid:manifest-tenant", "verify", true, "app-registrations", "backoff")]
+    [InlineData("invalid:manifest-format", "verify", true, "failure-guide", "backoff")]
+    [InlineData("invalid:row-EntitlementId", "verify", true, "failure-guide", "backoff")]
+    [InlineData("invalid", "unknown", true, "failure-guide", "backoff")]
+    [InlineData("storing", "local", true, "failure-guide", "backoff")]
+    [InlineData("temporary", "unavailable", false, "failure-guide", "backoff")]
+    [InlineData("expired:manifest-expired", "unavailable", false, "failure-guide", "backoff")]
+    [InlineData("failed", "unavailable", false, "failure-guide", "backoff")]
+    [InlineData("temporary:download-interrupted", "unavailable", false, "failure-guide", "backoff")]
+    public void Every_failure_names_its_kind_one_next_step_and_when_it_retries(string problem, string category, bool needsAction, string link, string retry)
+    {
+        var guide = AzureSyncReason.Guide(problem);
+        Assert.Equal((category, needsAction, link, retry), (guide.Category, guide.NeedsAction, guide.Link, guide.Retry));
+        Assert.Equal(needsAction, !guide.Step.Contains("No action is needed"));
+        Assert.Equal(guide.Category == "unknown", guide.Step.Contains("does not know"));
+    }
+
+    [Fact]
+    public void Every_fixed_reason_has_a_kind_and_a_next_step_and_no_provider_text()
+    {
+        var kinds = new[] { "access", "unavailable", "verify", "local", "unknown" };
+        var links = new[] { "app-registrations", "permission-guide", "region-settings", "failure-guide" };
+        foreach (var problem in AzureSyncReason.Reasons.Select(x => "invalid:" + x)
+            .Concat(["permission", "signin", "currency", "rejected", "temporary", "expired", "failed", "storing", "invalid", "other:row-json", "x"]))
+        {
+            var guide = AzureSyncReason.Guide(problem);
+            Assert.Contains(guide.Category, kinds);
+            Assert.Contains(guide.Link, links);
+            Assert.Contains(guide.Retry, new[] { "daily", "backoff" });
+            Assert.False(string.IsNullOrWhiteSpace(guide.Step));
+        }
+        // Access is never guessed from anything but a refusal or a failed sign-in.
+        Assert.All(AzureSyncReason.Reasons.Select(x => AzureSyncReason.Guide("invalid:" + x)),
+            x => Assert.NotEqual("access", x.Category));
+    }
+
+    [Fact]
+    public void Support_line_holds_only_constants_and_numbers()
+    {
+        var at = new DateTimeOffset(2026, 12, 26, 3, 8, 59, TimeSpan.FromHours(2));
+        Assert.Equal("STYRIMP 0.4.18; azure-sync; period=last; stage=manifest; code=invalid:manifest-format; attempt=2026-12-26T01:08Z; failures=3",
+            AzureSyncReason.Diagnostic("0.4.18", "last", "invalid:manifest-format", at, 3));
+        Assert.Equal("STYRIMP 0.4.18; azure-sync; period=current; stage=request; code=permission; attempt=unknown; failures=0",
+            AzureSyncReason.Diagnostic("0.4.18", "current", "permission", null, -4));
+        // Whatever arrives in any argument, only fixed words, the version pattern and numbers remain.
+        const string hostile = "https://a.blob.core.windows.net/x?sig=sas-marker tenant 3f2a9c1e-0000-0000-0000-000000000000\nbearer-marker";
+        foreach (var line in new[]
+        {
+            AzureSyncReason.Diagnostic(hostile, "current", "permission", at, 1),
+            AzureSyncReason.Diagnostic("1.0", hostile, "invalid:" + hostile, at, 1),
+            AzureSyncReason.Diagnostic("1.0", "last", hostile + ":row-json", at, 1),
+            AzureSyncReason.Diagnostic("1.0", "last", "invalid:row-" + hostile, at, int.MaxValue),
+            AzureSyncReason.Diagnostic("1.0.0", "last", "temporary:" + hostile, at, 7)
+        })
+        {
+            Assert.Matches(@"\ASTYRIMP [0-9A-Za-z.+-]{1,32}; azure-sync; period=(current|last|unknown); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=\d{1,6}\z", line);
+            Assert.DoesNotContain("marker", line);
+            Assert.DoesNotContain("tenant", line);
+            Assert.DoesNotContain("http", line);
+        }
+        Assert.Contains("STYRIMP unknown;", AzureSyncReason.Diagnostic(hostile, "last", "failed", at, 1));
+        Assert.Contains("code=unknown;", AzureSyncReason.Diagnostic("1.0", "last", hostile, at, 1));
+        // A reason that is not on the fixed list is dropped, not echoed.
+        Assert.Contains("stage=unknown; code=invalid; attempt", AzureSyncReason.Diagnostic("1.0", "last", "invalid:row-" + hostile, at, 1));
+    }
+
+    private static string Snapshots(PlatformDbContext db) => JsonSerializer.Serialize(new
+    {
+        snapshots = db.AzureCostSnapshots.AsNoTracking().OrderBy(x => x.Month).ToList(),
+        costs = db.AzureCosts.AsNoTracking().OrderBy(x => x.SnapshotId).ThenBy(x => x.UsageDate).ThenBy(x => x.Service)
+            .Select(x => new { x.SnapshotId, x.CustomerId, x.AzureSubscriptionId, x.UsageDate, x.Service, x.Cost }).ToList()
+    });
+
+    [Theory]
+    [InlineData("permission", "access", "permission-guide")]
+    [InlineData("unavailable", "unavailable", "failure-guide")]
+    [InlineData("damaged", "verify", "failure-guide")]
+    public async Task Failed_run_changes_no_snapshot_and_keeps_the_last_good_success(string failure, string category, string link)
+    {
+        var admin = await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var period = "";
+        var broken = false;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                if (broken && failure != "damaged") return new HttpResponseMessage(failure == "permission" ? HttpStatusCode.Forbidden : HttpStatusCode.ServiceUnavailable)
+                    { Content = new StringContent("provider-marker") };
+                period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                return Accepted(period);
+            }
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "succeeded", resourceLocation = Manifest() });
+            var bytes = Zip(Row(tenant, period == "current" ? 9 : 8, broken ? "99" : "4"));
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(broken ? bytes[..^2] : bytes) };
+        });
+        await Run(fake);
+        var before = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("ok", before.GetProperty("state").GetString());
+        var stored = await host.UseDatabaseAsync(db => Task.FromResult(Snapshots(db)));
+        Assert.Contains("\"Service\":", stored);
+        broken = true;
+        await Due();
+        await Run(fake);
+        Assert.Equal(stored, await host.UseDatabaseAsync(db => Task.FromResult(Snapshots(db))));
+        var after = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("failed", after.GetProperty("state").GetString());
+        Assert.Equal(before.GetProperty("lastSuccessAt").GetRawText(), after.GetProperty("lastSuccessAt").GetRawText());
+        Assert.Equal(before.GetProperty("months").GetRawText(), after.GetProperty("months").GetRawText());
+        var periods = after.GetProperty("failedPeriods").EnumerateArray().ToList();
+        Assert.NotEmpty(periods);
+        Assert.All(periods, x =>
+        {
+            Assert.Equal((category, link), (x.GetProperty("category").GetString(), x.GetProperty("link").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(x.GetProperty("nextStep").GetString()));
+            Assert.Equal(failure != "unavailable", x.GetProperty("needsAction").GetBoolean());
+            Assert.Matches(@"\ASTYRIMP unknown; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
+                x.GetProperty("diagnostic").GetString());
+            Assert.Matches(@"\A\d{4}-\d\d\z", x.GetProperty("month").GetString());
+            Assert.Equal(1, x.GetProperty("failureCount").GetInt32());
+        });
+        var text = after.GetRawText();
+        Assert.DoesNotContain("marker", text);
+        Assert.DoesNotContain(tenant, text);
+        Assert.DoesNotContain(partner.ToString(), text);
     }
 }

@@ -35,6 +35,62 @@ internal static class AzureSyncReason
         ["ChargeStartDate", "UsageDate", "BillingCurrency", "InvoiceNumber", "BillingPreTaxTotal", "CustomerId",
             "EntitlementId", "MeterCategory", "SkuName", "EntitlementDescription"];
 
+    private static readonly HashSet<string> Codes = new(StringComparer.Ordinal)
+        { "permission", "signin", "currency", "rejected", "temporary", "expired", "failed", "storing", "invalid" };
+
+    /// <summary>
+    /// What the administrator can do. Category: "access", "unavailable", "verify", "local" or "unknown".
+    /// Link: "app-registrations", "permission-guide", "region-settings" or "failure-guide", resolved by the console.
+    /// </summary>
+    internal sealed record Guidance(string Category, bool NeedsAction, string Step, string Link, string Retry);
+
+    private const string Report = "Copy the support line below and send it to support.";
+
+    internal static Guidance Guide(string problem)
+    {
+        var (_, reason, _) = Describe(problem);
+        var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
+        if (reason is "manifest-expired" or "download-refused" or "download-interrupted")
+            return Wait("unavailable", "Microsoft storage or the file list did not answer in time.", "backoff");
+        if (reason == "manifest-tenant")
+            return new("verify", true, "Compare the partner tenant ID in the settings of STYRIMP - Partner Center with your partner tenant. STYRIMP cannot see which tenant created the export.", "app-registrations", "backoff");
+        if (reason == "row-currency")
+            return new("verify", true, "Compare the partner billing currency in Settings > Region with the currency in your Partner Center billing.", "region-settings", "backoff");
+        return code switch
+        {
+            "permission" => new("access", true, "Open STYRIMP - Partner Center in App registrations. Check that the application permission PartnerBilling.Read.All is added and that a tenant administrator granted consent. STYRIMP cannot see which of the two Microsoft refused.", "permission-guide", "daily"),
+            "signin" => new("access", true, "Open Settings > App registrations. Check the secret of STYRIMP - Partner Center, its expiry date and the tenant and client ID.", "app-registrations", "daily"),
+            "rejected" => new("access", true, "Check the partner billing currency in Settings > Region. Ask the CSP administrator whether this partner account has Azure usage billing in the public cloud. STYRIMP cannot see which of them applies.", "region-settings", "backoff"),
+            "currency" => new("verify", true, "Check the partner billing currency in Settings > Region, then choose Sync now.", "region-settings", "backoff"),
+            "storing" => new("local", true, "Check the free disk space and the database of this installation, then choose Sync now.", "failure-guide", "backoff"),
+            "temporary" => Wait("unavailable", "Microsoft billing did not answer, or asked STYRIMP to slow down.", "backoff"),
+            "expired" or "failed" => Wait("unavailable", "Microsoft could not complete this export.", "backoff"),
+            "invalid" when reason != null => new("verify", true, "Nothing in STYRIMP's settings needs a change. The whole period is refused so that no amount is lost silently. " + Report, "failure-guide", "backoff"),
+            _ => new("unknown", true, "STYRIMP does not know the cause. " + Report, "failure-guide", "backoff")
+        };
+        static Guidance Wait(string category, string what, string retry) =>
+            new(category, false, what + " No action is needed. If it stays for more than a day, copy the support line below and send it to support.", "failure-guide", retry);
+    }
+
+    /// <summary>
+    /// One line for support. It holds only the version, constants of this file and numbers.
+    /// Everything else is replaced, so nothing from Microsoft, a customer or a setting can enter it.
+    /// </summary>
+    internal static string Diagnostic(string? version, string period, string problem, DateTimeOffset? attempt, int failures)
+    {
+        var (stage, reason, _) = Describe(problem);
+        var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
+        if (code == "unknown") (stage, reason) = ("unknown", null);
+        var when = attempt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm'Z'", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        return string.Join("; ", $"STYRIMP {(version != null && System.Text.RegularExpressions.Regex.IsMatch(version, @"\A[0-9A-Za-z][0-9A-Za-z.+-]{0,31}\z") ? version : "unknown")}",
+            "azure-sync", "period=" + (period is "current" or "last" ? period : "unknown"), "stage=" + stage,
+            "code=" + code + (reason == null ? "" : ":" + reason), "attempt=" + when,
+            "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Every fixed reason, for tests that cover each one.</summary>
+    internal static IEnumerable<string> Reasons => Known.Keys.Concat(Fields.Select(x => "row-" + x));
+
     internal static string Code(string problem) => problem.Split(':', 2)[0];
 
     internal static (string Stage, string? Reason, string Message) Describe(string problem)
