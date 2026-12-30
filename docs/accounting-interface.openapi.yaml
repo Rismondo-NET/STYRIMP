@@ -1,0 +1,208 @@
+openapi: 3.1.0
+info:
+  title: Read-only accounting bridge
+  version: 1.0.0
+  description: Read-only interface for customer invoices in STYRIMP. The example server is fictional. Tests use a local handler with synthetic data.
+servers:
+  - url: https://bridge.invalid
+security:
+  - bearer: []
+paths:
+  /v1/info:
+    get:
+      operationId: getInfo
+      responses:
+        '200':
+          description: Source and calendar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Info' }
+        default: { $ref: '#/components/responses/Unavailable' }
+  /v1/customers/{number}/invoices:
+    get:
+      operationId: listInvoices
+      parameters:
+        - $ref: '#/components/parameters/Number'
+        - name: cursor
+          in: query
+          description: Omit on the first request. Use the previous nextCursor unchanged.
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        '200':
+          description: One numbered page of a stable snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePage' }
+        default: { $ref: '#/components/responses/Unavailable' }
+  /v1/customers/{number}/balances:
+    get:
+      operationId: getBalances
+      parameters:
+        - $ref: '#/components/parameters/Number'
+      responses:
+        '200':
+          description: Explicit open amounts, one per currency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BalanceRead' }
+        default: { $ref: '#/components/responses/Unavailable' }
+  /v1/customers/{number}/invoices/{id}/document:
+    get:
+      operationId: getDocument
+      parameters:
+        - $ref: '#/components/parameters/Number'
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Identifier' }
+        - name: version
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Version' }
+      responses:
+        '200':
+          description: Complete PDF of the requested version, at most 10485760 bytes
+          headers:
+            Accounting-Customer:
+              required: true
+              description: Percent-encoded customer number
+              schema: { type: string }
+            Accounting-Id:
+              required: true
+              description: Percent-encoded document ID
+              schema: { type: string }
+            Accounting-Version:
+              required: true
+              schema: { $ref: '#/components/schemas/Version' }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    Number:
+      name: number
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Identifier' }
+  responses:
+    Unavailable:
+      description: Cannot supply a complete answer. Use 429 or 503 with Retry-After for temporary limits.
+      headers:
+        Retry-After:
+          description: Delay in seconds or HTTP date, only on 429 and 503, capped at 15 minutes
+          schema: { type: string }
+  schemas:
+    Identifier:
+      type: string
+      maxLength: 128
+      pattern: '^[!-~]([ -~]*[!-~])?$'
+      not: { enum: ['.', '..'] }
+    Version:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 9223372036854775807
+    Money:
+      type: string
+      pattern: '^-?(0|[1-9][0-9]{0,17})\.[0-9]{1,10}$'
+      examples: ['0.00', '-3.015']
+    Currency:
+      type: string
+      pattern: '^[A-Z]{3}$'
+    ReadAt:
+      type: string
+      format: date-time
+      description: UTC observation up to 15 minutes old or 60 seconds ahead. Future times are capped at server time.
+      pattern: 'Z$'
+    Info:
+      type: object
+      additionalProperties: false
+      required: [interfaceVersion, source, timeZone]
+      properties:
+        interfaceVersion: { type: integer, const: 1 }
+        source:
+          type: string
+          maxLength: 200
+          pattern: '\S'
+          not: { pattern: '[\x00-\x1F\x7F-\x9F]' }
+        timeZone: { type: string, description: IANA time zone or UTC, minLength: 1 }
+    InvoicePage:
+      type: object
+      additionalProperties: false
+      required: [customerNumber, readAt, page, invoices, end, nextCursor]
+      properties:
+        customerNumber: { $ref: '#/components/schemas/Identifier' }
+        readAt: { $ref: '#/components/schemas/ReadAt' }
+        page: { type: integer, minimum: 1, maximum: 100 }
+        invoices:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/Invoice' }
+        end: { type: boolean }
+        nextCursor: { type: [string, 'null'], maxLength: 512 }
+      if:
+        properties: { end: { const: true } }
+      then:
+        properties: { nextCursor: { type: 'null' } }
+      else:
+        properties:
+          nextCursor: { type: string, pattern: '\S' }
+          invoices: { minItems: 1 }
+          page: { maximum: 99 }
+    Invoice:
+      type: object
+      additionalProperties: false
+      required: [customerNumber, id, version, number, kind, date, due, currency, total, open, disputed, cancelled, hasDocument]
+      properties:
+        customerNumber: { $ref: '#/components/schemas/Identifier' }
+        id: { $ref: '#/components/schemas/Identifier' }
+        version: { $ref: '#/components/schemas/Version' }
+        number:
+          type: string
+          maxLength: 128
+          pattern: '\S'
+          not: { pattern: '[\x00-\x1F\x7F-\x9F]' }
+        kind:
+          type: string
+          enum: [invoice, creditNote]
+          description: Invoice total must be nonnegative and open is negative only if overpaid. Credit note total and open must be nonpositive.
+        date: { type: string, format: date }
+        due: { type: string, format: date }
+        currency: { $ref: '#/components/schemas/Currency' }
+        total: { $ref: '#/components/schemas/Money' }
+        open: { $ref: '#/components/schemas/Money' }
+        disputed: { type: boolean }
+        cancelled: { type: boolean }
+        hasDocument: { type: boolean }
+      if:
+        properties: { kind: { const: invoice } }
+      then:
+        properties:
+          total: { pattern: '^(?!-)|^-0\.0+$' }
+      else:
+        properties:
+          total: { pattern: '^-|^0\.0+$' }
+          open: { pattern: '^-|^0\.0+$' }
+    BalanceRead:
+      type: object
+      additionalProperties: false
+      required: [customerNumber, readAt, balances]
+      properties:
+        customerNumber: { $ref: '#/components/schemas/Identifier' }
+        readAt: { $ref: '#/components/schemas/ReadAt' }
+        balances:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/Balance' }
+    Balance:
+      type: object
+      additionalProperties: false
+      required: [customerNumber, currency, open]
+      properties:
+        customerNumber: { $ref: '#/components/schemas/Identifier' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        open: { $ref: '#/components/schemas/Money' }

@@ -73,6 +73,54 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.AccountingConnection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasColumnType("text")
+                        .HasColumnName("address");
+
+                    b.Property<bool>("AllowPrivateAddress")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allow_private_address");
+
+                    b.Property<bool>("Enabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("enabled");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("accounting_connection", t =>
+                        {
+                            t.HasCheckConstraint("ck_accounting_connection", "id = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AllowPrivateAddress = false,
+                            Enabled = false,
+                            Revision = 0
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.AuditEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -878,6 +926,10 @@ namespace Platform.Core.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("access_hold");
 
+                    b.Property<string>("AccountingNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("accounting_number");
+
                     b.PrimitiveCollection<string[]>("AllowedModules")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -984,6 +1036,9 @@ namespace Platform.Core.Migrations
                         .HasColumnName("updated_at");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccountingNumber")
+                        .IsUnique();
 
                     b.HasIndex("TenantId")
                         .IsUnique()

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { isFavouritesPath, platformPath } from "./proxy-path.ts"
+import { isAccountingSettingsPath, isFavouritesPath, platformPath } from "./proxy-path.ts"
 
 test("decoded path parameters stay single segments and the query stays separate", () => {
   for (const value of [".", "..", "a/b", "a\\b"]) assert.equal(platformPath(["customers", value]), null)
@@ -12,6 +12,12 @@ test("only dedicated routes handle protected resources, regardless of case", () 
     assert.equal(platformPath(["admin", ...path.split("/")]), null)
   }
   assert.equal(platformPath(["admin", "client-secrets", "key", "expiry"]), "/api/v1/admin/client-secrets/key/expiry")
+})
+
+test("the accounting PUT allowance covers settings and customer links only", () => {
+  for (const suffix of ["", "/customers/one"]) assert.ok(isAccountingSettingsPath("/api/v1/admin/accounting" + suffix))
+  for (const path of ["admin/accounting/check", "admin/accounting/customers/one/two", "customers/one/accounting/invoices"])
+    assert.equal(isAccountingSettingsPath("/api/v1/" + path), false)
 })
 
 test("only the favourites of one customer take part in the open PUT route", () => {

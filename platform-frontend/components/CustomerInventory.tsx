@@ -25,7 +25,7 @@ type Props = {
   access: Record<string, string[]>
   address: (id: string) => string
   changes: Record<string, "saving" | "failed" | "saved" | "stale">
-  toggleBilling: (customer: Customer, key: "costs" | "azure-costs", on: boolean) => void
+  toggleBilling: (customer: Customer, key: "costs" | "azure-costs" | "invoices", on: boolean) => void
 }
 
 const defaults = { keys: ["customer", "status", "devices", "access"], widths: {}, height: 56 }
@@ -102,7 +102,7 @@ export default function CustomerInventory({ request, userId, list, access, addre
       {columns.slice(1).filter(column => column.key !== "open").map(column => <div key={column.key}><span>{column.label}</span>{column.text(row)}
         {column.key === "tenant" && <CopyValue label="Tenant ID" value={row.tenantId} />}
       </div>)}
-      {(["costs", "azure-costs"] as const).map(key => <label className="customers-toggle-row" key={key}>
+      {(["costs", "azure-costs", "invoices"] as const).map(key => <label className="customers-toggle-row" key={key}>
         {moduleLabels[key]}
         <input type="checkbox" className="customers-switch" role="switch" aria-label={`${moduleLabels[key]} for ${row.name}`}
           disabled={!!changes[row.id] && changes[row.id] !== "saved"} checked={visibleModules(row.allowedModules).includes(key)}

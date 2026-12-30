@@ -1,7 +1,7 @@
 import type { buildLinks } from "./navigation.ts"
 
 type Links = ReturnType<typeof buildLinks>
-export type SettingKey = "securityChecks" | "customerSignIn" | "flytimp" | "customerPricing" | "priceLists" | "region" | "clientSecrets" | "api" | "notifications" | "backups" | "general" | "certificate" | "updates"
+export type SettingKey = "securityChecks" | "customerSignIn" | "flytimp" | "accounting" | "customerPricing" | "priceLists" | "region" | "clientSecrets" | "api" | "notifications" | "backups" | "general" | "certificate" | "updates"
 export type Setting = { key: SettingKey; label: string; detail: string }
 
 /** One catalogue for the start page, the tabs inside a setting and the search. */
@@ -17,6 +17,7 @@ export const settingGroups: readonly { label: string; items: readonly Setting[] 
     { key: "api", label: "API access", detail: "Credentials for other services" },
   ] },
   { label: "Integrations", items: [
+    { key: "accounting", label: "Accounting", detail: "Read customer invoices and link customer numbers" },
     { key: "flytimp", label: "FLYTIMP", detail: "Connect customers for software deployment reports" },
   ] },
   { label: "Operations", items: [

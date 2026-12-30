@@ -4,6 +4,7 @@ using Platform.Core.Infrastructure;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Platform.Core.Services;
+using Platform.API.Services;
 
 namespace Platform.API.Routes;
 
@@ -35,7 +36,7 @@ public static class ClientSecretRoutes
             {
                 var metadata = await service.GetMetadataAsync(cancellationToken);
                 var access = context.Request.Query["access"] == "true"
-                    ? await ReadAccess(context.RequestServices.GetRequiredService<PlatformDbContext>(), cancellationToken)
+                    ? await ReadAccess(context, cancellationToken)
                     : null;
                 return Results.Ok(MetadataResponse(metadata, configuration, access));
             }
@@ -167,15 +168,20 @@ public static class ClientSecretRoutes
     private static bool IsPartnerAdmin(HttpContext context) =>
         context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
 
-    internal sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer);
+    internal sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer,
+        DateTimeOffset? StaffConfirmedAt, bool StaffConfirmationCurrent, string StaffMembership);
 
-    private static async Task<Access> ReadAccess(PlatformDbContext db, CancellationToken token)
+    private static async Task<Access> ReadAccess(HttpContext context, CancellationToken token)
     {
+        var db = context.RequestServices.GetRequiredService<PlatformDbContext>();
+        var proof = context.RequestServices.GetRequiredService<StaffMembershipProof>();
         var licenses = await db.Customers.MaxAsync(c => c.LicensesLastSyncSuccessAt, token);
         var devices = await db.AutopilotPartnerCenterDevices.MaxAsync(d => (DateTimeOffset?)d.SyncedAt, token);
         var costs = await db.Set<AzureCostSync>().MaxAsync(s => s.LastSuccessAt, token);
         var customer = await db.CustomerIdentities.MaxAsync(i => i.LastSignInAt, token);
-        return new(licenses > devices ? licenses : devices ?? licenses, costs, customer);
+        var confirmed = await proof.ConfirmedAtAsync(token);
+        return new(licenses > devices ? licenses : devices ?? licenses, costs, customer,
+            confirmed, StaffMembershipProof.Current(confirmed), proof.Classify(context.User).ToString());
     }
 
     internal static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new

@@ -13,6 +13,7 @@ const descriptions: Record<ModuleKey, string> = {
   licenses: "The catalogue, subscriptions and license orders.",
   azure: "Azure plans, subscriptions and the Azure request form.",
   costs: "License estimates and renewal dates.",
+  invoices: "Invoices, credit notes, open amounts and PDF downloads.",
   "azure-costs": "Azure usage estimates by subscription and service.",
   prices: "Prices in the license catalogue.",
   "change-requests": "People with the right to request changes can ask your partner for users, licenses, shared mailboxes and groups. Your partner makes each change by hand.",
@@ -54,7 +55,7 @@ export default function PortalModules({ me, initial, fallback, preview = false }
 
   return <PortalShell variant="customer" active="settings" me={me} preview={preview}
     {...(!initial ? fallback : { licensesEnabled: enabled("licenses"), azureEnabled: enabled("azure"),
-      billingEnabled: enabled("costs") || enabled("azure-costs"), autopilotEnabled: enabled("autopilot") })}
+      billingEnabled: enabled("costs") || enabled("azure-costs") || enabled("invoices"), autopilotEnabled: enabled("autopilot") })}
     changesEnabled={me.mayRequestChanges === true && (initial ? enabled("change-requests") : fallback?.changesEnabled === true)}
     title="Portal modules" subtitle="Turning off a module hides it from everyone in your organisation, including you. Your partner’s services continue unchanged. People still receive decision emails for requests they submitted.">
     {!initial ? <p role="alert" className="notice-banner notice-banner-error">Portal modules could not be loaded. <Button variant="outline" onClick={() => window.location.reload()}>Try again</Button></p>

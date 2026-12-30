@@ -109,6 +109,7 @@ export function closedMonths(list: readonly Pick<Invoice, "invoiceDate">[], now 
 /** What the address of the invoices tab may carry. */
 export type InvoiceQuery = {
   customerId?: string | string[]; tab?: string; view?: string; month?: string; invoice?: string; part?: string
+  from?: string; to?: string
   customer?: string; tenant?: string; subscription?: string; chargeType?: string
 }
 export type LineFilters = { customer?: string; tenant?: string; subscription?: string; chargeType?: string }

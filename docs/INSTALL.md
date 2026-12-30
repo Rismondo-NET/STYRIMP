@@ -880,7 +880,7 @@ timers stay disabled on upgrade. Manual checks remain available.
    Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
-   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
+   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` or `styrimp-X.Y.Z.tgz` and its `.sha256` file.
    The stable `0.2.0` follows `0.2.0-dev.abc1234`. Older versions are never offered.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
@@ -911,6 +911,8 @@ sha256sum -c styrimp-X.Y.Z.tar.gz.sha256
 tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
 sudo ./deploy/update.sh
 ```
+
+If the release file ends in `.tgz`, use that name instead. The steps stay the same.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -1197,7 +1199,7 @@ If the previous pair fails its check, the current app stays active. Only over SS
 
 For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 
-Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original file cannot be read, the command keeps the replacement and tells you to restore the file first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
+Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original app is missing or its file cannot be read, the command keeps the replacement and tells you to restore the original first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"
@@ -1216,7 +1218,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
+If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
@@ -1251,6 +1253,18 @@ The script leaves installation IDs, encryption and session signing keys unchange
 `backup.sh` produces `styrimp-client-secrets-<stamp>.tar.gz` alongside database,
 uploads and the matching `styrimp-env-<stamp>.env`. Keep the archive and its key
 together in restricted backups; both are required.
+
+The optional [accounting connection](ACCOUNTING.md) stores its write-only token
+in `accounting-token.json` in the same encrypted archive. The address, switches
+and customer links are in the database. Pause accounting edits while backing up.
+Restore the matching database, credential archive and key together. Restore
+checks the encrypted accounting token if present. A token encrypted with another
+key prevents the credential restore. Use the matching key and archive. After
+key recovery, replace a removed token before making a new backup.
+An archive without it removes the token.
+A missing, unreadable or mismatched token prevents invoice reads. Verify the
+address and links before resuming access. Replace or remove the token in
+**Settings > Accounting**.
 
 When restoring credentials or moving hosts, securely restore the matching
 `CLIENT_SECRETS_ENCRYPTION_KEY` from the environment backup into the root-readable

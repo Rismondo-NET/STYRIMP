@@ -12,6 +12,7 @@ public class DeviceOperationClock
     public virtual DateTimeOffset Now => DateTimeOffset.UtcNow;
     public virtual Task DelayAsync(TimeSpan delay, CancellationToken token) =>
         Task.Delay(delay > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : delay, token);
+    public virtual CancellationTokenSource Deadline(TimeSpan time) => new(time);
 }
 
 public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCenterAdapter adapter,
@@ -92,6 +93,17 @@ public sealed partial class DeviceOperationJob(PlatformDbContext db, IPartnerCen
             {
                 answer = await adapter.GetBatchJobStatusAsync(tracking.Provider, tracking.Path, token);
                 retryAfter = answer.RetryAfter;
+            }
+            catch (ClientSecretException ex) when (!token.IsCancellationRequested)
+            {
+                // Nothing was sent. Give the reserved attempt back and continue after the repair.
+                await db.AutopilotDevices.Where(d => d.BatchId == batch.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.PollCount, d => d.PollCount - 1), token);
+                var next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+                leader.GraphImportId = (tracking with { Next = next }).Encode();
+                batch.UpdatedAt = clock.Now;
+                await db.SaveChangesAsync(token);
+                return next;
             }
             catch (Exception ex) when (ReadFailure(ex, token))
             {

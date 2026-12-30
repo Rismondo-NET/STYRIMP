@@ -79,6 +79,9 @@ builder.Services.AddHttpClient("PartnerCenter").RemoveAllLoggers()
 builder.Services.AddSingleton<PartnerCenterTokenCache>();
 builder.Services.AddScoped<IPartnerCenterAdapter, PartnerCenterAdapter>();
 builder.Services.AddSingleton<EncryptedClientSecretStore>();
+builder.Services.AddSingleton<AccountingTokenStore>();
+builder.Services.AddSingleton<AccountingReads>();
+builder.Services.AddSingleton<AccountingReaderFactory>((address, bearer, allowPrivate) => new HttpAccountingReader(address, bearer, allowPrivate));
 builder.Services.AddSingleton<IRuntimeClientSecrets>(sp => sp.GetRequiredService<EncryptedClientSecretStore>());
 builder.Services.AddScoped<IClientSecretValidator, ClientSecretValidator>();
 builder.Services.AddScoped<IClientSecretRotationAudit, ClientSecretRotationAudit>();
@@ -86,6 +89,7 @@ builder.Services.AddScoped<ClientSecretRotationService>();
 builder.Services.AddDbContext<PlatformDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<StaffMembershipProof>();
 
 builder.Services.AddSingleton(new AccessRecordStore(builder.Configuration["ACCESS_RECORD_ROOT"] ??
     Path.Combine(AppContext.BaseDirectory, "access-record")));
@@ -836,6 +840,16 @@ var modulesHandler = (HttpContext context) =>
         },
         new
         {
+            key = "invoices",
+            title = "Invoices",
+            description = "Invoices, credit notes and open amounts",
+            href = "/billing?tab=customer-invoices",
+            enabled = requestContext.CanOpen("invoices"),
+            comingSoon = false,
+            summary = new { label = "Invoices", value = (int?)null }
+        },
+        new
+        {
             key = "prices",
             title = "Store prices",
             description = "Prices in the license store",
@@ -898,6 +912,7 @@ app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapAzureCostRoutes();
 app.MapPartnerInvoiceRoutes();
+app.MapAccountingRoutes(JsonError);
 app.MapCustomerDiscoveryRoutes(JsonMessage);
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();
@@ -941,6 +956,7 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     try
     {
         var currentUser = await identityAccessService.GetCurrentUserAsync(input, cancellationToken);
+        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken);
         return Results.Ok(new
         {
             userId = currentUser.UserId,
