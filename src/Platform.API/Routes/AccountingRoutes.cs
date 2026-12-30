@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Services;
@@ -56,6 +58,8 @@ internal static class AccountingRoutes
             }
             catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
             {
+                if (http.Request.RouteValues["customerId"] is string value && Guid.TryParse(value, out var id)
+                    && HttpMethods.IsGet(http.Request.Method)) LogFailure(http, id, AccountingFailure.Unreachable);
                 return jsonError(503, "ACCOUNTING_UNAVAILABLE", "Accounting is unavailable. Reload the page before trying again.", null);
             }
         }
@@ -106,8 +110,7 @@ internal static class AccountingRoutes
             "accounting", null, "success", new { state.Revision, enabled, allow, addressChanged = changed,
                 replaced = input.Token != null, removed = remove && input.Token == null }, token);
         if (input.Token != null || remove) await store.ReplaceAsync(state.Address, state.Revision, input.Token, token);
-        await tx.CommitAsync(CancellationToken.None);
-        reads.Invalidate(state.Revision);
+        await reads.CommitAsync(tx, state.Revision, CancellationToken.None);
         return Results.Ok(new { state.Revision });
     }
 
@@ -134,9 +137,16 @@ internal static class AccountingRoutes
         customer.UpdatedAt = state.UpdatedAt!.Value;
         await audit.WriteAsync(customerId, http.GetRequiredResolvedRequestContext().UserId,
             input.Number == null ? "accounting.unlinked" : "accounting.linked", "customer", customerId, "success", new { state.Revision }, token);
-        await tx.CommitAsync(token);
-        reads.Invalidate(state.Revision);
+        await reads.CommitAsync(tx, state.Revision, CancellationToken.None);
         return Results.Ok(new { state.Revision });
+    }
+
+    private static void LogFailure(HttpContext http, Guid? customerId, AccountingFailure reason)
+    {
+        if (!http.Items.TryAdd(typeof(AccountingFailure), reason)) return;
+        var logger = http.RequestServices.GetRequiredService<ILogger<AccountingReads>>();
+        logger.Log(reason == AccountingFailure.ForeignCustomerNumber ? LogLevel.Warning : LogLevel.Information,
+            "Accounting read failed for {CustomerId} ({Reason})", customerId, reason);
     }
 
     private static async Task<IResult> Test(HttpContext http, PlatformDbContext db, AccountingTokenStore store,
@@ -147,17 +157,26 @@ internal static class AccountingRoutes
         if (state.Revision != input.Revision) throw new BillingError("Settings changed. Reload the page.", 409);
         if (!state.Enabled || state.Address == null || store.State(state.Address, state.Revision, out var bearer) != "saved")
             throw new BillingError("Save the address and token and turn on accounting first.", 409);
+        using var operation = reads.Begin(state.Revision, token);
         reads.Reserve(check: true);
         try
         {
             using var reader = create(state.Address, bearer!, state.AllowPrivateAddress);
-            var info = await reader.InfoAsync(token);
-            if (info.InterfaceVersion != 1 || string.IsNullOrWhiteSpace(info.Source) ||
+            reader.Dispatch = reads.Dispatch;
+            var info = await reader.InfoAsync(operation.Token);
+            operation.Token.ThrowIfCancellationRequested();
+            if (info.InterfaceVersion != 1 || !AccountingReader.DisplayText(info.Source, 200) ||
                 !TimeZoneInfo.TryFindSystemTimeZoneById(info.TimeZone, out _)) throw new InvalidDataException();
         }
-        catch (TryLater later) { reads.Delay(later.Delay); throw; }
-        catch (Exception) when (!token.IsCancellationRequested)
+        catch (TryLater later)
         {
+            LogFailure(http, null, AccountingFailure.Throttled);
+            reads.Delay(later.Delay, state.Revision);
+            throw;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            LogFailure(http, null, reads.Changed(state.Revision) ? AccountingFailure.Changed : AccountingReader.Reason(error));
             throw new BillingError("Could not read the service details. Check the address and token.", 502);
         }
         if (!await db.Set<AccountingConnection>().AnyAsync(s => s.Revision == state.Revision, token))
@@ -194,15 +213,29 @@ internal static class AccountingRoutes
         var revision = state.Revision;
         async Task<bool> Current() => await Number() == number &&
             await db.Set<AccountingConnection>().AnyAsync(c => c.Revision == revision && c.Enabled && c.Address == state.Address, token);
+        using var operation = reads.Begin(revision, token);
+        token = operation.Token;
+        void Failed(AccountingFailure reason) => LogFailure(http, customerId, reason);
+        IResult Unknown() => Missing("unreadable", Unavailable, reads.Last(number, revision));
+        IResult Changed()
+        {
+            Failed(AccountingFailure.Changed);
+            return Missing("changed", "The connection changed. Reload the page.");
+        }
         var gate = reads.Gate(customerId);
-        await gate.WaitAsync(token);
+        var entered = false;
         try
         {
-            reads.Invalidate(revision);
-            IResult Unknown() => Missing("unreadable", Unavailable, reads.Last(number, revision));
-            if (!await Current()) return Missing("changed", "The connection changed. Reload the page.");
-            if (state.Address == null || store.State(state.Address, revision, out var bearer) != "saved") return Unknown();
+            await gate.WaitAsync(token);
+            entered = true;
+            if (!await Current()) return Changed();
+            if (state.Address == null || store.State(state.Address, revision, out var bearer) != "saved")
+            {
+                Failed(AccountingFailure.RefusedCredentials);
+                return Unknown();
+            }
             using var reader = create(state.Address, bearer!, state.AllowPrivateAddress);
+            reader.Dispatch = reads.Dispatch;
             try
             {
                 if (document)
@@ -215,16 +248,21 @@ internal static class AccountingRoutes
                     reads.Reserve();
                     reads.Forget(link, revision);
                     var pdf = await AccountingReader.DownloadAsync(reader, customerId, [link], id, version, () => DateTimeOffset.UtcNow,
-                        AccountingReads.MaxAge, reads.Last(number, revision), token, Current);
-                    if (pdf == null || !await Current()) throw new BillingError("The PDF changed or cannot be read. Reload the invoices.", 409);
+                        AccountingReads.MaxAge, reads.Last(number, revision), token, Current, Failed);
+                    token.ThrowIfCancellationRequested();
+                    if (pdf == null || !await Current())
+                    {
+                        Failed(AccountingFailure.Changed);
+                        throw new BillingError("The PDF changed or cannot be read. Reload the invoices.", 409);
+                    }
                     await audit.WriteAsync(customerId, actor.UserId, "accounting.download", "customer", customerId, "success",
-                        new { revision, version }, token);
+                        new { revision, version, documentIdSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id))) }, token);
                     if (!await Current()) throw new BillingError("Invoice access changed. Reload the page.", 409);
                     http.Response.Headers.XContentTypeOptions = "nosniff";
                     return Results.File(pdf.Bytes, "application/pdf", pdf.FileName);
                 }
-                var result = await reads.Read(reader, link, revision, token);
-                if (!await Current()) return Missing("changed", "The connection changed. Reload the page.");
+                var result = await reads.Read(reader, link, revision, token, Failed);
+                if (!await Current()) return Changed();
                 if (result.Unknown) return Unknown();
                 static string Amount(decimal value) => value.ToString(CultureInfo.InvariantCulture);
                 var amounts = result.Balances!.ToDictionary(p => p.Key, p => Amount(p.Value));
@@ -240,12 +278,22 @@ internal static class AccountingRoutes
             }
             catch (TryLater later)
             {
-                reads.Delay(later.Delay);
+                if (!later.Local)
+                {
+                    Failed(AccountingFailure.Throttled);
+                    reads.Delay(later.Delay, revision);
+                }
                 http.Response.Headers.RetryAfter = Math.Ceiling(later.Delay.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                 if (!await Current()) throw new BillingError("Invoice access changed. Reload the page.", 409);
                 return Unknown();
             }
         }
-        finally { gate.Release(); }
+        catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
+        {
+            if (reads.Changed(revision)) return Changed();
+            Failed(AccountingFailure.Timeout);
+            return Unknown();
+        }
+        finally { if (entered) gate.Release(); }
     }
 }

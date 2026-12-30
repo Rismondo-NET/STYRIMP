@@ -1185,7 +1185,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
+If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
@@ -1225,7 +1225,10 @@ The optional [accounting connection](ACCOUNTING.md) stores its write-only token
 in `accounting-token.json` in the same encrypted archive. The address, switches
 and customer links are in the database. Pause accounting edits while backing up.
 Restore the matching database, credential archive and key together. Restore
-checks the encrypted file if present. An archive without it removes the token.
+checks the encrypted accounting token if present. A token encrypted with another
+key prevents the credential restore. Use the matching key and archive. After
+key recovery, replace a removed token before making a new backup.
+An archive without it removes the token.
 A missing, unreadable or mismatched token prevents invoice reads. Verify the
 address and links before resuming access. Replace or remove the token in
 **Settings > Accounting**.

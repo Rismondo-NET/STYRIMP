@@ -170,7 +170,8 @@ public sealed class ClientSecretRotationService(
         return Metadata();
     }
 
-    public async Task<ClientSecretsMetadata> ClearAsync(string key, string reason, CancellationToken cancellationToken)
+    public async Task<ClientSecretsMetadata> ClearAsync(string key, string reason, CancellationToken cancellationToken,
+        Action? accountingRemoved = null)
     {
         if (key != "all")
         {
@@ -178,7 +179,19 @@ public sealed class ClientSecretRotationService(
         }
         await using var lease = await store.AcquireLockAsync(cancellationToken);
         await ClearStoreAsync(key, reason, cancellationToken);
-        if (key == "all") await ClearStoreAsync(ClientSecretKeys.Customer, reason, cancellationToken, clearAll: true);
+        if (key == "all")
+        {
+            await ClearStoreAsync(ClientSecretKeys.Customer, reason, cancellationToken, clearAll: true);
+            var accounting = store.Accounting;
+            if (accounting.UnreadableForRecovery())
+            {
+                var operation = CreateOperation(new(), "accounting", null, "break-glass", reason, null);
+                await WriteAuditAsync(operation, "prepare", cancellationToken);
+                accounting.RemoveUnderLock();
+                accountingRemoved?.Invoke();
+                await WriteAuditAsync(operation, "success", CancellationToken.None);
+            }
+        }
         return Metadata();
     }
 

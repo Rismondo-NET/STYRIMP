@@ -22,6 +22,7 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
                         ClientSecretKeys.AzureAd => "STYRIMP - MSP",
                         ClientSecretKeys.PartnerCenter => "STYRIMP - Partner Center",
                         ClientSecretKeys.Customer => "STYRIMP - Customer Portal",
+                        "accounting" => "Accounting token",
                         _ => "All app registrations"
                     },
                     clientId = operation.ClientId,

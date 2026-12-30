@@ -2432,7 +2432,7 @@ places orders, takes payments or changes the accounting system.
 Only exact `Partner.Admin` may use `/api/v1/admin/accounting`. The console checks
 the origin of writes. Send JSON up to 8 KiB. All edits and checks take the
 current integer `revision`. Stale requests return 409. Every successful edit
-advances the shared revision, returns `{revision}`, clears cached invoice reads
+advances the shared revision, returns `{revision}`, cancels pending reads, clears cached invoice reads and provider pauses
 and writes an audit event without the token or customer number.
 
 | Method | Path under the settings route | Request and result |
@@ -2471,17 +2471,23 @@ Access and the link are checked again after a read and before a download.
   are decimal strings. Times are UTC. A confirmed empty list is `[]`.
 - Each invoice has `{id, version, number, kind, date, due, currency, total, open,
   disputed, hasDocument, payment, timing}`. Dates are ISO calendar dates.
-  Kind is `Invoice` or `CreditNote`. Payment is `Open`, `PartPaid`, `Paid`,
-  `Overpaid`, `CreditNote` or `Cancelled`. Timing is `Upcoming`, `Today`,
+  Kind is `Invoice` (nonnegative total) or `CreditNote`
+  (nonpositive amounts). Payment is `Open`, `PartPaid`, `Paid`, `Overpaid` (negative
+  open amount), `CreditNote` or `Cancelled`. Timing is `Upcoming`, `Today`,
   `Overdue` or `NotApplicable`.
 - `GET /balances` returns the same complete read without the invoice array.
 - When data cannot be shown, either list route returns `{state, message,
   lastGoodRead, invoices:null, balances:null}`. State is `disabled`, `unlinked`,
   `unreadable` or `changed` (reload the page). The last good time may be null.
-  A provider delay sets `Retry-After`. Never treat an unknown amount as zero.
+  Only 429 and 503 can set a provider pause, capped at 15 minutes. A read
+  has 60 seconds including pagination and download. The last good time is
+  the earlier snapshot capped at server time, allowing 60 seconds of clock skew
+  ahead. Never treat an unknown amount as zero.
 - `GET /document?id=…&version=…&revision=…` takes the URL-encoded ID, listed
   version and settings revision from the invoice response. It rereads the
   list and verifies the PDF against the customer, ID and version. A mismatch
   or unavailable file returns 409. Success records an audit event and sends
   `application/pdf` as attachment `document.pdf` with `X-Content-Type-Options:
-  nosniff`. PDFs are never cached.
+  nosniff`. PDFs are never cached. The `accounting.download` audit contains
+  `revision`, `version` and `documentIdSha256`, the lowercase SHA-256 hex digest
+  of the exact UTF-8 document ID. See [matching downloads](ACCOUNTING.md).

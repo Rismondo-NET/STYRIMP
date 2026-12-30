@@ -58,7 +58,8 @@ public static class ClientSecretCommand
                 {
                     throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
                 }
-                await service.ClearAsync(key, reason.Trim(), cancellation.Token);
+                await service.ClearAsync(key, reason.Trim(), cancellation.Token,
+                    () => Console.WriteLine("Removed the unreadable accounting token. Save a replacement in Settings > Accounting."));
             }
             else
             {

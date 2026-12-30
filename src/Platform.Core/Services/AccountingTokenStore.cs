@@ -15,7 +15,7 @@ public sealed class AccountingTokenStore(EncryptedClientSecretStore volume, ICon
     public static bool Valid(string? value) => value is { Length: > 0 and <= 4096 } &&
         Regex.IsMatch(value, @"\A[A-Za-z0-9._~+/-]+=*\z");
 
-    private Payload? Open()
+    private Payload? Open(bool recovery = false)
     {
         if (!volume.Enabled) return null;
         try
@@ -26,13 +26,27 @@ public sealed class AccountingTokenStore(EncryptedClientSecretStore volume, ICon
             return value is { Address.Length: > 0, Revision: > 0 } && Valid(value.Value) ? value : throw new FormatException();
         }
         catch (FileNotFoundException) { return null; }
-        catch (Exception)
+        catch (Exception error) when (!recovery || error is FormatException or JsonException
+            or System.Security.Cryptography.CryptographicException or ArgumentNullException)
         {
             throw new ClientSecretException("ACCOUNTING_TOKEN_UNREADABLE", "The accounting token cannot be read. Restore the original key or replace the token.");
         }
     }
 
     public void CheckArchive() => Open();
+
+    // Caller holds the volume lock. A storage I/O failure must never authorize removal.
+    internal bool UnreadableForRecovery()
+    {
+        try { Open(recovery: true); return false; }
+        catch (ClientSecretException) { return true; }
+    }
+
+    internal void RemoveUnderLock()
+    {
+        File.Delete(PathName);
+        volume.FlushDirectory();
+    }
 
     // A replacement is published only after the database accepted its audit. If the commit then
     // failed, a later edit must not advance the database to the uncommitted file's revision.
@@ -65,8 +79,7 @@ public sealed class AccountingTokenStore(EncryptedClientSecretStore volume, ICon
         await using var lease = await volume.AcquireLockAsync(cancellation);
         if (value == null)
         {
-            File.Delete(PathName);
-            volume.FlushDirectory();
+            RemoveUnderLock();
             return;
         }
         if (string.IsNullOrEmpty(address) || !Valid(value)) throw new ArgumentException("Check the accounting settings.");
