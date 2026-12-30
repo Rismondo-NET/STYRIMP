@@ -20,6 +20,7 @@ import { checkChangeRequests } from "./check-change-requests.mjs"
 import { checkApprovedVisible, checkRenewals, checkRenewalPlanner, checkReopen } from "./check-renewals.mjs"
 import { checkReturnWindows } from "./check-return-windows.mjs"
 import { checkInventory } from "./check-inventory.mjs"
+import { checkListActions } from "./check-list-actions.mjs"
 import { checkLongLists } from "./check-long-lists.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
@@ -299,6 +300,7 @@ await withPreview(async newTab => {
   await checkSubscriptions(other)
   await checkInventory(other)
   await checkLongLists(other)
+  await checkListActions(other)
   await checkRegistration(other)
   await checkAutopilotLists(other)
   await checkCustomerRequests(other)

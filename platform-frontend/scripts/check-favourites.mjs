@@ -56,7 +56,7 @@ export async function checkFavourites({ visit, resize, evaluate, wait, send, sch
     await wait('document.querySelectorAll(".license-catalog-table tbody tr").length === 2')
     assert.ok(await evaluate('document.querySelector(".license-catalog-count button")?.innerText === "Clear filters"'))
     await evaluate('[...document.querySelectorAll(".license-catalog-count button")].find(b => b.innerText === "Clear filters").click()')
-    await wait('document.querySelectorAll(".license-catalog-table tbody tr").length === 50')
+    await wait('document.querySelector(".license-catalog-table tbody tr[aria-hidden]") && document.body.innerText.includes("50 of 55 licenses")')
 
     // Keyboard: the star is a button in the tab order and Enter changes it.
     await evaluate(`${star(E5)}.focus()`)
@@ -121,7 +121,7 @@ export async function checkFavourites({ visit, resize, evaluate, wait, send, sch
   assert.equal(await evaluate('document.querySelectorAll(".license-favourite-notice").length'), 1)
   assert.equal(await evaluate('document.querySelector(".license-favourite-notice").innerText.replace(" Retry favourites", "")'),
     "Could not load your favourites, so the stars are hidden. The catalogue still works.")
-  assert.ok(await evaluate('document.querySelectorAll(".license-catalog-table tbody tr").length >= 50'))
+  assert.ok(await evaluate('document.body.innerText.includes("50 of 55 licenses")'))
   assert.ok(await evaluate('[...document.querySelectorAll("button")].some(b => b.innerText === "Add to request" && !b.disabled)'))
   await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Retry favourites").click()')
   await delay(500)
@@ -235,11 +235,12 @@ export async function checkFavourites({ visit, resize, evaluate, wait, send, sch
         }
         const layout = await evaluate(`(() => {
           const rect = ${star(E3)}.getBoundingClientRect()
+          const unmarked = ${stars}.find(b => b !== ${star(E3)} && b.ariaPressed === "false")
           const filters = document.querySelector(".license-catalog-filters").getBoundingClientRect()
           const toggle = ${filter}.getBoundingClientRect()
           return { overflow: document.documentElement.scrollWidth - innerWidth, left: rect.left, right: rect.right, size: [rect.width, rect.height],
             toggle: [toggle.left >= filters.left - 1, toggle.right <= filters.right + 1], on: getComputedStyle(${star(E3)}.firstChild).fill + getComputedStyle(${star(E3)}).color,
-            off: getComputedStyle(${star(E5)}.firstChild).fill + getComputedStyle(${star(E5)}).color, background: getComputedStyle(document.body).backgroundColor }
+            off: getComputedStyle(unmarked.firstChild).fill + getComputedStyle(unmarked).color, background: getComputedStyle(document.body).backgroundColor }
         })()`)
         const label = `${state || "saved"} ${width}px ${theme}`
         assert.equal(layout.overflow, 0, label + " overflow")

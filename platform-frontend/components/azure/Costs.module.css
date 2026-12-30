@@ -9,6 +9,9 @@
 .chart svg { display: block; width: 100%; height: 148px; fill: var(--muted-foreground); }
 .chart line { stroke: var(--input); vector-effect: non-scaling-stroke; }
 .chart rect:hover { fill: var(--primary-strong); }
+@media (max-width: 700px), (pointer: coarse) {
+  .chart summary { min-height: 44px; }
+}
 .chart summary { cursor: pointer; color: var(--primary-strong); padding: 12px 0 4px; }
 .axis { display: flex; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; }
 .axis span { flex: 1 1 0; min-width: 0; text-align: center; }

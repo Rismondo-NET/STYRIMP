@@ -29,7 +29,7 @@ export default function EstimateView({ estimate, customerId, admin = false }: { 
       <strong>Renewals within</strong>{[30, 60, 90].map(days => <span key={days}>{days} days · {count(rows.filter(row =>
         row.daysToRenewal !== null && row.daysToRenewal >= 0 && row.daysToRenewal <= days).length)}</span>)}
     </div>}
-    <TableWrap><Table aria-label="Subscription estimates excl. VAT">
+    <TableWrap><Table className={admin ? "billing-estimate" : undefined} aria-label="Subscription estimates excl. VAT">
       <thead><tr><th>Subscription</th><th className="billing-number">Quantity</th><th>Cycle</th>
         {admin && <><th className="billing-number">Unit cost</th><th className="billing-number">Markup</th><th className="billing-number">ERP</th></>}
         <th className="billing-number">Unit estimate</th><th className="billing-number">Total estimate</th><th>Current term</th>

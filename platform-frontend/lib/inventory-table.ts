@@ -1,6 +1,24 @@
 export const pageSize = 50
 export const rowHeights = [48, 56, 64]
 
+// Include a position only when two row actions would otherwise sound the same.
+export function rowSubjects<T>(rows: readonly T[], name: (row: T) => string) {
+  const subjects = new Map<T, string>()
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const row of rows) {
+    const subject = name(row)
+    if (seen.has(subject)) repeated.add(subject)
+    seen.add(subject)
+    subjects.set(row, subject)
+  }
+  rows.forEach((row, index) => {
+    const subject = subjects.get(row)!
+    if (repeated.has(subject)) subjects.set(row, `${subject}, row ${index + 1}`)
+  })
+  return (row: T) => subjects.get(row) ?? name(row)
+}
+
 export type ColumnSize = { key: string; width: number; min: number; max: number }
 export type Layout = { keys: string[]; widths: Record<string, number>; height: number }
 export type SortValue = string | number | null | undefined

@@ -1,10 +1,11 @@
 "use client"
 
-import { useCallback, useState, type ReactNode } from "react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 import { ClipboardList, ExternalLink } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
+import { rowSubjects } from "@/lib/inventory-table"
+import { InventoryTable, useRetryFocus, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import RequestDialog from "@/components/licenses/RequestDialog"
 import { keepInAddress } from "@/lib/address"
@@ -43,26 +44,32 @@ function Fact({ label, value, copy }: { label: string; value: ReactNode; copy?: 
 }
 
 export default function ChangeRequestsPage(props: Props) {
+  const region = useRef<HTMLDivElement>(null)
   const [denied, setDenied] = useState(false)
   const send = props.send ?? fetch
   // Only a refused read replaces the page. A refused action keeps the page and says why where the action was taken.
   const read = useCallback<ChangeSender>(async (path, init) => {
     const response = await send(path, init)
-    if (!init?.signal?.aborted && (response.status === 401 || response.status === 403)) setDenied(true)
+    if (!init?.signal?.aborted && (response.status === 401 || response.status === 403)) {
+      if (region.current?.contains(document.activeElement)) region.current.focus({ preventScroll: true })
+      setDenied(true)
+    }
     return response
   }, [send])
   // Unmount the whole view, including dialogs and drafts, when the list can no longer be read.
-  if (denied) return <div role="alert" className="notice-banner notice-banner-error">
-    Access to change requests was refused. Check your sign-in and permissions.{" "}
-    <Button variant="outline" onClick={() => setDenied(false)}>Try again</Button>
+  return <div ref={region} role="region" aria-label="Change requests" tabIndex={-1}>
+    {denied ? <div role="alert" className="notice-banner notice-banner-error">
+      Access to change requests was refused. Check your sign-in and permissions.{" "}
+      <Button variant="outline" onClick={() => { region.current?.focus(); setDenied(false) }}>Try again</Button>
+    </div> : <RequestList {...props} send={send} read={read} />}
   </div>
-  return <RequestList {...props} send={send} read={read} />
 }
 
 function RequestList({ userId, audience, customerId, canCreate, initial, send = fetch, read = send }: Props & { read?: ChangeSender }) {
   const admin = audience === "admin"
   const [view, setView] = useState(() => changeView(initial))
   const server = useChangePages(audience, view, customerId, read)
+  const { surface, anchor, retry } = useRetryFocus(server)
   const rows = server.items
   const counts = server.counts ?? emptyCounts
   const [busy, setBusy] = useState<string[]>([])
@@ -147,15 +154,16 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
   const ask = (row: ChangeRequest, decision: Decision, close?: () => void) => { close?.(); setReason(""); setDialog({ row, decision }) }
 
   // The row offers the next step only. The drawer offers all of them.
+  const subject = rowSubjects(rows, row => `${subjectOf(row)}, ${kinds[row.kind].label}`)
   function buttons(row: ChangeRequest, close?: () => void) {
     if (busy.includes(row.id)) return <span role="status">Saving request...</span>
-    if (!admin) return row.status === "pending" && mine(row) ? <Button size="sm" variant="outline" onClick={() => ask(row, "withdraw", close)}>Withdraw...</Button> : null
+    if (!admin) return row.status === "pending" && mine(row) ? <Button size="sm" variant="outline" aria-label={`Withdraw... ${subject(row)}`} onClick={() => ask(row, "withdraw", close)}>Withdraw...</Button> : null
     return <>
       {(row.status === "pending" || (close && row.status === "approved")) &&
-        <Button size="sm" variant="outline" onClick={() => ask(row, "reject", close)}>Reject...</Button>}
+        <Button size="sm" variant="outline" aria-label={`Reject... ${subject(row)}`} onClick={() => ask(row, "reject", close)}>Reject...</Button>}
       {/* The drawer warns that the author lost the right, so approval happens only there. */}
       {!close && row.status === "pending" && row.authorCanRequest === false && <span className={styles.muted}>Open to review</span>}
-      {row.status === "pending" && (close || row.authorCanRequest !== false) && <Button size="sm" variant={close ? "default" : "outline"} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
+      {row.status === "pending" && (close || row.authorCanRequest !== false) && <Button size="sm" variant={close ? "default" : "outline"} aria-label={`Approve ${subject(row)}`} onClick={() => { close?.(); void run(row, "approve") }}>Approve</Button>}
       {close && row.status === "approved" && <Button size="sm" disabled={!allChecked(row, ticked[row.id])}
         onClick={() => { close(); void run(row, "complete") }}>Mark completed</Button>}
     </>
@@ -219,10 +227,10 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
   const kept = ["request", ...(admin && !customerId ? ["customer"] : []), "status", "actions", "kind", admin ? "created" : "creator"]
   const stats = !filtered && server.counts && admin
 
-  return <div className={`portal-page-stack license-console-page ${styles.page}`}>
+  return <div ref={surface} className={`portal-page-stack license-console-page ${styles.page}`}>
     <header className="autopilot-page-header">
       <div>
-        <h1 className="page-heading">Change requests</h1>
+        <h1 ref={anchor} tabIndex={-1} className="page-heading">Change requests</h1>
         {stats && <div className="autopilot-stats" aria-live="polite">
           <span><b>{counts.pending}</b> waiting for approval</span><span><b>{counts.approved}</b> approved, to do</span></div>}
       </div>
@@ -235,7 +243,7 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
     {conflictText && <div role="alert" className="notice-banner notice-banner-error">{conflictText}</div>}
     {server.failure && !server.counts
       ? <div className="notice-banner notice-banner-error orders-retry" role="alert"><span>{server.message || "Change requests could not be loaded."}</span>
-        <Button variant="outline" onClick={server.retry}>Try again</Button></div>
+        <Button variant="outline" onClick={() => retry()}>Try again</Button></div>
       : <InventoryTable selectable={false} noun="change requests" label="Change requests" storageKey={`styrimp:inventory:change-requests${admin ? "-admin" : ""}:${userId}`}
         server={server} total={server.counts ? counts[view.status as keyof typeof counts] ?? counts.all : undefined}
         rows={rows} columns={columns} defaults={{ keys: kept, widths: {}, height: 56 }}

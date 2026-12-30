@@ -1,6 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { fitColumns, moveColumn, pageSize, parseLayout, sortRows, statusCategories } from "./inventory-table.ts"
+import { fitColumns, moveColumn, pageSize, parseLayout, rowSubjects, sortRows, statusCategories } from "./inventory-table.ts"
+
+test("row actions distinguish equal subjects and keep unique names short", () => {
+  const rows = [{ title: "Teams" }, { title: "Azure plan" }, { title: "Teams" }]
+  const subject = rowSubjects(rows, row => row.title)
+  assert.deepEqual(rows.map(subject), ["Teams, row 1", "Azure plan", "Teams, row 3"])
+  assert.equal(subject({ title: "Linked order" }), "Linked order")
+})
 
 const columns = ["name", "status", "id"].map((key, i) => ({ key, width: 300 - i * 100, min: 80, max: 400 }))
 const defaults = { keys: ["name", "status"], widths: {}, height: 56 }

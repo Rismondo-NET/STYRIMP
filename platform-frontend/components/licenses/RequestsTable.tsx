@@ -6,6 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useServerNow } from "@/lib/server-clock"
+import { rowSubjects } from "@/lib/inventory-table"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
@@ -186,6 +187,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     return row.productTitle || (!allCustomers && findCatalogOfferByAction(row)?.title) ||
       row.targetSkuId || row.targetOfferId || row.partnerCenterSubscriptionId || "Subscription"
   }
+  const subject = rowSubjects(rows, row => allCustomers && row.customerName ? `${title(row)} for ${row.customerName}` : title(row))
   const actionText = (row: RequestItem) => types[row.actionType] || "Subscription request"
   const needle = chosen.search.trim().toLowerCase()
   const showActions = allCustomers || server.hasActions
@@ -289,17 +291,18 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   // The row offers the next step only. The details offer all of them.
   function buttons(row: RequestItem, close?: () => void) {
     if (busy.includes(row.id)) return <span role="status">Saving request...</span>
+    const name = subject(row)
     const disabled = held.has(row.customerId)
     const open = (decision: Decision) => { close?.(); ask(row, decision) }
     return <>
-      {row.canCancel && (close || !(row.canDecide || row.canComplete || row.canReportIncomplete)) && <Button size="sm" variant="outline" disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
-      {admin && row.canReopen && <Button size="sm" variant="outline" aria-label={`Reopen request for ${title(row)}`}
+      {row.canCancel && (close || !(row.canDecide || row.canComplete || row.canReportIncomplete)) && <Button size="sm" variant="outline" aria-label={`Withdraw... ${name}`} disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
+      {admin && row.canReopen && <Button size="sm" variant="outline" aria-label={`Reopen request... for ${name}`}
         disabled={disabled} onClick={() => open("reopen")}>Reopen request...</Button>}
-      {admin && row.canReportIncomplete && <Button size="sm" variant="outline" aria-label={`Could not complete request for ${title(row)}`}
+      {admin && row.canReportIncomplete && <Button size="sm" variant="outline" aria-label={`Could not complete... request for ${name}`}
         disabled={disabled} onClick={() => open("reject")}>Could not complete...</Button>}
-      {row.canDecide && !row.canReportIncomplete && <><Button size="sm" variant="outline" disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
-        {awaitsApproval(row) && approvable(row) && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button>}</>}
-      {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => open("complete")}>{decisionText(row, "complete").label}...</Button>}
+      {row.canDecide && !row.canReportIncomplete && <><Button size="sm" variant="outline" aria-label={`Reject... ${name}`} disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
+        {awaitsApproval(row) && approvable(row) && <Button size="sm" variant={close ? "default" : "outline"} aria-label={`Approve ${name}`} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button>}</>}
+      {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} aria-label={`${decisionText(row, "complete").label}... ${name}`} disabled={disabled} onClick={() => open("complete")}>{decisionText(row, "complete").label}...</Button>}
     </>
   }
 

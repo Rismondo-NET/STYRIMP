@@ -46,6 +46,9 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   await evaluate('window.dispatchEvent(new Event("focus"))')
   await wait('document.body.innerText.includes("Access to change requests was refused")')
   assert.equal(await evaluate('document.querySelectorAll("dialog[open], tbody tr, .autopilot-stats").length'), 0)
+  await evaluate('document.querySelector("main [role=alert] button").click()')
+  await wait('document.body.innerText.includes("Access to change requests was refused")')
+  assert.ok(await evaluate(`document.activeElement.matches('[role=region][aria-label="Change requests"]')`))
 
   // A refused action keeps the page. The reason from the server shows where the person acted and the list stays.
   for (const [page, verb] of [["admin-change-requests?state=action-denied&status=pending", "Approve"], ["customer-change-requests?state=action-denied&status=pending", "Withdraw..."]]) {

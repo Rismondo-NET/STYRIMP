@@ -270,6 +270,37 @@ function inSight(row: Element) {
   return bounds.top >= header - 1 && bounds.bottom <= window.innerHeight + 1
 }
 
+// Keep focus on a persistent heading or status while the retry button is gone.
+// A user who moved on during the request keeps their new focus.
+export function useRetryFocus<T extends HTMLElement = HTMLHeadingElement>(server?: { loading: boolean; failure: string; retry: () => void }) {
+  const surface = useRef<HTMLDivElement>(null)
+  const anchor = useRef<T>(null)
+  const pending = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const selector = pending.current
+    if (!selector || server?.loading) return
+    pending.current = null
+    const restore = () => {
+      if (document.activeElement !== anchor.current) return
+      const target = surface.current?.querySelector<HTMLElement>(server?.failure ? ":scope > [role=alert] button:enabled" : selector)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+      return target
+    }
+    // The bounded body may mount the new rows in a second layout pass.
+    if (!restore() && !server?.failure) {
+      const frame = requestAnimationFrame(restore)
+      return () => cancelAnimationFrame(frame)
+    }
+  })
+  function retry(selector = "input[type=search]") {
+    pending.current = selector
+    anchor.current?.focus({ preventScroll: true })
+    server?.retry()
+  }
+  return { surface, anchor, retry }
+}
+
 export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order, server } = props
   const saved = useSyncExternalStore(subscribe, () => {
@@ -294,10 +325,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const selected = selection?.ids ?? localIds
   const [only, setOnly] = useState(false)
   const [space, setSpace] = useState(0)
-  const surface = useRef<HTMLDivElement>(null)
+  const { surface, anchor: end, retry } = useRetryFocus<HTMLDivElement>(server)
   const [launched, setLaunched] = useState<string>()
-  const end = useRef<HTMLDivElement>(null)
-  const retryFrom = useRef<number | null>(null)
   const emptyFocus = useRef<HTMLElement | null>(null)
   const query = JSON.stringify([category.value, filters.map(f => f.value), props.multi?.map(m => m.values), search, sort])
   const [previous, setPrevious] = useState(query)
@@ -329,7 +358,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     const observer = new ResizeObserver(() => setSpace(node.clientWidth))
     observer.observe(node)
     return () => observer.disconnect()
-  }, [])
+  }, [surface])
   function apply(next: Layout) {
     setLayout(next)
     if (sort && !next.keys.includes(sort.key)) setSort(undefined)
@@ -357,7 +386,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     }
     window.addEventListener("scroll", check, { passive: true })
     return () => window.removeEventListener("scroll", check)
-  }, [props.partial])
+  }, [props.partial, surface])
   useLayoutEffect(() => {
     if (props.partial !== false || !followFocus.current) return
     const target = surface.current?.querySelector("tbody :focus")
@@ -366,7 +395,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       if (document.activeElement === target && !inSight(target)) target.scrollIntoView({ block: "center" })
     })
     return () => cancelAnimationFrame(frame)
-  }, [props.partial])
+  }, [props.partial, surface])
   const shown = server && !only ? results : results.slice(0, limit)
   const all = shown.length > 0 && shown.every(row => selected.has(row.id))
   function select(targets: T[], checked: boolean) {
@@ -394,33 +423,14 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     }, { rootMargin: "400px" })
     observer.observe(end.current!)
     return () => observer.disconnect()
-  }, [limit, results.length, query, space, paged, loadNext])
+  }, [limit, results.length, query, space, paged, loadNext, end])
 
   // Some lists also offer Clear filters in their empty state.
   useLayoutEffect(() => {
     if (emptyFocus.current && !emptyFocus.current.isConnected && document.activeElement === document.body)
       surface.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus()
     emptyFocus.current = null
-  }, [query])
-
-  useLayoutEffect(() => {
-    const start = retryFrom.current
-    if (start === null || server?.loading) return
-    retryFrom.current = null
-    const restore = () => {
-      if (document.activeElement !== end.current) return
-      const target = server?.failure ? surface.current?.querySelector<HTMLButtonElement>(":scope > [role=alert] button:enabled")
-        : surface.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${start + 2}"] [aria-haspopup=dialog]`)
-      target?.focus({ preventScroll: true })
-      target?.scrollIntoView({ block: "nearest" })
-      return target
-    }
-    // The bounded body may mount the new rows in a second layout pass.
-    if (!restore() && shown.length > start) {
-      const frame = requestAnimationFrame(restore)
-      return () => cancelAnimationFrame(frame)
-    }
-  }, [server?.loading, server?.failure, shown.length])
+  }, [query, surface])
 
   const selectable = props.selectable !== false
   const reserved = selectable ? 82 : 38
@@ -446,7 +456,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   useEffect(() => {
     if (removed && document.activeElement === document.body)
       surface.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.focus({ preventScroll: true })
-  }, [removed])
+  }, [removed, surface])
   return <div className={styles.root} ref={surface} onFocusCapture={event => {
     emptyFocus.current = !shown.length ? event.target : null
     if (props.partial) {
@@ -548,11 +558,9 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" disabled={server.waiting} onClick={() => {
-      retryFrom.current = shown.length
-      end.current?.focus({ preventScroll: true })
-      server.retry()
-    }}>{server.waiting ? server.label : "Retry page"}</Button></div>}
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" disabled={server.waiting} onClick={() =>
+      retry(`tbody tr[aria-rowindex="${shown.length + 2}"] [aria-haspopup=dialog]`)
+    }>{server.waiting ? server.label : "Retry page"}</Button></div>}
     <div ref={end} tabIndex={-1} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}

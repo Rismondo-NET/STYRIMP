@@ -1,5 +1,6 @@
 "use client"
 
+import { useRetryFocus } from "@/components/inventory/InventoryTable"
 import { useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { AddCustomer } from "./PartnerCenterCustomers"
@@ -26,6 +27,7 @@ async function readJson<T>(response: Response): Promise<T | null> {
 export default function AdminCustomersPage({ userId, customerId, request = fetch, preview, onAdded }: Props) {
   const list = useCustomerPages(request)
   const { customerCount, server } = list
+  const { surface, anchor, retry } = useRetryFocus(server)
   const customersUnavailable = customerCount === undefined && !!server.failure
   const [access, setAccess] = useState<Record<string, string[]>>({})
   const [changes, setChanges] = useState<Record<string, "saving" | "failed" | "saved" | "stale">>({})
@@ -63,9 +65,9 @@ export default function AdminCustomersPage({ userId, customerId, request = fetch
     } else setChanges(previous => ({ ...previous, [customer.id]: result.status === 409 ? "stale" : "failed" }))
   }
 
-  return <div className="portal-page-stack customers-page">
+  return <div ref={surface} className="portal-page-stack customers-page">
     <header className="autopilot-page-header">
-      <div><h1 className="page-heading">Customers</h1>
+      <div><h1 ref={anchor} tabIndex={-1} className="page-heading">Customers</h1>
         <p className="autopilot-stats"><span>{customersUnavailable ? "Customers unavailable" : customerCount === undefined ? "Loading customers..." : `${customerCount} ${customerCount === 1 ? "customer" : "customers"}`}</span></p>
       </div>
       <div className="autopilot-page-actions">
@@ -76,7 +78,7 @@ export default function AdminCustomersPage({ userId, customerId, request = fetch
 
     {customersUnavailable ? <div className="notice-banner notice-banner-error" role="alert">
       <p className="notice-title">Could not load customers</p>
-      <Button variant="outline" onClick={server.retry}>Retry loading</Button>
+      <Button variant="outline" onClick={() => retry()}>Retry loading</Button>
     </div> : null}
 
     {!customersUnavailable && customerCount !== 0 ? <CustomerInventory request={request} key={JSON.stringify([userId, customerId])} userId={userId} list={list}

@@ -1,5 +1,6 @@
 "use client"
 
+import { useRetryFocus } from "@/components/inventory/InventoryTable"
 import { useState } from "react"
 import { useRequestList } from "@/lib/use-request-list"
 import { useSearchParams } from "next/navigation"
@@ -22,14 +23,15 @@ export default function OrdersPage({ userId, audience, customerId, requestId, ne
   const params = useSearchParams()
   const { view, setView, server } = useRequestList({ audience, customerId, azure, requestId, send },
     requestView({ status: params.get("status"), search: params.get("search"), type: params.get("type") }))
+  const { surface, anchor, retry } = useRetryFocus(server)
   const [standing, setStanding] = useState(server.standing)
   if (server.denied && standing) setStanding(undefined)
   if (server.standing && server.standing !== standing) setStanding(server.standing)
 
-  return <div className="portal-page-stack license-console-page">
+  return <div ref={surface} className="portal-page-stack license-console-page">
     <header className="autopilot-page-header">
       <div>
-        <h1 className="page-heading">Orders</h1>
+        <h1 ref={anchor} tabIndex={-1} className="page-heading">Orders</h1>
         {standing && <div className="autopilot-stats" aria-live="polite">
           <span><b>{standing.waiting}</b> waiting for approval</span><span><b>{standing.approved}</b> {azure ? audience === "admin" ? "to order" : "waiting for your partner to order" : "approved"}</span>
         </div>}
@@ -42,7 +44,7 @@ export default function OrdersPage({ userId, audience, customerId, requestId, ne
       : "Your partner places the order after approval. Check the request for updates."}</p>
     {!allCustomers && server.failure && server.counts.all == null
       ? <div className="notice-banner notice-banner-error orders-retry" role="alert"><span>Requests could not be loaded.</span>
-        <button type="button" className="ui-button ui-button-outline" onClick={server.retry}>Try again</button>
+        <button type="button" className="ui-button ui-button-outline" onClick={() => retry()}>Try again</button>
       </div>
       : <RequestsTable userId={userId} azure={azure} audience={audience}
         server={server} exportTarget={exportTarget} requestId={requestId} view={view}
