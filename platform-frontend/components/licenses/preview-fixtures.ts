@@ -229,7 +229,9 @@ export function windowPagesPreview() {
     if (pathname.endsWith("/lookup")) return Response.json([])
     if (phase === "failed") return new Response(null, { status: 503 })
     const now = Date.UTC(2026, 3, 20, 18)
-    const open = phase === "stale" ? [] : windowSubscriptions.filter(item => item.status === "active" && Date.parse(item.cancellationAllowedUntilDate ?? "") > now)
+    // One window closes a few seconds after the answer, to watch a row leave the list by itself.
+    const closing = { ...windowSubscriptions[0], id: "window-closing", partnerCenterSubscriptionId: "pc-window-closing", friendlyName: "Closing soon", cancellationAllowedUntilDate: "2026-04-20T18:00:06Z" }
+    const open = phase === "stale" ? [] : [...windowSubscriptions, closing].filter(item => item.status === "active" && Date.parse(item.cancellationAllowedUntilDate ?? "") > now)
       .sort((a, b) => Date.parse(a.cancellationAllowedUntilDate!) - Date.parse(b.cancellationAllowedUntilDate!))
     return Response.json({ items: open, total: open.length, current: windowSubscriptions.length, counts: { all: open.length, active: open.length, suspended: 0, deleted: 0 }, nextCursor: null,
       returnWindow: phase === "stale" ? { syncNeeded: true, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z" }

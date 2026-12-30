@@ -5,12 +5,13 @@ import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import type { OwnershipItem } from "./catalog"
 import { lookupSubscriptions, type SubscriptionSender } from "./subscription-lookup"
 
-/** `returnWindow` comes with the filter "Return window open" and says whether the last sync was recent enough to read it. */
-type Page = ServerPage<Item> & { current: number; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null } }
+/** `returnWindow` comes with the filter "Return window open": the sync the rows belong to, whether it was recent enough, and the server time. */
+type Page = ServerPage<Item> & { current: number; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null; readAt?: string | null } }
 type Ownership = { items: OwnershipItem[]; total: number; hasAzurePlan: boolean }
 const defaultSort = { key: "default", descending: false }
-/** An answer about old data lists nothing as open, so rows read before it must not stay. */
-const staleWindows = (page: Page) => page.returnWindow?.syncNeeded === true
+/** Rows of two syncs must not be listed together. Only the window filter has this field. */
+const generation = (page: Page) => page.returnWindow?.syncedAt ?? ""
+const newest = (page: Page) => ({ returnWindow: page.returnWindow })
 
 function useRead<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
@@ -31,7 +32,7 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   draftIds: string[], synced?: string | null, send: SubscriptionSender = fetch) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" })
-  const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list, invalidates: staleWindows })
+  const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list, generation, newest })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()
   if (server.denied && current !== undefined) setCurrent(undefined)

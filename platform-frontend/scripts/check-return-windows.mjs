@@ -88,16 +88,27 @@ export async function checkReturnWindows({ visit, resize, evaluate, wait, scheme
   assert.ok((await evaluate(alertTexts)).some(text => text.includes("Return window open until 20.04.2026, 20:15 Vienna time: Microsoft 365 Business Standard.")))
   await wait('![...document.querySelectorAll("#attention a")].some(a => a.innerText.includes("Return window open"))')
 
-  // Rows of the list: the last answer stays on screen when the next read fails, and an answer about old data removes them.
+  // Rows of the list leave by themselves at their deadline, on the server's clock, and the counts follow.
   await visit("admin-licenses?tab=subscriptions&renewal=window&state=windows-paged")
+  await wait(`${rows}.length === 4`)
+  assert.ok(await evaluate('document.body.innerText.includes("4 of 4 subscriptions")'))
   await wait(`${rows}.length === 3`)
+  assert.ok(await evaluate('document.body.innerText.includes("3 of 3 subscriptions")'), "the count follows the row that closed")
+  assert.ok(!(await evaluate(texts)).join(" ").includes("Closing soon"))
+  // The drawer of an open window says so, and says that a sync is needed once the answer is old, instead of keeping its claim.
+  await evaluate(`${rows}.find(row => row.innerText.includes("Business Standard")).querySelectorAll("td")[1].click()`)
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("Can be cancelled until 21.04.2026, 01:00")')
   const phase = value => evaluate(`window.dispatchEvent(new CustomEvent("preview-window-phase", { detail: "${value}" })); window.dispatchEvent(new Event("focus")); true`)
+  // A failed refresh keeps the last answer within its limits, drawer included.
   await phase("failed")
   await wait('performance.getEntriesByType("mark").some(m => m.name.endsWith("#failed"))')
   assert.equal(await evaluate(rows + ".length"), 3, "a failed refresh keeps the last answer within its limits")
+  assert.ok(await evaluate('document.querySelector("dialog[open]").innerText.includes("Can be cancelled until 21.04.2026, 01:00")'))
   await phase("stale")
   await wait('document.body.innerText.includes("Sync needed to check the window")')
   assert.equal(await evaluate(rows + ".length"), 0, "an answer about old data removes the rows")
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("Sync needed to check the cancellation deadline")')
+  assert.ok(await evaluate('!document.querySelector("dialog[open]").innerText.includes("Can be cancelled until")'), "the drawer no longer claims an open deadline")
 
   // Customers get no new filter, and the address does not switch it on.
   await visit("customer-licenses?tab=subscriptions&renewal=window&state=windows")

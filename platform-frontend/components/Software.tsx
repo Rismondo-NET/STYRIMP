@@ -76,7 +76,7 @@ export function SoftwareOverview({ id, partner, href, fixture, children }: {
 export function useSoftwareAlerts(source: AttentionItem[]) {
   const { issue } = useContext(SoftwareContext)
   // Return window alerts hold only as long as their deadlines and their sync are current, also while the page stays open.
-  const now = useServerNow(source.find(item => item.window)?.window?.readAt, windowChanges(source))
+  const now = useServerNow(source.find(item => item.live)?.live?.facts.readAt, windowChanges(source))
   const items = liveAttention(source, now)
   if (!issue) return items
   return issue.state === "error" ? [issue, ...items] : [...items, issue]

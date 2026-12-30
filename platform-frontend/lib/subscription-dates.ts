@@ -24,17 +24,20 @@ export function freshSync(synced: string | null | undefined, now: number) {
   return Number.isFinite(at) && now - at <= 48 * 3_600_000
 }
 
+/** What the server says about the sync that a list of return windows was read from. */
+export type WindowAnswer = { syncNeeded: boolean; syncedAt?: string | null }
+
 /**
- * The rows of the window filter as they hold at `now`. A deadline that has passed drops its row, and once the sync is older than
- * 48 hours, or the answer said so, no row counts as open: this also holds for an answer that stays on screen because the
- * refresh failed. `syncNeeded` says why the list is empty.
+ * The one rule for return windows in the browser, from the answer and the server time `now`: a row is open while its deadline lies
+ * ahead, and nothing is open once the answer said that a sync is needed or the sync is older than 48 hours. This also holds for an
+ * answer that stays on screen because the next read failed. `syncNeeded` says why a list is empty.
  */
-export function returnWindowRows<T extends Subscription>(rows: T[], now: number, synced: string | null | undefined, syncNeeded = false) {
-  const stale = syncNeeded || !freshSync(synced, now)
-  return { syncNeeded: stale, rows: stale ? [] : rows.filter(item => matchesReturnWindow(item, now, synced)) }
+export function returnWindowView<T extends Subscription>(rows: T[], answer: WindowAnswer, now: number) {
+  const syncNeeded = answer.syncNeeded || !freshSync(answer.syncedAt, now)
+  return { syncNeeded, syncedAt: answer.syncedAt, rows: syncNeeded ? [] : rows.filter(item => matchesReturnWindow(item, now, answer.syncedAt)) }
 }
 
-/** Used where the list is filtered in the browser. Old data never counts as an open window. */
+/** An open return window of an active subscription: its deadline lies ahead and the sync is recent. */
 export function matchesReturnWindow(item: Subscription, now: number, synced: string | null | undefined) {
   const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
   return item.status?.trim().toLowerCase() === "active" && freshSync(synced, now) && Number.isFinite(deadline) && deadline > now
@@ -53,11 +56,13 @@ export function renewalLabel(item: Subscription) {
   return `${action} ${formatDate(end)}`
 }
 
-export function cancellationLabel(item: Subscription, now: number) {
+/** `syncNeeded` is for a return window list whose data is too old: it cannot say that a deadline still lies ahead. */
+export function cancellationLabel(item: Subscription, now: number, syncNeeded = false) {
   const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
   // Without a term there is nothing to cancel by a date, as with Azure.
   if (!Number.isFinite(deadline)) return renewalSort(item) == null ? null : "Cancellation deadline unknown"
-  return deadline > now ? `Can be cancelled until ${formatDateTime(deadline)}` : "Cancellation period ended"
+  if (deadline <= now) return "Cancellation period ended"
+  return syncNeeded ? "Sync needed to check the cancellation deadline" : `Can be cancelled until ${formatDateTime(deadline)}`
 }
 
 export function changeNotice(item: Subscription, action: string, quantity: string, now: number) {

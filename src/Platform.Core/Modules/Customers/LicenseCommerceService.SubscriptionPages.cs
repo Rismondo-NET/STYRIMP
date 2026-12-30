@@ -58,7 +58,8 @@ public sealed partial class LicenseCommerceService
             .Select(c => c.LicensesLastSyncSuccessAt).SingleOrDefaultAsync(token) : null;
         var check = window ? new ReturnWindowCheck(ReturnWindows.Fresh(synced, now), synced, now) : null;
         var sort = window && filter.Sort == "default" ? "renewal" : filter.Sort;
-        if (filter.Today != null || sort == "renewal")
+        // A stale sync lists nothing, so no date is read. Otherwise only the rows that the last sync saw count, as in Overview.
+        if ((filter.Today != null || sort == "renewal") && !(window && !check!.Fresh))
         {
             var fields = dbContext.Database.SqlQuery<DateFields>($"""
                 SELECT id AS "Id", commitment_end_at AS "Stored", term_duration AS "Term", auto_renew_enabled AS "AutoRenew",
@@ -67,13 +68,14 @@ public sealed partial class LicenseCommerceService
                         'cancellationAllowedUntilDate', raw_payload->'cancellationAllowedUntilDate')::text AS "Payload"
                 FROM license_subscriptions WHERE customer_id = {filter.CustomerId}
                     AND ({filter.Today == null} OR ((NOT is_azure_plan OR {window}) AND lower(btrim(status, E' \t\n\r')) = 'active'))
+                    AND (NOT {window} OR last_seen_at = {synced}::timestamptz)
                 """).Where(r => ids.Contains(r.Id));
             await foreach (var row in fields.AsAsyncEnumerable().WithCancellation(token))
             {
                 var dates = SubscriptionDates.Read(row.Payload, row.Stored);
                 if (window)
                 {
-                    if (!check!.Fresh || !ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, now)) continue;
+                    if (!ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, now)) continue;
                 }
                 else if (filter.Today is { } today && !dates.Matches(filter.Renewal, row.AutoRenew, row.Term, today)) continue;
                 dateIds.Add(row.Id);

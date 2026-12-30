@@ -180,6 +180,25 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
     }
 
     [Fact]
+    public async Task Rows_the_last_sync_did_not_see_are_no_open_window_in_the_list_and_the_export_either()
+    {
+        // The same rule as Overview: only rows saved by the customer's last complete sync count.
+        var id = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1),
+            c => Row(c, "seen", In(TimeSpan.FromHours(5))),
+            c => { var row = Row(c, "older", In(TimeSpan.FromHours(6))); row.LastSeenAt = Start.AddHours(-3); return row; },
+            c => { var row = Row(c, "newer", In(TimeSpan.FromHours(7))); row.LastSeenAt = Start.AddMinutes(-5); return row; });
+        var admin = await host.AddPartnerAsync();
+        var page = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{id}/licenses/subscriptions/page?renewal=window", Token);
+        Assert.Equal(["seen"], page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("partnerCenterSubscriptionId").GetString()));
+        Assert.Equal(1, page.GetProperty("total").GetInt32());
+        var csv = await admin.GetStringAsync($"/api/v1/admin/licenses/export?customerId={id}&renewal=window", Token);
+        Assert.Equal(["seen"], csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(line => line.Split(',')[2]));
+        // Sorting by renewal reads the dates too, with the same rule.
+        var sorted = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{id}/licenses/subscriptions/page?renewal=window&sort=renewal&direction=desc", Token);
+        Assert.Equal(["seen"], sorted.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("partnerCenterSubscriptionId").GetString()));
+    }
+
+    [Fact]
     public async Task Only_the_exact_administrator_role_reads_windows_in_the_alerts_the_filter_and_the_export()
     {
         var id = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1), c => Row(c, "soon", In(TimeSpan.FromHours(5))));

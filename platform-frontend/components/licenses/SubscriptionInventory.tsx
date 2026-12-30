@@ -27,6 +27,8 @@ type Props = {
   renewal: ViewFilter | ""
   /** Partner console: the list can be limited to subscriptions whose return window is open. */
   returnWindows?: boolean
+  /** The list of return windows is too old to say whether a deadline lies ahead. */
+  syncNeeded?: boolean
   now: number
   search: string
   onSearch: (value: string) => void
@@ -36,7 +38,7 @@ type Props = {
   requestLabel: (item: Item) => string | null
 }
 
-export function SubscriptionInventory({ pages, userId, matching, rows, status, renewal, returnWindows, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
+export function SubscriptionInventory({ pages, userId, matching, rows, status, renewal, returnWindows, syncNeeded, now, search, onSearch, canRequest, empty, action, requestLabel }: Props) {
   const counts = pages ? pages.server.page?.counts ?? {} : Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
   const columns: Column<Item>[] = [
@@ -46,7 +48,7 @@ export function SubscriptionInventory({ pages, userId, matching, rows, status, r
     { key: "quantity", label: "Seats / units", width: 120, min: 100, max: 300, text: item => item.quantity?.toLocaleString("de-AT"), sort: item => item.quantity },
     { key: "renewal", label: "Renewal", width: 206, min: 140, max: 420, text: renewalLabel, sort: renewalSort,
       cell: item => <>{renewalLabel(item)}
-        {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now)}</small>}
+        {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now, syncNeeded)}</small>}
         {item.status?.trim().toLowerCase() === "not_returned" && <small>Last seen {formatDateTime(item.lastSeenAt)}</small>}
       </> },
     { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: item => action(item) ?? "—" },
@@ -85,7 +87,7 @@ export function SubscriptionInventory({ pages, userId, matching, rows, status, r
           {value && ["sku", "offer", "id"].includes(column.key) && <CopyValue label={column.label} value={value} />}
         </div>
       })}
-      {matchesSubscriptionStatus(item.status) && <p>{cancellationLabel(item, now)}</p>}
+      {matchesSubscriptionStatus(item.status) && <p>{cancellationLabel(item, now, syncNeeded)}</p>}
       {isAzurePlanSubscription(item) && <p>One Azure Plan per customer</p>}
     </>} actions={canRequest ? action : undefined} />
 }

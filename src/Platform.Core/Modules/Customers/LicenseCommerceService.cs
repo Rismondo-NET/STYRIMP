@@ -382,12 +382,14 @@ public sealed partial class LicenseCommerceService(
             if (!string.IsNullOrEmpty(needle) &&
                 !$"{row.FriendlyName} {row.SkuPartNumber} {row.OfferId}".Contains(needle, StringComparison.OrdinalIgnoreCase))
                 continue;
+            // Only active subscriptions that the last complete sync saw, of a customer whose sync is recent, have a window that can be read as
+            // open. The same rule as the list and Overview, and the dates of anything else are not read.
+            if (renewal == ReturnWindows.Filter && (!ReturnWindows.Counts(row.Status) || !ReturnWindows.Fresh(row.Synced, exportedAt) || row.LastSeenAt != row.Synced))
+                continue;
             var dates = SubscriptionDates.Read(row.RawPayload, row.CommitmentEndAt);
             if (renewal == ReturnWindows.Filter)
             {
-                // Only active subscriptions of customers whose last complete sync is recent have a window that can be read as open.
-                if (!ReturnWindows.Counts(row.Status) || !ReturnWindows.Fresh(row.Synced, exportedAt) ||
-                    !ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, exportedAt)) continue;
+                if (!ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, exportedAt)) continue;
             }
             else if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
                 !dates.Matches(renewal, row.AutoRenewEnabled, row.TermDuration, today))) continue;

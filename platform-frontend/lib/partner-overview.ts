@@ -1,6 +1,6 @@
 import { formatDate, viennaDayNumber } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
-import { recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
+import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
@@ -51,11 +51,7 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
     const remaining = days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`
     item.text += ` Next date ${formatDate(item.due)} (${remaining}).`
   }
-  // A return window that closes soon costs money once it is gone, so it comes before requests. The earliest deadline leads.
-  const rank = (item: AttentionItem) => item.state === "error" ? 0 : /:window:/.test(item.id) ? 0.5
-    : /:(access|requests|to-order|renewal-review|renewal-due):/.test(item.id) ? 1 : item.due ? 3 : 2
-  const deadline = (item: AttentionItem) => item.until ? Date.parse(item.until) : Infinity
-  return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? "") || (deadline(a) === deadline(b) ? 0 : deadline(a) < deadline(b) ? -1 : 1))
+  return items.sort(attentionOrder)
 }
 
 type OverviewCustomer = Pick<CustomerListItem, "id" | "name" | "status" | "allowedModules" | "autopilotPartnerCenterLastFailedAt" | "autopilotPartnerCenterLastSyncedAt">

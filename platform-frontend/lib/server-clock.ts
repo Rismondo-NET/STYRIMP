@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react"
 
-type Clock = { readAt: string | null | undefined; at: number; now: number }
+/** `base` is the server time at `at`, the moment on the browser's clock when the answer arrived. */
+type Clock = { readAt: string | null | undefined; at: number; base: number; now: number }
 const longest = 2 ** 31 - 1
 
-const estimate = (clock: Clock) => (clock.readAt ? Date.parse(clock.readAt) : clock.at) + Date.now() - clock.at
+const estimate = (clock: Clock) => clock.base + Date.now() - clock.at
 const start = (readAt?: string | null): Clock => {
   const at = Date.now()
-  return { readAt, at, now: readAt && Number.isFinite(Date.parse(readAt)) ? Date.parse(readAt) : at }
+  const base = readAt && Number.isFinite(Date.parse(readAt)) ? Date.parse(readAt) : at
+  return { readAt, at, base, now: base }
 }
 
 /**
  * The time of the server, counted on from the moment the page was read, so a wrong clock in the browser changes nothing.
  * It moves on at each of the given instants (milliseconds since 1970, in the server's time), when the window gets the focus
- * and when the tab becomes visible again. Without `readAt` it is the clock of the browser.
+ * at least every `every` milliseconds if given, when the window gets the focus and when the tab becomes visible again.
+ * Without `readAt` it is the clock of the browser.
  */
-export function useServerNow(readAt: string | null | undefined, instants: number[]) {
+export function useServerNow(readAt: string | null | undefined, instants: number[], every = 0) {
   const [clock, setClock] = useState(() => start(readAt))
   // A new answer starts from its own time. Setting it while rendering avoids showing the old time once.
   if (clock.readAt !== readAt) setClock(start(readAt))
@@ -23,7 +26,8 @@ export function useServerNow(readAt: string | null | undefined, instants: number
     const move = () => setClock(current => ({ ...current, now: estimate(current) }))
     const now = estimate(clock)
     const next = key ? key.split(",").map(Number).filter(at => at > now).sort((a, b) => a - b)[0] : undefined
-    const timer = next === undefined ? undefined : setTimeout(move, Math.min(longest, next - now + 1))
+    const waits = [...(next === undefined ? [] : [next - now + 1]), ...(every ? [every] : [])]
+    const timer = waits.length ? setTimeout(move, Math.min(longest, ...waits)) : undefined
     const visible = () => { if (!document.hidden) move() }
     window.addEventListener("focus", move)
     document.addEventListener("visibilitychange", visible)
@@ -32,6 +36,6 @@ export function useServerNow(readAt: string | null | undefined, instants: number
       window.removeEventListener("focus", move)
       document.removeEventListener("visibilitychange", visible)
     }
-  }, [clock, key])
+  }, [clock, key, every])
   return clock.now
 }
