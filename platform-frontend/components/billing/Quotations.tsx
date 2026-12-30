@@ -5,6 +5,7 @@ import { FileText } from "lucide-react"
 import { InventoryTable, type Column } from "@/components/inventory/InventoryTable"
 import { useServerPages, type ServerPage } from "@/components/inventory/useServerPages"
 import { Button } from "@/components/ui/button"
+import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { Textarea } from "@/components/ui/textarea"
 import { useBusy } from "@/lib/busy"
 import { buildLinks } from "@/lib/navigation"
@@ -88,6 +89,10 @@ export default function Quotations({ customerId, name, userId, staff = false, ca
       if (action === "revise") clear()
       setMessage(feedback[action])
       if (!demo) await server.refresh()
+    } catch (error) {
+      // The change may have been saved although the answer got lost. Show what is stored now.
+      if (!demo) void server.refresh()
+      throw error
     } finally { setBusy(false) }
   }
   return <section className="billing-page">
@@ -104,7 +109,7 @@ export default function Quotations({ customerId, name, userId, staff = false, ca
       search={search} onSearch={v => setSearch(v.slice(0, 100))} placeholder="Number or product" clear={clear}
       empty={<div className="empty-panel">{search || state !== "all" || requests ? "No quotations match these filters."
         : staff ? "No quotations yet. Open Licenses in Billing and create an estimate." : "Your partner has not sent any quotations yet."}</div>}
-      detailBusy={busy} details={(row, close) => <Details key={row.id} initial={row} path={path} customerId={customerId} staff={staff} canAnswer={canAnswer}
+      retainDetail={!server.denied} detailBusy={busy} details={(row, close) => <Details key={row.id} initial={row} path={path} customerId={customerId} staff={staff} canAnswer={canAnswer}
         preview={Boolean(preview)} busy={busy} edit={q => { close(); setEdit(q) }} change={(q, action, note) => change(q, action, note, close)} />} />
     {edit && !server.denied && <EstimateDialog draft={edit} customer={{ id: customerId, name, effectiveCurrency: edit.currency }} preview={Boolean(preview)}
       close={() => setEdit(undefined)} saved={() => { setEdit(undefined); setMessage("Draft saved at current prices."); void server.refresh() }} />}
@@ -131,6 +136,7 @@ function Details({ initial, customerId, staff, canAnswer, path, preview, busy, c
       }}>{confirm ? "Confirm " + actions[key].toLowerCase() : actions[key]}</Button>
   }
   return <section className={styles.detail}>
+    {answer && <OverlayGuard busy={busy} dirty={note !== (q.answerNote ?? "")} />}
     <strong>{status(q)}</strong>
     <p>Valid until {date(q.validUntil)} · Price list {month(q.priceListMonth)}</p>
     <p>{quotationNotice}</p>

@@ -24,7 +24,9 @@ export function EstimateDialog({ customer, preview, close, draft, saved }: Props
   close: () => void; draft?: Quotation; saved?: (q: Quotation) => void
 }) {
   const router = useRouter()
-  const [lines, setLines] = useState<Option[]>(() => draft?.items.map(l => ({ name: l.name, item: l.item, unitPrice: Number(l.unitPrice) })) ?? [])
+  const [lines, setLines] = useState<(Option & { currency: string })[]>(() => draft?.items.map(l => ({ name: l.name, item: l.item, unitPrice: Number(l.unitPrice), currency: draft.currency })) ?? [])
+  // A draft is priced again when it is saved, so it follows the billing currency of today.
+  const [currency, setCurrency] = useState(customer.effectiveCurrency)
   const [search, setSearch] = useState("")
   const [quantity, setQuantity] = useState("1")
   const [days, setDays] = useState(() => {
@@ -51,7 +53,8 @@ export function EstimateDialog({ customer, preview, close, draft, saved }: Props
     },
     enabled: validQuantity(count), retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   })
-  const currencyChanged = !!data && data.currency !== customer.effectiveCurrency
+  if (draft && data && data.currency !== currency) setCurrency(data.currency)
+  const currencyChanged = !draft && !!data && data.currency !== customer.effectiveCurrency
   const choice = selected && data?.options[Number(selected)]
   async function save() {
     if (busy || !lines.length || currencyChanged) return
@@ -60,7 +63,7 @@ export function EstimateDialog({ customer, preview, close, draft, saved }: Props
     setError("")
     try {
       const path = quotationPath(customer.id, true)
-      const estimate = quotationInput(lines, Number(days), note, customer.effectiveCurrency)
+      const estimate = quotationInput(lines, Number(days), note, currency)
       const result = await (draft ? postQuotation(path + "/" + draft.id + "/edit", { estimate, updatedAt: draft.updatedAt })
         : postQuotation(path, estimate))
       if (saved) saved(result)
@@ -116,13 +119,14 @@ export function EstimateDialog({ customer, preview, close, draft, saved }: Props
           {choice && <p>{label(choice, data.currency)}</p>}
           {data.more && <small>Showing the first 50 results. Refine your search to see other products.</small>}
           <div><Button variant="outline" disabled={!choice || lines.length >= 50} onClick={() => {
-            if (choice) { setLines([...lines, choice]); setSelected(""); setError("") }
+            if (choice) { setLines([...lines, { ...choice, currency: data.currency }]); setSelected(""); setError("") }
           }}>Add product</Button></div>
         </> : <p role="status">No priced products found. Change the search or quantity.</p>}
+      {draft && currency !== draft.currency && <p role="status">The billing currency is now {currency}. Saving replaces all {draft.currency} prices with the current {currency} prices.</p>}
       <strong aria-live="polite">Estimate lines ({lines.length}/50)</strong>
       {!lines.length && <small>Add a product to continue.</small>}
       {lines.map((line, i) => <div className="estimate-line" key={i}>
-        <span>{line.item.quantity} × {label(line, customer.effectiveCurrency)}</span>
+        <span>{line.item.quantity} × {label(line, line.currency)}</span>
         <Button size="sm" variant="ghost" aria-label={"Remove " + line.name + ", line " + (i + 1)}
           onClick={() => { setLines(lines.filter((_, n) => n !== i)); setError("") }}>Remove</Button>
       </div>)}

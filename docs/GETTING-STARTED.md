@@ -142,7 +142,7 @@ If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks 
 
 Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Select a customer to open its details at the side, choose **Edit tags**, type a tag and press Enter (or choose **Add tag**), or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
 
-**Add filter > Tag** shows customers with any of the chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
+**Add filter > Tag** shows customers with any of up to five chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
 
 ### Find a customer's tenant ID
 

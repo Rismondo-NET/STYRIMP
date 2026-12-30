@@ -5,6 +5,7 @@ import { isApiPath, isCustomerModulesPath, isFlytimpPath } from "@/lib/proxy-pat
 import { isSameOriginMutation } from "@/lib/client-secrets/access.mjs"
 import { safeAuth } from "@/lib/auth"
 import { getPlatformApiUrl } from "@/lib/api"
+import { quotationLimit } from "@/lib/quotations"
 import { canProxyNotifications, canProxySilenced, isSilencedPath, notificationLimit } from "@/lib/notification-access"
 
 type ProxyOptions = {
@@ -129,7 +130,7 @@ export async function proxyToPlatformApi(
   const accounting = /^\/api\/v1\/admin\/accounting(?:\/|$)/i.test(pathname)
   if (accounting && !session?.user?.roles?.includes("Partner.Admin"))
     return NextResponse.json({ message: "Sign in as a partner administrator." }, { status: 403, headers: { "Cache-Control": "no-store" } })
-  const bodyLimit = (software || accounting ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
+  const bodyLimit = quotationLimit(pathname) || (software || accounting ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
   const body = bodyLimit && method !== "GET" ? await readSettingsBody(request, bodyLimit)
     : await readRequestBody(request, options?.body)
   if (bodyLimit && body === null)
