@@ -24,7 +24,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
                          where i.TenantId == person.TenantId && i.ObjectId == person.ObjectId
                          select new
                          {
-                             i.Status, i.Role, i.CustomerId, c.TenantId, c.AccessHold, c.PortalSignInEnabled, Active = c.Status == "active",
+                             i.Status, i.Role, i.MayRequestChanges, i.CustomerId, c.TenantId, c.AccessHold, c.PortalSignInEnabled, Active = c.Status == "active",
                              c.AllowedModules, c.DisabledModules,
                              User = db.Users.Where(u => u.Id == i.UserId && u.CustomerId == c.Id &&
                                  u.HomeTenantId == person.TenantId.ToString() && u.EntraOid == person.ObjectId.ToString())
@@ -34,7 +34,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         return new(row.Status, row.Role, row.User != null, row.CustomerId == customerId && SameTenant(row.TenantId, person.TenantId),
             row.Active, row.PortalSignInEnabled, row.AccessHold || await hold.IsHeldAsync(token))
         {
-            CustomerId = row.CustomerId, UserId = row.User?.Id, DisplayName = row.User?.DisplayName ?? "",
+            MayRequestChanges = row.MayRequestChanges, CustomerId = row.CustomerId, UserId = row.User?.Id, DisplayName = row.User?.DisplayName ?? "",
             Email = row.User?.Email ?? "",
             Modules = row.AllowedModules.Except(row.DisabledModules, StringComparer.OrdinalIgnoreCase).ToArray()
         };
@@ -109,10 +109,11 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         return identity;
     }
 
-    public static string DecisionRevision(DateTimeOffset? at) => at?.ToString("O") ?? "initial";
+    public static string DecisionRevision(DateTimeOffset? at, bool granted) =>
+        at == null && !granted ? "initial" : $"{at:O}:{(granted ? "granted" : "off")}";
 
     public async Task<bool> ChangeAsync(Guid customerId, Guid identityId, Guid actorId, IdentityState expected,
-        IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default, string? expectedRevision = null)
+        IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default, string? expectedRevision = null, bool? mayRequestChanges = null)
     {
         SuspendedGuestLink = false;
         await using var tx = await db.Database.BeginTransactionAsync(token);
@@ -120,7 +121,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i => i.Id == identityId), token);
         var identity = await db.CustomerIdentities.SingleOrDefaultAsync(i => i.Id == identityId && i.CustomerId == customerId, token);
         if (customer == null || identity == null || identity.Status != expected ||
-            expectedRevision != null && DecisionRevision(identity.DecidedAt) != expectedRevision ||
+            expectedRevision != null && DecisionRevision(identity.DecidedAt, identity.MayRequestChanges) != expectedRevision ||
             IdentityStates.After(expected, change) is not { } next)
             return false;
 
@@ -129,6 +130,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         if (grants && (customer.AccessHold || customer.Status != "active" || !SameTenant(customer.TenantId, identity.TenantId) || await hold.IsHeldAsync(token)))
             return false;
         var assignsRole = change is IdentityChange.Approve or IdentityChange.ChangeRole;
+        if (mayRequestChanges.HasValue && (!assignsRole || expectedRevision == null)) return false;
         if (assignsRole ? !IdentityStates.IsAssignable(role) : role != null) return false;
         if (guestId != null && (change != IdentityChange.Approve || identity.UserId != null && identity.UserId != guestId))
             return false;
@@ -136,6 +138,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
 
         var now = DateTimeOffset.UtcNow;
         var previousRole = identity.Role;
+        var previousGrant = identity.MayRequestChanges;
         User? user = null;
         if (grants && (identity.UserId ?? guestId) is { } userId)
         {
@@ -149,6 +152,8 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
 
         identity.Status = next;
         identity.Role = next is IdentityState.Approved or IdentityState.Suspended ? role ?? previousRole : null;
+        identity.MayRequestChanges = identity.Role != null &&
+            (mayRequestChanges ?? (change != IdentityChange.Approve && previousGrant));
         identity.DecidedAt = identity.UpdatedAt = now;
         identity.DecidedBy = actorId;
         if (change == IdentityChange.ReturnToGuest)
@@ -166,7 +171,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
             "customer_identity", identity.Id, "success", new
             {
                 change = change.ToString(), before = expected.ToString(), after = next.ToString(),
-                previousRole, identity.Role, identity.UserId, identity.GuestBlocked
+                previousRole, identity.Role, previousGrant, identity.MayRequestChanges, identity.UserId, identity.GuestBlocked
             }, token);
         await tx.CommitAsync(token);
         return true;

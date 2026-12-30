@@ -10,7 +10,8 @@ namespace Platform.Core.Modules.CustomerIdentity;
 
 internal sealed record Restriction(Guid Id, string Tenant, bool Suspended, bool Portal, string[] Allowed, string[] Disabled, bool Held);
 internal sealed record PersonRestriction(Guid Customer, Guid Tenant, Guid Object, Guid? User, IdentityState State,
-    string? Role, string? Guest, string? Home, bool Blocked);
+    string? Role, string? Guest, string? Home, bool Blocked,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool MayRequestChanges = false);
 internal sealed record GuestRestriction(Guid User, Guid Customer, string Oid, string Home, DateTimeOffset At);
 internal sealed record AccessRecord(Guid Installation, long Counter, Restriction[] Customers, PersonRestriction[] People,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GuestRestriction[]? SuspendedGuests = null)
@@ -29,7 +30,7 @@ internal sealed record AccessRecord(Guid Installation, long Counter, Restriction
             await db.Customers.AsNoTracking().OrderBy(c => c.Id).Select(c => new Restriction(c.Id, c.TenantId,
                 c.Status != "active", c.PortalSignInEnabled, c.AllowedModules, c.DisabledModules, c.AccessHold)).ToArrayAsync(token),
             await db.CustomerIdentities.AsNoTracking().OrderBy(i => i.Id).Select(i => new PersonRestriction(i.CustomerId,
-                i.TenantId, i.ObjectId, i.UserId, i.Status, i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked)).ToArrayAsync(token),
+                i.TenantId, i.ObjectId, i.UserId, i.Status, i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked, i.MayRequestChanges)).ToArrayAsync(token),
             guests.Length == 0 ? null : guests);
     }
 }
@@ -60,6 +61,7 @@ public sealed class AccessRecordStore(string directory)
                     c.Allowed.Any(string.IsNullOrWhiteSpace) || c.Disabled.Any(string.IsNullOrWhiteSpace)) ||
                 r.People.Any(p => p == null || !Enum.IsDefined(p.State) || p.Object == Guid.Empty || p.Tenant == Guid.Empty ||
                     (p.State is IdentityState.Approved or IdentityState.Suspended ? !IdentityStates.IsAssignable(p.Role) : p.Role != null) ||
+                    p.MayRequestChanges && (p.Role == null || p.User == null) ||
                     (p.Guest == null) != (p.Home == null) || p.Blocked && p.Guest == null)) return null;
             if (r.SuspendedGuests is { } guests &&
                 (guests.Length == 0 || guests.Any(g => g == null || g.User == Guid.Empty || g.Customer == Guid.Empty ||

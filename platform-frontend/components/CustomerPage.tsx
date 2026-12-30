@@ -1,5 +1,6 @@
 "use client"
 
+import { CustomerAccess } from "./access/CustomerAccess"
 import { FlytimpStatus } from "./FlytimpStatus"
 import { SoftwareSummary, useSoftware } from "@/components/Software"
 import { useEffect, useState, useTransition, type ReactNode } from "react"
@@ -21,6 +22,10 @@ import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, Customer
 
 export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
 type Person = CustomerDetail["users"][number]
+const sourceName = (user: Person) => user.accountSource === "guest" ? "MSP guest" : user.accountSource === "customer" ? "Customer account" : "Unknown"
+const approval = (user: Person) => user.accountSource === "guest"
+  ? user.guestSuspended ? "Suspended in STYRIMP" : "Managed in Entra"
+  : user.approvalStatus ?? "Unknown"
 const roleName = (user: Person) => Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"
 const updates = (user: Person) => !user.hasContactEmail ? "No email address for updates"
   : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"
@@ -203,9 +208,12 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
 
     <div className="customer-grid">
       <div className="customer-column">
+        <Panel title="Customer sign-in">
+          <CustomerAccess id={customer.id} tenant={customer.tenantId} request={request} preview={preview} />
+        </Panel>
         <Panel id="portal-access" title="Portal permissions">
           <p className="table-secondary-text">Each switch saves your permission immediately for this customer. Customers can turn off a permitted service.</p>
-          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={portalAvailability(customer, key)} name={`${moduleLabels[key]} access`}
+          <div className="customers-toggle-list">{moduleKeys.map((key) => <Switch key={key} label={moduleLabels[key]} detail={key === "change-requests" ? `${portalAvailability(customer, key)}. Lets people you give the right ask for users, licenses, mailboxes and groups.` : portalAvailability(customer, key)} name={`${moduleLabels[key]} access`}
             checked={modules.includes(key)} disabled={busy} onChange={(on) => setModule(key, on)} />)}
             <div className="customers-toggle-row">
               <span><span className="customers-toggle-title">Software deployment</span>
@@ -287,11 +295,13 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
             icon={<UserRound size={20} aria-hidden="true" />} secondary={user => user.email}
             columns={[
               { key: "name", label: "Name", width: 280, min: 140, max: 520, text: user => user.displayName || user.email },
+              { key: "source", label: "Account source", width: 180, min: 125, max: 360, text: sourceName },
+              { key: "approval", label: "Approval", width: 175, min: 120, max: 360, text: approval },
               { key: "role", label: "Last known role", width: 200, min: 130, max: 360, text: roleName },
               { key: "updates", label: "Request updates", width: 250, min: 140, max: 420, text: updates },
               { key: "email", label: "Email", width: 250, min: 140, max: 500, text: user => user.email },
-            ]} keys={["name", "role", "updates"]}
-            details={user => <><p>{user.email}</p><p>Last known role · {roleName(user)}</p><p>{updates(user)}</p></>} />}
+            ]} keys={["name", "source", "role", "approval", "updates"]}
+            details={user => <><p>{user.email}</p><p>{sourceName(user)} · {approval(user)}</p><a className="summary-link" href={links.accessRequests}>Manage access</a><p>Last known role · {roleName(user)}</p><p>{updates(user)}</p></>} />}
       </Panel>
     </div>
 

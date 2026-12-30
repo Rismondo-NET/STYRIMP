@@ -20,7 +20,7 @@ CLIENT = "10000000-0000-0000-0000-000000000002"
 PARTNER = "10000000-0000-0000-0000-000000000003"
 SECRET = "fixture_hidden_value"
 GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "internal", "bad", TENANT, CLIENT,
-          SECRET, "", PARTNER, SECRET, "", "", "", SECRET, "", "", "", "3", "8080"]
+          SECRET, "", "", PARTNER, SECRET, "", "", "", "", SECRET, "", "", "", "3", "8080"]
 AUTO = ["--config", "answers", "--non-interactive"]
 
 
@@ -108,13 +108,25 @@ esac
         self.assertEqual(result.returncode == 0, ok, result.stdout)
         return result.stdout
 
+    def test_expiry_dates(self):
+        answers = self.base / "answers"
+        base = answers.read_text() + "AZURE_AD_CLIENT_SECRET_EXPIRY="
+        for invalid in ("29.02.2031", "1.02.2032", "2032-01-01"):
+            answers.write_text(base + invalid + "\n")
+            self.assertIn("DD.MM.YYYY", self.invoke(args=AUTO, ok=False))
+        answers.write_text(base + "29.02.2032\nPARTNER_CENTER_CLIENT_SECRET_EXPIRY=01.10.2031\n")
+        self.invoke(args=AUTO)
+        self.assertIn("AZURE_AD_CLIENT_SECRET_EXPIRY='29.02.2032'", self.env.read_text())
+        self.assertIn("PARTNER_CENTER_CLIENT_SECRET_EXPIRY='01.10.2031'", self.env.read_text())
+
     def test_customer_app(self):
         portal = "10000000-0000-0000-0000-000000000004"
         with (self.base / "answers").open("a") as file:
-            file.write(f"CUSTOMER_PORTAL_CLIENT_ID={portal}\nCUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
+            file.write(f"CUSTOMER_PORTAL_CLIENT_ID={portal}\nCUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\nCUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY=01.02.2032\n")
         out = self.invoke(args=AUTO)
         self.assertIn("/api/customer-auth/callback/customer", out)
         self.assertIn(portal, out)
+        self.assertIn("CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY='01.02.2032'", self.env.read_text())
         self.assertIn("/api/customer-auth/callback/customer", out.split("Installed. Local API")[-1])
         self.assertIn(f"CUSTOMER_PORTAL_CLIENT_SECRET='{SECRET}'", self.env.read_text())
 
@@ -136,7 +148,7 @@ esac
     def test_customer_secret_cannot_be_spaces(self):
         with (self.base / "answers").open("a") as file:
             file.write("CUSTOMER_PORTAL_CLIENT_SECRET='   '\n")
-        self.assertIn("Enter the customer app secret", self.invoke(args=AUTO, ok=False))
+        self.assertIn("Enter the STYRIMP - Customer Portal secret", self.invoke(args=AUTO, ok=False))
 
     def test_partial_customer_app(self):
         with (self.base / "answers").open("a") as file:
@@ -147,6 +159,7 @@ esac
     def test_without_customer_app(self):
         self.assertNotIn("/api/customer-auth/", self.invoke(args=AUTO))
         self.assertIn("CUSTOMER_PORTAL_CLIENT_SECRET=''", self.env.read_text())
+        self.assertIn("AZURE_AD_CLIENT_SECRET_EXPIRY=''", self.env.read_text())
 
     def test_preflight(self):
         self.assertIn("passed", self.invoke(args=["--check"]))
@@ -199,10 +212,11 @@ esac
         self.assertIn("Cancelled", out)
         self.assertTrue((self.private / "install-journal/phase").exists())
         self.assertEqual(self.env.read_text(), before)
-        out = self.invoke(lines=["corrected_secret"], block="partner,7000222")
+        out = self.invoke(lines=["corrected_secret", "30.06.2031"], block="partner,7000222")
         self.assertNotIn("corrected_secret", out + self.calls.read_text())
         self.assertEqual(self.env.read_text(), before.replace("PARTNER_CENTER_CLIENT_SECRET='" + SECRET,
-                                                              "PARTNER_CENTER_CLIENT_SECRET='corrected_secret"))
+                                                              "PARTNER_CENTER_CLIENT_SECRET='corrected_secret")
+                         .replace("PARTNER_CENTER_CLIENT_SECRET_EXPIRY=''", "PARTNER_CENTER_CLIENT_SECRET_EXPIRY='30.06.2031'"))
 
     def test_resume_wrong_tenant(self):
         self.invoke(args=AUTO, block="build", ok=False)
@@ -229,7 +243,7 @@ esac
     def test_guided_credentials(self):
         lines = GUIDED.copy()
         lines.insert(6, "")
-        out = self.invoke(lines=lines + ["install", "8", "corrected_secret", "install"], block="7000215")
+        out = self.invoke(lines=lines + ["install", "8", "corrected_secret", "", "install"], block="7000215")
         self.assertIn("A value is required.", out)
         self.assertIn("Review STYRIMP", out.split("Invalid secret")[1])
         self.assertNotIn("corrected_secret", out + self.calls.read_text())
@@ -754,7 +768,7 @@ def cleanup_imports():
 
     def test_blank_token_enables_public_updates(self):
         lines = GUIDED.copy()
-        lines[17] = ""
+        lines[19] = ""
         self.invoke(lines=lines + ["install"])
         status = json.loads((self.root / "update/status.json").read_text())
         self.assertEqual((status["state"], status["connected"], status["tokenStored"]), ("ready", True, False))
@@ -762,12 +776,12 @@ def cleanup_imports():
     def test_clear_optional_fields(self):
         lines = GUIDED.copy()
         lines[5] = "external.example.test"
-        lines[18] = "A" * 43 + "="
-        out = self.invoke(lines=lines + ["4", "none", "15", "none", "16", "none", "install"])
+        lines[20] = "A" * 43 + "="
+        out = self.invoke(lines=lines + ["4", "none", "17", "none", "18", "none", "install"])
         self.assertIn("none clears it", out)
         self.assertIn("STYRIMP_EXTERNAL_HOSTNAME=''", self.env.read_text())
         self.assertIn("UPDATE_GITHUB_TOKEN=''", self.env.read_text())
-        self.assertNotIn(lines[18], self.env.read_text())
+        self.assertNotIn(lines[20], self.env.read_text())
 
     def test_private_service_logs(self):
         answers = self.base / "answers"

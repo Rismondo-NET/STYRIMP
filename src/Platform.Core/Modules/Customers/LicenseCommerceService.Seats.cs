@@ -38,6 +38,27 @@ public sealed partial class LicenseCommerceService
             product.Contains(':') || sku.Contains(':') ? null : $"{product}:{sku}";
     }
 
+    public sealed record ChangeProduct(string ProductId, string ProductTitle, long OwnedSeats, DateTimeOffset SyncedAt);
+
+    public static async Task<ChangeProduct[]> ChangeProductsAsync(Platform.Core.Infrastructure.PlatformDbContext db,
+        Guid customerId, CancellationToken token)
+    {
+        var rows = await db.LicenseSubscriptions.AsNoTracking().Where(s => s.CustomerId == customerId &&
+            !s.IsAzurePlan && s.Status != null && s.Status.Trim().ToLower() == "active").ToListAsync(token);
+        return rows.Where(s => !LicenseRequestPolicy.IsUsageBased(s))
+            .Select(s => (Row: s, Key: SeatKey(s)?.Split(':')))
+            .Where(x => x.Key is { Length: 2 })
+            .GroupBy(x => CanonicalKey(x.Key![0], x.Key[1]), x => x.Row)
+            .Where(g => g.Key.Length <= 256 && g.All(s => s.Quantity >= 0) && g.Any(s => s.Quantity > 0) &&
+                g.Any(s => !string.IsNullOrWhiteSpace(s.FriendlyName)))
+            .Select(g => new ChangeProduct(g.Key, g.Select(s => s.FriendlyName).Order().First(n => !string.IsNullOrWhiteSpace(n))!,
+                g.Sum(s => (long)s.Quantity!.Value), g.Min(s => s.LastSeenAt)))
+            .OrderBy(p => p.ProductTitle).ThenBy(p => p.ProductId).ToArray();
+
+        static string CanonicalKey(string product, string sku) => product.ToUpperInvariant() + ":" +
+            (sku.All(char.IsAsciiDigit) ? sku.TrimStart('0').PadLeft(1, '0') : sku.ToUpperInvariant());
+    }
+
     private async Task<bool> RecordSeatsAsync(Customer customer, DateTimeOffset readAt,
         IEnumerable<LicenseSubscription> subscriptions, IDbContextTransaction transaction, CancellationToken token)
     {

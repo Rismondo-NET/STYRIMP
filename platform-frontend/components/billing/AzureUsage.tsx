@@ -96,7 +96,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
         </li>)}</ul></> : status.message}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
-        <p>In Microsoft Entra, open the Partner Center integration app under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
+        <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
         <p>Only direct bill partners and indirect providers with usage billing in the Microsoft public cloud can use this sync.</p>
       </div>}
       {!status.enabled && <p>Sync is off. Existing estimates stay available.</p>}

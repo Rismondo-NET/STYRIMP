@@ -1,18 +1,31 @@
 export function consentAddress(tenantId: string | undefined, clientId: string | null | undefined) {
   const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-  if (!tenantId || !clientId || !guid.test(tenantId) || !guid.test(clientId)) return null
-  return `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${clientId}`
+  // Older customers can have the tenant ID without dashes or in brackets.
+  const tenant = tenantId?.trim().replace(/^\{(.*)\}$|^\((.*)\)$/, "$1$2").replace(/^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/i, "$1-$2-$3-$4-$5")
+  if (!tenant || !clientId || !guid.test(tenant) || !guid.test(clientId)) return null
+  return `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${clientId}`
 }
 
-export type SignInCustomer = {
-  id: string; name: string; status: string; enabled: boolean; paused: boolean
-  pending: number; approved: number; guests: number; suspendedGuests: number; oldestPendingAt: string | null
+export type CustomerAccessSummary = { id: string; name: string; oldestPendingAt: string | null; signInUnavailable?: boolean }
+export type SignInCustomer = Omit<CustomerAccessSummary, "signInUnavailable"> & {
+  status: string; enabled: boolean; paused: boolean
+  lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean; hasCustomerAccounts?: boolean
+  pending: number; approved: number; guests: number; suspendedGuests: number
 }
-export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
+export function confirmationChanged(previous: SignInCustomer, clientId: string | null | undefined, settings: SignInSettings) {
+  const current = settings.customers.find(c => c.id === previous.id)
+  return !current || clientId !== settings.clientId || previous.enabled !== current.enabled ||
+    previous.approved !== current.approved || previous.status !== current.status || previous.paused !== current.paused
+}
+
+export type SignInSettings = {
+  clientId?: string | null; appProblem?: "unreadable" | "storage" | "missing" | null
+  configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[]
+}
 export type Person = {
   id: string; customerId: string; customer: string; tenantId: string; objectId: string; userId: string | null
   displayName: string | null; email: string | null; status: State; role: string | null; guestBlocked: boolean
-  wasGuest: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
+  wasGuest: boolean; /** The extra right to request changes. Only for people with their own organisation's account. */ mayRequestChanges: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
 }
 export type Page = { items: Person[]; counts: Partial<Record<State, number>>; more: boolean }
 export type Guest = { id: string; displayName: string; email: string; entraOid: string; suspendedAt: string | null }
@@ -29,6 +42,17 @@ export const roles: Record<string, [string, string]> = {
   "Customer.LicenseManager": ["License manager", "View prices and request licenses and Azure subscriptions."],
   "Customer.BillingReader": ["Billing reader", "View billing information."],
   "Customer.Admin": ["Customer administrator", "Manage all enabled areas, see the people of this customer and choose portal modules."],
+}
+export const changeRight = {
+  label: "May request changes",
+  detail: "Lets this person ask your partner for changes to users, licenses, shared mailboxes and distribution groups. It is not a role: the person still needs one above to open the portal. Your partner makes each change by hand.",
+}
+/** What approve and change-role send. A change of role keeps the current role when only the right changes. The flag is always explicit, so it needs the revision. */
+export function assignment(person: Pick<Person, "role" | "mayRequestChanges">, action: "approve" | "change-role", role: string, grant: boolean | undefined) {
+  const right = grant ?? Boolean(person.mayRequestChanges)
+  const chosen = role || (action === "change-role" ? person.role ?? "" : "")
+  const changed = action === "approve" ? Boolean(chosen) : Boolean(chosen) && (chosen !== person.role || right !== Boolean(person.mayRequestChanges))
+  return { role: chosen, mayRequestChanges: right, valid: changed }
 }
 export const decisions = {
   approve: ["Approve request", "Only the selected role applies to this customer."],

@@ -27,6 +27,9 @@ const utils = require("../lib/utils.ts")
 const accountMenu = load("../components/AccountMenu.tsx", { "@/components/SignOutButton": stub("data-sign-out"), "@/components/ThemeToggle": stub("data-theme-toggle") })
 const attentionModules = { "./Software": { useSoftwareAlerts: items => items }, "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
 const attentionPanel = load("../components/AttentionPanel.tsx", {
+  "./client-secrets/ClientSecretExpiryWarning": { useSecretWarnings: (_, status) => ({ warnings: status?.credentials ?? [] }) },
+  "@/types/client-secrets": require("../types/client-secrets.ts"),
+  "@/lib/client-secrets/presentation": require("../lib/client-secrets/presentation.ts"),
   ...attentionModules, "@/components/ui/useBackdropDismiss": load("../components/ui/useBackdropDismiss.ts", { "@/lib/backdrop-dismiss": require("../lib/backdrop-dismiss.ts") }),
   "@/components/ui/overlay-guard": load("../components/ui/overlay-guard.tsx", {}),
   "@/components/AttentionList": load("../components/AttentionList.tsx", attentionModules),
@@ -169,7 +172,11 @@ test("the account menu names the user and role and holds the appearance and sign
   const html = shell(["Partner.DeviceOperator"])
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))
   assert.match(html, /popoverTarget="account-menu"/i)
-  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator · Microsoft Entra<\/span>/)
+  assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator<\/span><\/p>/)
+  for (const accountMethod of ["Signed in as staff", "Guest of your provider", "Your organisation's account"]) {
+    const me = { roles: ["Customer.Viewer"], displayName: "Preview User", accountMethod }
+    assert.ok(shell(me.roles, { variant: "customer", me }).includes(accountMethod.replace("'", "&#x27;")))
+  }
   assert.match(menu, /data-theme-toggle/)
   assert.match(menu, /data-sign-out/)
   assert.doesNotMatch(html.slice(0, html.indexOf("</aside>")), /data-theme-toggle|data-sign-out/)
@@ -249,4 +256,32 @@ test("partner pages never request the full customer inventory or use global pric
   }
   assert.doesNotMatch(fs.readFileSync(new URL("../lib/partner-scope.ts", import.meta.url), "utf8"), /"\/api\/admin\/customers"/)
   assert.doesNotMatch(fs.readFileSync(new URL("../components/AdminLicensesPage.tsx", import.meta.url), "utf8"), /\("\/customers"\)/)
+})
+
+test("the bell shows installation expiry only to exact partner administrators", () => {
+  const options = { preview: true, attention: { items: [] }, previewClientSecrets: {
+    credentials: [{ key: "AZURE_AD_CLIENT_SECRET", source: "environment", expired: true }],
+  } }
+  assert.match(shell(["Partner.Admin"], options), /STYRIMP - MSP client secret has expired/)
+  for (const roles of [["partner.admin"], ["Partner.DeviceOperator"], ["Customer.Admin"]])
+    assert.doesNotMatch(shell(roles, options), /STYRIMP - MSP client secret/)
+})
+
+test("server page loaders use the authenticated session kind for the same home tenant", async () => {
+  let kind = "partner"
+  const homeTenantId = "aaaaaaaa-0000-0000-0000-000000000001"
+  const partner = "bbbbbbbb-0000-0000-0000-000000000002"
+  const me = { customerId: null, homeTenantId, roles: ["Customer.Viewer"] }
+  const { loadMe, portalAccess } = load("../lib/internal-api.ts", {
+    "./account-method": { accountMethod: (organisation, customer, home) =>
+      require("../lib/account-method.ts").accountMethod(organisation, customer, home, partner) },
+    "./session-ended": require("../lib/session-ended.ts"), "./roles": require("../lib/roles.ts"),
+    "./page-session": { requirePageSession: () => ({ kind, user: me }) },
+    "next/headers": { headers: () => new Headers() }, "next/navigation": { redirect: assert.fail },
+  }, { fetch: async () => Response.json(me) })
+  assert.equal((await loadMe()).accountMethod, "Signed in as staff")
+  me.customerId = "example"
+  assert.equal((await portalAccess()).me.accountMethod, "Guest of your provider")
+  kind = "customer"
+  assert.equal((await portalAccess()).me.accountMethod, "Your organisation's account")
 })

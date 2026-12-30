@@ -8,6 +8,7 @@ export const moduleLabels = {
   costs: "License billing",
   "azure-costs": "Azure billing",
   prices: "Store prices",
+  "change-requests": "Change requests",
 }
 export type ModuleKey = keyof typeof moduleLabels
 export const moduleKeys = Object.keys(moduleLabels) as ModuleKey[]

@@ -68,6 +68,9 @@ public class CustomerListItem
 
 public class CustomerProvisionedUser
 {
+    public string? AccountSource { get; set; }
+    public bool? GuestSuspended { get; set; }
+    public string? ApprovalStatus { get; set; }
     public Guid UserId { get; init; }
     public string EntraOid { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
@@ -103,8 +106,12 @@ public class CustomerLicenseSubscriptionsSummary
     public DateTimeOffset? LastSeenAt { get; init; }
 }
 
+public sealed record RenewalOption(bool Possible, DateOnly? Date, string? Reason);
+public sealed record RenewalSummary(DateOnly Date, int Seats, string State, string? ReviewReason);
+
 public class LicenseSubscriptionSummaryItem
 {
+    public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }
     public DateTimeOffset? CancellationAllowedUntilDate { get; init; }
@@ -167,6 +174,7 @@ public class LicenseCatalogTermSummary
 
 public class LicenseCommerceActionSummary
 {
+    public RenewalSummary? Renewal { get; init; }
     public bool? OfferChecked { get; init; }
     public Guid Id { get; init; }
     public Guid CustomerId { get; init; }

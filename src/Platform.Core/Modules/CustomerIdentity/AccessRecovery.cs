@@ -139,6 +139,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
                 result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
+            var changeGrantsCleared = 0;
             var detected = result == RestoreResult.Hold && state.HeldAt == null;
             var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
@@ -163,6 +164,11 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             {
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
+                // A manual reopening without trustworthy evidence must never revive an extra grant.
+                if (staged || detected || !CanApply(file.Record, state.Installation,
+                        file.Record?.Customers.Length == 0 && await db.Customers.AnyAsync(token)))
+                    changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
+                        .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
                 // The backup came from before counting began and took the ID of this new, still empty server.
@@ -178,7 +184,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                         // An empty server's first record cannot account for people in an older backup.
                         if (!CanApply(source, state.Installation, source.Customers.Length == 0 && await db.Customers.AnyAsync(token))) continue;
                         applied = true;
-                        await Reconcile.Apply(db, state, source, token);
+                        changeGrantsCleared += await Reconcile.Apply(db, state, source, token);
                         state.RecordApplied = true;
                         if (source.Counter > state.Counter) state.NewGuests = false;
                         state.Counter = Math.Max(state.Counter, source.Counter);
@@ -223,10 +229,10 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 state.PendingWrite = true;
                 state.Written = file.Record?.Counter ?? 0;
             }
-            if (db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
+            if (changeGrantsCleared > 0 || db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
             {
                 var audit = new AuditService(db);
-                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, unmatched = state.Unmatched.Length };
+                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, changeGrantsCleared, unmatched = state.Unmatched.Length };
                 if (opening)
                     await audit.WriteAsync(openedCustomer, actor, "access.opened", "access", state.Installation, "success", detail, token);
                 else if (actor != null && action == "check" && !pause)
@@ -282,7 +288,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             output.WriteLine($"  Modules: {List(c.AllowedModules)}. Turned off by the customer: {List(c.DisabledModules)}.");
             var people = await db.CustomerIdentities.AsNoTracking().Where(i => i.CustomerId == c.Id).ToListAsync(token);
             foreach (var i in people)
-                output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
+                output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.MayRequestChanges ? ", may request changes" : "")}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
             foreach (var u in await db.Users.AsNoTracking().Where(u => u.CustomerId == c.Id).ToListAsync(token))
                 if (!people.Any(i => i.UserId == u.Id && (i.GuestBlocked || i.GuestKey == null)))
                     output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): role comes from Entra{(u.GuestSuspendedAt is { } at ? $", suspended since {at:u}" : "")}");

@@ -59,7 +59,7 @@ public readonly record struct SubscriptionDates(DateTimeOffset? TermEnd, bool No
         catch (JsonException) { return default; }
     }
 
-    private static DateTimeOffset? ReadDate(JsonElement root, string name, bool allowDay = false)
+    internal static DateTimeOffset? ReadDate(JsonElement root, string name, bool allowDay = false)
     {
         if (!root.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.String ||
             !field.TryGetDateTime(out var date) || date.Year == 1 || (!allowDay && field.GetString()!.Length == 10)) return null;

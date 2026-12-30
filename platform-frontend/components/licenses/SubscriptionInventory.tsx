@@ -56,7 +56,7 @@ export function SubscriptionInventory({ pages, userId, matching, rows, status, r
     { key: "seen", label: "Last seen", width: 170, min: 110, max: 360, text: item => formatDateTime(item.lastSeenAt), sort: item => Date.parse(item.lastSeenAt ?? "") },
   ]
   return <InventoryTable selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${canRequest ? "" : "-view"}:${userId}`}
-    server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages}
+    server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages && !pages.server.denied}
     rows={rows} columns={canRequest ? columns : columns.filter(c => c.key !== "request")}
     defaults={canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
     category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,

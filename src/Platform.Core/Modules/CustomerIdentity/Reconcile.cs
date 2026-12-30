@@ -8,11 +8,17 @@ namespace Platform.Core.Modules.CustomerIdentity;
 
 internal static class Reconcile
 {
-    internal static async Task Apply(PlatformDbContext db, AccessState state, AccessRecord source, CancellationToken token)
+    internal static async Task<int> Apply(PlatformDbContext db, AccessState state, AccessRecord source, CancellationToken token)
     {
         var customers = await db.Customers.ToListAsync(token);
         var users = await db.Users.ToListAsync(token);
         var people = await db.CustomerIdentities.ToListAsync(token);
+        var granted = people.Count(i => i.MayRequestChanges);
+        // Only retain grants confirmed by both copies for the same person and linked user.
+        var grants = source.People.Where(p => p.MayRequestChanges)
+            .Select(p => (p.Customer, p.Tenant, p.Object, p.User)).ToHashSet();
+        foreach (var person in people)
+            person.MayRequestChanges &= grants.Contains((person.CustomerId, person.TenantId, person.ObjectId, person.UserId));
         var unmatched = state.Unmatched.ToHashSet();
         var now = DateTimeOffset.UtcNow;
         foreach (var restored in customers.Where(c => !source.Customers.Any(r => r.Id == c.Id)))
@@ -101,11 +107,13 @@ internal static class Reconcile
             {
                 person.Status = person.UserId == null ? IdentityState.Rejected : IdentityState.Revoked;
                 person.Role = null;
+                person.MayRequestChanges = false;
             }
             else if (p.State == IdentityState.Pending || person.Status == IdentityState.Pending)
             {
                 person.Status = IdentityState.Pending;
                 person.Role = null;
+                person.MayRequestChanges = false;
             }
             else
             {
@@ -148,5 +156,6 @@ internal static class Reconcile
             }
         }
         state.Unmatched = unmatched.Order().ToArray();
+        return granted - people.Count(i => i.MayRequestChanges);
     }
 }

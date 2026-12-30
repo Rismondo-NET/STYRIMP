@@ -12,8 +12,8 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261230065402_AddPartnerInvoices")]
-    partial class AddPartnerInvoices
+    [Migration("20261230061917_AddLicenseRenewals")]
+    partial class AddLicenseRenewals
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1100,6 +1100,27 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("provider_write_attempted");
 
+                    b.Property<DateTimeOffset?>("RenewalCommitmentStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("renewal_commitment_start");
+
+                    b.Property<DateOnly?>("RenewalDate")
+                        .HasColumnType("date")
+                        .HasColumnName("renewal_date");
+
+                    b.Property<DateTimeOffset?>("RenewalReviewAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("renewal_review_at");
+
+                    b.Property<string>("RenewalReviewReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("renewal_review_reason");
+
+                    b.Property<int?>("RenewalSeats")
+                        .HasColumnType("integer")
+                        .HasColumnName("renewal_seats");
+
                     b.Property<int?>("RequestedQuantity")
                         .HasColumnType("integer")
                         .HasColumnName("requested_quantity");
@@ -1143,7 +1164,9 @@ namespace Platform.Core.Migrations
                         {
                             t.HasCheckConstraint("ck_license_commerce_actions_action_type", "\"action_type\" IN ('buy', 'change_quantity', 'suspend', 'reactivate', 'cancel', 'azure_plan_create', 'azure_subscription_create')");
 
-                            t.HasCheckConstraint("ck_license_commerce_actions_status", "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled')");
+                            t.HasCheckConstraint("ck_license_commerce_actions_status", "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled', 'renewal_pending', 'renewal_approved')");
+
+                            t.HasCheckConstraint("ck_license_renewal", "(renewal_date IS NULL AND renewal_seats IS NULL AND renewal_commitment_start IS NULL\n AND renewal_review_at IS NULL AND renewal_review_reason IS NULL\n AND status NOT IN ('renewal_pending','renewal_approved'))\nOR (renewal_date IS NOT NULL AND renewal_seats IS NOT NULL AND renewal_seats > 0\n AND renewal_commitment_start IS NOT NULL AND partner_center_subscription_id IS NOT NULL\n AND (renewal_review_at IS NULL) = (renewal_review_reason IS NULL)\n AND action_type IN ('change_quantity','cancel')\n AND status IN ('renewal_pending','renewal_approved','executed','rejected','cancelled'))");
                         });
                 });
 
@@ -1290,10 +1313,18 @@ namespace Platform.Core.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("due_at");
 
+                    b.Property<string>("Kind")
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
                     b.Property<string>("Recipient")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("recipient");
+
+                    b.Property<string>("Reminder")
+                        .HasColumnType("text")
+                        .HasColumnName("reminder");
 
                     b.Property<Guid?>("RequestId")
                         .HasColumnType("uuid")
@@ -1321,19 +1352,26 @@ namespace Platform.Core.Migrations
                         .HasDatabaseName("ix_notification_due")
                         .HasFilter("due_at IS NOT NULL");
 
-                    b.HasIndex("RequestId");
-
                     b.HasIndex("BatchId", "Recipient")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_recipient");
 
+                    b.HasIndex("RequestId");
+
+                    b.HasIndex("RequestId", "Reminder", "Recipient")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_reminder")
+                        .HasFilter("reminder IS NOT NULL");
+
                     b.ToTable("notification_outbox", t =>
                         {
-                            t.HasCheckConstraint("ck_notification_batch", "(decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR (decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
+                            t.HasCheckConstraint("ck_notification_batch", "(reminder IS NOT NULL AND decision IS NULL AND request_id IS NOT NULL) OR (decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR (decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
 
                             t.HasCheckConstraint("ck_notification_decision", "decision IN ('approved', 'rejected', 'completed')");
 
-                            t.HasCheckConstraint("ck_notification_status", "status IN ('waiting', 'sending', 'sent', 'failed')");
+                            t.HasCheckConstraint("ck_notification_reminder", "(kind IS DISTINCT FROM 'renewal_reminder' AND reminder IS NULL) OR (kind IS NOT DISTINCT FROM 'renewal_reminder' AND request_id IS NOT NULL AND decision IS NULL AND reminder IS NOT NULL AND reminder IN ('due_soon','last_day','due','needs_review'))");
+
+                            t.HasCheckConstraint("ck_notification_status", "(kind IS NULL AND status IN ('waiting', 'sending', 'sent', 'failed')) OR (kind IS NOT NULL AND status IN ('typed_waiting', 'typed_sending', 'typed_sent', 'typed_failed'))");
                         });
                 });
 
@@ -1445,290 +1483,6 @@ namespace Platform.Core.Migrations
                             Recipients = new string[0],
                             Security = "starttls",
                             Username = ""
-                        });
-                });
-
-            modelBuilder.Entity("Platform.Core.Entities.PartnerInvoice", b =>
-                {
-                    b.Property<string>("InvoiceNumber")
-                        .HasColumnType("text")
-                        .HasColumnName("invoice_number");
-
-                    b.Property<bool>("Complete")
-                        .HasColumnType("boolean")
-                        .HasColumnName("complete");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("currency");
-
-                    b.Property<DateTimeOffset>("ImportedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("imported_at");
-
-                    b.Property<DateOnly>("InvoiceDate")
-                        .HasColumnType("date")
-                        .HasColumnName("invoice_date");
-
-                    b.Property<int>("LineCount")
-                        .HasColumnType("integer")
-                        .HasColumnName("line_count");
-
-                    b.Property<string>("MatchedAmount")
-                        .HasColumnType("text")
-                        .HasColumnName("matched_amount");
-
-                    b.Property<decimal>("Subtotal")
-                        .HasColumnType("numeric")
-                        .HasColumnName("subtotal");
-
-                    b.Property<decimal>("Tax")
-                        .HasColumnType("numeric")
-                        .HasColumnName("tax");
-
-                    b.Property<decimal>("Total")
-                        .HasColumnType("numeric")
-                        .HasColumnName("total");
-
-                    b.HasKey("InvoiceNumber");
-
-                    b.HasIndex("InvoiceDate");
-
-                    b.ToTable("partner_invoices");
-                });
-
-            modelBuilder.Entity("Platform.Core.Entities.PartnerInvoiceLine", b =>
-                {
-                    b.Property<string>("InvoiceNumber")
-                        .HasColumnType("text")
-                        .HasColumnName("invoice_number");
-
-                    b.Property<int>("LineNumber")
-                        .HasColumnType("integer")
-                        .HasColumnName("line_number");
-
-                    b.Property<string>("Adjustment")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("adjustment");
-
-                    b.Property<decimal?>("BillableQuantity")
-                        .HasColumnType("numeric")
-                        .HasColumnName("billable_quantity");
-
-                    b.Property<string>("BillingFrequency")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("billing_frequency");
-
-                    b.Property<DateOnly?>("ChargeEnd")
-                        .HasColumnType("date")
-                        .HasColumnName("charge_end");
-
-                    b.Property<DateOnly?>("ChargeStart")
-                        .HasColumnType("date")
-                        .HasColumnName("charge_start");
-
-                    b.Property<string>("ChargeType")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("charge_type");
-
-                    b.Property<string>("CreditReason")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("credit_reason");
-
-                    b.Property<Guid?>("CustomerId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("customer_id");
-
-                    b.Property<decimal?>("EffectiveUnitPrice")
-                        .HasColumnType("numeric")
-                        .HasColumnName("effective_unit_price");
-
-                    b.Property<decimal?>("ExchangeRate")
-                        .HasColumnType("numeric")
-                        .HasColumnName("exchange_rate");
-
-                    b.Property<DateTimeOffset?>("OrderDate")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("order_date");
-
-                    b.Property<string>("PricingCurrency")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("pricing_currency");
-
-                    b.Property<string>("ProductId")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("product_id");
-
-                    b.Property<string>("ProductName")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("product_name");
-
-                    b.Property<decimal?>("Quantity")
-                        .HasColumnType("numeric")
-                        .HasColumnName("quantity");
-
-                    b.Property<string>("SkuId")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("sku_id");
-
-                    b.Property<string>("SkuName")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("sku_name");
-
-                    b.Property<DateOnly?>("SubscriptionEnd")
-                        .HasColumnType("date")
-                        .HasColumnName("subscription_end");
-
-                    b.Property<string>("SubscriptionId")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("subscription_id");
-
-                    b.Property<DateOnly?>("SubscriptionStart")
-                        .HasColumnType("date")
-                        .HasColumnName("subscription_start");
-
-                    b.Property<decimal>("Subtotal")
-                        .HasColumnType("numeric")
-                        .HasColumnName("subtotal");
-
-                    b.Property<decimal>("Tax")
-                        .HasColumnType("numeric")
-                        .HasColumnName("tax");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("tenant_id");
-
-                    b.Property<string>("Term")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("term");
-
-                    b.Property<decimal>("Total")
-                        .HasColumnType("numeric")
-                        .HasColumnName("total");
-
-                    b.HasKey("InvoiceNumber", "LineNumber");
-
-                    b.HasIndex("CustomerId");
-
-                    b.ToTable("partner_invoice_lines");
-                });
-
-            modelBuilder.Entity("Platform.Core.Entities.PartnerInvoiceSync", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.PrimitiveCollection<DateOnly[]>("CoveredMonths")
-                        .IsRequired()
-                        .HasColumnType("date[]")
-                        .HasColumnName("covered_months");
-
-                    b.Property<string>("Currency")
-                        .HasColumnType("text")
-                        .HasColumnName("currency");
-
-                    b.Property<bool>("Enabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("enabled");
-
-                    b.PrimitiveCollection<string[]>("ExcludedNumbers")
-                        .IsRequired()
-                        .HasColumnType("text[]")
-                        .HasColumnName("excluded_numbers");
-
-                    b.Property<decimal?>("ExpectedTotal")
-                        .HasColumnType("numeric")
-                        .HasColumnName("expected_total");
-
-                    b.PrimitiveCollection<string[]>("FailedInvoices")
-                        .IsRequired()
-                        .HasColumnType("text[]")
-                        .HasColumnName("failed_invoices");
-
-                    b.Property<DateOnly?>("InvoiceDate")
-                        .HasColumnType("date")
-                        .HasColumnName("invoice_date");
-
-                    b.Property<string>("InvoiceNumber")
-                        .HasColumnType("text")
-                        .HasColumnName("invoice_number");
-
-                    b.Property<DateTimeOffset?>("LastAttemptAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("last_attempt_at");
-
-                    b.Property<DateOnly?>("LastMaintenance")
-                        .HasColumnType("date")
-                        .HasColumnName("last_maintenance");
-
-                    b.Property<DateTimeOffset?>("LastSuccessAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("last_success_at");
-
-                    b.PrimitiveCollection<DateOnly[]>("LegacyMonths")
-                        .IsRequired()
-                        .HasColumnType("date[]")
-                        .HasColumnName("legacy_months");
-
-                    b.Property<DateTimeOffset?>("NextAttemptAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("next_attempt_at");
-
-                    b.Property<string>("OperationId")
-                        .HasColumnType("text")
-                        .HasColumnName("operation_id");
-
-                    b.Property<DateTimeOffset?>("PollAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("poll_at");
-
-                    b.Property<string>("Problem")
-                        .HasColumnType("text")
-                        .HasColumnName("problem");
-
-                    b.Property<DateTimeOffset?>("RequestedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("requested_at");
-
-                    b.Property<int>("Revision")
-                        .HasColumnType("integer")
-                        .HasColumnName("revision");
-
-                    b.Property<DateTimeOffset?>("StartedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("started_at");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("partner_invoice_sync");
-
-                    b.HasData(
-                        new
-                        {
-                            Id = 1,
-                            CoveredMonths = new DateOnly[0],
-                            Enabled = false,
-                            ExcludedNumbers = new string[0],
-                            FailedInvoices = new string[0],
-                            LegacyMonths = new DateOnly[0],
-                            Revision = 0
                         });
                 });
 
@@ -2235,20 +1989,6 @@ namespace Platform.Core.Migrations
                         .WithMany()
                         .HasForeignKey("RequestId")
                         .OnDelete(DeleteBehavior.Cascade);
-                });
-
-            modelBuilder.Entity("Platform.Core.Entities.PartnerInvoiceLine", b =>
-                {
-                    b.HasOne("Platform.Core.Entities.Customer", null)
-                        .WithMany()
-                        .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("Platform.Core.Entities.PartnerInvoice", null)
-                        .WithMany()
-                        .HasForeignKey("InvoiceNumber")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.PriceListItem", b =>

@@ -2,6 +2,51 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.18 · next release
+
+### New
+
+- **Customer sign-in on the customer page.** The page of a customer shows whether people sign in with their own account, how many wait for approval, how many are approved, and when a sign-in or request was last seen. Turn it on or off there, copy the consent link and manage the people. **Settings > Customer sign-in** keeps the setup of the app.
+- **Guest or own account at a glance.** People, the customer drawer and the account menu show whether somebody uses a guest account in your tenant or the customer's own account.
+- **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
+- **Requests for people, licenses, mailboxes and groups.** Customers ask for a change in their Microsoft 365: give or take a license, add a person, block or allow sign-in, shared mailboxes with their members, and distribution groups with members and owners. Partner staff approve the request, make the change by hand in Microsoft's admin center, go through a short checklist and mark it as completed. STYRIMP changes nothing at Microsoft and needs no new permission.
+- **The right "May request changes".** Off for everybody. A partner administrator gives it to single people who sign in with the customer's own account, also together with the approval. The pages stay hidden until **Change requests** is turned on in the customer's portal permissions.
+
+### Changed
+
+- STYRIMP shows administrator consent as **Not verified**. A sign-in attempt or request alone does not prove it.
+- Lists and counts leave out accounts from another tenant than the customer's. Such an account stays visible in **People** as **Unknown**.
+- Only partner administrators can open the details of a customer with its people.
+
+### Before going back to an older version
+
+- Remove the right from everybody and close open requests first. 0.4.17 and older pause customer access when they find the right in the access record.
+
+## 0.4.17 · 30.12.2026
+
+### Fixed
+
+- **Updates work again on installations from April 2026.** Updating to 0.4.15 or 0.4.16 stopped at the database step with "This database needs a newer version of STYRIMP". Restoring a backup of such an installation stopped the same way. The check now recognizes the first database baseline, which these installations recorded twice. The failed update changed no data and went back to the previous version. If this happened to you, update to this version directly. Databases of a really newer version are still refused.
+
+## 0.4.16 · 30.12.2026
+
+### New
+
+- **All three app registrations on one page.** **Settings > App registrations** (before: Client secrets) shows STYRIMP - MSP, STYRIMP - Partner Center and STYRIMP - Customer Portal with what each one does, its client ID, where its secret comes from, when it expires and when it last worked. Apps you already have keep their names in Entra.
+- **Expiry dates for secrets from the installation.** Record or correct the date without changing the secret. Reminders start 30 days before. The installer asks for the dates and refuses nothing if you leave them empty.
+- **A complete guide for each app.** From the first click in Entra to safe replacement of a secret and recovery over SSH, with diagrams. Start with [Register the apps](docs/APP-REGISTRATION.md).
+
+## 0.4.15 · 30.12.2026
+
+### New
+
+- **Plan fewer seats or the end of a subscription for the next renewal.** In **Change seats** and **Cancel subscription**, choose **Now** or **At renewal** with its date. Fewer seats start at renewal unless you choose otherwise. The request waits in **Orders** until a partner administrator schedules it in Partner Center and chooses **Mark as scheduled**. STYRIMP changes nothing at Microsoft.
+- **Reminders before the renewal.** Recipients of staff notifications get a mail seven days before the date, on the last day of the term, on the day itself, and once if the subscription no longer matches the request. Overview and the bell show the same.
+
+### Changed
+
+- **An older version refuses a newer database.** From this version on, STYRIMP stops with a clear message if the database, for example from a backup, has changes this version does not know.
+
 ## 0.4.14 · 30.12.2026
 
 ### Fixed

@@ -34,8 +34,11 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
 
 - GET returns `configured`, total `pending`, `newGuests`, `paused` (a recovery pause or review affects at least one
   customer or all new ones) and `customers` with `id`, `name`, `status`, `enabled`, `paused`,
-  `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. The two attention routes also supply
-  `oldestPendingAt` per customer only to administrators (otherwise null).
+  `approved`, `pending`, `guests` (total guest accounts), `suspendedGuests` (included in that total) and nullable `oldestPendingAt`. Optional `clientId` and `appProblem` describe the customer app. Problems are `storage` (no app and no encrypted storage), `missing` or `unreadable`, otherwise null. An installation app can be configured even without encrypted storage.
+  All counts, request lists, pending dates and activity include only accounts whose tenant ID matches the customer's by GUID value, so totals and lists agree. The server checks the same approved count again before applying the change.
+
+  Each customer can include `hasCustomerAccounts` (at least one approved identity with matching tenant), `hasGuestAccounts` (at least one unsuspended guest with matching home tenant), nullable `lastSignInSeen` (latest customer sign-in attempt including requests) and `lastRequestSeen` (latest request with a successful creation audit event). Both times require the customer and tenant to match. Neither identifies the app, proves portal access or verifies administrator consent.
+  Both attention routes supply `oldestPendingAt` and optional `signInUnavailable` (active customer with sign-in enabled and no readable app) per customer to administrators. Other viewers get null and false respectively.
 - POST `/{customerId}` with `expectedEnabled`, the opposite `enabled` and `expectedApproved` (required to turn sign-in off)
   from the confirmation returns 204. Stale values or enabling without an app, during suspension or
   during a recovery pause return 409. Disabling preserves decisions and guest blocks.
@@ -69,10 +72,10 @@ The common prefix is `/api/v1/admin/customer-sign-in`.
   with `id`, `displayName`, `email`, `entraOid` and nullable `suspendedAt`. Email does not establish a match.
   Linking a suspended guest returns 409. Approval without linking leaves the guest suspended.
 
-The following customer and per-customer identity routes return 404 without a complete customer app.
+The following customer and per-customer identity routes return 404 without a complete STYRIMP - Customer Portal registration.
 Each request uses the saved pair or, if absent, the installation pair. An unreadable customer file
 disables this sign-in. Changing or removing the app ID invalidates tokens for the old ID immediately.
-The customer app must be distinct from the staff app. Only a signed v2 delegated access token for this
+STYRIMP - Customer Portal must be distinct from STYRIMP - MSP. Only a signed v2 delegated access token for this
 app, called by this same app, with `access_as_user`, tenant membership and MFA evidence can request access.
 The API checks the tenant issuer and signing key. Staff and existing guests keep their own sign-in.
 Only their scheme can call `/api/auth/sync-login`. Customer tokens cannot open either administration area.
@@ -107,16 +110,16 @@ sign-ins leave it unchanged. Reapproval preserves the current contact address. E
 
 Only `Partner.Admin` can use `/api/v1/admin/customers/{customerId}/identities`.
 GET returns an array of `id`, `userId`, `objectId`, `displayName`, `email`, `status`, `role`, `requestedAt`,
-`lastSignInAt`, `decidedAt` and `guestBlocked`. POST to `/{identityId}/{action}` under this path with
+`lastSignInAt`, `decidedAt`, `guestBlocked`, `mayRequestChanges` and `revision`. POST to `/{identityId}/{action}` under this path with
 `expectedState` copied from the list. Include optional `expectedRevision` from the cross-customer list
-to reject intervening decisions even when the status stayed the same. Success returns 204. Invalid input returns 400 and a stale or
+to reject intervening decisions even when the status stayed the same. It is required together with `mayRequestChanges`, see [Change requests](#change-requests). Success returns 204. Invalid input returns 400 and a stale or
 unavailable change returns 409. Reload the list before trying again.
 
 | Action | Expected state | Additional fields |
 | --- | --- | --- |
-| `approve` | Pending | `role`, optional `guestId` of an existing user of this customer |
+| `approve` | Pending | `role`, optional `guestId` of an existing user of this customer, optional `mayRequestChanges` |
 | `reject` | Pending | |
-| `change-role` | Approved | `role` |
+| `change-role` | Approved | `role`, optional `mayRequestChanges` |
 | `suspend` | Approved | |
 | `reactivate` | Suspended | |
 | `revoke` | Approved or Suspended | |
@@ -139,13 +142,13 @@ change there expects Approved. Returning to guest sign-in restores the previous 
 | `Customer.BillingReader` | Billing | Nothing |
 | `Customer.Admin` | All of the above and Portal modules | All of the above and portal module choices |
 
-- The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
+- The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. The change requests area separately requires the database grant described below. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
 - Staff and guests can hold several Entra roles and get the areas of all of them. Their sign-in is refused if a role is unknown. A customer signing in with their own organisation has one role assigned in STYRIMP.
 - The backend resolves the authenticated request context once per request
 - User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
 - Staff and guest login sync refreshes the separate contact address from the token's `email` claim (including its mapped form). Missing, blank or unsafe values clear the address. It has no role in identity, customer matching, access or scope. The existing `email` field still prefers the sign-in name.
 - Customer suspension is enforced on every authenticated request, not only at login
-- Partner Center calls always use the integration app credentials, never the customer bearer token
+- Partner Center calls always use the credentials of STYRIMP - Partner Center, never the customer bearer token
 
 Request context carries:
 - `userId`
@@ -153,6 +156,127 @@ Request context carries:
 - `roles`
 
 ---
+
+## Change requests
+
+The module key is `change-requests`. Partner administrators must enable it per customer.
+The customer can disable the module through the existing module preferences. Only a
+customer-tenant sign-in with an approved customer role and the additional
+`Customer.ChangeRequester` permission can open the customer routes. Guests, staff and
+role claims cannot supply that permission. The role list is unchanged. GET `/api/v1/me`
+adds `mayRequestChanges` (boolean grant) and GET `/api/v1/modules` reports effective access
+in the module's `enabled` field. Customer state, suspension and access recovery take precedence.
+
+Both identity lists return `mayRequestChanges` and `revision`. Only exact `Partner.Admin`
+can set the flag via the existing `approve` or `change-role` action. Send
+`{"expectedState":"Approved","expectedRevision":"<revision>","role":"Customer.Viewer","mayRequestChanges":true}`
+to `change-role`, copying the current revision and role. Use `false` to remove it.
+For approval use `Pending` and copy the revision (normally `initial`). An explicit flag requires
+a revision. Treat it as opaque. It includes the current grant so a recovery or legacy
+revocation invalidates stale grants without changing the last staff decision time (`decidedAt`).
+Omission preserves a grant on role change and defaults to false on approval.
+Suspension prevents use, revocation and return to guest clear the flag. Changes apply on the next request.
+
+### Submit and review
+
+All paths below start with `/api/v1`. Let `C` mean `/customers/{customerId}/change-requests`
+and `A` mean `/admin/customers/{customerId}/change-requests/{id}`. All identifiers except
+product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Microsoft or sends mail.
+
+- GET `C/products` returns an array of `{productId,productTitle,ownedSeats,syncedAt}` from this
+  customer's active, non-metered seat subscriptions. The ID is the product-qualified SKU string.
+  Supply it unchanged. Owned seats are summed across terms using the oldest contributing sync
+  timestamp. Unidentified products and unknown or zero totals are omitted. Free seats are unknown.
+- POST `C` requires `clientKey` (a new nonzero UUID), `kind` and `subjectAddress`. Optional
+  `note` is plain text up to 500 characters. Never send passwords. The table specifies every
+  other required field. Omit unused fields or send null. No extra properties are accepted.
+  Success returns 200 with `{"id":"<uuid>","status":"pending"}`. An identical retry by the same
+  person returns that ID and its current status, even after closure. Changed inputs, another author,
+  a deleted key or an open request for the same target and action pair return 409.
+  Each customer can have 100 open requests (pending and approved combined). At the limit
+  new submissions return 409. Identical retries still return the existing request.
+- POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
+- POST `A/decision` takes `{"action":"approve","expectedStatus":"pending"}` or
+  `{"action":"reject","expectedStatus":"pending","reason":"..."}`
+  for pending requests. A partner administrator can also reject an approved request when
+  it cannot be fulfilled, sending `expectedStatus` of `approved`. Copy the displayed status.
+  Missing or invalid status returns 400. A changed status returns 409. Rejection requires a nonblank reason up to 500 characters, records
+  the latest decision and frees the target. The original approval remains in the audit history.
+- POST `A/complete` takes `{"confirmed":["tenant","...", "verified"]}` for approved requests.
+  Supply exactly the distinct codes from that item's checklist, in any order. The audit event
+  stores the confirmed codes. Staff must verify the facts manually.
+- DELETE `A` has no body and accepts only pending, rejected or cancelled requests.
+  Withdraw, decision, completion and deletion return 204. All admin routes require exact
+  `Partner.Admin` and an active customer for the target request. They remain available to staff
+  when the portal module is off. Invalid fields or incomplete checks return 400, denied access
+  403, missing requests for an active customer 404 and state conflicts 409.
+  Admin writes for an unknown or suspended customer return 403. Filtering the admin
+  list by either returns an empty page with zero counts (200). Application errors carry `{message}`.
+
+| Kind | Subject address | Additional required fields |
+| --- | --- | --- |
+| `assign_license`, `remove_license` | User | `productId` from products |
+| `create_user`, `create_shared_mailbox` | New address | `subjectName` |
+| `disable_user`, `enable_user` | User | None |
+| `add_mailbox_member`, `remove_mailbox_member` | Delegate | `containerAddress` of shared mailbox |
+| `create_distribution_group` | Initial owner | New `containerAddress` and `containerName` |
+| `add_group_member`, `remove_group_member`, `add_group_owner`, `remove_group_owner` | Member or owner | `containerAddress` of distribution group |
+
+Names are nonblank and at most 120 characters. Names reject Unicode control and format
+characters. Notes and reasons reject bidirectional controls and control characters except
+carriage return, line feed and tab. Addresses are trimmed and stored in lowercase.
+The local part permits ASCII letters, digits, dot, hyphen and underscore up to 64 characters.
+No leading, trailing or consecutive dots. Use a dotted domain up to 48 characters. New addresses
+cannot use admin, administrator, postmaster, abuse, hostmaster, webmaster or root. The subject
+and container must differ. All creation kinds compete for the same new address.
+
+### List responses
+
+GET `C` lists the customer's requests across authors. GET `/admin/change-requests` lists active
+customers and accepts optional `customerId`. Both accept optional `search` (up to 256 characters
+across customer name, addresses, names and product title), exact `kind`, exact `status` and
+opaque `cursor`. Valid statuses are `pending`, `approved`, `completed`, `rejected` and
+`cancelled` (withdrawn). Results are newest first by creation time then ID descending.
+Return shape is `{items,counts,nextCursor}`, up to 50 items. On every page, `counts` contains
+integer totals for `all`, `pending`, `approved`, `completed`, `rejected` and `cancelled`, including
+zeros. Counts use the same customer scope, search and kind before applying status or cursor.
+A null cursor ends the list.
+Keep the filters and scope unchanged for the next page. Restart on an invalid cursor (400).
+
+Each item contains the following fields. A question mark denotes a nullable value.
+
+```text
+id, customerId, customerName, createdByUserId, createdByName?, kind, status,
+subjectAddress, subjectName?, containerAddress?, containerName?, productId?, productTitle?,
+note?, decidedBy?, decidedByName?, decidedAt?, reason?, completedBy?, completedByName?, completedAt?, confirmed,
+createdAt, updatedAt, checklist
+```
+
+Only admin items include the optional boolean `authorCanRequest`. It reflects current customer
+access, role, grant, module and recovery state. False warns staff to verify the request with
+the customer before approval. It does not prevent approval.
+
+`decidedBy` and `completedBy` are staff user IDs. Names are current display names or null if
+unavailable. The creator must belong to the request’s customer. Only partner administrators
+see staff names. Customer responses always return null for `decidedByName` and `completedByName`.
+`confirmed` is a string array, empty until
+completion. `checklist` is an array of `{code,label}` strings for the kind. Display each label
+and submit its code. The product title is copied from inventory at submission.
+
+### Storage and rollback
+
+`change_requests` belongs to the customer and cascades on customer deletion. A customer/key
+unique index guards retries. A partial unique index on the customer and computed target covers
+pending and approved requests. The grant is a default-false flag on `customer_identities`.
+Recovery reviews include the flag. The access record omits false, so old records still verify.
+An older server rejects a record containing a true grant as unreadable and pauses customer access.
+A staged restore or detected mismatch clears grants for explicit review. Reconciliation never adds
+a grant from the record alone. The recovery audit detail includes `changeGrantsCleared`,
+the number of grants removed during that run. A database trigger clears the grant outside
+approved and suspended states, including when an older server revokes access.
+Remove all grants and close open requests before downgrading.
+The down migration refuses otherwise and drops closed request history if allowed to proceed.
+Versions before 0.4.18 do not read the new table.
 
 ## Customer portal modules
 
@@ -165,7 +289,7 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 - PUT requires the original GET result and the complete new selection, for example
   `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
   An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
-  `costs`, `azure-costs`, `prices`). Unknown or unpermitted keys return 400 without changes.
+  `costs`, `azure-costs`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
   Under a row lock the API checks active status again (403 for suspension), then compares the
   original keys and switches with current settings. A difference returns 409 and changes nothing.
   Reload the page before editing again. Success returns the updated GET representation.
@@ -179,7 +303,7 @@ Partner administrators change `allowedModules` through
 `PATCH /api/admin/customers/{customerId}/modules`. Optional `originalAllowedModules` guards
 against stale edits. A different set under the row lock returns 409 without changing access. Portal choices leave
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
-People still receive decision emails for requests they submitted.
+People still receive decision emails for commerce requests they submitted. Microsoft 365 change requests send no mail.
 
 ## Provider error handling
 
@@ -270,7 +394,7 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/picker` | Same roles. Up to 50 choices (`id`, `name`, `tenantId`, `status`) ordered by name then ID in `{ items, total, counts, nextCursor }`. Optional literal `search` by name or tenant ID (256 characters), `mode` (picker, or commands for words in the name), `cursor`. Invalid or repeated parameters and mismatched cursors return 400. |
 | GET | `/api/v1/admin/customers/directory` | Exact `Partner.Admin`. All compact choices for certificate scopes and customer sign-in settings. |
 | GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
-| GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name and oldest pending access request time, or 404. |
+| GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name, oldest pending access request time and optional `signInUnavailable`, or 404. |
 | GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
@@ -323,7 +447,7 @@ Both pages read local audit history. These GET requests neither write events nor
 | Query parameter | Meaning |
 | --- | --- |
 | `customerId` | Partner route only. A local customer UUID |
-| `area` | `customers`, `users`, `devices`, `licenses`, `settings` or `other` |
+| `area` | `customers`, `users`, `devices`, `licenses`, `billing`, `requests` (Change requests, exact `Partner.Admin` only), `settings` or `other` |
 | `result` | `success`, `failure`, `partial`, `prepared`, `skipped`, `requested` (Started) or `unknown` |
 | `actor` | Case-insensitive part of the visible name, up to 100 characters |
 | `search` | Case-insensitive part of the visible actor or target, up to 100 characters |
@@ -741,7 +865,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 | POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
-| GET | `/api/admin/customers/{customerId}` | Customer summary with the same sync timestamps as the list. A user’s `role` is the latest local record or the empty string when unknown. Entra claims alone grant access |
+| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
 | POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
 
@@ -873,11 +997,41 @@ that leaves at least one seat. Existing license clients with Azure access may st
 `azure_plan_create` or `azure_subscription_create` with the latter requiring
 `targetAzureSubscriptionName`.
 
-For both modules, `approval_required` creates a `pending_approval` request.
+For immediate requests in both modules, `approval_required` creates a `pending_approval` request.
 `self_service` creates an `approved` request and identifies the customer setting
 as the approver. `view_only` blocks creation for everyone (403) and leaves existing
 requests open to decisions and withdrawal. Waiting includes `pending_approval`,
 `draft`, `pending_confirmation` and `blocked_provider_writes_disabled`.
+
+**License changes at renewal**
+
+Subscription summaries include `renewalRequest` with `possible`, nullable `date` (YYYY-MM-DD)
+and nullable `reason` explaining an unavailable choice. The renewal date is the day after the
+inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
+seat subscription with automatic renewal on, a product, SKU and availability in the offer ID,
+license billing, a known commitment start and end, a future renewal date and a successful
+license sync within 48 hours. The last stored end alone cannot confirm a term.
+
+For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
+`atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
+an immediate request. An open request on that subscription prevents a renewal request.
+An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
+increases at renewal and unsupported actions return 400.
+
+The stored statuses `renewal_pending` and `renewal_approved` count under waiting and approved
+in Orders. Approval moves the former to the latter. Self-service starts approved.
+Request summaries add nullable `renewal` with `date`, original `seats`, `state` and nullable
+plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon` (one to
+seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
+review. Refresh before approving or completing an unconfirmed request. A changed term,
+seat count, automatic renewal switched off, inactive or missing subscription or passed
+date requires review even if inventory later matches. For a cancellation, automatic renewal
+switched off is the expected result and needs no review. A partner administrator can reject
+or withdraw a request in review, or complete it with a note. Approval is unavailable.
+Completion records manual scheduling in Partner Center and returns `executed` with state
+`completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
+No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
+key, includes it automatically when exporting renewals and preserves their stored statuses.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters.
@@ -903,6 +1057,7 @@ mismatched request/customer pair 404.
 Summaries add `decidedAt`, `decidedByDisplayName`, `decisionNote` for the latest
 decision, `productTitle`, `termDuration`, `billingPlan`, `azureSubscription` and
 the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
+`canDecide` means that rejecting is possible. A renewal in state `needs_review` or `unconfirmed` cannot be approved.
 Customer users see partner staff as “Your partner” with no employee email.
 Rejection reasons are separate from `failureReason`.
 
@@ -1094,7 +1249,7 @@ Microsoft identifies [Azure plans](https://learn.microsoft.com/en-us/partner-cen
 by `productType.id` and `productType.subType.id` both equal to `Azure`.
 Stored snapshots are checked to account for older syncs. Rows without a snapshot
 use `is_azure_plan`, excluding legacy `MS-AZR-0145P`. Deleted and `not_returned`
-rows are omitted. For each current plan, the integration app reads
+rows are omitted. For each current plan, STYRIMP - Partner Center reads
 [Azure entitlements](https://learn.microsoft.com/en-us/partner-center/developer/get-a-list-of-azure-entitlements-for-subscription)
 with GET only. Opening either page never triggers a sync or submits a request.
 
@@ -1184,7 +1339,27 @@ There is no endpoint that returns a secret value, prefix, suffix or token.
 
 Overrides use source `override` and UTC `expiresAt`/`changedAt`. `expiresSoon`
 is true at or within 30 days before expiry; `expired` is true at or after expiry.
-Environment expiry is unknown. Rotation is disabled when both runtime settings
+An installation secret uses the expiry recorded for that exact credential, otherwise its optional installation date.
+When the secret changes, the API falls back to the corresponding `_EXPIRY` setting.
+A missing or invalid setting yields null. A damaged reminder entry yields an unknown date
+without affecting credential use. A date by itself never proves acceptance.
+Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
+It is null without evidence, including after restart. GET never contacts Microsoft.
+
+Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
+`inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
+and `customer` (last customer organisation sign-in). The console shows this session’s actual
+STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
+The API returns stored access times even if they predate a change. The console hides
+times older than `changedAt` after replacement, a Customer Portal app switch or a
+return to installation values. Removing an override in the console or via SSH
+(including clear-all) records the return time in the encrypted file. Correcting a
+date preserves this time. An installation credential without a recorded return
+has null `changedAt`. Manual environment edits do not record a switch time, and
+an older writer or damaged activation entry can lose it. In these cases the last
+access shown may belong to a previous credential.
+
+Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
 The staff and integration entries include non-secret `tenantId` and `clientId` from their existing
@@ -1195,14 +1370,26 @@ does not change them. The example IDs above are synthetic.
 The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
 home tenant and the current customer client ID (null when absent). Every entry includes
 `revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-The top-level revision still applies to the two original keys. The customer app uses a
+With encrypted storage enabled, the opaque UUID covers both the file and its
+installation credentials. After an installation credential changes, reload before
+checking, replacing, editing expiry or removing an override. A stale request returns
+409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
 separate encrypted file and revision. If a file is unreadable, its entries are unavailable
 until recovery. The other file remains usable.
+
+### POST /api/v1/admin/client-secrets/{key}/check
+
+Send only `expectedRevision` as JSON (4 KiB maximum). With encrypted storage enabled,
+the API checks the active secret with Microsoft using the replacement validator.
+Success returns metadata with the same revision. The check never publishes a file.
+The audit records `client_secret.checked` or `client_secret.validation_failed`.
+A stale revision returns 409. Each API process permits one attempt per app per minute.
+Further attempts return 429 with `Retry-After`. Other errors match replacement.
 
 ### PUT /api/v1/admin/client-secrets/{key}
 
 `key` must be `AZURE_AD_CLIENT_SECRET`, `PARTNER_CENTER_CLIENT_SECRET` or `CUSTOMER_PORTAL_CLIENT_SECRET`.
-Only the customer app requires `clientId`, a non-empty GUID distinct from both other IDs.
+Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs.
 The API validates that pair in the partner home tenant with the Graph `.default` scope.
 JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
 (future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
@@ -1223,25 +1410,25 @@ No raw provider reply is returned.
 
 ### Correct expiry or return to an installation secret
 
-For a saved override, use the same exact role, same-origin console proxy and key.
+Use the same exact role, same-origin console proxy and key.
 Each POST accepts up to 4 KiB of JSON. Unknown, missing and duplicate fields
 are refused. Success returns the same metadata as GET with a fresh revision.
 
 - `POST /api/v1/admin/client-secrets/{key}/expiry` takes `expectedRevision`
-  and a future `expiresAt`. It changes only the recorded expiry, preserving
+  and `expiresAt`. A saved override requires a future date. Installation secrets also accept a past date to report expiry. It changes only the recorded expiry, preserving
   the value and replacement time. The console converts DD.MM.YYYY to the last
   millisecond of that day in Vienna, including daylight saving changes.
 - `POST /api/v1/admin/client-secrets/{key}/installation` takes only
   `expectedRevision`. It validates the installation value using the same token
   acquisition as a replacement before removing that override. A missing or
-  rejected credential leaves the current revision intact. For the customer app only, when
+  rejected credential leaves the current revision intact. For STYRIMP - Customer Portal only, when
   `installationAvailable` is false, this action removes the app and disables customer
-  organisation sign-in. Approvals and roles remain stored. An `unreadable` customer app
+  organisation sign-in. Approvals and roles remain stored. An `unreadable` STYRIMP - Customer Portal registration
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
 Both use the same encrypted journal, actor and audit phases as replacement.
-A stale revision or missing override returns 409. SSH recovery remains separate.
+A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`
 field. AADSTS7000215 explains that admins must paste the secret **Value**, not
@@ -1265,11 +1452,12 @@ true for recorded evidence, false for an open step and null when its source coul
 | `synced` | At least one customer has a successful sync for each permitted inventory. Devices use the device sync and Licenses and Azure share the subscription sync |
 | `prices` | An active price list with rows |
 | `backup` | The host lists at least one verified backup, whatever its age |
-| `configured` | The installation has a customer app |
-| `signIn` | The customer app is configured and sign-in is enabled for an active customer |
+| `configured` | STYRIMP - Customer Portal is configured |
+| `missingExpiry` | True if any known configured app lacks an expiry date. Otherwise null if any store is unreadable or the check fails, false if all dates are accounted for. |
+| `signIn` | STYRIMP - Customer Portal is configured and sign-in is enabled for an active customer |
 | `approved` | At least one approved customer identity |
 
-The checklist closes when `connected`, `customer`, `synced` and `backup` are true.
+The checklist closes when `connected`, `customer`, `synced` and `backup` are true and no expiry date is known to be missing.
 Sign-in settings describe configuration only. Access holds and role checks still apply.
 
 ## Customer access recovery
@@ -1314,6 +1502,9 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
 
 - `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
+- `licenses.renewals` is null for customer users. For partner administrators it contains `dueSoon`, `due`, `needsReview`,
+  `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
+  awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
@@ -1779,6 +1970,8 @@ your computer. On the next round pass that time minus five minutes. A change can
 shortly after its recorded time, so expect an `id` again and compare it with what you have.
 Read the lists once a day without `since`. A request you know that is missing from the
 complete list was deleted.
+A request for the next renewal has a `renewalDate` and the open statuses `renewal_pending` and
+`renewal_approved`. New statuses can be added, so treat an unknown one as open.
 
 | Path | Permission | Response or list item fields |
 | --- | --- | --- |
@@ -1786,7 +1979,7 @@ complete list was deleted.
 | `/customers` | `customers:read` or any other customer read | `id`, `name`, `status`, `modules` |
 | `/customers/{customerId}/devices` | `devices:read` | `id` (Partner Center device ID), `serialNumber`, `manufacturer`, `model`, `productKeyPresent`, `hardwareHashPresent`, `deviceGroupId`, `deviceGroupName`, `uploadedBy`, `uploadedDate`, `policyId`, `profileId`, `snapshotSyncedAt` |
 | `/customers/{customerId}/subscriptions` | `subscriptions:read` | `id`, `partnerCenterSubscriptionId`, `friendlyName`, `skuId`, `skuPartNumber`, `quantity`, `status`, `isAzurePlan`, `termDuration`, `billingCycle`, `autoRenewEnabled`, `commitmentEndAt`, `lastSeenAt` |
-| `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
+| `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `renewalDate`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
 | `/customers/{customerId}/billing-estimate` | `billing:read` | Subscription `id`, `billingCycle`, estimated selling `unitPrice` and `total` (null if unavailable), `currency` |
 | `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result` |
 | `/platform` | `platform:read` | `installedVersion` and `availableVersion` (null when unknown), independent of customer scope |

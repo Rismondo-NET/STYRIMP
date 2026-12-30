@@ -17,6 +17,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     private static readonly byte[] AssociatedData = Encoding.UTF8.GetBytes("skye-client-secrets:v1");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly byte[]? _key;
+    private readonly byte[]? _bindingKey;
     private readonly string? _root;
     private readonly IConfiguration _configuration;
     private readonly SemaphoreSlim _processLock = new(1, 1);
@@ -38,6 +39,8 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
                 throw new FormatException();
             }
             _key = SecretEnvelope.DecodeKey(key);
+            _bindingKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, _key, 32,
+                info: Encoding.UTF8.GetBytes("styrimp:client-secret-bindings:v1"));
             _root = Path.GetFullPath(root);
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException or NotSupportedException)
@@ -82,9 +85,11 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 
     internal Guid? InstallationId => InstallationApp().Id;
 
+    public Guid? ReadCustomerId() => Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId;
+
     public Guid? CustomerId()
     {
-        try { return Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId; }
+        try { return ReadCustomerId(); }
         catch (ClientSecretException) { return null; }
     }
 
@@ -113,21 +118,99 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         return payload;
     }
 
+    // Accessed under the writer lease. Checks are evidence for this process only.
+    private readonly Dictionary<string, DateTimeOffset> _attempts = new();
+    private readonly Dictionary<string, (byte[] Binding, DateTimeOffset At)> _accepted = new();
+
+    internal void BeginCheck(string key)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (_attempts.TryGetValue(key, out var last) && now < last.AddMinutes(1))
+            throw new ClientSecretException("CREDENTIAL_CHECK_LIMIT", "Wait one minute before checking this app again.", 429)
+                { RetryAfter = "60" };
+        _attempts[key] = now;
+        _accepted.Remove(key);
+    }
+
+    private byte[] Binding(string purpose, string key, string value, Guid? id) =>
+        HMACSHA256.HashData(_bindingKey!, Encoding.UTF8.GetBytes($"styrimp:{purpose}:v1\0{key}\0{id}\0{value}"));
+
+    internal void Accepted(string key, string value, Guid? id) =>
+        _accepted[key] = (Binding("accepted", key, value, id), DateTimeOffset.UtcNow);
+
+    internal InstallationExpiry RecordDate(string key, DateTimeOffset expiry)
+    {
+        var value = EnvironmentValue(key);
+        if (string.IsNullOrWhiteSpace(value))
+            throw new ClientSecretException("CREDENTIAL_NOT_CONFIGURED", "Configure the app before recording an expiry date.", 400);
+        return new()
+        {
+            Binding = Binding("installation-expiry", key, value, key == ClientSecretKeys.Customer ? InstallationId : null),
+            ExpiresAt = expiry.ToUniversalTime()
+        };
+    }
+
+    private DateTimeOffset? InstallationDate(ClientSecretPayload payload, string key, string value)
+    {
+        if (payload.InstallationDates.TryGetValue(key, out var saved))
+        {
+            if (saved.Binding.Length != 32 || saved.ExpiresAt == default || saved.ExpiresAt.Offset != TimeSpan.Zero)
+                return null;
+            if (CryptographicOperations.FixedTimeEquals(saved.Binding,
+                    Binding("installation-expiry", key, value, key == ClientSecretKeys.Customer ? InstallationId : null)))
+                return saved.ExpiresAt;
+        }
+        if (!DateOnly.TryParseExact(_configuration[key + "_EXPIRY"], "dd.MM.yyyy",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)
+            || day.Year < 2) return null;
+        var end = day.ToDateTime(new TimeOnly(23, 59, 59, 999));
+        return TimeZoneInfo.ConvertTimeToUtc(end, TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
+    }
+
+    // The journal and audit keep their random file revision. Only the opaque edit token
+    // also covers the installation values that could become active on this write.
+    public Guid EditRevision(ClientSecretPayload payload, bool customer, bool unreadable = false)
+    {
+        if (!Enabled) return payload.Revision;
+        using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, _bindingKey!);
+        mac.AppendData("styrimp:edit-revision:v1"u8);
+        mac.AppendData(payload.Revision.ToByteArray());
+        mac.AppendData([unreadable ? (byte)1 : (byte)0]);
+        foreach (var key in customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff)
+        {
+            var id = key switch
+            {
+                ClientSecretKeys.Customer => InstallationId?.ToString(),
+                ClientSecretKeys.AzureAd => _configuration["AzureAd:ClientId"] ?? _configuration["AZURE_AD_CLIENT_ID"],
+                _ => _configuration["PartnerCenter:ClientId"] ?? _configuration["PARTNER_CENTER_CLIENT_ID"]
+            };
+            mac.AppendData(Binding("edit-id", key, id ?? "", null));
+            mac.AppendData(Binding("edit-secret", key, EnvironmentValue(key) ?? "", null));
+        }
+        return new Guid(mac.GetHashAndReset().AsSpan(0, 16));
+    }
+
     public ClientSecretsMetadata Metadata(ClientSecretPayload payload, DateTimeOffset now, bool customer = false, bool unreadable = false)
     {
-        return new ClientSecretsMetadata(payload.Revision, Enabled, (customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff).Select(key =>
+        var revision = EditRevision(payload, customer, unreadable);
+        return new ClientSecretsMetadata(revision, Enabled, (customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff).Select(key =>
         {
             payload.Credentials.TryGetValue(key, out var replacement);
-            var expiry = replacement?.ExpiresAt;
-            var installed = !string.IsNullOrWhiteSpace(EnvironmentValue(key));
+            var installation = EnvironmentValue(key);
+            var installed = !string.IsNullOrWhiteSpace(installation);
+            var expiry = replacement?.ExpiresAt ?? (installed && !unreadable ? InstallationDate(payload, key, installation!) : null);
+            var active = replacement?.Value ?? installation;
+            var id = customer ? replacement?.ClientId ?? InstallationId : null;
+            DateTimeOffset? checkedAt = !unreadable && active != null && _accepted.TryGetValue(key, out var check) &&
+                CryptographicOperations.FixedTimeEquals(check.Binding, Binding("accepted", key, active, id)) ? check.At : null;
             return new ClientSecretMetadata(key,
                 !unreadable && (replacement is not null || installed),
                 replacement is null ? "environment" : "override",
-                expiry, replacement?.ChangedAt,
+                expiry, replacement?.ChangedAt ?? (installed ? payload.ActivationTime(key) : null),
                 expiry is not null && expiry <= now.AddDays(30),
                 expiry is not null && expiry <= now,
                 customer && !unreadable ? replacement?.ClientId ?? InstallationId : null,
-                payload.Revision, installed, unreadable);
+                revision, installed, unreadable, checkedAt);
         }).ToArray());
     }
 

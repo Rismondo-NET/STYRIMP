@@ -76,7 +76,7 @@ export default async function CustomerLicensesRoute({ searchParams }: PageProps)
       active="licenses"
       me={me}
       licensesEnabled={access.licensesEnabled}
-      azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled}
+      azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} changesEnabled={access.changesEnabled}
       autopilotEnabled={access.autopilotEnabled}
       title={inRole ? undefined : "Licenses"}
     >

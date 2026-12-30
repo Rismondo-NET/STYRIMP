@@ -21,6 +21,7 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
   const key = path + "?" + query
   const [result, setResult] = useState<{ key: string; page: P }>()
   const [failure, setFailure] = useState<{ key: string; append: boolean; message?: string }>()
+  const [denied, setDenied] = useState(false)
   const [loading, setLoading] = useState(true)
   const pending = useRef<AbortController | null>(null)
   const current = useRef<P | undefined>(undefined)
@@ -55,6 +56,12 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
           continue
         }
         if (!response.ok) {
+          if (!controller.signal.aborted && (response.status === 401 || response.status === 403)) {
+            current.current = undefined
+            setResult(undefined)
+            setDenied(true)
+            append = false
+          }
           message = (await response.json().catch(() => null))?.message
           throw new Error()
         }
@@ -67,6 +74,7 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
       }
       const page = { ...start!, total: data.total, counts: data.counts, nextCursor: data.nextCursor, items: Array.from(rows.values()) }
       current.current = page
+      setDenied(false)
       setResult({ key, page })
     } catch {
       if (!controller.signal.aborted) setFailure({ key, append, message })
@@ -107,6 +115,7 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
   }, [read])
   const failed = failure?.key === key ? failure : undefined
   return {
+    denied,
     /** Undefined until the first page of this query has arrived. */
     page: result?.key === key ? result.page : undefined,
     loading: loading || (result?.key !== key && !failed),

@@ -30,7 +30,7 @@ public static class LicenseRequestPolicy
     private const int MaxNoteLength = 2000;
 
     public static readonly IReadOnlyList<string> WaitingStates =
-        ["pending_approval", "blocked_provider_writes_disabled", "pending_confirmation", "draft"];
+        ["renewal_pending", "pending_approval", "blocked_provider_writes_disabled", "pending_confirmation", "draft"];
 
     public static string InitialStatus(string mode) => mode switch
     {
@@ -71,11 +71,15 @@ public static class LicenseRequestPolicy
     public static bool CanChange(LicenseCommerceAction request, AuthenticatedUserContext actor, string decision)
     {
         var waiting = WaitingStates.Contains(request.Status);
+        var approved = request.Status is "approved" or "renewal_approved";
+        // A list may show a difference before the hourly run stores it.
+        var review = request.RenewalReviewReason != null && (waiting || approved);
         return decision switch
         {
-            "approve" or "reject" => waiting && IsAdmin(actor),
-            "complete" => request.Status == "approved" && IsAdmin(actor),
-            "cancel" => (waiting && CanWithdraw(request, actor)) || (request.Status == "approved" && IsAdmin(actor)),
+            "approve" => waiting && !review && IsAdmin(actor),
+            "reject" => (waiting || review) && IsAdmin(actor),
+            "complete" => (approved || review) && IsAdmin(actor),
+            "cancel" => (waiting && CanWithdraw(request, actor)) || (approved && IsAdmin(actor)),
             "delete" => (waiting || request.Status is "rejected" or "cancelled") && IsAdmin(actor),
             _ => false
         };
@@ -89,7 +93,7 @@ public static class LicenseRequestPolicy
 
         var next = decision switch
         {
-            "approve" => "approved",
+            "approve" => request.Status == "renewal_pending" ? "renewal_approved" : "approved",
             "reject" => "rejected",
             "complete" => "executed",
             "cancel" => "cancelled",
@@ -97,6 +101,8 @@ public static class LicenseRequestPolicy
             _ => throw new LicenseRequestRejectedException("Choose a valid request decision.")
         };
         if (!CanChange(request, actor, decision)) throw new RequestConflictException(request.Status);
+        if (decision == "complete" && request.RenewalReviewAt != null && string.IsNullOrWhiteSpace(note))
+            throw new LicenseRequestRejectedException("Enter a note confirming what you scheduled in Partner Center.");
         if (decision == "reject" && string.IsNullOrWhiteSpace(note))
             throw new LicenseRequestRejectedException("Enter a reason for rejecting this request.");
         if (note?.Length > 500)
@@ -134,6 +140,8 @@ public static class LicenseRequestPolicy
 
         return new CreateLicenseCommerceActionInput
         {
+            AtRenewal = input.AtRenewal,
+            RenewalDate = input.RenewalDate,
             ActionType = actionType,
             PartnerCenterSubscriptionId = SubscriptionActionTypes.Contains(actionType) ? TrimToNull(input.PartnerCenterSubscriptionId) : null,
             RequestedQuantity = usesQuantity ? input.RequestedQuantity : null,

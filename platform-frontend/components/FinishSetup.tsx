@@ -14,12 +14,13 @@ export default function FinishSetup({ setup, scope, customers, hasCustomers = cu
   const active = customers.filter(c => c.status === "active")
   const target = active.find(c => c.id === scope.customerId) ?? (active.length === 1 ? active[0] : undefined)
   const sync = target ? buildLinks({ ...scope, customerId: target.id }).customer + "#sync" : links.customers
-  const app = setup.configured ? undefined : "Configure the customer app first."
+  const app = setup.configured ? undefined : "Configure STYRIMP - Customer Portal first."
   const add = links.customers + "?add=1"
   const steps = [
     { label: "Connect Partner Center", done: setup.connected, href: add, action: "Find customers", note: "Read the customer list from Partner Center." },
     { label: "Add your first customer", done: setup.customer, href: add, action: "Add customer" },
     { label: "Sync permitted services", done: setup.synced, href: sync, action: target ? "Open sync" : "Choose customer", note: target?.name, blocked: !hasCustomers && setup.customer === false ? "Add a customer first." : undefined },
+    ...(setup.missingExpiry ? [{ label: "Record the expiry date", done: false, href: links.clientSecrets, action: "Open app registrations", note: "Add missing dates to get reminders 30 days before expiry." }] : []),
     { label: "Check prices", done: setup.prices, href: links.priceLists, action: "Review price lists", note: "Optional. Only needed for price estimates." },
     { label: "Back up the workspace", done: setup.backup, href: links.backups, action: "Open backups", note: "Run one backup and let it finish verification." },
     { label: "Enable customer sign-in", done: setup.signIn, href: links.customerSignIn, action: setup.configured ? "Configure sign-in" : "Set up customer app", note: "Optional. Partner staff can work without customer access." },

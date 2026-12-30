@@ -10,6 +10,7 @@ export type ClientSecretStatus = {
   configured: boolean
   source: "environment" | "override"
   expiresAt: string | null
+  checkedAt?: string | null
   changedAt: string | null
   expiresSoon: boolean
   expired: boolean
@@ -17,12 +18,13 @@ export type ClientSecretStatus = {
 
 export type ClientSecretsResponse = {
   revision: string
+  access?: { inventory: string | null; costs: string | null; customer: string | null } | null
   rotationEnabled: boolean
   credentials: ClientSecretStatus[]
 }
 
 export const CLIENT_SECRET_LABELS: Record<ClientSecretKey, string> = {
-  AZURE_AD_CLIENT_SECRET: "Entra sign-in and Microsoft Graph",
-  CUSTOMER_PORTAL_CLIENT_SECRET: "Customer sign-in app",
-  PARTNER_CENTER_CLIENT_SECRET: "Partner Center",
+  AZURE_AD_CLIENT_SECRET: "STYRIMP - MSP",
+  CUSTOMER_PORTAL_CLIENT_SECRET: "STYRIMP - Customer Portal",
+  PARTNER_CENTER_CLIENT_SECRET: "STYRIMP - Partner Center",
 }

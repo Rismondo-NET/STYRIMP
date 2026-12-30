@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -76,6 +78,100 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         var added = (await host.AddCustomerAsync()).Customer;
         Assert.True(await Run("open", Guid.Parse(added.TenantId)));
         Assert.False(await Held());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Foreign_record_clears_grants_even_when_a_staff_edit_detects_it_first(bool staffFirst)
+    {
+        await using var other = new DatabaseFactory();
+        await other.InitializeAsync();
+        await other.AddCustomerAsync();
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            return true;
+        });
+        File.Copy(Path.Combine(other.AccessDirectory, "current.json"), FileName, true);
+        if (staffFirst) await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
+        else Assert.True(await Held());
+        Assert.True(await Run("startup"));
+        await AssertClearedGrantAudit();
+        Assert.True(await Run("open", Guid.Parse(c.TenantId)));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
+    private async Task AssertClearedGrantAudit()
+    {
+        var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "access.paused")
+            .OrderByDescending(e => e.CreatedAt).Select(e => e.Detail).FirstAsync(Token));
+        using var json = System.Text.Json.JsonDocument.Parse(detail!);
+        Assert.Equal(1, json.RootElement.GetProperty("changeGrantsCleared").GetInt32());
+    }
+
+    [Fact]
+    public async Task Reconciliation_intersects_grants_and_treats_an_absent_flag_as_denial()
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            return true;
+        });
+        var copy = await File.ReadAllBytesAsync(FileName, Token);
+        Assert.True(await Run("pause"));
+        Assert.True(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), Token));
+        Assert.True(await Run("use-record", copy: new MemoryStream(copy)));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        Assert.True(await Run("open"));
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
+        Assert.True(await Run("pause"));
+        await AssertClearedGrantAudit();
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_old_backup_cannot_restore_a_removed_extra_grant(bool staged)
+    {
+        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var tenant = Guid.Parse(customer.TenantId);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(tenant, Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(customer.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Admin", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            Assert.Contains("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
+            await db.Entry(person).ReloadAsync(Token);
+            Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Approved, IdentityChange.ChangeRole,
+                "Customer.Admin", token: Token, expectedRevision: CustomerIdentityService.DecisionRevision(person.DecidedAt, person.MayRequestChanges), mayRequestChanges: false));
+            Assert.DoesNotContain("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
+            // Simulate restoring the older database while keeping the current external record.
+            await db.CustomerIdentities.Where(i => i.Id == person.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token);
+            return await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token);
+        });
+        if (staged) Assert.True(await Run("stage"));
+        else Assert.True(await Held());
+        await AssertClearedGrantAudit();
+        if (staged) Assert.True(await Run("startup"));
+        Assert.True(await Run("open"));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == customer.Id && i.MayRequestChanges, Token)));
     }
 
     [Fact]
@@ -351,5 +447,9 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             Assert.True(await db.CustomerIdentities.AnyAsync(i => i.Status == IdentityState.Rejected, Token));
             return true;
         });
+        using var admin = await host.AddPartnerAsync();
+        var summary = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/customer-sign-in", Token);
+        var restored = summary.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == customer.Id);
+        Assert.Equal(JsonValueKind.Null, restored.GetProperty("lastRequestSeen").ValueKind);
     }
 }

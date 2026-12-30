@@ -19,8 +19,8 @@ public sealed partial class LicenseCommerceService
             .Where(s => s.CustomerId == customerId);
 
     public async Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, CancellationToken token) =>
-        (await Subscriptions(customerId, azure).Where(s => ids.Contains(s.PartnerCenterSubscriptionId)).ToArrayAsync(token))
-            .Select(SubscriptionSummary).ToArray();
+        await SubscriptionSummariesAsync(customerId, await Subscriptions(customerId, azure)
+            .Where(s => ids.Contains(s.PartnerCenterSubscriptionId)).ToArrayAsync(token), token);
 
     public async Task<SubscriptionOwnership> SubscriptionOwnershipAsync(Guid customerId, bool azure, CancellationToken token)
     {
@@ -117,9 +117,10 @@ public sealed partial class LicenseCommerceService
             .ThenBy(r => r.Id).Take(PageSize + 1).ToListAsync(token);
         var pageIds = keys.Take(PageSize).Select(k => k.Id).ToArray();
         var rows = await visible.Where(s => pageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, token);
+        var items = await SubscriptionSummariesAsync(filter.CustomerId, pageIds.Select(id => rows[id]), token);
         await tx.CommitAsync(token);
         var last = keys.Count > PageSize ? keys[PageSize - 1] : null;
-        return new(pageIds.Select(id => SubscriptionSummary(rows[id])).ToArray(), counts, current,
+        return new(items, counts, current,
             last == null ? null : new(last.Id, last.Value ?? "", last.Value == null));
     }
 }

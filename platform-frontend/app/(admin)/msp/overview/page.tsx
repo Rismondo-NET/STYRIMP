@@ -3,7 +3,7 @@ import { OverviewAttention } from "@/components/AttentionList"
 import { recoveryAttention } from "@/lib/overview-attention"
 import { buildLinks } from "@/lib/navigation"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
-import type { SignInCustomer } from "@/lib/access-requests"
+import type { CustomerAccessSummary } from "@/lib/access-requests"
 import PartnerOverview from "@/components/PartnerOverview"
 import { everyCustomer } from "@/lib/customer-selection"
 import type { CustomerFigures, Setup, StoredOverview } from "@/lib/partner-overview"
@@ -54,7 +54,7 @@ export default async function PartnerOverviewPage({ searchParams }: PageProps) {
   const [data, updates, access] = await Promise.all([
     loadOverview({ audience: "partner", customerId: customer.id, licensesEnabled, azureEnabled, viewLicenses: admin }),
     admin ? loadOptionalJson<UpdateStatus>("/api/v1/admin/updates") : null,
-    admin ? loadOptionalJson<Pick<SignInCustomer, "id" | "name" | "oldestPendingAt">>(`/api/v1/admin/customers/${customer.id}/pending-access`) : null,
+    admin ? loadOptionalJson<CustomerAccessSummary>(`/api/v1/admin/customers/${customer.id}/pending-access`) : null,
   ])
 
   return <OverviewView variant="admin" accessPaused={accessPaused} setup={setup?.data} partnerCustomer={customer} updatesUnavailable={updates?.data === null} access={access?.data} updateVersion={announcedVersion(updates?.data)} me={me} customerId={customer.id} customers={customers}

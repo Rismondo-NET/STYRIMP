@@ -1,3 +1,4 @@
+import { DrawerAccess } from "./access/CustomerAccess"
 import { useState } from "react"
 import { OverlayGuard } from "@/components/ui/overlay-guard"
 import { Building2 } from "lucide-react"
@@ -18,6 +19,7 @@ export type Customer = Omit<CustomerSummary, "autopilotPartnerCenterSyncEligible
 type Page = ServerPage<Customer> & { customerCount: number }
 
 type Props = {
+  request: typeof fetch
   userId: string
   list: ReturnType<typeof useCustomerPages>
   access: Record<string, string[]>
@@ -47,12 +49,13 @@ export function useCustomerPages(request: typeof fetch) {
     direction: sort.descending ? "desc" : "asc" })
   const server = useServerPages<Customer, Page>("/api/v1/admin/customers/page", query.toString(), request)
   const [last, setLast] = useState<Page>()
+  if (server.denied && last) setLast(undefined)
   if (server.page && server.page !== last) setLast(server.page)
   return { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule,
     sort, setSort, server, customerCount: last?.customerCount, counts: last?.counts ?? {} }
 }
 
-export default function CustomerInventory({ userId, list, access, address, changes, toggleBilling }: Props) {
+export default function CustomerInventory({ request, userId, list, access, address, changes, toggleBilling }: Props) {
   const { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule, sort, setSort, server, counts } = list
   const options = Object.fromEntries(Object.keys(counts).filter(Boolean).map(key => [key, key.charAt(0).toUpperCase() + key.slice(1)]))
   const open = (row: Customer) => <a className="summary-link" href={address(row.id)} aria-label={`Open customer ${row.name}`}>Open customer</a>
@@ -76,7 +79,7 @@ export default function CustomerInventory({ userId, list, access, address, chang
     { key: "tenant", label: "Tenant ID", width: 260, min: 140, max: 460, text: row => row.tenantId },
   ]
   return <InventoryTable noun="customers" label="Customers" storageKey={`styrimp:inventory:customers:${userId}`}
-    rows={server.page?.items ?? []} retainDetail total={server.page?.total ?? 0}
+    rows={server.page?.items ?? []} retainDetail={!server.denied} total={server.page?.total ?? 0}
     server={{ ...server, nextCursor: server.page?.nextCursor ?? null }}
     order={{ sort, change: next => setSort(next ?? initialSort) }} columns={columns} defaults={defaults}
     category={{ initial: "", value: view, counts, options: { "": "All", ...options }, label: "Customer status", change: setView }}
@@ -95,6 +98,7 @@ export default function CustomerInventory({ userId, list, access, address, chang
       // Billing access saves with each switch, so there is nothing to lose once the save has finished.
       return <>
       <OverlayGuard busy={changes[row.id] === "saving"} dirty={false} />
+      <DrawerAccess id={row.id} request={request} />
       {columns.slice(1).filter(column => column.key !== "open").map(column => <div key={column.key}><span>{column.label}</span>{column.text(row)}
         {column.key === "tenant" && <CopyValue label="Tenant ID" value={row.tenantId} />}
       </div>)}

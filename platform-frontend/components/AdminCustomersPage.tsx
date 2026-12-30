@@ -79,7 +79,7 @@ export default function AdminCustomersPage({ userId, customerId, request = fetch
       <Button variant="outline" onClick={server.retry}>Retry loading</Button>
     </div> : null}
 
-    {!customersUnavailable && customerCount !== 0 ? <CustomerInventory key={JSON.stringify([userId, customerId])} userId={userId} list={list}
+    {!customersUnavailable && customerCount !== 0 ? <CustomerInventory request={request} key={JSON.stringify([userId, customerId])} userId={userId} list={list}
       access={access} address={address} changes={changes} toggleBilling={toggleBilling} />
       : customersUnavailable ? null : <div className="empty-panel" role="status">No customers yet. Add a customer tenant to manage portal access, prices and devices.</div>}
 

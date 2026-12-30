@@ -14,7 +14,7 @@ export function roleTitle(role: string | null) {
 export const statusTitle = (status: string) => status === "active" ? "Active" : status === "suspended" ? "Suspended" : status
 
 type Account = { id: string; displayName: string | null; email: string | null }
-type Person = Account & { tenantId: string; objectId: string; status: string; role: string | null; guestBlocked: boolean; guestKey: string | null; guestHomeTenant: string | null; userId: string | null }
+type Person = Account & { mayRequestChanges?: boolean; tenantId: string; objectId: string; status: string; role: string | null; guestBlocked: boolean; guestKey: string | null; guestHomeTenant: string | null; userId: string | null }
 type Guest = Account & { entraOid: string; homeTenantId: string; suspendedAt?: string | null }
 export type RecoveryCustomer = {
   id: string; name: string; tenantId: string; status: string; portalSignInEnabled: boolean

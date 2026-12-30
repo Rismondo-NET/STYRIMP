@@ -7,7 +7,7 @@ namespace Platform.API.Routes;
 
 internal static class CustomerIdentityRoutes
 {
-    private sealed record Decision(string? ExpectedState, string? Role, Guid? GuestId, string? ExpectedRevision);
+    private sealed record Decision(string? ExpectedState, string? Role, Guid? GuestId, string? ExpectedRevision, bool? MayRequestChanges);
 
     internal static void MapCustomerIdentityRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> message)
     {
@@ -50,10 +50,10 @@ internal static class CustomerIdentityRoutes
         {
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
                 return message(403, "Only partner administrators can review sign-in requests.");
-            return Results.Ok(await db.CustomerIdentities.AsNoTracking().Where(i => i.CustomerId == customerId)
+            return Results.Ok(await SignInAccounts.Identities(db).AsNoTracking().Where(i => i.CustomerId == customerId)
                 .OrderByDescending(i => i.RequestedAt).Select(i => new
                 {
-                    i.Id, i.UserId, i.ObjectId, i.DisplayName, i.Email, status = i.Status.ToString(), i.Role,
+                    i.Id, i.UserId, i.ObjectId, i.DisplayName, i.Email, status = i.Status.ToString(), i.Role, i.MayRequestChanges, revision = CustomerIdentityService.DecisionRevision(i.DecidedAt, i.MayRequestChanges),
                     i.RequestedAt, i.LastSignInAt, i.DecidedAt, i.GuestBlocked
                 }).ToListAsync(token));
         });
@@ -78,10 +78,11 @@ internal static class CustomerIdentityRoutes
                 if (!Enum.TryParse<IdentityState>(input.ExpectedState, out var expected) || expected.ToString() != input.ExpectedState ||
                     !Enum.IsDefined(expected) ||
                     (change is IdentityChange.Approve or IdentityChange.ChangeRole ? !IdentityStates.IsAssignable(input.Role) : input.Role != null) ||
+                    input.MayRequestChanges.HasValue && (input.ExpectedRevision == null || change is not (IdentityChange.Approve or IdentityChange.ChangeRole)) ||
                     input.GuestId != null && change != IdentityChange.Approve)
                     return message(400, "Check the current state, role and guest selection and try again.");
                 var service = http.Identities();
-                return await service.ChangeAsync(customerId, identityId, actor.UserId, expected, change, input.Role, input.GuestId, token, input.ExpectedRevision)
+                return await service.ChangeAsync(customerId, identityId, actor.UserId, expected, change, input.Role, input.GuestId, token, input.ExpectedRevision, input.MayRequestChanges)
                     ? Results.NoContent() : service.SuspendedGuestLink
                         ? message(409, "This guest is suspended. Reinstate the guest first or approve without linking a guest.")
                         : message(409, "This change is no longer available. Reload the request and check its status.");

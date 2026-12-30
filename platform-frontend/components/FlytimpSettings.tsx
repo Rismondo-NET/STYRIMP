@@ -60,6 +60,7 @@ export default function FlytimpSettings({ userId, request = fetch, preview = fal
   const rows = page?.items ?? []
   const linked = page?.linked
   const [counts, setCounts] = useState<Record<string, number>>({})
+  if (list.denied && Object.keys(counts).length) setCounts({})
   if (page && counts !== page.counts) setCounts(page.counts)
   const options = { "": "All", ...Object.fromEntries(Object.entries(labels).filter(([key]) => key in counts || key === view)) }
   return <div className="portal-page-stack">

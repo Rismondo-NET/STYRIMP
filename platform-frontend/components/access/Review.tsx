@@ -7,8 +7,9 @@ import { useQuery } from "@tanstack/react-query"
 import { CopyValue } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import { formatDateTime } from "@/lib/datetime"
-import { availableActions, decisions, post, read, roles, type Action, type Guest, type Page, type Person, type SignInSettings } from "@/lib/access-requests"
+import { assignment, availableActions, changeRight, decisions, post, read, roles, type Action, type Guest, type Page, type Person, type SignInSettings } from "@/lib/access-requests"
 import { ReadProblem } from "./CustomerSignIn"
+import ChangeGrant from "./ChangeGrant"
 import styles from "./Access.module.css"
 
 export function roleLabel(person: Person) {
@@ -31,6 +32,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
   const actions = availableActions(person, customer, settings.configured, busy)
   const [chosen, choose] = useState<Action>()
   const [role, setRole] = useState("")
+  const [grant, setGrant] = useState<boolean>()
   const [kind, setKind] = useState("")
   const [guestId, setGuestId] = useState("")
   const [notice, setNotice] = useState("")
@@ -45,13 +47,15 @@ export default function Review({ footer, person, request, settings, refresh, bus
     queryFn: ({ signal }) => read<Guest[]>(request, "/" + person.customerId + "/guests", signal) })
   const guest = guests.data?.find(g => g.id === guestId)
   const needsGuest = approving && !person.userId && kind === "guest"
-  const valid = (!assigning || role && role !== person.role) && (!approving || person.userId || kind) &&
+  const assigned = assigning ? assignment(person, action as "approve" | "change-role", role, grant) : undefined
+  const valid = (!assigned || assigned.valid) && (!approving || person.userId || kind) &&
     (!needsGuest || (guest && !guest.suspendedAt && !guests.isError && !guests.isFetching))
   const previousGuest = person.wasGuest && !person.guestBlocked
   const name = person.displayName || person.email || person.objectId
   function reset() {
     choose(undefined)
     setRole("")
+    setGrant(undefined)
     setKind("")
     setGuestId("")
   }
@@ -62,7 +66,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
     try {
       const result = await post(request, `/api/v1/admin/customers/${person.customerId}/identities/${person.id}/${change}`, {
         expectedState: person.status, expectedRevision: person.revision,
-        role: assigning ? role : undefined, guestId: needsGuest ? guestId : undefined,
+        role: assigned?.role, mayRequestChanges: assigned?.mayRequestChanges, guestId: needsGuest ? guestId : undefined,
       })
       if (result.status === 403) {
         setNotice("Access denied. Sign in again as a partner administrator.")
@@ -89,7 +93,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
   }
   // A chosen action, a role or a guest, and a running save would be lost with the drawer.
   return <section className={styles.review} aria-label="Review access">
-    <OverlayGuard busy={busy} dirty={Boolean(chosen || role || kind || guestId)} />
+    <OverlayGuard busy={busy} dirty={Boolean(chosen || role || kind || guestId || grant !== undefined)} />
     {notice && <p ref={feedback} tabIndex={-1} className="notice-banner notice-banner-info" role="status">{notice}</p>}
     <dl>
       <div><dt>Account name and email supplied by the organisation</dt><dd>{person.displayName || "No name supplied"}</dd><dd>{person.email || "No email supplied"}</dd></div>
@@ -98,11 +102,12 @@ export default function Review({ footer, person, request, settings, refresh, bus
       <div><dt>Requested · Vienna time</dt><dd>{formatDateTime(person.requestedAt)}</dd></div>
       <div><dt>Last sign-in · Vienna time</dt><dd>{formatDateTime(person.lastSignInAt, "Never")}</dd></div>
       <div><dt>Access for {person.customer}</dt><dd>{person.status} · {roleLabel(person)}</dd></div>
+      <div><dt>{changeRight.label}</dt><dd>{person.mayRequestChanges ? "Yes" : "No"}</dd></div>
       <div><dt>Sign-in that controls access</dt><dd>{previousGuest ? "Guest sign-in · Entra roles" : person.userId
         ? "Customer sign-in · partner decision" : "No customer access granted"}</dd>
         {person.guestBlocked && <small>Guest sign-in is blocked.</small>}</div>
     </dl>
-    {!settings.configured && <p>The customer app is missing. Decisions are unavailable.</p>}
+    {!settings.configured && <p>STYRIMP - Customer Portal is missing. Decisions are unavailable.</p>}
     {customer?.paused && <p>Access is paused after a restore.</p>}
     {customer?.status !== "active" && <p>The customer is suspended.</p>}
     {!customer?.enabled && <p>Customer sign-in is off. Approved roles apply when it is turned on.</p>}
@@ -112,10 +117,11 @@ export default function Review({ footer, person, request, settings, refresh, bus
       {action && actions.includes(action) && <>
         {assigning && <fieldset><legend>Choose one role for {person.customer}</legend>
           {Object.entries(roles).map(([key, [title, detail]]) => <label key={key}>
-            <input type="radio" name="role" checked={role === key} disabled={key === person.role} onChange={() => setRole(key)} />
+            <input type="radio" name="role" checked={(role || (action === "change-role" ? person.role : "")) === key} onChange={() => setRole(key)} />
             <span>{title}<small>{detail}</small></span>
           </label>)}
         </fieldset>}
+        {assigned && <ChangeGrant checked={assigned.mayRequestChanges} onChange={setGrant} />}
         {approving && !person.userId && <fieldset><legend>Does this person already sign in as a guest?</legend>
           <label><input type="radio" name="account" checked={kind === "new"} onChange={() => { setKind("new"); setGuestId("") }} />New person</label>
           <label><input type="radio" name="account" checked={kind === "guest"} onChange={() => setKind("guest")} />Existing guest of {person.customer}</label>

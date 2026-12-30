@@ -20,6 +20,7 @@ type PortalShellProps = {
   variant: "customer" | "admin"
   active: NavKey
   me: {
+    accountMethod?: string
     organisationAccount?: boolean
     userId?: string
     displayName?: string | null
@@ -30,6 +31,7 @@ type PortalShellProps = {
   licensesEnabled?: boolean
   azureEnabled?: boolean
   billingEnabled?: boolean
+  changesEnabled?: boolean
   autopilotEnabled?: boolean
   /** Partner pages: the customer that is being worked on, and the ones to switch to. */
   customerId?: string | null
@@ -59,11 +61,11 @@ const roleLabels: Record<string, string> = {
   "Customer.Viewer": "Viewer",
 }
 
-export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, autopilotEnabled, customerId, unavailableId, customers, hasCustomers = Boolean(customers?.length), allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
+export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, changesEnabled, autopilotEnabled, customerId, unavailableId, customers, hasCustomers = Boolean(customers?.length), allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
   const isAdmin = variant === "admin"
   const canManageSecrets = isAdmin && hasPartnerAdminRole(me.roles)
   const commerceMode = (isAdmin ? customers?.find((customer) => customer.id === customerId) : me.customer)?.licensesCommerceMode
-  const input = { variant, roles: me.roles, licensesEnabled, azureEnabled, billingEnabled, autopilotEnabled, commerceMode, customerId, unavailableId, preview }
+  const input = { variant, roles: me.roles, licensesEnabled, azureEnabled, billingEnabled, changesEnabled, autopilotEnabled, commerceMode, customerId, unavailableId, preview }
   const links = buildConsoleLinks(input)
   const scopeId = isAdmin ? customerId : me.customerId
   const scopeName = isAdmin ? customers?.find(item => item.id === scopeId)?.name : me.customer?.name
@@ -96,9 +98,9 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
           : hasCustomers || active === "billing" ? <ConsoleCustomerSwitcher hasCustomers={hasCustomers} preview={preview} billing={active === "billing"} customers={customers ?? []} customerId={scopeName ? customerId! : null} allCustomers={allCustomers} unavailable={Boolean(unavailableId)} />
           : unavailableId ? "Customer unavailable" : "Partner console"}</div>
         <div className="topbar-actions">
-          <AttentionPanel key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
+          <AttentionPanel previewSecrets={previewClientSecrets} key={variant + scopeId} scope={{ variant, roles: me.roles, customerId: scopeId, preview }} name={scopeName}
             unavailable={isAdmin && !scopeId && (Boolean(unavailableId) || (!allCustomers && ["overview", "devices", "licenses", "azure", "orders", "billing"].includes(active))) && !preview} overview={attention} />
-          <AccountMenu organisation={me.organisationAccount} name={me.displayName || "Signed-in user"} role={role ? roleLabels[role] : "No role"} preview={preview} />
+          <AccountMenu method={me.accountMethod} organisation={me.organisationAccount} name={me.displayName || "Signed-in user"} role={role ? roleLabels[role] : "No role"} preview={preview} />
         </div>
       </header>
       <main id="portal-content" className="portal-content" tabIndex={-1}>

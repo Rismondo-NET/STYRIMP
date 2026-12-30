@@ -175,6 +175,8 @@ builder.Services.AddSingleton(new NotificationMail(new SmtpPasswordStore(builder
     Environment.GetEnvironmentVariable("STYRIMP_PUBLIC_URL"), hangfireServerEnabled));
 builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddScoped<NotificationJob>();
+builder.Services.AddScoped<RenewalReminderJob>();
+builder.Services.AddScoped<DatabaseVersionCheck>();
 builder.Services.AddSingleton(new WebhookStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
 builder.Services.AddHttpClient("Webhooks", client => client.Timeout = TimeSpan.FromSeconds(10))
     .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(FlytimpClient.Handler);
@@ -230,6 +232,18 @@ if (args.Contains("--update-ready", StringComparer.Ordinal))
     return;
 }
 
+// Check before resolving Hangfire storage, including on trial and staged restore databases.
+using (var scope = app.Services.CreateScope())
+{
+    var check = scope.ServiceProvider.GetService<DatabaseVersionCheck>();
+    if (check != null && !await check.CompatibleAsync())
+    {
+        Console.Error.WriteLine("This database needs a newer version of STYRIMP. Install the version that made the backup or a later release and try again.");
+        Environment.ExitCode = 1;
+        return;
+    }
+}
+
 // `dotnet Platform.API.dll --migrate` applies pending EF Core migrations and exits (used by the installer).
 if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
@@ -248,6 +262,8 @@ if (hangfireServerEnabled)
     recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
+    recurringJobs.AddOrUpdate<RenewalReminderJob>("license-renewal-reminders",
+        job => job.RunAsync(CancellationToken.None), Cron.Hourly());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
         job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<SyncScheduledAutopilotPartnerCenterDevicesJob>(
@@ -389,6 +405,7 @@ static string[] ReadRoles(ClaimsPrincipal user)
 {
     return user.FindAll("roles").Select(c => c.Value)
         .Concat(user.FindAll(ClaimTypes.Role).Select(c => c.Value))
+        .Where(value => !value.Equals(CustomerRoles.ChangeRequester, StringComparison.OrdinalIgnoreCase))
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
@@ -712,7 +729,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
                 name = item.Name,
                 tenantId = item.TenantId,
                 status = item.Status,
-                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext.Roles),
+                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext),
                 licensesSyncEnabled = licenses && item.LicensesSyncEnabled,
                 licensesLastSyncAttemptAt = licenses ? item.LicensesLastSyncAttemptAt : null,
                 licensesLastSyncSuccessAt = licenses ? item.LicensesLastSyncSuccessAt : null,
@@ -732,6 +749,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
         displayName = requestContext.DisplayName,
         email = requestContext.Email,
         roles = requestContext.Roles,
+        mayRequestChanges = requestContext.MayRequestChanges,
         customer
     });
 };
@@ -760,6 +778,15 @@ var modulesHandler = (HttpContext context) =>
                 label = "Total devices",
                 value = 0
             }
+        },
+        new
+        {
+            key = "change-requests",
+            title = "Change requests",
+            description = "Request changes to users, licenses, shared mailboxes and distribution groups",
+            href = "/change-requests",
+            enabled = requestContext.CanOpen("change-requests"),
+            comingSoon = false
         },
         new
         {
@@ -858,6 +885,7 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 app.MapLicenseRoutes();
 app.MapCustomerSignInAdminRoutes(JsonMessage);
 app.MapCustomerIdentityRoutes(JsonMessage);
+app.MapChangeRequestRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapCustomerListRoutes(JsonMessage);
@@ -1100,7 +1128,7 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
 app.MapGet("/api/admin/customers/{customerId:guid}", async (Guid customerId, HttpContext context, ICustomerAdminService customerAdminService, CancellationToken cancellationToken) =>
 {
     var requestContext = context.GetRequiredResolvedRequestContext();
-    if (!HasPartnerRole(requestContext.Roles))
+    if (!requestContext.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
     {
         return JsonMessage(StatusCodes.Status403Forbidden, "You do not have access to the partner console.");
     }
@@ -1216,7 +1244,7 @@ app.MapPost("/api/v1/admin/customers/{customerId:guid}/licenses/sync/run", async
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the license sync request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the license sync request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (Exception ex) when (PartnerCenterFailure.Is(ex, cancellationToken))
     {
@@ -1262,7 +1290,7 @@ app.MapPost("/api/admin/customers/{customerId:guid}/autopilot-partner-center-syn
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the sync request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the sync request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1375,7 +1403,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1406,7 +1434,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1431,7 +1459,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups"
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1460,7 +1488,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1489,7 +1517,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1522,7 +1550,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {

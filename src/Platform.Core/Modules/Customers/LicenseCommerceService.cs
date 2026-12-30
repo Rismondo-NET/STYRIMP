@@ -26,14 +26,32 @@ public sealed partial class LicenseCommerceService(
             .OrderByDescending(item => item.LastSeenAt)
             .ThenBy(item => item.FriendlyName)
             .ToListAsync(cancellationToken);
-        return rows.Select(SubscriptionSummary).ToArray();
+        return await SubscriptionSummariesAsync(customerId, rows, cancellationToken);
     }
 
-    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item)
+    private IQueryable<LicenseCommerceAction> OpenLicenseRequests(Guid customerId) =>
+        LicenseRequestPolicy.AzureRequests(dbContext.LicenseCommerceActions, false).Where(a =>
+            a.CustomerId == customerId && a.PartnerCenterSubscriptionId != null &&
+            a.Status != "executed" && a.Status != "cancelled" && a.Status != "rejected" && a.Status != "failed");
+
+    private async Task<LicenseSubscriptionSummaryItem[]> SubscriptionSummariesAsync(Guid customerId,
+        IEnumerable<LicenseSubscription> items, CancellationToken token)
+    {
+        var customer = await dbContext.Customers.Where(c => c.Id == customerId)
+            .Select(c => new { c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
+        var blocked = (await OpenLicenseRequests(customerId).Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(token))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        return items.Select(item => SubscriptionSummary(item, RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt,
+            now, blocked.Contains(item.PartnerCenterSubscriptionId), customer.LicensesCommerceMode))).ToArray();
+    }
+
+    private static LicenseSubscriptionSummaryItem SubscriptionSummary(LicenseSubscription item, RenewalOption option)
     {
         var dates = SubscriptionDates.Read(item.RawPayload, item.CommitmentEndAt);
         return new LicenseSubscriptionSummaryItem
         {
+            RenewalRequest = option,
             TermEnd = dates.TermEnd,
             NoEndDate = dates.NoEndDate,
             CancellationAllowedUntilDate = dates.CancellationAllowedUntilDate,
@@ -184,6 +202,15 @@ public sealed partial class LicenseCommerceService(
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);
+        // The customer lock excludes concurrent renewal decisions. Capture drift even if the
+        // next successful inventory returns to the original values before the hourly job.
+        var renewals = await RenewalWorkflow.Open(dbContext).Where(a => a.CustomerId == customerId && a.RenewalReviewAt == null)
+            .ToListAsync(cancellationToken);
+        foreach (var action in renewals)
+        {
+            existing.TryGetValue(action.PartnerCenterSubscriptionId!, out var item);
+            await RenewalWorkflow.ReviewAsync(action, RenewalWorkflow.Difference(action, item, now, now), now, auditService, cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
 
         refresh.Record(customerId, false, true);

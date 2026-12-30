@@ -10,7 +10,8 @@ import { createElement } from "react"
 import { renderToReadableStream } from "react-dom/server"
 import ts from "typescript"
 import { formatDateTime } from "../lib/datetime.ts"
-import { awaitsApproval } from "../lib/dashboard-data.ts"
+import { awaitsApproval, isApprovedRequest } from "../lib/dashboard-data.ts"
+import * as renewals from "../lib/renewal-requests.ts"
 import { cn } from "../lib/utils.ts"
 
 const require = createRequire(import.meta.url)
@@ -38,7 +39,8 @@ const table = component("licenses/RequestsTable", {
   "@/components/ui/button": component("ui/button", ui),
   "@/components/ui/badge": component("ui/badge", ui),
   "@/components/ui/search": component("ui/search", ui),
-  "@/lib/dashboard-data": { awaitsApproval },
+  "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
+  "@/lib/renewal-requests": renewals,
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
   "./catalog": { findCatalogOfferByAction: () => null },

@@ -19,7 +19,9 @@ export type AttentionItem = {
 }
 
 /** The newest times tell a new request from the one it replaced, although the count is the same. */
-export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null }
+export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null
+  /** Open requests at renewal that staff have to schedule or check. Only partner administrators receive them. */
+  renewals?: { dueSoon: number; due: number; needsReview: number; newestAt?: string | null; nextDate?: string | null } }
 
 type Facts = {
   status?: string | null
@@ -65,6 +67,14 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     const href = links.orders
     if (waiting == null) issue("requests-unavailable", "Requests could not be loaded. Open the request list to try again.", href, "Open requests", "error", true)
     else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
+    const renewals = partnerAdmin ? requests.renewals : undefined
+    if (renewals?.needsReview) issue(`renewal-review:${renewals.needsReview}:${time(renewals.newestAt)}`,
+      `${renewals.needsReview} ${renewals.needsReview === 1 ? "renewal request needs" : "renewal requests need"} a check. Review ${renewals.needsReview === 1 ? "it" : "them"} in Orders.`, href, "Check renewal requests")
+    if (renewals?.due) issue(`renewal-due:${renewals.due}:${time(renewals.newestAt)}`,
+      `${renewals.due} ${renewals.due === 1 ? "renewal request is" : "renewal requests are"} due today. Review ${renewals.due === 1 ? "it" : "them"} in Orders.`, href, "Review renewal requests")
+    if (renewals?.dueSoon) items.push({ id: `renewal-soon:${renewals.dueSoon}:${renewals.nextDate ?? ""}`, state: "attention", href, action: "Review renewal requests",
+      text: `${renewals.dueSoon} ${renewals.dueSoon === 1 ? "renewal request is" : "renewal requests are"} due within 7 days. Review ${renewals.dueSoon === 1 ? "it" : "them"} in Orders.`,
+      ...(renewals.nextDate && { due: renewals.nextDate }) })
     if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")
   }
   if (licenses) {
@@ -116,17 +126,23 @@ export function recoveryAttention(links: { recovery: string }, paused: boolean |
 
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null }, scope: NavigationInput, readAt?: string): AttentionItem[] {
-  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin") || !customer.oldestPendingAt) return []
+export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean }, scope: NavigationInput, readAt?: string): AttentionItem[] {
+  if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin")) return []
+  const issues: AttentionItem[] = customer.signInUnavailable ? [{
+    id: customer.id + ":customer-app", state: "error", customer: customer.name,
+    text: "Customer sign-in is on but STYRIMP - Customer Portal is missing or unreadable.",
+    action: "Check app registration", href: buildLinks(scope).customerSignIn,
+  }] : []
+  if (!customer.oldestPendingAt) return issues
   const time = Date.parse(customer.oldestPendingAt)
   const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
   const age = minutes < 1 ? "less than a minute" : minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} d`
-  return [{ id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
+  return [...issues, { id: `${customer.id}:access:${time}`, state: "attention", action: "Review access requests",
     customer: customer.name, text: `Oldest access request received ${age} ago.`,
     href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
 }
 
-export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null })[] }, scope: NavigationInput): AttentionSnapshot {
+export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
