@@ -5,7 +5,11 @@ import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus } from "@/types/client-secrets"
 import { checkManifest, graphScopes, manifestLimit, oversized, roles, summarize, type Report } from "@/lib/client-secrets/manifest"
+import { sourceLink } from "@/lib/source"
 import styles from "./RegistrationGuide.module.css"
+
+const cleanup = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-REGISTRATION.md#clean-up-an-existing-app"
+const cleanupLink = <a className="summary-link" href={cleanup} target="_blank" rel="noreferrer">Clean up an existing app</a>
 
 type Props = {
   app: ClientSecretStatus
@@ -37,8 +41,9 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
   const expiry = "After signing in, choose Record expiry date in Settings > App registrations. To enter it during setup, use --advanced."
   if (partner) return [register,
     { title: "Check app-only access", content: <>
-      <p>App management registers the web app. Keep its generated settings. STYRIMP needs no redirect, exposed scope, app roles, delegated permissions or Entra consent for Partner Center.</p>
-      <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator grants consent in the partner directory.</p>
+      <p>STYRIMP uses client credentials only. Keep the settings from App management. No redirect, exposed API or delegated permission is needed. Price lists are uploaded manually. {cleanupLink}</p>
+      <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. Ask a Privileged Role Administrator or Global Administrator to review partner-wide billing access.</p>
+      <p>Grant admin consent applies the whole list and removes unlisted tenant-wide grants. If a required grant cannot be listed, use Microsoft Graph to grant only the billing permission.</p>
       <Value label="Optional application permission" value="PartnerBilling.Read.All" />
     </> },
     { title: "Enter the key in STYRIMP", content: <>
@@ -48,7 +53,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
   ]
   return [register,
     { title: "Expose an API", content: <>
-      <p>Choose Add beside Application ID URI and accept the default. Add a scope, select Admins only and enable it.</p>
+      <p>Choose Add beside Application ID URI and accept the default. Add and enable the scope. We recommend Admins only to limit who can consent.</p>
       {app.clientId ? <Value label="Application ID URI" value={"api://" + app.clientId} /> : <p>Use api:// followed by the new client ID.</p>}
       <Value label="Scope name" value="access_as_user" />
       <Value label="Admin consent display name" value={"Use " + target} />
@@ -56,26 +61,27 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
     </> },
     { title: customer ? "Set access token claims" : "Set the staff claim and create app roles", content: <>
       {customer ? <>
-        <p>In Manifest, set api.requestedAccessTokenVersion to 2. Add these claims to optionalClaims.accessToken. Keep other claims except idtyp. Email is optional for updates. Approve roles in STYRIMP.</p>
+        <p>In Manifest, set api.requestedAccessTokenVersion to 2. Add these claims to optionalClaims.accessToken. Customer access requires acct = 0 and amr containing mfa. Keep idtyp out of user tokens. Email is optional. Assign roles in STYRIMP.</p>
         <Value label="Token version" value="2" />
         {["acct", "amr", "email"].map(value => <Value key={value} label="Access token claim" value={value} />)}
       </> : <>
-        <p>In Token configuration, choose Add optional claim, select Access and add acct. Leave the token version unchanged.</p>
+        <p>In Token configuration, choose Add optional claim, select Access and add acct. Staff must be partner directory members (acct = 0). Guests cannot sign in. Leave the token version unchanged.</p>
         <Value label="Access token claim" value="acct" />
         <p>In App roles, create each enabled role for Users/Groups only. Values are case-sensitive.</p>
         {roles.map(value => <Value key={value} label={value.replace(".", " ").replace(/([a-z])([A-Z])/g, "$1 $2")} value={value} />)}
       </>}
     </> },
     { title: "Add Web redirects", content: <>
-      <p>Open Authentication &gt; Add Redirect URI &gt; Web. Add each address exactly. Leave both implicit grants and public client flows off.</p>
+      <p>Open Authentication &gt; Add Redirect URI &gt; Web. Add each HTTPS address exactly. Leave both implicit grants and public client flows off.</p>
       {redirects.map(uri => <Value key={uri} label="Web redirect URI" value={uri} />)}
       {(!redirects.length || missingHosts.length > 0) && <p>{!redirects.length ? "Console address unavailable." : "Optional hosts not configured · " + missingHosts.join(", ") + "."} Check <a className="summary-link" href={general}>Settings &gt; General</a>.</p>}
     </> },
     { title: "Grant delegated permissions", content: <>
-      <p>Open API permissions &gt; Add a permission. Remove User.Read if no other integration uses it. Select Delegated permissions for both APIs.</p>
+      <p>STYRIMP requests these scopes at sign-in and renewal. List them under API permissions &gt; Add a permission &gt; Delegated permissions for predictable admin consent. Email is optional.</p>
       {Object.keys(graphScopes).map(value => <Value key={value} label="Microsoft Graph" value={value} />)}
       <Value label="My APIs · this app" value="access_as_user" />
-      <p>A Cloud Application Administrator grants admin consent in the partner directory. {customer ? "Each customer administrator also grants consent using the customer’s link." : "In Enterprise apps, require assignment and assign Partner Admin to two administrators under Users and groups."}</p>
+      <p>In an app you just created, remove the default User.Read now. For an existing app, follow {cleanupLink}.</p>
+      <p>{customer ? "Review the full list before sending each customer’s consent link. Their administrator grants consent in their directory." : "Have a Cloud Application Administrator review and grant the approved permissions in the partner directory. In Enterprise apps, require assignment and assign Partner Admin to two members under Users and groups."}</p>
     </> },
     { title: "Enter the credentials in STYRIMP", content: <>
       <p>Open Certificates &amp; secrets &gt; Client secrets &gt; New client secret. Copy the Value immediately and note its expiry. {customer
@@ -128,7 +134,7 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
   const result = report && !report.error ? summarize(report, app.key) : undefined
   return <div className={styles.checker}>
     <div className={styles.body}>
-      <p>In Entra ID &gt; App registrations, open the app’s Manifest and download Microsoft Graph JSON. The check runs here in your browser. Nothing is sent or saved. It compares configuration only and cannot verify access.</p>
+      <p>In Entra ID &gt; App registrations, open the app’s Manifest and download Microsoft Graph JSON. The check runs here in your browser. Nothing is sent or saved. It cannot verify grants or access. Before changing settings, see {cleanupLink}.</p>
       <label>Paste manifest JSON to check it immediately (up to 1 MiB)
         <textarea className="ui-textarea" rows={2} autoComplete="off" spellCheck={false} value="" onChange={() => {}} onDrop={event => event.preventDefault()} placeholder="Paste here. The text stays hidden."
           onPaste={event => { event.preventDefault(); void inspect(event.clipboardData.getData("text/plain")) }} />

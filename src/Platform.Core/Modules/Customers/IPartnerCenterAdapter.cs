@@ -8,8 +8,8 @@ public interface IPartnerCenterAdapter
     Task<IReadOnlyCollection<InvoiceHeader>> GetInvoicesAsync(CancellationToken token = default);
     Task<IReadOnlyCollection<PartnerCenterCustomer>> GetCustomersAsync(CancellationToken cancellationToken = default);
     Task<PartnerCenterCustomerResult> GetCustomerByTenantAsync(string tenantId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default, bool requireComplete = false);
+    Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default, bool requireComplete = false);
     Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default);
     Task<SubscriptionDetails> GetSubscriptionDetailsAsync(string customerId, Guid subscriptionId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterAzureEntitlement>> GetAzureEntitlementsAsync(string customerId, Guid planId, CancellationToken cancellationToken = default);

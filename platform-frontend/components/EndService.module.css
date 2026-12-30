@@ -1,0 +1,18 @@
+.panel { display: grid; gap: var(--space-3); overflow-wrap: anywhere; }
+.panel h3 { margin: var(--space-3) 0 0; font-size: var(--font-size-heading-card); font-weight: var(--weight-semibold); }
+.panel p, .panel ul { margin: 0; }
+.panel ul { padding: 0; list-style: none; border-top: 1px solid var(--table-row-border); }
+.panel li { padding-block: var(--space-3); border-bottom: 1px solid var(--table-row-border); }
+.line, .exports { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.line { justify-content: space-between; }
+.line > span { min-width: 0; }
+.panel li > a + .line, .panel details, .panel details p { margin-top: var(--space-2); }
+.panel summary { cursor: pointer; color: var(--primary-strong); }
+.panel :is(a, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.panel .line button[aria-label] { padding-inline: var(--space-3); }
+.panel button[aria-disabled=true] { cursor: wait; }
+@media (pointer: coarse), (max-width: 700px) {
+  .panel li { padding-block: var(--space-1); }
+  .panel li > a + .line { margin-block: 0 var(--space-2); }
+  .panel summary { padding-block: var(--space-2); }
+}

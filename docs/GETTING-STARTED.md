@@ -51,9 +51,11 @@ These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=
 
 ## 2. Register two apps
 
-Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
+Follow [App registrations](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md) for partner directory members. Add `acct` to access tokens and assign `Partner.Admin` to an administrator. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center **App management**.
 
-For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. Use its own addresses from the sheet or add it after installation. Customer roles for that app are assigned in STYRIMP.
+Customer access requires [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). You can add it later. Request v2 access tokens with `acct` and `amr` for membership and MFA. Guests cannot sign in. Assign customer roles in STYRIMP.
+
+For each sign-in app, copy its exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
 
 Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 
@@ -93,17 +95,26 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | --- | --- |
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
-| Microsoft asks for admin approval or shows a consent message | Grant admin consent in STYRIMP - MSP ([step 8](APP-MSP.md#register-the-app)) |
+| Microsoft asks for admin approval or shows a consent message | Review the requested permissions and verify MSP consent ([step 8](APP-MSP.md#register-the-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
-On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
+On **Overview**, partner administrators see **Finish setup**. It is the one list that takes you from this first sign-in to a customer in service. Each step shows what STYRIMP read, never what you clicked:
 
-The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
+| Shown | Meaning |
+| --- | --- |
+| **Done** | STYRIMP found the evidence, for example a stored sync or a verified backup |
+| **Waiting for** STYRIMP, Partner Center or a person at the customer | Nothing for you to do yet. The step says what it waits for |
+| A button or link | The next thing for you. The one filled button is the first required step that is ready |
+| **Could not check** | STYRIMP could not read it. The step says where to look |
+
+The steps are **Connect Partner Center**, **Add your first customer**, **Choose what the customer may use**, **Sync permitted services**, **Let customer staff sign in**, **Approve the first request**, **Upload a price list** and **Back up the workspace**. The steps for the services, sign-in, approval and price list are optional and never keep the list open. Each link opens the exact page, and the page offers **Back to Overview**. Opening Overview itself only checks saved results.
+
+The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup, and an installation that already finished setup does not see it again. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
 
 ## 5. Turn on backups
 
-Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. Then copy the backup to another computer and test a restore, as shown below.
+Do this before the first real customer uses the system. Under **Settings > Backups**, turn on **Daily backup**, choose the time and how many backups to keep, and choose **Save settings**. Check that the page shows the schedule, then choose **Back up now** for the first one. **Finish setup** has the same **Back up now** button. It uses the settings you already saved, never changes them, and starts only when you choose it. The step turns to **Done** only when the host lists a verified backup. Then copy the backup to another computer and test a restore, as shown below.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backups-dark.png">
@@ -139,7 +150,7 @@ Type `restore` when asked. When the restore finishes, review access as described
 
 ## 6. Add the first customer
 
-Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer, where you review the permissions and start the first sync.
+Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer. For the **first** customer, STYRIMP starts the read of its devices by itself with the same read-only job that runs every hour, and the page says whether it was queued, is waiting, did not finish or cannot run. This is tried once. If it could not be queued completely, or STYRIMP cannot confirm it, the hourly sync reads the customer by itself, or you choose **Sync now**. Licenses are read the same way when that area is on for the customer. Nothing is ordered or changed at Microsoft. If background jobs are off, nothing starts: turn them on in **Settings > General** or choose **Sync now** on the customer. If Partner Center asks STYRIMP to wait, the page says until when and STYRIMP tries again by itself. New customers start with Devices only. Under **Portal permissions** switch on what the customer may use.
 
 If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 
@@ -224,7 +235,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ### Organisation sign-in
 
-1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
+1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. With **Admins only**, members cannot consent themselves. Until the customer’s administrator consents, they see **Administrator approval needed**.
 2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. They then see **Pending approval** with their account and organisation, which they can pass to you. STYRIMP emails you about a request only when **Settings > Notifications** has a mail server and a recipient. It never emails the person about your decision, so tell them to choose **Check again** or sign in again after you approve them. A person of a customer whose sign-in is off, or of an unknown organisation, sees **Access refused** and creates no request.
 3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
@@ -398,15 +409,39 @@ Scroll to reveal 50 more devices at a time. The header checkbox selects loaded r
 include devices outside the current filter. Check **Show selected** before exporting, moving or removing
 devices. **Export CSV** lets you choose the full filtered list or the current selection.
 
-Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose a destination
-outside the source groups or **Create new group**. Review the destination and the re-registration risk.
+Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose an existing
+destination outside the source groups. Leave at least one device in each source group so STYRIMP
+can try to return a device if registration fails. If you need a new destination, open **Device groups**
+and choose **Create device group**. Register another device there first and wait for it to appear.
+
+Review the destination and the re-registration risk.
 A move removes devices before registering them again. If registration cannot be proven, confirm the
-risk explicitly. Removing devices separately also requires confirmation.
+risk explicitly. Wait for a move to finish before removing devices separately from any group
+it uses. Separate removals also require confirmation.
 
 Open **Operations** to find recent registrations and moves. Select an operation to see individual
 results. A finished check can include failures. Compare the number checked with the number registered
-or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations. Check unconfirmed devices in Partner Center before
-making any further changes. Active operations refresh automatically every ten seconds.
+or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations.
+Active operations refresh automatically every ten seconds.
+
+If a device goes missing before removal, the move stops. A move already past removal when you
+upgraded may try once to recreate a missing group. If a device is missing, a return fails or a move
+is unconfirmed, note the original group and check all groups and pending
+requests in Partner Center. Wait for those requests to finish and check again. If the device is still
+missing, ask an administrator to [restore its registration and profile](INSTALL.md#autopilot-move-recovery).
+
+## End service for a customer
+
+As a partner administrator, choose **Customers > Open customer > End service**. Check the customer name before making any changes. **Refresh checks** reads saved records. It does not refresh Microsoft inventory.
+
+1. **Finish first.** Resolve open orders, change requests and quotations. Check device operations with running or unknown results. Export requests and licenses. Review **Azure costs** and download any PDFs you need from **Customer invoices**. Check the last sync and term dates. If a check says **Unknown**, open its link. An old or incomplete list cannot tell you whether billing has stopped.
+2. **Turn off in STYRIMP.** Review approved people and pending access requests. Revoke access that should stay closed, then review sign-in, permissions, ordering and automatic sync. Check webhooks, API credentials, FLYTIMP and the accounting number. A shared connection may serve other customers. Review the credential in FLYTIMP and the customer in your accounting system separately.
+3. **Do at Microsoft.** Check subscriptions and renewals, Azure commitments, delegated administration and the reseller relationship. Ask the customer administrator to review the Customer Portal enterprise app and consent in their directory. Review old guests in the partner directory. **Confirm review** records who checked a step and when. **Undo confirmation** reverses that entry. Neither changes anything at Microsoft.
+4. **Suspend customer** last. If immediate lockout is necessary, you can suspend with checks still open. Running device moves stop and skip the remaining devices. A device already removed may stay unregistered. Check its registration and deployment profile in Partner Center. Reactivating the customer does not resume a stopped move.
+
+Portal access stops immediately. Staff can no longer process or export requests, work on quotations, view Azure cost reports or download customer invoices. The integration API blocks reads of this customer’s data. Automatic device and license syncs pause and webhooks skip this customer.
+
+Suspension keeps records, approvals and settings. **Reactivate customer** can restore access and automatic processing. Revoked people stay blocked. Suspension does not cancel subscriptions, stop billing or remove consent. Azure costs and Microsoft invoice imports can still include late charges.
 
 ## Keep it running
 
@@ -448,7 +483,7 @@ to the partner. It never issues customer invoices. It starts off. Enable it
 separately from Azure costs under **Billing > Microsoft invoices**, as described
 in [Microsoft invoices](PARTNER-INVOICES.md), or with the
 [partner invoice API](API.md#microsoft-partner-invoices). Background jobs must run.
-The integration app needs the same Graph PartnerBilling.Read.All consent as
+STYRIMP - Partner Center uses the same Graph application permission `PartnerBilling.Read.All` as
 [Azure costs](AZURE-COSTS.md).
 
 STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)

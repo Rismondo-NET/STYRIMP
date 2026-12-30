@@ -430,6 +430,8 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with a `Retry-After` of whole seconds and a message that names the wait, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
 | POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, a throttled provider 429 with `Retry-After` and a message that names the wait (the customer was not created), another unavailable provider 502 |
+| GET | `/api/v1/admin/customers/{customerId}/end-service` | Exact `Partner.Admin`. Local checks for one customer, including a suspended customer. See [End service](#end-service). |
+| POST | `/api/v1/admin/customers/{customerId}/end-service/confirmation` | Exact `Partner.Admin`. Record or undo a manual review of one external step. |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
@@ -458,6 +460,27 @@ Route notes:
 - Device Groups are not documented as Intune `groupTag` or Entra `OrderID`
 
 ---
+
+### End service
+
+Both routes use `Cache-Control: no-store`, return 403 without the exact administrator role and 404 for an unknown customer. If the customer record cannot be read or a confirmation cannot be saved, the route returns 503. Neither route contacts a provider, starts a sync or changes service status.
+
+The GET returns `checkedAt` (UTC) and `customer` with `id`, `status`, `portalSignInEnabled`, `accessHold`, `allowedModules`, `licensesCommerceMode`, `licensesSyncEnabled`, `autopilotPartnerCenterSyncEnabled`, nullable `licensesLastSyncSuccessAt` and `licensesLastSyncStatus`, and `accountingLinked` (a customer number is saved). The following fields are read independently. A failed check returns null for that field. Counts refer to saved records even while access is suspended.
+
+| Field | Meaning |
+| --- | --- |
+| `requests` | License and Azure orders. `waiting` and `approved` include renewals. `other` includes failed, in-progress and unrecognised states. Completed, rejected and withdrawn orders are excluded. |
+| `changes`, `quotations` | Counts of pending or approved Microsoft 365 changes and of draft or unexpired sent or accepted quotations awaiting conversion. |
+| `operations` | Device operations with `running` and `unknown` counts, including uploads, moves and removals. `unknown` includes failed moves whose device was not registered in any Device Group at the last check, failed restores and moves closed because their progress could not be read. |
+| `devices` | Nullable `syncedAt` and `failedAt` for the device inventory. |
+| `subscriptions` | `active` lists saved active names and UTC term ends as `{ name, commitmentEndAt }`. Null means unknown, year 9999 means no end date. `uncertain` counts missing states, records not seen in the last sync (except explicit `deleted` records) and `not_returned`. `current` is false with any uncertainty, a failed last attempt, a missing or future sync or a snapshot older than 48 hours. |
+| `people` | Counts of `approved` and `pending` organisation accounts. Approval can outlast access. |
+| `webhooks`, `credentials` | Enabled, unexpired webhooks and unrevoked, unexpired API credentials with customer read permissions. `dedicated` counts those for this customer alone. `shared` includes all-customer access and credentials covering this and other customers. |
+| `azureCostMonths` | Number of distinct monthly Azure cost snapshots with rows for this customer. |
+| `flytimp`, `invoices` | Whether a FLYTIMP link exists and the number of distinct complete Microsoft invoices with matched lines. No accounting documents or balances are fetched. |
+| `confirmations` | Latest successful event per reviewed step, including undos, as `{ step, confirmed, revision, by, at }`. The revision is an audit event UUID. The staff display name can be null. After a successful `customer.reactivated` event, the checklist ignores earlier confirmations and undos for that customer and Activity keeps their history. |
+
+POST takes `{ step, confirmed, revision }`. Use one of `subscriptions`, `azure`, `gdap`, `reseller`, `consent` or `guests`. Send `true` for a manual confirmation and `false` to undo it. Supply the latest revision, or null for a first confirmation. Invalid steps or missing decisions return 400. A stale revision or an already recorded state returns 409. Refresh before retrying. Success returns `{ step, confirmed }` and records `customer.end_service.confirmed` or `customer.end_service.undone` in the administrator audit history. These entries record staff decisions only. Suspension and reactivation use their existing routes and require no confirmations.
 
 ## Inventory refresh
 
@@ -506,7 +529,7 @@ Example customer response
 }
 ```
 
-`id` identifies the event. Partner responses also include `customerId` and `customerName` when available. `target` is a local device count, request description, affected customer user’s display name or null. Each visible request transition uses the local product or subscription name and seat count or change when available. Live requests include `requestId` for opening the matching order. After deletion the query projects only the allowed request fields from the deletion event and omits the ID. `destination` is a page key (`overview`, `devices`, `subscriptions`, `orders`, `settings`, `general`, `notifications`, `certificate`, `api`, `backups`, `updates`, `billing`, `region`, `priceLists`, `markup`) or null. Clients build links for the customer on that row and omit links to unavailable modules.
+`id` identifies the event. Partner responses also include `customerId` and `customerName` when available. `target` is a local device count, request description, affected customer user’s display name, reviewed End service step or null. Each visible request transition uses the local product or subscription name and seat count or change when available. Live requests include `requestId` for opening the matching order. After deletion the query projects only the allowed request fields from the deletion event and omits the ID. `destination` is a page key (`overview`, `devices`, `subscriptions`, `orders`, `settings`, `general`, `notifications`, `certificate`, `api`, `backups`, `updates`, `billing`, `region`, `priceLists`, `markup`) or null. Clients build links for the customer on that row and omit links to unavailable modules.
 
 Messages and audiences are defined in `ActivityActions.cs`. Activity in both portals distinguishes a partner who could not complete an approved request from a rejection before approval. Unknown actions have a neutral partner-only description. The query never returns raw audit detail JSON, provider responses, decision notes or confirmation notes. Display names reflect current records. `failed` and `failure` both appear as `failure`. A successful submission records the request only. It does not confirm registration or a Microsoft purchase. A null `nextCursor` means the last page.
 
@@ -626,7 +649,7 @@ Paging rules:
 - `limit` is clamped to `1..200`
 - Device order is stable: `uploadedDate DESC`, then `deviceGroupId`, then `id`
 - `cursor` is an opaque base64 token derived from that stable order
-- Partner Center only returns complete Device Groups. The first page reads them once, and following pages with its `cursor` use the same read for up to two minutes. A later `cursor` still works and reads again
+- Partner Center only returns complete Device Groups. The first page reads them once, and following pages with its `cursor` use the same read for up to two minutes. If the read has expired, belongs to another customer or was released after the last page, the route returns `409 DEVICE_LIST_EXPIRED`. Start again without a `cursor`.
 
 ### Upload devices to an existing Device Group
 
@@ -746,6 +769,11 @@ Request body:
 Rules:
 - Max `100` device IDs per request
 - The backend validates that requested devices belong to the specified customer and Device Group before delete
+- A separate removal returns 409 `MOVE_RUNNING` while a move for this customer uses the
+  group as a source or destination. Wait for the move to finish in Operations. If the
+  unfinished move's groups cannot be read, the same conflict blocks all separate
+  removals for that customer until the worker or recovery check closes the move, which needs background jobs.
+  Check Operations before trying again.
 - A device found in another Device Group returns `403`
 - A missing device is returned as a per-device failed result
 - HTTP 200 includes one result per distinct device in request order. `success` means removed,
@@ -807,13 +835,25 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
     { "deviceId": "old-2", "sourceDeviceGroupId": "C" }
   ],
   "targetDeviceGroupId": "B",
-  "createTarget": true,
+  "createTarget": false,
   "confirmNotProven": false
 }
 ```
 
-- Select 1–100 distinct IDs. The target must differ from every source. `createTarget` defaults to false
-  and requires an existing group. True requests an unused name and creates it with the first registration.
+- Select 1–100 distinct IDs and an existing destination different from every source. Omit
+  `createTarget` or send `false`. Both POSTs return 409 `MOVE_PREFLIGHT_FAILED` for `true`,
+  a missing destination or a selection that would leave any source group empty. At least one
+  unselected device must remain in each source group so the worker can attempt a return.
+  To create a group, use the separate upload route with another device first.
+- Moves read all group and device pages. They follow `continuationToken` in the body or
+  `MS-ContinuationToken` in the response headers. A conflicting or repeated token, a duplicate ID,
+  an unreadable or incomplete page, or more than 1,000 pages in a list stops the check.
+  Moves check any collection totals and compare the members with `devicesCount` or `deviceCount`
+  when supplied. Empty pages can lead to more pages. Ordinary reads tolerate duplicate IDs
+  and stale totals. After removals, a source group summary can lag behind its member list.
+  The excess count cannot exceed the number of devices removed by this move from that
+  source whose old IDs are missing. Collection totals must still match. Only listed,
+  unselected devices count toward keeping a source group available.
 - Preflight returns 200 with `{"notProvenDeviceIds":["old-1"]}`. Start repeats all checks from live
   inventory, including the original deployment profile. A saved inventory copy cannot authorize a move.
   Registration uses a hardware hash first, then a Windows product ID, then the exact OEM tuple.
@@ -822,19 +862,38 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   start returns 409 `CONFIRM_NOT_PROVEN`. Microsoft may reject both registration and restoration.
   The assigned user and group tag configured in Intune can be lost.
 - Start returns 202 with `{"operationId":"<uuid>"}`. Only one move can run per customer (409 `MOVE_RUNNING`).
-  Other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
+  Start also checks for a separate removal already in progress in any selected group. An
+  outstanding removal request blocks start for up to one hour or until its result is recorded.
+  This and other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
   A queue, audit or storage error stops publication. Check Operations before resubmitting an uncertain request.
-- The worker processes one device at a time. It checks removal, polls registration, verifies destination
-  membership using the new device ID or exact identity, then restores and verifies the original
-  `o_o_b_e` profile. Only a definitive refusal triggers an attempt to restore the original group
-  and profile. Unclear writes are reconciled by reading Partner Center. No competing registration
+- Before every removal, including a retry, the worker checks the destination and all remaining
+  source groups again. This also applies to moves queued before the update. A device whose
+  removal has already started continues through verification and recovery.
+- The worker checks removal, polls registration, verifies destination membership using the new
+  device ID or exact identity, then restores and verifies the original `o_o_b_e` profile.
+  If the destination disappears before registration or Microsoft refuses the registration,
+  the worker checks for the device again before trying to return it to its original group.
+  New moves never create groups. If the original group is also gone, the result is `restore_failed`.
+  An older move that already removed a device may make one recorded creation attempt. If it
+  requested a new destination and both groups are gone, it can create the destination with
+  the removed device. An older move returning a device can instead recreate the missing source.
+  A dispatched creation is never replayed, even after a 429 or restart.
+  The [device list example](https://learn.microsoft.com/en-us/partner-center/developer/get-a-list-of-devices-for-the-specified-batch-and-customer)
+  shows an explicit null `o_o_b_e` value for no assigned profile. The worker can assign the
+  saved profile in this case. Missing or contradictory policy values cannot verify assignment.
+  Unclear writes are reconciled by reading Partner Center. No competing registration
   is sent. Only `moved` allows the next device to start. Even after a successful restoration,
   all remaining devices are skipped and unchanged. Start a new move without the refused device.
 - After a 429 or a failure to obtain a token, the worker waits for `Retry-After` (default 30 seconds),
-  checks inventory again and retries. Partner Center can accept a registration that it answered with
-  429. So the worker sends another registration only after an inventory read that began at least
-  two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
-  is sent. A device that appears even later can still be registered twice.
+  checks inventory again and retries eligible writes. If a device awaiting removal is missing,
+  including after a throttled DELETE, the row fails with recovery guidance. The worker cannot
+  tell who removed it and does not register it automatically. If a DELETE retry after a
+  429 returns 404, the worker checks inventory again before reporting the result. A pending
+  attempt saved by an older version may also have been throttled. If the inventory cannot
+  be verified, the outcome is unconfirmed.
+  Partner Center can accept a registration that it answered with 429. The worker retries an
+  eligible registration only after an inventory read that began at least two minutes later.
+  If the device appears before that, the move ends as `unconfirmed` and nothing is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
   and profile assignment. A local credential read failure or a change of credentials during sign-in
   leaves the write attempt available for a later inventory check and retry. The counters and deadlines survive a restart. Connection failures,
@@ -870,8 +929,20 @@ Move progress includes `pending`, `removing`, `removed`, `registration_sent`, `r
 Final move results are `moved`, `restored`, `failed`, `restore_failed`, `unconfirmed` or `skipped`.
 Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source and device ID.
 `unconfirmed` means the full move or upload could not be verified. Follow the row message.
-After a registration exhausts its unsent attempts, the device needs immediate re-registration.
-If a request may still be in progress, check Microsoft and wait for it to finish before intervening.
+For a `restore_failed` or `unconfirmed` move, or a `failed` row reporting a missing device,
+check all groups and pending requests in Partner Center.
+Wait for pending requests to finish and check again. Register the device again only if it is still
+missing, then verify its deployment profile. The row message identifies the original group
+when it can be read.
+
+If a move checkpoint cannot be read or a row is missing, details show an `unconfirmed`
+result with instructions to check registration and profile in Partner Center. Unavailable
+device and source IDs are null. The destination and serial are empty when unavailable.
+The worker checks the whole move before contacting Microsoft. It closes a damaged move
+as `failed` without a provider call, keeps finished results and marks unfinished results
+`unconfirmed`. A single audit event records the closure. With jobs enabled, the recovery
+check runs every ten minutes and can also close an unlocked move after at least 15 minutes
+without progress. It skips a move while another worker holds its lock.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.
 
 The Operations list shows `succeeded + failed` as checked, out of `total`. Only `succeeded` counts
@@ -883,8 +954,8 @@ for a user with operations access.
 ### Current Partner Center write reality
 
 - Upload to an existing Device Group is proven with the current app-only integration
-- Create a new Device Group is proven with the current app-only integration when at least one valid device is included
-- Empty Device Group creation is not supported
+- An earlier app-only upload created a group with devices. Microsoft [lists App+User for new batches](https://learn.microsoft.com/en-us/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer). Check support for your installation before using that upload.
+- STYRIMP requires at least one valid device to create a Device Group.
 - Delete is proven with the current app-only integration and returned synchronous `204 No Content` in the proven case
 - Background moves require both switches. End-to-end registration, restoration and profile assignment still need a real test device.
 - Rename Device Group is not enabled
@@ -1763,6 +1834,45 @@ true for recorded evidence, false for an open step and null when its source coul
 
 The checklist closes when `connected`, `customer`, `synced` and `backup` are true and no expiry date is known to be missing.
 Sign-in settings describe configuration only. Access holds and role checks still apply.
+
+The response also has an optional object `first`. It never changes when the checklist closes. Clients must treat a
+missing `first` (an older API) or a missing or null field as unknown.
+
+| Field | Evidence |
+| --- | --- |
+| `first.jobsEnabled` | Whether this installation runs background jobs. When false, nothing starts by itself |
+| `first.modulesChosen` | A customer has more than the default Devices module, or somebody changed a module list. A recorded decision, not a review |
+| `first.pendingRequests` | Requests from people waiting for approval at active customers |
+| `first.activeCustomers` | Active customers of the whole installation, whichever customer a page shows. Null if it could not be read |
+| `first.backupEnabled` | The daily backup schedule on the host is on. Null if the host did not answer |
+| `first.sync` | Null if it could not be read, and also null once setup is finished, unless the request has `?sync=<customerId>` (the customer page uses it after an add). Otherwise `state`, `reason`, `customerId`, `customerName`, `startedAt` and `waitUntil` |
+
+`first.modulesChosen` and `first.sync` are read from the audit history, which has no index. They are skipped (null) while
+every required step is known to be done, so a finished installation pays nothing for them on every Overview load.
+
+`first.sync` describes only the customer the first read was queued for (`customerId`, with its `customerName`). A success of another
+customer never counts, and a client shows the state only together with that customer. `state` is `none` before the first read was
+started, `done` when that customer has the evidence for each area that is on, `stalled` for a read that cannot happen or has no
+result (`reason` is `jobs-off`; `nothing-on` for no sync switch left on; `unconfirmed` when the attempt left no outcome event
+and a minute has passed, so it is not known whether the jobs were queued; or `late` for no result 30 minutes after the jobs were
+queued), `waiting` while Partner Center asked this API process to wait (`waitUntil` then holds the time), `failed` after a failed
+read that no later success followed or as soon as the attempt recorded that not every job was queued (`reason` is then `not-queued`), and
+`queued` otherwise, for the first minute without an outcome event and then for at most 30 minutes after the `queued` event.
+Evidence of the customer comes first, then what stops the read, the wait, a failure, the recorded refusal to queue and the
+unconfirmed state. While that customer is suspended and has no complete read, `state` is `none`. The wait is held in memory by this process, so a restart forgets it.
+
+After `POST /api/admin/customers` saved the **first** customer of an installation, the API queues the existing
+read-only jobs through Hangfire, without changing their signatures or calling anything else: the device sync when Devices
+is on and its sync switch is on, and the license sync when Licenses is on and its sync switch is on. This is attempted **once per
+installation** and never repeated. The database and Hangfire are two stores, so there is no exactly-once promise either. The
+audit event `setup.first_sync.started` is committed first, under a PostgreSQL advisory lock, so two administrators adding customers
+at the same moment decide once. The jobs are queued after it, and an outcome event records the result: `setup.first_sync.queued`,
+or `setup.first_sync.not_queued` with result `failure` and no error text when at least one job was refused. The detail names the
+jobs that were queued, and one refused job does not stop the other. A marker always means that the
+attempt was made, whatever its outcome. If it did not work, the regular hourly sync reads the customer anyway, and the customer
+page offers **Sync now**. Nothing is queued or recorded while background jobs are off, when the customer is not active, when an
+earlier customer exists, or when no module is on. Nothing here can fail the add, and the add response is unchanged. Sync reads
+only. Nothing is written to Partner Center.
 
 ## Customer access recovery
 

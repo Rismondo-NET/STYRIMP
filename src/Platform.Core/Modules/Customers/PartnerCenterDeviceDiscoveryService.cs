@@ -12,6 +12,8 @@ public interface IPartnerCenterDeviceDiscoveryService
     Task<PartnerCenterDiscoveredDevicesResult?> GetDevicesAsync(Guid customerId, int limit = 50, string? cursor = null, CancellationToken cancellationToken = default);
 }
 
+public sealed class DeviceListExpiredException() : Exception("The device list expired. Refresh devices to load it again.");
+
 public sealed class PartnerCenterDeviceDiscoveryService(
     PlatformDbContext dbContext,
     IPartnerCenterAdapter partnerCenterAdapter,
@@ -71,6 +73,12 @@ public sealed class PartnerCenterDeviceDiscoveryService(
             return next;
         }
 
+        // A new read can have different rows at the same offset.
+        if (offset > 0)
+        {
+            throw new DeviceListExpiredException();
+        }
+
         var partnerCenterCustomerId = ResolvePartnerCenterCustomerId(customer);
         var batches = await partnerCenterAdapter.GetDeviceBatchesAsync(partnerCenterCustomerId, cancellationToken);
 
@@ -103,7 +111,7 @@ public sealed class PartnerCenterDeviceDiscoveryService(
         var newId = Guid.NewGuid();
         // Hold the finished list. The provider answers also contain the hardware hashes, about 4 KB for each device.
         var list = PartnerCenterDeviceListBuilder.Build(batchReads, snapshots, 0, int.MaxValue, _ => string.Empty);
-        var page = PartnerCenterDeviceListBuilder.Page(list, offset, sanitizedLimit, value => EncodeCursor(value, newId));
+        var page = PartnerCenterDeviceListBuilder.Page(list, 0, sanitizedLimit, value => EncodeCursor(value, newId));
         if (page.HasMore)
         {
             cache.Set(new ReadKey(customer.Id, newId), list, ReadLifetime);

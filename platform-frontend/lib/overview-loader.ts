@@ -17,15 +17,17 @@ export async function loadOptionalJson<T>(path: string): Promise<Result<T>> {
 }
 
 async function loadLiveDevices(base: string): Promise<Result<AutopilotDevicesResponse>> {
-  const first = await loadOptionalJson<AutopilotDevicesResponse>(`${base}/devices/autopilot/devices?limit=200`)
-  if (!first.data?.hasMore) return first
-  const firstPage = first.data
+  const path = `${base}/devices/autopilot/devices?limit=200`
+  let firstPage: AutopilotDevicesResponse | null = null
   try {
-    const inventory = await collectAutopilotDevicePages((cursor) => cursor
-      ? fetchInternalJson<AutopilotDevicesResponse>(`${base}/devices/autopilot/devices?limit=200&cursor=${encodeURIComponent(cursor)}`)
-      : Promise.resolve(firstPage))
+    const inventory = await collectAutopilotDevicePages(async cursor => {
+      const page = await fetchInternalJson<AutopilotDevicesResponse>(cursor ? `${path}&cursor=${encodeURIComponent(cursor)}` : path)
+      if (!cursor) firstPage = page
+      return page
+    })
     return { data: { ...inventory, hasMore: false, nextCursor: null }, error: null }
-  } catch {
+  } catch (error) {
+    if (!firstPage) return { data: null, error: error instanceof InternalApiError ? error.message : "Could not load this data right now." }
     return { data: firstPage, error: "The device inventory could not finish loading." }
   }
 }

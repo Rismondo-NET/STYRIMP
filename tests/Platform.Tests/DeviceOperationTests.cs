@@ -14,7 +14,7 @@ using Platform.Devices.Modules.Autopilot;
 
 namespace Platform.Tests;
 
-public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>, IAsyncLifetime
+public sealed partial class DeviceOperationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>, IAsyncLifetime
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private readonly MoveProvider provider = (MoveProvider)DispatchProxy.Create<IPartnerCenterAdapter, MoveProvider>();
@@ -32,6 +32,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     {
         user = await host.AddCustomerAsync();
         provider.Customer = user.Customer.PartnerCenterId;
+        provider.ExistingTarget = true;
         provider.BeforeDelete = async id =>
         {
             // A second connection must already see the committed operation, matching identity,
@@ -46,11 +47,11 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
         SetUpHost(true);
     }
 
-    private void SetUpHost(bool enabled)
+    private void SetUpHost(bool enabled, IPartnerCenterAdapter? adapter = null)
     {
         factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.AddSingleton((IPartnerCenterAdapter)provider);
+            services.AddSingleton(adapter ?? (IPartnerCenterAdapter)provider);
             services.AddSingleton<IObjectStorageService>(storage);
             // The legacy batch detail service injects a Hangfire client even on GET.
             // Keep Hangfire storage out of this in-process worker test.
@@ -75,7 +76,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     }
 
     private static DeviceMoveRequest Selection(bool confirm = true, bool bulk = false) =>
-        new(bulk ? [new("1", "A"), new("2", "A")] : [new("1", "A")], "B", true, confirm);
+        new(bulk ? [new("1", "A"), new("2", "A")] : [new("1", "A")], "B", false, confirm);
 
     private async Task StartAsync(bool bulk = false)
     {
@@ -160,9 +161,8 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     [Fact]
     public async Task Existing_group_and_exact_product_registration_are_supported()
     {
-        provider.ExistingTarget = true;
         provider.Devices["1"] = new() { Id = "1", SerialNumber = "Serial1", ProductKey = "private-key", ProfileReadable = true, ProfileId = "profile" };
-        var response = await client.PostAsJsonAsync(Root + "/moves", Selection(false) with { CreateTarget = false }, Token);
+        var response = await client.PostAsJsonAsync(Root + "/moves", Selection(false), Token);
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         await RunAsync();
         Assert.Equal("private-key", provider.LastRegistration?.ProductKey);
@@ -187,7 +187,8 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     [Fact]
     public async Task A_missing_target_or_more_than_one_hundred_selections_cannot_queue_a_move()
     {
-        var request = Selection() with { CreateTarget = false };
+        provider.ExistingTarget = false;
+        var request = Selection();
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(Root + "/moves", request, Token)).StatusCode);
         var oversized = Selection() with { Devices = Enumerable.Range(1, 101).Select(i => new MoveSelection(i.ToString(), "A")).ToArray() };
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Root + "/moves", oversized, Token)).StatusCode);
@@ -257,6 +258,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     public async Task First_refusal_restores_just_one_of_three_and_skips_both_remaining_devices()
     {
         provider.Failure = "808";
+        provider.AddSourceDevice("4", "A");
         var selection = Selection() with { Devices = [new("1", "A"), new("2", "A"), new("3", "A")] };
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync(Root + "/moves", selection, Token)).StatusCode);
         await RunAsync();
@@ -761,6 +763,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     private async Task<Guid> UploadAsync()
     {
         provider.IsUpload = true;
+        provider.ExistingTarget = false;
         var response = await client.PostAsJsonAsync(Root + "/device-groups", new
         {
             deviceGroupId = "B",
@@ -869,6 +872,23 @@ public class MoveProvider : DispatchProxy
     public bool IsUpload;
     public bool ExistingTarget;
     public bool UploadToExisting;
+    public List<(string Group, bool Create)> Registrations { get; } = [];
+    public Func<string, PartnerCenterWriteResult?>? WriteAnswer;
+    public Action? BeforePoll;
+    public Func<string, int?>? BatchCount;
+
+    public void AddSourceDevice(string id, string group)
+    {
+        Devices.Add(id, Device(id, "Serial" + id, "profile"));
+        groups.Add(id, group);
+    }
+
+    public void RemoveFromInventory(string id)
+    {
+        Devices.Remove(id);
+        groups.Remove(id);
+    }
+
     public CancellationToken DeleteToken;
     public string? PollSecretAfter;
     public Func<string, Task> BeforeDelete = null!;
@@ -899,7 +919,12 @@ public class MoveProvider : DispatchProxy
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         Assert.Equal(Customer, args![0]);
-        if (targetMethod!.Name == nameof(IPartnerCenterAdapter.UploadDevicesToExistingBatchAsync)) UploadToExisting = true;
+        if (targetMethod!.Name is nameof(IPartnerCenterAdapter.CreateDeviceBatchAsync) or nameof(IPartnerCenterAdapter.UploadDevicesToExistingBatchAsync))
+        {
+            var create = targetMethod.Name == nameof(IPartnerCenterAdapter.CreateDeviceBatchAsync);
+            Registrations.Add(((string)args[1]!, create));
+            if (!create) UploadToExisting = true;
+        }
         if (targetMethod.Name == nameof(IPartnerCenterAdapter.DeleteDeviceAsync))
             DeleteToken = (CancellationToken)args[^1]!;
         return targetMethod!.Name switch
@@ -930,12 +955,13 @@ public class MoveProvider : DispatchProxy
             throw new PartnerCenterApiException("Unreadable snapshot.", "raw-private");
         }
         return groups.Values.Concat(ExistingTarget ? ["B"] : Array.Empty<string>()).Distinct()
-            .Select(g => new PartnerCenterDeviceBatchResult { Id = g }).ToList();
+            .Select(g => new PartnerCenterDeviceBatchResult { Id = g, DevicesCount = BatchCount?.Invoke(g) }).ToList();
     }
 
     private PartnerCenterWriteResult? Attempt(string action)
     {
         Writes.Add(action);
+        if (WriteAnswer?.Invoke(action) is { } answer) return answer;
         if (Unsent.GetValueOrDefault(action) == 0) return null;
         Unsent[action]--;
         if (SecretFailure != null) throw new Platform.Core.Services.ClientSecretException(SecretFailure, "Sign-in failed.");
@@ -960,10 +986,10 @@ public class MoveProvider : DispatchProxy
         if (Failure == "delete-refused") return Refused();
         if (Failure == "delete-timeout") throw new TaskCanceledException();
         serial = Devices[id].SerialNumber;
-        Devices.Remove(id);
-        groups.Remove(id);
+        RemoveFromInventory(id);
         FailAt("after-delete");
         if (Failure == "delete-timeout-applied" && id == "1") throw new TaskCanceledException();
+        if (Failure == "delete-throttle-applied") return new() { StatusCode = HttpStatusCode.TooManyRequests, RetryAfter = "245" };
         return new() { StatusCode = HttpStatusCode.NoContent };
     }
 
@@ -1031,6 +1057,7 @@ public class MoveProvider : DispatchProxy
         if (PollSecretAfter != null && (PollSecretAfter == "" || Writes.LastOrDefault() == PollSecretAfter))
             throw new Platform.Core.Services.ClientSecretException("private", "private");
         Polls++;
+        BeforePoll?.Invoke();
         FailAt("poll");
         if (Failure == "processing") return new("processing", [], "60");
         if (Failure == "broken-status") throw new PartnerCenterApiException("Unreadable.", "raw-private");

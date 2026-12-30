@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Platform.Core.Entities;
@@ -16,41 +17,100 @@ public sealed record DeviceMoveRequest(MoveSelection[] Devices, string TargetDev
 internal sealed record MoveState(int Row, string Provider, string DeviceId, string Source, string Target,
     bool CreateTarget, bool NotProven)
 {
-    public string Step { get; set; } = "pending";
+    [JsonRequired] public string Step { get; set; } = "pending";
     public bool Restoring { get; set; }
+    // Older journals lack this marker and may already have removed the last device.
+    public bool ExistingGroupsOnly { get; init; }
+    // Null means an older checkpoint cannot rule out a prior create. False records
+    // a known failure before dispatch, true reserves the only permitted creation.
+    public bool? RecoveryCreate { get; set; }
+    public bool? DeleteThrottled { get; set; }
+    public bool RemovalNotFound { get; set; }
     public string? Path { get; set; }
     public string? RegisteredId { get; set; }
     public DateTimeOffset? Next { get; set; }
     public DateTimeOffset? SettleUntil { get; set; }
     public int Checks { get; set; }
-    public Dictionary<string, int> WriteAttempts { get; init; } = [];
+    [JsonRequired] public Dictionary<string, int> WriteAttempts { get; init; } = [];
     public bool LastInventoryEmpty { get; set; }
     public string? Refusal { get; set; }
 
     private const string Prefix = "pc-move-v1:";
     public string Encode() => Prefix + JsonSerializer.Serialize(this);
-    public static MoveState Read(string value) => value.StartsWith(Prefix, StringComparison.Ordinal)
-        ? JsonSerializer.Deserialize<MoveState>(value[Prefix.Length..]) ?? throw new InvalidDataException("The move checkpoint is empty.")
-        : throw new InvalidDataException("The move checkpoint is missing.");
+    private static readonly JsonSerializerOptions CheckpointOptions = new()
+    {
+        RespectRequiredConstructorParameters = true, AllowDuplicateProperties = false
+    };
+
+    public static MoveState Read(string value) => TryRead(value) ?? throw new InvalidDataException("The move checkpoint is unreadable.");
+
+    internal static MoveState? TryRead(string? value)
+    {
+        if (value == null || !value.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        try
+        {
+            var state = JsonSerializer.Deserialize<MoveState>(value[Prefix.Length..], CheckpointOptions);
+            if (state == null || state.Row is < 1 or > 100 || string.IsNullOrWhiteSpace(state.Provider) ||
+                string.IsNullOrWhiteSpace(state.DeviceId) || string.IsNullOrWhiteSpace(state.Source) ||
+                string.IsNullOrWhiteSpace(state.Target) || state.WriteAttempts == null ||
+                state.Step is not ("pending" or "removing" or "removed" or "registration_sent" or "registering" or
+                    "checking_registration" or "profile_sent" or "assigning" or "checking_profile" or "restoring" or
+                    "moved" or "restored" or "failed" or "restore_failed" or "unconfirmed" or "skipped"))
+                return null;
+            return state;
+        }
+        catch (JsonException)
+        {
+            // Parser errors may contain checkpoint data. Do not propagate or log them.
+            return null;
+        }
+    }
 }
 
 internal sealed record MoveMember(string Group, PartnerCenterBatchDeviceResult Device);
 
 internal sealed record MoveInventory(HashSet<string> Groups, List<MoveMember> Members)
 {
-    internal static async Task<MoveInventory> LoadAsync(IPartnerCenterAdapter adapter, string provider, CancellationToken token)
+    internal static async Task<MoveInventory> LoadAsync(IPartnerCenterAdapter adapter, string provider, CancellationToken token,
+        ILookup<string, string>? removals = null)
     {
         var groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var members = new List<MoveMember>();
-        foreach (var group in await adapter.GetDeviceBatchesAsync(provider, token))
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in await adapter.GetDeviceBatchesAsync(provider, token, requireComplete: true))
         {
             if (!groups.Add(group.Id)) throw new PartnerCenterApiException("The Device Group list is ambiguous.", null);
-            var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token);
-            if (group.DevicesCount.HasValue && group.DevicesCount != devices.Count)
-                throw new PartnerCenterApiException("The Device Group is incomplete.", null);
-            members.AddRange(devices.Select(d => new MoveMember(group.Id, d)));
+            var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token, requireComplete: true);
+            if (group.DevicesCount is int count && count != devices.Count)
+            {
+                // The summary may reflect only some of our deletes. Count only absent
+                // source IDs here. GroupConflict still requires a listed survivor.
+                var removed = removals?[group.Id].Count(id =>
+                    !devices.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))) ?? 0;
+                if (count < devices.Count || count - devices.Count > removed)
+                    throw new PartnerCenterApiException("The Device Group is incomplete.", null);
+            }
+            foreach (var device in devices)
+            {
+                if (!ids.Add(device.Id)) throw new PartnerCenterApiException("The device list is ambiguous.", null);
+                members.Add(new(group.Id, device));
+            }
         }
         return new(groups, members);
+    }
+
+    internal string? GroupConflict(string target, bool create, IEnumerable<MoveSelection> selections)
+    {
+        if (create || !Groups.Contains(target))
+            return "Choose an existing destination group. To use a new group, create it with another device first.";
+
+        // Exclude the whole selection. Two selected devices cannot keep each other's source available for return.
+        var selected = selections.ToArray();
+        var ids = selected.Select(d => d.DeviceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var survivors = Members.Where(m => !ids.Contains(m.Device.Id)).Select(m => m.Group).ToHashSet(StringComparer.Ordinal);
+        return selected.Any(d => !survivors.Contains(d.SourceDeviceGroupId))
+            ? "Leave at least one device in each source group so Microsoft can return a device if registration fails."
+            : null;
     }
 
     // Treat any overlap as a possible match. Require agreement on every known value before
@@ -102,8 +162,8 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
 
         var provider = customer.ProviderId();
         var inventory = await MoveInventory.LoadAsync(adapter, provider, token);
-        if (inventory.Groups.Contains(target!) == request.CreateTarget)
-            throw Conflict("Refresh devices and choose an existing Device Group or enter an unused name.");
+        if (inventory.GroupConflict(target!, request.CreateTarget, request.Devices) is { } reason)
+            throw Conflict(reason);
 
         var selected = request.Devices.Select(d => d.DeviceId).ToHashSet(StringComparer.Ordinal);
         var history = await HistoryAsync(db, customerId, inventory.Members.Where(m => selected.Contains(m.Device.Id))
@@ -125,7 +185,8 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
             var row = ResolveDevice(device, history);
             var notProven = row.HardwareHash.Length == 0 && row.WindowsProductId == null;
             if (notProven) unproven.Add(device.Id);
-            var state = new MoveState(rows.Count + 1, provider, device.Id, member.Group, target!, request.CreateTarget, notProven);
+            var state = new MoveState(rows.Count + 1, provider, device.Id, member.Group, target!, request.CreateTarget, notProven)
+                { ExistingGroupsOnly = true };
             if (inventory.Possible(row, state).Length != 1)
                 throw Conflict("A selected device has more than one possible match. Check its registration in Partner Center.");
             row.Id = Guid.NewGuid();
@@ -144,7 +205,22 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
         if (await db.AutopilotBatches.AnyAsync(b => b.CustomerId == customerId &&
             b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && b.Status == "importing", token))
             throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                "Another move is in progress. Check its results before starting a new move.");
+                "Another move is in progress. Check its results in Operations before starting a new move.");
+
+        // A separate removal may already have published its intent under the same lock.
+        // Match the one-hour in-flight window used when switching the integration app.
+        var removing = await db.AuditEvents.Where(r => r.CustomerId == customerId &&
+            r.Action == "autopilot.partner_center.devices.removed" && r.Result == "requested" &&
+            r.CreatedAt > DateTimeOffset.UtcNow.AddHours(-1) && !db.AuditEvents.Any(f =>
+                f.CustomerId == customerId && f.Action == r.Action && f.TargetId == r.TargetId &&
+                (f.Result == "success" || f.Result == "failure"))).Select(r => r.Detail).ToListAsync(token);
+        var groups = request.Devices.Select(d => d.SourceDeviceGroupId).Append(target!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var detail in removing)
+        {
+            using var removal = JsonDocument.Parse(detail!);
+            if (groups.Contains(removal.RootElement.GetProperty("deviceGroupId").GetString()!))
+                throw Conflict("A removal is using one of these device groups. Wait for it to finish, then refresh devices.");
+        }
 
         var path = $"{DeviceOperations.MovePrefix}{customerId}/{id}/registration.json";
         // Keep an immutable recovery copy. Verify it before making a job visible. After a

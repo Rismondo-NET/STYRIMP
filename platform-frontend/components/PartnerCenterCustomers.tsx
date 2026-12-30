@@ -134,7 +134,8 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
     back={initial === undefined ? () => select(undefined) : close} added={customer => {
       close()
       if (onAdded) onAdded(customer)
-      else window.location.assign(address(customer.id) + "&added=1")
+      // A person who came from the setup list goes back to it from the new customer too.
+      else window.location.assign(address(customer.id) + "&added=1" + (new URLSearchParams(window.location.search).get("from") === "overview" ? "&from=overview" : ""))
     }} />
 
   const rows = data?.items ?? []

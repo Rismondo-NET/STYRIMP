@@ -82,7 +82,7 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
         </div>
         {canOrder && !starting ? <a className="ui-button ui-button-default ui-button-size-default" href={links.licenses}>New order...</a> : null}
       </div>
-      {partnerAdmin && setup !== undefined && <FinishSetup setup={setup} scope={scope} customers={customers ?? []} />}
+      {partnerAdmin && setup !== undefined && <FinishSetup setup={setup} scope={scope} customers={customers ?? []} complete={false} />}
       {variant === "admin" && <OverviewAttention items={attention} hideEmpty={Boolean(starting || setup === null)} />}
       {(!starting || setup?.synced) && <ul className="overview-standing" aria-label="Services at a glance">
         {overview.standing.map((item) => <li key={item.topic}>

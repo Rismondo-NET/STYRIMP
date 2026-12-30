@@ -1,5 +1,6 @@
 "use client"
 
+import { Clock } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import type { OptionalStep } from "@/lib/partner-overview"
@@ -30,6 +31,7 @@ export default function NextSteps({ steps, userId }: { steps: readonly OptionalS
     <ul className="overview-rows">{steps.map(step => <li key={step.id} className={styles.step}>
       <div>{step.label}<div className="overview-note">{step.note}</div></div>
       <div className={styles.action}>
+        {step.state === "waiting" && <span className={styles.waiting}><Clock size={16} aria-hidden="true" />Waiting for {step.who}</span>}
         <a className="summary-link" href={step.href}>{step.action}</a>
         {step.also && <a className="summary-link" href={step.also.href}>{step.also.label}</a>}
       </div>

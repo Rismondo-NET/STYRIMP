@@ -1,7 +1,97 @@
 import { checkFlytimp } from "./check-flytimp.mjs"
 import assert from "node:assert/strict"
 
+export async function checkInventoryControls({ visit, resize, evaluate, wait, send }) {
+  const enter = async target => {
+    await wait(target)
+    await evaluate(target + ".focus()")
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 })
+  }
+  const button = name => `[...document.querySelectorAll("button")].find(b => b.innerText === "${name}")`
+  const search = 'document.querySelector("input[type=search]")'
+  const type = async value => {
+    await evaluate(search + ".focus()")
+    await send("Input.insertText", { text: value })
+  }
+  const chip = 'document.querySelector(\'button[aria-label^="Remove filter "]\')'
+  await resize(1440)
+  await visit("admin-devices?state=inventory")
+  await wait('document.querySelector("tbody input")')
+  await evaluate('document.querySelector("tbody input").click()')
+  await enter(button("Clear selection"))
+  await wait('document.activeElement.matches("thead input:not(:checked)")')
+  await type("DEMO")
+  await enter('document.querySelector("[aria-label=Assignment] button:nth-child(2)")')
+  await wait('document.querySelectorAll(\'button[aria-label^="Remove filter "]\').length === 2')
+  await enter(chip)
+  await wait(`${search}.value === "" && document.activeElement === ${chip}`)
+  await enter(chip)
+  await wait('document.activeElement.matches("details:has(select) summary")')
+  // Move on before React commits the chip removal.
+  await type("DEMO")
+  await wait(chip)
+  await evaluate(`(() => {
+    const button = ${chip}
+    button.focus()
+    button.click()
+    ${search}.focus()
+  })()`)
+  await wait(`${search}.value === "" && !${chip}`)
+  assert.ok(await evaluate(`document.activeElement === ${search}`), "Removing a chip must not take focus back")
+  for (const target of [button("Clear filters"), 'document.querySelector(".empty-panel button")']) {
+    await type("no-device-matches")
+    await wait('document.querySelector(".empty-panel button")')
+    await enter(target)
+    await wait(`${search}.value === "" && document.activeElement === ${search}`)
+  }
+
+  await visit("customers/partner-center?state=inventory")
+  for (const n of [50, 100]) {
+    await wait(`document.querySelectorAll("tbody tr").length === ${n}`)
+    await evaluate("scrollTo(0, document.body.scrollHeight)")
+  }
+  await enter(button("Retry page"))
+  await wait('document.querySelectorAll("tbody tr").length === 125')
+  await wait('document.activeElement.matches(\'tbody tr[aria-rowindex="102"] [aria-haspopup=dialog]\')')
+
+  await visit("admin-change-requests")
+  await wait('document.querySelector("tbody [aria-haspopup=dialog]")')
+  assert.ok(await evaluate('[...document.querySelectorAll("tbody [aria-haspopup=dialog]")].every(b => b.offsetHeight >= 24)'), "Row names must have a 24px target")
+
+  await resize(390)
+  await visit("customers?state=gallery")
+  await enter('document.querySelector("details:has(fieldset) summary")')
+  await wait('document.querySelector("details[open] fieldset label")')
+  assert.ok(await evaluate('[...document.querySelectorAll("details[open] fieldset label")].every(l => l.offsetHeight >= 44 && l.offsetWidth >= 44)'), "Tag filter labels must have a 44px touch target")
+
+  await resize(844, 390)
+  await visit("admin-orders?state=inventory")
+  await enter('document.querySelector("tbody [aria-haspopup=dialog]")')
+  await wait('document.querySelector("dialog[open] h2")')
+  assert.ok(await evaluate(`(() => {
+    const drawer = document.querySelector("dialog[open]")
+    const title = drawer.querySelector("h2")
+    return title.textContent.length > 60 && title.textContent === drawer.getAttribute("aria-label")
+      && drawer.querySelector("article").offsetHeight >= innerHeight * 0.6
+      && document.activeElement === drawer.querySelector("header button")
+  })()`), "A long title keeps its dialog name, Close gets focus and at least 60% remains for details")
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await wait('document.activeElement.matches("tbody [aria-haspopup=dialog]")')
+  // An extra line at reflow width must remain readable without taking initial focus.
+  await resize(320, 640)
+  await enter('document.querySelector("tbody [aria-haspopup=dialog]")')
+  await wait('document.activeElement.matches("dialog[open] header button")')
+  assert.ok(await evaluate(`(() => {
+    const title = document.querySelector("dialog[open] h2")
+    return title.scrollHeight <= title.clientHeight || getComputedStyle(title).overflowY === "auto"
+  })()`), "Overflowing titles can be scrolled")
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await wait('document.activeElement.matches("tbody [aria-haspopup=dialog]")')
+}
+
 export async function checkInventory({ visit, resize, evaluate, wait, send }) {
+  await checkInventoryControls({ visit, resize, evaluate, wait, send })
   const page = "admin-licenses?tab=subscriptions&state=inventory"
   const rows = 'document.querySelectorAll("tbody tr")'
   const first = rows + "[0]"
@@ -501,6 +591,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
   assert.equal(await evaluate(events), 10)
   assert.ok(await evaluate('document.activeElement.matches(".activity-event a")'))
+  await evaluate('document.querySelector(".table-pagination-row button").focus()')
   await button("Try again")
   await wait(events + " === 20")
   await wait('document.activeElement === document.querySelectorAll(".activity-event")[10]')

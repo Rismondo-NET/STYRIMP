@@ -58,21 +58,22 @@ const columns: Column<AutopilotDevice>[] = [
   { key: "source", label: "Source", width: 196, min: 110, max: 400, text: describeDeviceSource },
 ]
 
-export function useDeviceInventory(devices: AutopilotDevice[], selected: Set<string>) {
+export function useDeviceInventory(devices: AutopilotDevice[], selected: Set<string>, partial: boolean) {
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [view, setView] = useState<DeviceViewTab>("all")
   const [sort, setSort] = useState(initialSort)
   const ordered = useMemo(() => {
+    if (partial) return devices
     const column = columns.find(c => c.key === sort.key)!
     return sortRows(bySerial(devices, sort.descending), column.sort ?? column.text, sort.descending)
-  }, [devices, sort])
+  }, [devices, sort, partial])
   const matching = useMemo(() => buildFilteredDevices(ordered, filters), [ordered, filters])
   const rows = matching.filter(device => matchesDeviceViewTab(device, view))
   const selectedRows = ordered.filter(device => selected.has(device.id))
   const counts = Object.fromEntries((Object.keys(categories) as DeviceViewTab[]).map(key =>
     [key, matching.filter(device => matchesDeviceViewTab(device, key)).length]))
   const clear = () => { setFilters(EMPTY_FILTERS); setView("all") }
-  return { devices, rows, selectedRows, filters, setFilters, view, setView, counts, clear,
+  return { devices, partial, rows, selectedRows, filters, setFilters, view, setView, counts, clear,
     order: { sort, change: (next: InventorySort = initialSort) => setSort(next) } }
 }
 
@@ -133,7 +134,7 @@ export function DeviceInventory({ inventory, selectable, userId, groups, notice,
   })
   const groupOptions = Object.fromEntries(groups.map(group => [group.deviceGroupId, group.deviceGroupName]))
   return <InventoryTable noun="devices" label="Autopilot devices" storageKey={`styrimp:inventory:devices:${userId}`}
-    rows={rows} order={order} defaults={defaults} columns={columns.map(column => column.key === "group" ? {
+    rows={rows} partial={inventory.partial} order={order} defaults={defaults} columns={columns.map(column => column.key === "group" ? {
       ...column, cell: (device: AutopilotDevice) => <span className="autopilot-group-tag" title={device.deviceGroupId}>
         <Match text={device.deviceGroupName || device.deviceGroupId} query={search} />
       </span>,

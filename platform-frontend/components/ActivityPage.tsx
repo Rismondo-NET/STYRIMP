@@ -1,15 +1,18 @@
 "use client"
 
-import { useEffect, useRef, useState, useTransition, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { InventoryBody } from "@/components/inventory/InventoryBody"
 import { Table } from "@/components/ui/table"
 import { formatDateTime, formatTime, parseDate } from "@/lib/datetime"
 import { activityByDay, activityDate, activityHref, activityPath, areaLabel, results, visibleAreas, type ActivityItem, type ActivityPageData } from "@/lib/activity"
 import { everyCustomer } from "@/lib/customer-selection"
+import { pageSize } from "@/lib/inventory-table"
 import type { NavigationInput } from "@/lib/navigation"
+import styles from "./ActivityPage.module.css"
 
 type Props = NavigationInput & {
   customersUnavailable?: boolean
@@ -128,6 +131,10 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
   const { variant, customerId } = input
   const every = variant === "admin" && !customerId
   const [items, setItems] = useState<ActivityItem[]>([])
+  const rows = useMemo(() => activityByDay(items).flatMap(([day, events]) => [
+    { id: "day-" + day, day, event: null },
+    ...events.map(event => ({ id: event.id, day, event })),
+  ]), [items])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [pending, setPending] = useState<{ cursor: string | null; manual?: boolean } | null>({ cursor: null })
   const [error, setError] = useState("")
@@ -156,10 +163,13 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
         }
         const data: ActivityPageData = await response.json()
         if (controller.signal.aborted) return
-        if (pending?.manual) focusRow.current = data.items[0]?.id ?? null
+        setError("")
+        // The button can disappear. Keep focus here only if the user has stayed with it.
+        if ((pending?.manual || !data.nextCursor) && end.current?.contains(document.activeElement)) {
+          status.current?.focus({ preventScroll: true })
+          focusRow.current = pending?.manual ? data.items[0]?.id ?? null : null
+        }
         setItems((current) => cursor ? current.concat(data.items) : data.items)
-        // The button disappears with the last page. Keep the keyboard position next to it.
-        if (!data.nextCursor && !pending?.manual && document.activeElement?.matches(".table-pagination-row button")) status.current?.focus()
         setNextCursor(data.nextCursor)
       } catch (problem) {
         if (!controller.signal.aborted) setError(problem instanceof RangeError
@@ -186,15 +196,14 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
   }, [pending, error, nextCursor])
 
   function load() {
-    setError("")
     setPending(current => current ?? { cursor: nextCursor, manual: true })
   }
 
   const count = `${items.length} ${items.length === 1 ? "event" : "events"} loaded`
   return <div className="autopilot-table-region">
     {items.length > 0 && <div className="activity-surface">
-      <Table className="activity-table" aria-label="Activity, newest first" aria-busy={Boolean(pending)}>
-        <thead><tr>
+      <Table className="activity-table" aria-label="Activity, newest first" aria-busy={Boolean(pending)} aria-rowcount={nextCursor ? -1 : rows.length + 1}>
+        <thead><tr aria-rowindex={1}>
           <th scope="col">Vienna time</th>
           <th scope="col">Actor</th>
           <th scope="col">What happened</th>
@@ -202,14 +211,16 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
           <th scope="col">Area</th>
           <th scope="col">Result</th>
         </tr></thead>
-        {activityByDay(items).map(([day, rows]) => <tbody key={day}>
-          <tr><th scope="rowgroup" colSpan={every ? 6 : 5}>{day}</th></tr>
-          {rows.map((row) => {
+        <InventoryBody rows={rows} bounded={rows.length > pageSize} height={56} span={every ? 6 : 5}>
+          {({ id, day, event: row }, index) => {
+            if (!row) return <tr key={id} aria-rowindex={index + 2}>
+              <th className={styles.day} scope="row" colSpan={every ? 6 : 5}>{day}</th>
+            </tr>
             const href = activityHref(input, row)
-            return <tr key={row.id} className="activity-event" tabIndex={-1} ref={node => {
+            return <tr key={id} aria-rowindex={index + 2} className="activity-event" tabIndex={-1} ref={node => {
               if (node && focusRow.current === row.id) {
                 focusRow.current = null
-                node.focus()
+                if (document.activeElement === status.current) node.focus()
               }
             }}>
               <td><time dateTime={row.createdAt} title={formatDateTime(row.createdAt)}>{formatTime(row.createdAt)}
@@ -228,19 +239,19 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
               <td><Badge variant={row.result === "success" ? "success" : row.result === "failure" ? "destructive"
                 : row.result === "requested" || row.result === "partial" || row.result === "prepared" ? "pending" : "neutral"}>{results[row.result]}</Badge></td>
             </tr>
-          })}
-        </tbody>)}
+          }}
+        </InventoryBody>
       </Table>
     </div>}
-    {error && <div className="notice-banner notice-banner-error" role="alert">{error}</div>}
+    {error && !pending && <div className="notice-banner notice-banner-error" role="alert">{error}</div>}
     {!pending && !error && !items.length && <div className="empty-panel" role="status">
       <p className="empty-panel-title">{filters ? "No activity matches these filters" : "No activity yet"}</p>
       <p className="empty-panel-copy">{filters ? "Try a wider date range or clear the filters." : "Check back after someone makes a change."}</p>
     </div>}
     <div className="table-pagination-row" ref={end}>
-      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length ? count + (!nextCursor && !error ? " · End of results" : "") : ""}</span>
-      {error ? <Button variant="outline" onClick={load}>Try again</Button>
-        : nextCursor && <Button className={"IntersectionObserver" in window ? "activity-older" : undefined} variant="outline" aria-disabled={!!pending} onClick={load}>Load older events</Button>}
+      <span role="status" ref={status} tabIndex={-1} onBlur={() => { focusRow.current = null }}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length || !error ? count + (!nextCursor && !error ? " · End of results" : "") : ""}</span>
+      {(error || nextCursor) && <Button className={!error && "IntersectionObserver" in window ? "activity-older" : undefined}
+        variant="outline" aria-disabled={!!pending} onClick={load}>{error ? "Try again" : "Load older events"}</Button>}
     </div>
   </div>
 }
