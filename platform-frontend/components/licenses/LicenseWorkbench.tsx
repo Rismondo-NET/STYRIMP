@@ -550,7 +550,14 @@ export default function LicenseWorkbench({
     }))
   }
 
+  // The button that was used disappears. Keep keyboard users in the cart.
+  function stayInCart() {
+    const cart = document.getElementById("request-cart")
+    if (cart?.contains(document.activeElement)) cart.focus({ preventScroll: true })
+  }
+
   function removeDraft(draftId: string) {
+    stayInCart()
     const draft = drafts.find((item) => item.id === draftId)
     if (!draft) return
     setDrafts((current) => current.filter((item) => item.id !== draftId))
@@ -844,7 +851,7 @@ export default function LicenseWorkbench({
             {effectiveCanManageActions && <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>}
             {invalidQuantity && <p role="alert">Enter a positive whole number of seats.</p>}
             <CartTotal summary={cartSummary} />
-            {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => setDrafts([])} disabled={isSubmitting}>Clear drafts</Button> : null}
+            {drafts.length > 0 ? <Button variant="ghost" size="sm" onClick={() => { stayInCart(); setDrafts([]) }} disabled={isSubmitting}>Clear drafts</Button> : null}
             <Button onClick={() => setIsReviewOpen(true)} disabled={cannotSubmit}>Review and submit</Button>
           </div>
         </aside>}

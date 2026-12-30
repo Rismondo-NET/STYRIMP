@@ -5,7 +5,7 @@ import { rowSubjects } from "@/lib/inventory-table"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
-import { month, offerPriceLabel, offerPricePath, schedulePrices, validQuantity, type OfferPrices } from "@/lib/billing"
+import { currentPrices, month, offerPriceLabel, offerPricePath, schedulePrices, validQuantity, type Quote } from "@/lib/billing"
 import { buildDraftFromCatalog, catalogResults, catalogSelections, pageSize, defaultFilters, offerId, termId, termLabel,
   type CatalogFilters, type CatalogOffer, type LicenseCatalog } from "./catalog"
 import type { OwnershipItem } from "./catalog"
@@ -99,12 +99,21 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
       observer.unobserve(marker)
       observer.observe(marker)
     }
+    // Scrolling the cart out of view ends the wait too.
+    let left = false
+    const scrolled = () => {
+      if (!cart || cart.getBoundingClientRect().top < innerHeight) return
+      left = true
+      window.removeEventListener("scroll", scrolled)
+      observe()
+    }
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return
       // A jump to the cart below the list crosses this marker. Wait until
       // focus leaves the cart so new rows cannot push it out of view.
-      if (cart?.contains(document.activeElement) && getComputedStyle(cart).position === "static" && cart.getBoundingClientRect().top < innerHeight) {
+      if (!left && cart?.contains(document.activeElement) && getComputedStyle(cart).position === "static" && cart.getBoundingClientRect().top < innerHeight) {
         cart.addEventListener("focusout", observe, { once: true })
+        window.addEventListener("scroll", scrolled, { passive: true })
         return
       }
       observer.disconnect()
@@ -114,6 +123,7 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
     return () => {
       observer.disconnect()
       cart?.removeEventListener("focusout", observe)
+      window.removeEventListener("scroll", scrolled)
     }
   }, [batches, loaded, results])
   const filtered = Boolean(filters.search || filters.category || filters.trials || effective.favourites)
@@ -198,7 +208,6 @@ function FavouriteStar({ offer, subject, on, onToggle }: { offer: CatalogOffer; 
 
 // Page requests stay mounted independently of the visible rows. Scrolling back
 // or editing one quantity must not fetch every previously loaded page again.
-type Quote = { path: string; prices: OfferPrices | null }
 function PriceBatch({ path, index, setQuotes }: {
   path: string; index: number; setQuotes: Dispatch<SetStateAction<Quote[]>>
 }) {
@@ -231,7 +240,7 @@ function CatalogRows({ items, loaded, search, terms, setTerms, quantities, setQu
       const subject = subjectOf(offer)
       const page = Math.floor(index / pageSize)
       const { path, preview } = pages[page]
-      const prices = preview ?? (path && quotes[page]?.path === path ? quotes[page].prices : undefined)
+      const prices = preview ?? (currentPrices(quotes[page], path))
       const price = offer.trial ? "Free trial" : prices === undefined || !validQuantity(Number(quantity))
         ? null : offerPriceLabel(prices, key, Number(quantity))
       const setQuantity = (value: string) => setQuantities(current => ({ ...current, [key]: value.replace(/\D/g, "") }))

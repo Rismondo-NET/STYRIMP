@@ -73,7 +73,7 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
   const relationships = Object.fromEntries((last?.relationships ?? []).map(value => [value, words(value)]))
   const open = (row: DiscoveredCustomer) => row.customerId
     ? <a className="summary-link" href={buildLinks({ variant: "admin", roles: [], customerId: row.customerId, preview }).customer} aria-label={`Open customer ${row.name || row.tenantId}`}>Open customer</a>
-    : <Button onClick={() => setSelected(row)}>Select</Button>
+    : <Button aria-label={`Select ${row.name || row.tenantId}`} onClick={() => setSelected(row)}>Select</Button>
   const columns: Column<DiscoveredCustomer>[] = [
     { key: "customer", label: "Customer", width: 280, min: 180, max: 600, text: row => row.name || row.tenantId },
     { key: "status", label: "STYRIMP", width: 150, min: 100, max: 300,
@@ -164,8 +164,8 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
             <span className="table-secondary-text">{row.domain}</span><span className="table-secondary-text">{row.tenantId}</span>
             {row.possibleDuplicate && <span>Possible duplicate. {row.duplicateReason} Check the tenant ID.</span>}
           </span>
-          {row.customerId ? <a className="summary-link" href={address(row.customerId)}>Already added</a>
-            : <Button onClick={() => select(row)}>Select</Button>}
+          {row.customerId ? <a className="summary-link" href={address(row.customerId)} aria-label={`Already added ${row.name || row.domain || row.tenantId}`}>Already added</a>
+            : <Button aria-label={`Select ${row.name || row.domain || row.tenantId}`} onClick={() => select(row)}>Select</Button>}
         </li>)}
       </ul>}
       <p ref={anchor} role="status" tabIndex={-1}>
