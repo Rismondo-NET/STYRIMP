@@ -29,6 +29,8 @@ import { draftPriceKey, offerId, type LicenseCatalog } from "./catalog"
 import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, matchesSubscriptionStatus, exportPath, subscriptionChanges } from "./subscription-status"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 import { rememberOpener, returnFocus } from "@/lib/opener"
+import { RenewalChoice } from "./RenewalChoice"
+import { renewalChoice } from "@/lib/renewal-requests"
 
 type CommerceMode = "view_only" | "approval_required" | "self_service"
 type NoticeTone = "success" | "info" | "error"
@@ -55,6 +57,11 @@ export type LicenseBasketDraft = {
   confirmationNote: string
   sourceStatus: string
   usageBased?: boolean
+  /** The person's own choice. Without one, fewer seats go to the renewal and everything else happens now. */
+  timing?: "now" | "renewal"
+  /** Set when the draft is submitted: the request is for the renewal on this date (YYYY-MM-DD). */
+  atRenewal?: boolean
+  renewalDate?: string
 }
 
 export type SubmitBasketResult = {
@@ -189,8 +196,10 @@ function ChangeOptions({ draft }: { draft: LicenseBasketDraft }) {
   return subscriptionChanges(draft.sourceStatus, draft.usageBased).map(action => <option value={action} key={action}>{changeLabels[action]}</option>)
 }
 
-function BasketEditor({ draft, price, timing, isSubmitting, onUpdate, onRemove }: {
+function BasketEditor({ draft, item, audience, price, timing, isSubmitting, onUpdate, onRemove }: {
   draft: LicenseBasketDraft
+  item?: LicenseSubscriptionSummaryItem
+  audience: "admin" | "customer"
   price: DraftPrice
   timing: string | null
   isSubmitting: boolean
@@ -234,6 +243,10 @@ function BasketEditor({ draft, price, timing, isSubmitting, onUpdate, onRemove }
             </select>
           </label>
         ) : null}
+
+        {draft.source === "subscription" && <div className="license-console-span-full">
+          <RenewalChoice audience={audience} draft={draft} item={item} disabled={isSubmitting} onChange={choice => onUpdate(draft.id, { timing: choice })} />
+        </div>}
 
         {normalize(draft.actionType) === "azure_subscription_create" ? (
           <label className="license-console-span-full">
@@ -284,8 +297,10 @@ function RequestReviewDialog({ children, isSubmitting, onClose }: { children: Re
   </dialog>
 }
 
-function CartLine({ draft, price, timing, isSubmitting, onUpdate, onRemove }: {
+function CartLine({ draft, item, audience, price, timing, isSubmitting, onUpdate, onRemove }: {
   draft: LicenseBasketDraft
+  item?: LicenseSubscriptionSummaryItem
+  audience: "admin" | "customer"
   price: DraftPrice
   timing: string | null
   isSubmitting: boolean
@@ -315,6 +330,7 @@ function CartLine({ draft, price, timing, isSubmitting, onUpdate, onRemove }: {
       onDecrease={() => onUpdate(draft.id, { requestedQuantity: String(Math.max(1, safeQuantity - 1)) })}
       onIncrease={() => onUpdate(draft.id, { requestedQuantity: String(safeQuantity + 1) })}
       onChange={(value) => onUpdate(draft.id, { requestedQuantity: value.replace(/[^0-9]/g, "") })} />{price.total && <span className="license-draft-amount">{price.total}</span>}</div> : null}
+    {draft.source === "subscription" && <RenewalChoice audience={audience} draft={draft} item={item} disabled={isSubmitting} onChange={choice => onUpdate(draft.id, { timing: choice })} />}
     {timing && <p className="license-console-muted-copy">{timing}</p>}
   </article>
 }
@@ -488,20 +504,27 @@ export default function LicenseWorkbench({
   const outdated = drafts.filter(draft => {
     if (draft.source !== "subscription" || isLoading || checking) return false
     const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
-    return !item || item.isAzurePlan || !subscriptionChanges(item.status, item.isUsageBased).includes(draft.actionType)
+    if (!item || item.isAzurePlan || !subscriptionChanges(item.status, item.isUsageBased).includes(draft.actionType)) return true
+    // The person chose the renewal, which is no longer possible.
+    return draft.timing === "renewal" && item.renewalRequest?.possible !== true
   })
   const reductions = new Map<string, { item: LicenseSubscriptionSummaryItem; count: number }>()
   for (const draft of drafts) {
     if (draft.source !== "subscription" || outdated.includes(draft) || isLoading) continue
     const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     const count = reductionSize(draft.actionType, draft.requestedQuantity, item?.quantity)
-    if (item && count) reductions.set(draft.id, { item, count })
+    if (item && count && !renewalChoice(draft.actionType, draft.requestedQuantity, item, draft.timing).atRenewal) reductions.set(draft.id, { item, count })
   }
   const reportFor = useReducibleSeats(seatBase, Array.from(reductions.values(), entry => entry.item))
+
+  const itemFor = (draft: LicenseBasketDraft) => draft.source === "subscription"
+    ? checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId) : undefined
 
   function timing(draft: LicenseBasketDraft) {
     if (draft.source !== "subscription") return null
     const item = checked.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
+    // At renewal there is no cancellation period to explain.
+    if (renewalChoice(draft.actionType, draft.requestedQuantity, item, draft.timing).atRenewal) return null
     const deadline = item ? changeNotice(item, draft.actionType, draft.requestedQuantity, now) : null
     const reduction = reductions.get(draft.id)
     if (!reduction) return deadline
@@ -517,7 +540,11 @@ export default function LicenseWorkbench({
 
   async function submitDrafts() {
     if (!onSubmitBasket || cannotSubmit) return
-    const result = await onSubmitBasket(drafts)
+    // The choice becomes part of the request: the renewal date is the one the person was shown.
+    const result = await onSubmitBasket(drafts.map(draft => {
+      const choice = renewalChoice(draft.actionType, draft.requestedQuantity, itemFor(draft), draft.timing)
+      return choice.atRenewal ? { ...draft, atRenewal: true, renewalDate: choice.date! } : { ...draft, atRenewal: false, renewalDate: undefined }
+    }))
     if (result.submittedDraftIds.length === 0) return
     setDrafts((current) => current.filter((item) => !result.submittedDraftIds.includes(item.id)))
     // Requests that were refused stay open beside their reason.
@@ -674,9 +701,11 @@ export default function LicenseWorkbench({
           {drafts.length === 0 ? <p className="license-cart-empty">Add a product or subscription change.</p> : <div className="license-cart-lines">
             {drafts.map((draft) => outdated.includes(draft) ? <article key={draft.id} className="license-cart-line">
               <strong>{draft.title}</strong>
-              <p role="alert">This change is unavailable. Remove the draft and check the subscription again.</p>
+              <p role="alert">{draft.timing === "renewal" && itemFor(draft)?.renewalRequest?.possible !== true && itemFor(draft)
+                ? "The renewal request is no longer possible. Remove the draft and check the subscription again."
+                : "This change is unavailable. Remove the draft and check the subscription again."}</p>
               <Button variant="ghost" size="sm" disabled={isSubmitting} onClick={() => removeDraft(draft.id)}>Remove request</Button>
-            </article> : <CartLine key={draft.id} draft={draft} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
+            </article> : <CartLine key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
           </div>}
           <div className="license-cart-footer">
             {effectiveCanManageActions && <p className="license-console-operational-note">STYRIMP only records requests. A partner administrator orders in Partner Center.</p>}
@@ -691,7 +720,7 @@ export default function LicenseWorkbench({
         <div className="modal-header"><div><h2 id="license-review-title" className="modal-title">Review requests</h2><p className="modal-description">Check {drafts.length} item{drafts.length === 1 ? "" : "s"} and add any context for the reviewer.</p></div></div>
         <div className="modal-content">
           <div className="license-draft-list">
-            {drafts.map((draft) => <BasketEditor key={draft.id} draft={draft} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
+            {drafts.map((draft) => <BasketEditor key={draft.id} draft={draft} audience={audience} item={itemFor(draft)} timing={timing(draft)} price={draftPrice(draft)} isSubmitting={Boolean(isSubmitting) || !effectiveCanManageActions} onUpdate={updateDraft} onRemove={removeDraft} />)}
           </div>
           {notice ? <p className={`notice-banner notice-banner-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p> : null}
         </div>

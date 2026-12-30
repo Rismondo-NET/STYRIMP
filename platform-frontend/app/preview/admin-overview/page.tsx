@@ -25,7 +25,9 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     id, name, status, oldestPendingAt: !calm && i === 1 ? readAt : null,
     devices: { syncedAt: readAt, unidentified: 0 },
     licenses: { licensesSyncEnabled: true, licensesLastSyncSuccessAt: readAt, hasSubscriptions: true,
-      waiting: !calm && i === 2 ? 2 : 0, toOrder: 0, suspended: 0, renewingKeys: !calm && !i ? ["example:2026-05-01"] : [] },
+      waiting: !calm && i === 2 ? 2 : 0, toOrder: 0, suspended: 0, renewingKeys: !calm && !i ? ["example:2026-05-01"] : [],
+      ...(state === "renewals" && i < 2 && { renewals: i ? { dueSoon: 2, due: 0, needsReview: 0, newestAt: readAt, nextDate: "2026-05-08" }
+        : { dueSoon: 1, due: 1, needsReview: 1, newestAt: readAt, nextDate: "2026-05-01" } }) },
   })) }
   return <PartnerOverview preview accessPaused={state === "paused" || (state === "unavailable" ? null : false)} me={buildPreviewMe("admin", "approval_required")} customers={customers}
     setup={state === "unavailable" ? null : setup} data={state === "partial" || state === "unavailable" ? null : data} />

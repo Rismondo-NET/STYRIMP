@@ -22,7 +22,7 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, groups } from "./fixtures"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
@@ -69,6 +69,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       decisionNote: status === "rejected" ? "The subscription already has enough seats." : null,
       failureReason: status === "failed" ? "The requested offer is no longer available." : null,
     }))
+    if (state === "renewals") return [...renewalActions, ...previewActions]
     return previewActions
   })
   const [retriedCatalog, setRetriedCatalog] = useState(false)
@@ -89,10 +90,15 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const deviceCustomerId = selection.customer?.id ?? selectedCustomer
   async function submitPreviewBasket(drafts: LicenseBasketDraft[]) {
     const now = new Date().toISOString()
+    performance.mark("basket " + JSON.stringify(drafts.map(draft => [draft.actionType, draft.atRenewal ?? null, draft.renewalDate ?? null])))
     const created: LicenseCommerceActionSummary[] = drafts.map((draft) => ({
       id: `preview-${draft.id}-${now}`, customerId: selectedCustomer,
+      ...(draft.atRenewal && draft.renewalDate && { renewal: {
+        date: draft.renewalDate, state: mode === "approval_required" ? "waiting" as const : "approved" as const, reviewReason: null,
+        seats: previewSubscriptions.find(item => item.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)?.quantity ?? 0 } }),
       partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
-      actionType: draft.actionType, status: mode === "approval_required" ? "pending_approval" : "approved",
+      actionType: draft.actionType,
+      status: mode === "approval_required" ? draft.atRenewal ? "renewal_pending" : "pending_approval" : draft.atRenewal ? "renewal_approved" : "approved",
       requestedQuantity: draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
       requestedSeatDelta: draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null,
       targetOfferId: draft.targetOfferId || null, targetSkuId: draft.targetSkuId || null,
@@ -120,7 +126,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}
       devices={state === "error" ? failed : { data: { items: state === "empty" ? [] : uploads, totalCount: state === "empty" ? 0 : uploads.length, deviceGroupCount: groups.length, hasMore: false, nextCursor: null, message: null, unavailableDeviceGroups: state === "partial" ? [{ deviceGroupId: groups[0].deviceGroupId, deviceGroupName: groups[0].deviceGroupName, snapshotDeviceCount: 0, snapshotSyncedAt: null }] : [] }, error: null }}
       subscriptions={state === "error" ? failed : { data: state === "empty" || state === "unsynced" ? [] : state === "calm" ? previewSubscriptions.filter((item) => item.status === "active").map(item => ({ ...item, termEnd: null })) : previewSubscriptions, error: null }}
-      requests={{ data: state === "empty" || state === "calm" ? [] : previewActions, error: null }} />
+      requests={{ data: state === "empty" || state === "calm" ? [] : state === "renewals" ? [...renewalActions, ...previewActions] : previewActions, error: null }} />
   }
   const allCustomers = page === "client-secrets"
   const scopedCustomers = showAll ? switcherCustomers.filter(item => item.status === "active") : allCustomers ? autopilotCustomers : [customer]
