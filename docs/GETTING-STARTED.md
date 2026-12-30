@@ -372,6 +372,11 @@ time, scope and a link to the next step. **Not known** means the available recor
 For example, a backup run older than 48 hours needs a fresh result. [Test a restore](#test-a-restore) separately.
 Reload after making changes to see the new results.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/security-checks-dark.png">
+  <img alt="Security checks page with the result and evidence of each check" src="images/security-checks-light.png">
+</picture>
+
 ## If something does not work
 
 1. Run `sudo /opt/styrimp/current/deploy/status.sh`. If setup never finished, run `sudo ./deploy/status.sh` in the unpacked release folder. It names the part that is not ready and prints no secrets.

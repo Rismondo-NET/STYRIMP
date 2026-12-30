@@ -135,7 +135,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await visit(history)
   await wait('document.querySelector("tbody button[aria-haspopup=dialog]")')
   assert.equal(await evaluate('document.querySelector("nav[aria-label=\'Microsoft invoices\'] a[aria-current=page]").innerText'), "Billed cost")
-  assert.ok(await evaluate(text("Billed cost of Contoso Retail") + " && " + text("Total per currency")))
+  assert.ok(await evaluate(text("Billed cost of Contoso Manufacturing") + " && " + text("Total per currency")))
   assert.deepEqual(await evaluate('[...document.querySelectorAll("select[name=from], select[name=to]")].map(s => s.value)'), ["2026-10", "2026-11"])
   assert.equal(await evaluate('[...document.querySelectorAll("select[name=from] option")].length'), 24)
   assert.ok(await evaluate('[...document.querySelectorAll("select[name=from] option")].some(o => o.innerText === "12.2026 · Not verified") && [...document.querySelectorAll("select[name=from] option")].some(o => o.innerText === "03.2025 · No data")'))
