@@ -167,7 +167,7 @@ public static class ClientSecretRoutes
     private static bool IsPartnerAdmin(HttpContext context) =>
         context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
 
-    private sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer);
+    internal sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer);
 
     private static async Task<Access> ReadAccess(PlatformDbContext db, CancellationToken token)
     {
@@ -178,7 +178,7 @@ public static class ClientSecretRoutes
         return new(licenses > devices ? licenses : devices ?? licenses, costs, customer);
     }
 
-    private static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new
+    internal static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new
     {
         access,
         metadata.Revision,
@@ -193,7 +193,8 @@ public static class ClientSecretRoutes
                 credential.Revision,
                 credential.InstallationAvailable,
                 credential.Unreadable,
-                ClientId = credential.Key == ClientSecretKeys.Customer ? credential.ClientId?.ToString() : configuration[$"{section}:ClientId"],
+                credential.ClientId,
+                credential.Replacement,
                 credential.Configured,
                 credential.Source,
                 credential.ExpiresAt,

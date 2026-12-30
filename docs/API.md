@@ -1379,20 +1379,28 @@ access shown may belong to a previous credential.
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
-The staff and integration entries include non-secret `tenantId` and `clientId` from their existing
-`AzureAd` or `PartnerCenter` configuration, respectively. An unconfigured ID is
-`null`. These read-only IDs identify the Entra app registration; replacement
-does not change them. The example IDs above are synthetic.
+Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers the original file and installation values and, for replaceable apps, the shared replacement snapshot. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
 
-The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
-home tenant and the current customer client ID (null when absent). Every entry includes
-`revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-With encrypted storage enabled, the opaque UUID covers both the file and its
-installation credentials. After an installation credential changes, reload before
-checking, replacing, editing expiry or removing an override. A stale request returns
-409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
-separate encrypted file and revision. If a file is unreadable, its entries are unavailable
-until recovery. The other file remains usable.
+The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+
+### POST /api/v1/admin/client-secrets/{key}/app/{step}
+
+Exact `Partner.Admin` only. The console requires a same-origin request. Keys are `PARTNER_CENTER_CLIENT_SECRET` and `CUSTOMER_PORTAL_CLIENT_SECRET`. MSP replacement returns 400. Each request requires a JSON object with `expectedRevision` from the entry. Only `prepare` takes additional fields. Unknown, missing and duplicate fields are rejected. The maximum is 32 KiB for preparation and 4 KiB for other steps.
+
+| Step | Effect |
+| --- | --- |
+| `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
+| `review` | Refreshes impact for a prepared change or for going back. |
+| `discard` | Removes the preparation. |
+| `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
+| `back` | Checks the previous pair and restores it. A failed check leaves the current pair active. Only SSH can skip this check. |
+| `finish` | Keeps the new pair and removes the previous pair from replacement storage. |
+
+Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, blocking `deviceOperations`, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
+
+Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center switching and restoration recheck for running or unconfirmed device operations under the writer lock immediately before publication.
+
+Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
 
 ### POST /api/v1/admin/client-secrets/{key}/check
 
@@ -1406,7 +1414,7 @@ Further attempts return 429 with `Retry-After`. Other errors match replacement.
 ### PUT /api/v1/admin/client-secrets/{key}
 
 `key` must be `AZURE_AD_CLIENT_SECRET`, `PARTNER_CENTER_CLIENT_SECRET` or `CUSTOMER_PORTAL_CLIENT_SECRET`.
-Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs.
+Only STYRIMP - Customer Portal requires `clientId`, a non-empty GUID distinct from both other IDs. After first setup it must match the current app. Use the app steps above to change IDs.
 The API validates that pair in the partner home tenant with the Graph `.default` scope.
 JSON fields: `value` (write-only string, at most 8,192 characters), `expiresAt`
 (future UTC timestamp copied from Entra), `expectedRevision` (UUID from GET).
@@ -1444,7 +1452,7 @@ are refused. Success returns the same metadata as GET with a fresh revision.
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
-Both use the same encrypted journal, actor and audit phases as replacement.
+Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`

@@ -1,0 +1,320 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Platform.API.Services;
+using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+using Platform.Devices.Modules.Autopilot;
+
+namespace Platform.Tests;
+
+public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<DatabaseFactory>
+{
+    private const string Partner = ClientSecretKeys.PartnerCenter;
+    private const string Customer = ClientSecretKeys.Customer;
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private readonly Guid actor = Guid.NewGuid();
+
+    private sealed class Transport : HttpMessageHandler, IHttpClientFactory
+    {
+        public readonly List<string> Forms = [];
+        public string? Refused;
+        public int Reads;
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+            {
+                var form = await request.Content!.ReadAsStringAsync(token);
+                Forms.Add(form);
+                if (Refused != null && form.Contains(Refused))
+                    return new(HttpStatusCode.BadRequest) { Content = new StringContent("synthetic-provider-private") };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = "synthetic-bearer-" + Forms.Count, expires_in = 3600 }) };
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("https://api.partnercenter.microsoft.com/v1/customers", request.RequestUri.GetLeftPart(UriPartial.Path));
+            if (request.RequestUri.Query == "?size=1") Reads++;
+            else Assert.Equal("?size=500", request.RequestUri.Query);
+            return new(HttpStatusCode.OK) { Content = new StringContent("""{"items":[]}""") };
+        }
+    }
+
+    private static RotationFixture Fixture()
+    {
+        var f = new RotationFixture();
+        f.Configuration["AzureAd:TenantId"] = f.Configuration["PartnerCenter:TenantId"] = Guid.NewGuid().ToString();
+        f.Configuration["AzureAd:ClientId"] = Guid.NewGuid().ToString();
+        f.Configuration["PartnerCenter:ClientId"] = Guid.NewGuid().ToString();
+        f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = Guid.NewGuid().ToString();
+        f.Configuration[Customer] = "synthetic-portal";
+        return f;
+    }
+
+    internal static async Task SwitchCustomerAsync(DatabaseFactory db, RotationFixture f, Guid next)
+    {
+        using var transport = new Transport();
+        f.Configuration["AzureAd:TenantId"] = Guid.NewGuid().ToString();
+        await db.UseDatabaseAsync(async database =>
+        {
+            var service = new ClientSecretRotationService(f.Store, f.Validator, f.Audit,
+                new AppReplacementChecks(database, transport, f.Configuration, db.Factory.Services));
+            var actor = Guid.NewGuid();
+            var prepared = await service.ChangeAppAsync(Customer, "prepare", f.Revision(true), actor, Token,
+                next, "synthetic-new", DateTimeOffset.UtcNow.AddDays(20));
+            Assert.NotNull(prepared.Impact?.Approved);
+            return await service.ChangeAppAsync(Customer, "switch", prepared.Metadata.Credentials[2].Revision!.Value, actor, Token);
+        });
+    }
+
+    [Fact]
+    public async Task Partner_pair_and_both_caches_follow_switch_and_back_without_touching_original_files()
+    {
+        using var f = Fixture();
+        using var transport = new Transport();
+        using var cache = new PartnerCenterTokenCache();
+        using var graphCache = new PartnerCenterTokenCache();
+        using var http = transport.CreateClient("graph");
+        var graph = new IntegrationGraphToken(http, f.Configuration, f.Store, graphCache);
+        var other = new EncryptedClientSecretStore(f.Configuration);
+        using var adapter = new PartnerCenterAdapter(transport, f.Configuration, NullLogger<PartnerCenterAdapter>.Instance,
+            other, cache);
+        using var services = new ServiceCollection().AddSingleton<IPartnerCenterAdapter>(adapter).BuildServiceProvider();
+        await f.ReplaceAsync(Partner, "synthetic-original");
+        var original = File.ReadAllBytes(Path.Combine(f.Root, EncryptedClientSecretStore.FileName));
+        var oldId = f.Configuration["PartnerCenter:ClientId"]!;
+        var next = Guid.NewGuid();
+        async Task Read(string id, string value)
+        {
+            var count = transport.Forms.Count;
+            for (var n = 0; n < 2; n++)
+            {
+                await adapter.GetCustomersAsync(Token);
+                await graph.Bearer(() => Task.CompletedTask, TimeSpan.FromSeconds(5), Token);
+            }
+            Assert.Equal(count + 2, transport.Forms.Count);
+            Assert.All(transport.Forms.Skip(count), form =>
+            {
+                Assert.Contains("client_id=" + id, form);
+                Assert.Contains("client_secret=" + value, form);
+            });
+        }
+        await db.UseDatabaseAsync(async database =>
+        {
+            await database.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled, true), Token);
+            var service = new ClientSecretRotationService(f.Store, new ClientSecretValidator(transport, f.Configuration),
+                f.Audit, new AppReplacementChecks(database, transport, f.Configuration, services));
+            var initial = f.Revision();
+            var prepared = await service.ChangeAppAsync(Partner, "prepare", initial, actor, Token, next,
+                "synthetic-candidate", DateTimeOffset.UtcNow.AddDays(45));
+            Assert.True(prepared.Impact!.Invoices);
+            Assert.Equal(2, transport.Forms.Count);
+            Assert.Equal(1, transport.Reads);
+            await Read(oldId, "synthetic-original");
+            var revision = prepared.Metadata.Credentials[1].Revision!.Value;
+            Assert.Equal(409, (await Assert.ThrowsAsync<ClientSecretException>(() =>
+                service.ChangeAppAsync(Partner, "switch", initial, actor, Token))).StatusCode);
+            using var waiting = new PartnerCenterTokenCache();
+            var active = prepared.Metadata.Credentials[1];
+            var stale = await Assert.ThrowsAsync<ClientSecretException>(() =>
+                waiting.GetCurrentAsync("blocked", other, async _ =>
+                {
+                    active = (await service.ChangeAppAsync(Partner, "switch", revision, actor, Token)).Metadata.Credentials[1];
+                    return ("synthetic-stale", DateTime.UtcNow.AddHours(1));
+                }, Token));
+            Assert.Equal("APP_CHANGED", stale.Code);
+            Assert.Equal(next, active.ClientId);
+            Assert.Null(active.CheckedAt);
+            Assert.Equal("synthetic-original", other.Read().Credentials[Partner].Value);
+            await Read(next.ToString(), "synthetic-candidate");
+            await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeOverrideAsync(Partner, active.Revision!.Value, actor, null, Token));
+            var rotated = await service.ReplaceAsync(Partner, "synthetic-rotated", DateTimeOffset.UtcNow.AddDays(80),
+                active.Revision!.Value, actor, "console", null, Token);
+            Assert.Contains("client_id=" + next, transport.Forms.Last());
+            var corrected = await service.ChangeOverrideAsync(Partner, rotated.Credentials[1].Revision!.Value, actor,
+                DateTimeOffset.UtcNow.AddDays(65), Token);
+            var current = corrected.Credentials[1].Revision!.Value;
+            await service.CheckAsync(Partner, current, actor, Token);
+            Assert.Contains("client_secret=synthetic-rotated", transport.Forms.Last());
+            await Read(next.ToString(), "synthetic-rotated");
+            transport.Refused = "synthetic-original";
+            var refused = await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeAppAsync(Partner, "back", current, actor, Token));
+            Assert.Equal("APP_PREVIOUS_REJECTED", refused.Code);
+            Assert.DoesNotContain("synthetic-provider-private", refused.Message);
+            Assert.Equal("synthetic-rotated", other.GetCurrent(Partner).Value);
+            transport.Refused = null;
+            var back = await service.ChangeAppAsync(Partner, "back", current, actor, Token);
+            Assert.Null(back.Metadata.Credentials[1].CheckedAt);
+            await Read(oldId, "synthetic-original");
+            Assert.Equal(original, File.ReadAllBytes(Path.Combine(f.Root, EncryptedClientSecretStore.FileName)));
+            Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(f.Audit.Operations));
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task Switch_rechecks_imports_unconfirmed_moves_uploads_and_removals_inside_lock()
+    {
+        using var f = Fixture();
+        using var transport = new Transport();
+        using var adapter = new PartnerCenterAdapter(transport, f.Configuration, NullLogger<PartnerCenterAdapter>.Instance,
+            f.Store, new PartnerCenterTokenCache());
+        using var services = new ServiceCollection().AddSingleton<IPartnerCenterAdapter>(adapter).BuildServiceProvider();
+        await db.UseDatabaseAsync(async database =>
+        {
+            var service = new ClientSecretRotationService(f.Store, f.Validator, f.Audit,
+                new AppReplacementChecks(database, transport, f.Configuration, services));
+            var prepared = await service.ChangeAppAsync(Partner, "prepare", f.Revision(), actor, Token,
+                Guid.NewGuid(), "synthetic-candidate", DateTimeOffset.UtcNow.AddDays(10));
+            var revision = prepared.Metadata.Credentials[1].Revision!.Value;
+            var batch = new AutopilotBatch { Id = Guid.NewGuid(), Status = "importing", StoragePath = "moves/test" };
+            var row = new AutopilotDevice { Id = Guid.NewGuid(), BatchId = batch.Id, ImportStatus = "failed" };
+            database.AddRange(batch, row);
+            async Task Blocked()
+            {
+                await database.SaveChangesAsync(Token);
+                var ex = await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeAppAsync(Partner, "switch", revision, actor, Token));
+                Assert.Equal("APP_DEVICES_BUSY", ex.Code);
+                Assert.Equal("bootstrap-partner", f.Store.GetCurrent(Partner).Value);
+            }
+            await Blocked();
+            batch.Status = "failed";
+            row.GraphImportId = new MoveState(1, "provider", "device", "from", "to", false, false) { Step = "unconfirmed" }.Encode();
+            await Blocked();
+            row.GraphImportId = null;
+            row.UserErrorReason = DeviceOperations.Unknown;
+            await Blocked();
+            row.UserErrorReason = null;
+            var removal = Guid.NewGuid();
+            var audit = new AuditService(database);
+            async Task Record(string status) => await audit.WriteAsync(null, null, "autopilot.partner_center.devices.removed",
+                "PartnerCenterDeviceGroupDelete", removal, status, new { results = new[] { new { Status = "unconfirmed" } } }, Token);
+            await Record("requested");
+            await Blocked();
+            await Record("failure");
+            await Blocked();
+            await database.AuditEvents.Where(e => e.TargetId == removal).ExecuteDeleteAsync(Token);
+            return await service.ChangeAppAsync(Partner, "switch", revision, actor, Token);
+        });
+    }
+
+    [Fact]
+    public async Task Real_api_rejects_reserved_ids_and_redacts_audit_and_responses()
+    {
+        using var f = Fixture();
+        using var transport = new Transport();
+        using var admin = await db.AddPartnerAsync();
+        using var host = db.Factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("PartnerCenter:TenantId", f.Configuration["PartnerCenter:TenantId"]);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(f.Store);
+                services.AddSingleton<IHttpClientFactory>(transport);
+            });
+        });
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+        const string path = "/api/v1/admin/client-secrets";
+        var id = Guid.NewGuid();
+        async Task<Guid> Revision(int index) => (await client.GetFromJsonAsync<JsonElement>(path, Token))
+            .GetProperty("credentials")[index].GetProperty("revision").GetGuid();
+        async Task<HttpResponseMessage> Prepare(string key, Guid candidate) => await client.PostAsJsonAsync(path + "/" + key + "/app/prepare",
+            new { expectedRevision = await Revision(key == Partner ? 1 : 2), clientId = candidate, value = "synthetic-private", expiresAt = DateTimeOffset.UtcNow.AddDays(60) }, Token);
+        foreach (var field in new[] { "AzureAd:ClientId", "PartnerCenter:ClientId", "CUSTOMER_PORTAL_CLIENT_ID" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await Prepare(Customer, Guid.Parse(f.Configuration[field]!))).StatusCode);
+        var response = await Prepare(Customer, id);
+        response.EnsureSuccessStatusCode();
+        Assert.DoesNotContain("synthetic-", await response.Content.ReadAsStringAsync(Token));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Prepare(Partner, id)).StatusCode);
+        foreach (var step in new[] { "review", "switch", "finish" })
+        {
+            var result = await client.PostAsJsonAsync(path + "/" + Customer + "/app/" + step, new { expectedRevision = await Revision(2) }, Token);
+            result.EnsureSuccessStatusCode();
+            Assert.DoesNotContain("synthetic-", await result.Content.ReadAsStringAsync(Token));
+        }
+        Assert.Equal(id, f.Store.CustomerId());
+        var events = await db.UseDatabaseAsync(database => database.AuditEvents.Where(e => e.Action.StartsWith("client_secret.")).ToListAsync(Token));
+        Assert.Contains(events, e => e.Action == "client_secret.success");
+        Assert.All(events, e =>
+        {
+            Assert.NotNull(e.UserId);
+            Assert.DoesNotContain("synthetic-", e.Detail);
+            Assert.DoesNotContain(id.ToString(), e.Detail);
+        });
+    }
+
+    [Fact]
+    public async Task Only_ssh_can_force_back_with_a_reviewed_revision_and_the_exact_saved_pair()
+    {
+        using var f = Fixture();
+        var original = f.Store.GetCurrent(Customer);
+        await SwitchCustomerAsync(db, f, Guid.NewGuid());
+        var changed = f.Store.CustomerId();
+        f.Configuration[Customer] = "different-bootstrap";
+        using var transport = new Transport { Refused = "synthetic-portal" };
+        await db.UseDatabaseAsync(async database =>
+        {
+            var service = new ClientSecretRotationService(f.Store, f.Validator, f.Audit,
+                new AppReplacementChecks(database, transport, f.Configuration, db.Factory.Services));
+            using var provider = new ServiceCollection().AddSingleton(service).BuildServiceProvider();
+            var revision = (await service.GetMetadataAsync(Token)).Credentials[2].Revision!.Value;
+            await Assert.ThrowsAsync<ClientSecretException>(() => service.ChangeAppAsync(Customer, "force-back", revision, actor, Token));
+            Task<int> Run(string command, Guid reviewed) => ClientSecretCommand.RunAsync(
+                ["--client-secrets", command, Customer, "--reason", $"Synthetic recovery {changed} {Guid.NewGuid():N}", "--revision", reviewed.ToString()], provider);
+            Assert.Equal(1, await Run("back", revision));
+            Assert.Equal(1, await Run("force-back", Guid.NewGuid()));
+            Assert.Equal(changed, f.Store.CustomerId());
+            Assert.Equal(0, await Run("force-back", revision));
+            Assert.Equal(original.Value, f.Store.GetCurrent(Customer).Value);
+            Assert.Equal(original.ClientId, f.Store.GetCurrent(Customer).ClientId);
+            Assert.Equal("break-glass", f.Audit.Operations.Last().Source);
+            Assert.EndsWith("Synthetic recovery [ID] [ID]", f.Audit.Operations.Last().Reason);
+            Assert.Single(transport.Forms);
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task Interrupted_changes_reconcile_on_either_side_of_publication_and_corruption_fails_closed()
+    {
+        using var f = Fixture();
+        using var transport = new Transport();
+        await db.UseDatabaseAsync(async database =>
+        {
+            var checks = new AppReplacementChecks(database, transport, f.Configuration, db.Factory.Services);
+            ClientSecretRotationService Restart() => new(new EncryptedClientSecretStore(f.Configuration), f.Validator, f.Audit, checks);
+            var original = f.Store.CustomerId();
+            var next = Guid.NewGuid();
+            var result = await Restart().ChangeAppAsync(Customer, "prepare", f.Revision(true), actor, Token,
+                next, "synthetic-private", DateTimeOffset.UtcNow.AddDays(20));
+            var revision = result.Metadata.Credentials[2].Revision!.Value;
+            foreach (var phase in new[] { "prepare", "success" })
+            {
+                f.Audit.FailPhase = phase;
+                await Assert.ThrowsAsync<ClientSecretException>(() => Restart().ChangeAppAsync(Customer, "switch", revision, actor, Token));
+                f.Audit.FailPhase = null;
+                var recovered = await Restart().GetMetadataAsync(Token);
+                var published = phase == "success";
+                Assert.Equal(published ? "success" : "interrupted", f.Audit.Phases.Last());
+                Assert.Equal(published ? next : original, recovered.Credentials[2].ClientId);
+                Assert.Equal(published ? "synthetic-private" : "synthetic-portal", f.Store.GetCurrent(Customer).Value);
+            }
+            var file = Path.Combine(f.Root, EncryptedClientSecretStore.AppFile);
+            Assert.DoesNotContain("synthetic-", File.ReadAllText(file));
+            File.WriteAllText(file, "damaged");
+            Assert.Null(f.Store.CustomerId());
+            Assert.Throws<ClientSecretException>(() => f.Store.GetCurrent(Partner));
+            Assert.Equal("bootstrap-sign-in", f.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
+            Assert.Equal("unreadable", (await Restart().GetMetadataAsync(Token)).Credentials[2].Replacement?.State);
+            await Restart().ClearAsync("apps", "Recovery", Token);
+            Assert.Equal(original, f.Store.CustomerId());
+            return true;
+        });
+    }
+}

@@ -94,6 +94,26 @@ public sealed class DeviceOperationReader(PlatformDbContext db, DeviceOperationQ
     public Task<int> CountUnfinishedAsync(CancellationToken cancellationToken = default) =>
         db.UnfinishedOperations().CountAsync(cancellationToken);
 
+    public static async Task<int> CountBlockingAsync(PlatformDbContext db, CancellationToken token)
+    {
+        var batches = await db.AutopilotBatches.CountAsync(b => b.Status == "importing" ||
+            db.AutopilotDevices.Any(d => d.BatchId == b.Id && (d.UserErrorReason == DeviceOperations.Unknown ||
+                d.ImportStatus == "submitted" ||
+                b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && d.GraphImportId != null &&
+                d.GraphImportId.Contains("\"Step\":\"unconfirmed\""))), token);
+        // Synchronous removals have no batch. A request without an outcome survives a process loss.
+        var removals = await db.Database.SqlQueryRaw<int>("""
+            SELECT count(DISTINCT r.target_id)::int AS "Value" FROM audit_events r
+            WHERE r.action = 'autopilot.partner_center.devices.removed' AND
+              ((r.result = 'requested' AND NOT EXISTS (
+                 SELECT 1 FROM audit_events f WHERE f.action = r.action AND f.target_id = r.target_id
+                   AND f.result IN ('success','failure')))
+               OR (r.result = 'failure' AND jsonb_path_exists(r.detail,
+                 '$.results[*] ? (@.Status == "unconfirmed" || @.status == "unconfirmed")')))
+            """).SingleAsync(token);
+        return batches + removals;
+    }
+
     private IQueryable<AutopilotBatch> Operations(Guid customerId) =>
         db.AutopilotBatches.AsNoTracking().Where(b => b.CustomerId == customerId &&
             (b.StoragePath.StartsWith(DeviceOperations.MovePrefix) ||

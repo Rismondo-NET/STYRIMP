@@ -171,10 +171,12 @@ public sealed class ClientSecretRotationTests
         var token = TestContext.Current.CancellationToken;
         const string key = ClientSecretKeys.Customer;
         var installed = Guid.NewGuid();
+        // Simulate a legacy override that predates the installation pair.
+        await f.Service.ReplaceAsync(key, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.AddDays(10),
+            f.Revision(true), null, "console", null, token, Guid.NewGuid());
         f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = installed.ToString();
         f.Configuration[key] = Guid.NewGuid().ToString();
-        var saved = await f.Service.ReplaceAsync(key, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.AddDays(10),
-            f.Revision(true), null, "console", null, token, Guid.NewGuid());
+        var saved = await f.Service.GetMetadataAsync(token);
         var before = DateTimeOffset.UtcNow;
         if (method == "console")
             await f.Service.ChangeOverrideAsync(key, saved.Credentials[2].Revision!.Value, Guid.NewGuid(), null, token);
@@ -195,7 +197,7 @@ public sealed class ClientSecretRotationTests
         using var f = new RotationFixture();
         var token = TestContext.Current.CancellationToken;
         var installed = Guid.NewGuid();
-        var saved = Guid.NewGuid();
+        var saved = installed;
         f.Configuration["CustomerPortal:ClientId"] = installed.ToString();
         Assert.Null(f.Store.CustomerId());
         f.Configuration["CustomerPortal:ClientSecret"] = "synthetic-installation";
@@ -235,9 +237,9 @@ public sealed class ClientSecretRotationTests
     {
         using var f = new RotationFixture();
         var token = TestContext.Current.CancellationToken;
-        f.Configuration["CustomerPortal:ClientId"] = Guid.NewGuid().ToString();
-        f.Configuration["CustomerPortal:ClientSecret"] = "synthetic-installation";
         var id = Guid.NewGuid();
+        f.Configuration["CustomerPortal:ClientId"] = id.ToString();
+        f.Configuration["CustomerPortal:ClientSecret"] = "synthetic-installation";
         await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
         await f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override", DateTimeOffset.UtcNow.AddDays(10),
             f.Revision(true), null, "console", null, token, id);

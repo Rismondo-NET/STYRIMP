@@ -10,12 +10,17 @@ usage() {
   cat <<EOF
 Usage:
   sudo $0 replace KEY [--client-id GUID] --expires-at UTC_TIMESTAMP --reason "Recovery reason"
-  sudo $0 clear KEY|all --reason "Recovery reason"
+  sudo $0 prepare KEY --client-id GUID --expires-at UTC_TIMESTAMP --reason "Recovery reason"
+  sudo $0 review KEY --reason "Recovery reason"
+  sudo $0 switch|discard|back|force-back|finish KEY --revision GUID --reason "Recovery reason"
+  sudo $0 clear KEY|apps|all --reason "Recovery reason"
 
 KEY: AZURE_AD_CLIENT_SECRET, PARTNER_CENTER_CLIENT_SECRET or CUSTOMER_PORTAL_CLIENT_SECRET
-Only a customer app replacement requires --client-id.
+For replace, only the customer app needs --client-id. Use prepare to change an app.
+App changes support Partner Center and Customer Portal. Use review before switch.
+Only force-back skips the previous app check. Verify the previous app first.
 Replacement values are read silently from the terminal; never put them in arguments.
-Clear restores the environment bootstrap value. Clear all also repairs a corrupt store.
+Clear removes an app replacement first, otherwise the secret override. Clear apps preserves the original files. Clear all resets all three apps.
 EOF
 }
 
@@ -24,24 +29,39 @@ action="${1:-}"; credential="${2:-}"
 [ $# -ge 2 ] || { usage >&2; exit 1; }
 shift 2
 client_args=()
+revision_args=()
 expires_at=""
 reason=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --revision) revision_args=(--revision "${2:?--revision needs a GUID}"); shift 2 ;;
     --client-id) client_args=(--client-id "${2:?--client-id needs a GUID}"); shift 2 ;;
     --expires-at) expires_at="${2:?--expires-at needs a UTC timestamp}"; shift 2 ;;
     --reason) reason="${2:?--reason needs a non-secret reason}"; shift 2 ;;
     *) die "Unknown option: $1" ;;
   esac
 done
-if [[ "$action:$credential" == replace:CUSTOMER_PORTAL_CLIENT_SECRET ]]; then
-  [[ ${client_args[1]:-} =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || die "Enter --client-id with the customer app ID."
+case "$action" in
+  prepare|review|switch|discard|back|force-back|finish)
+    case "$credential" in
+      AZURE_AD_CLIENT_SECRET) die "STYRIMP - MSP cannot be replaced yet. You can still replace its secret." ;;
+      PARTNER_CENTER_CLIENT_SECRET|CUSTOMER_PORTAL_CLIENT_SECRET) ;;
+      *) die "Choose Partner Center or Customer Portal." ;;
+    esac ;;
+esac
+if [[ "$action" == prepare || "$action:$credential" == replace:CUSTOMER_PORTAL_CLIENT_SECRET ]]; then
+  [[ ${client_args[1]:-} =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || die "Enter --client-id with the app ID."
 elif (( ${#client_args[@]} )); then
   die "Only a customer app replacement takes --client-id."
 fi
+case "$action" in
+  switch|discard|back|force-back|finish)
+    [[ ${revision_args[1]:-} =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || die "Run review first and enter its --revision." ;;
+  *) (( ${#revision_args[@]} == 0 )) || die "This command does not take a revision." ;;
+esac
 case "$action:$credential" in
-  replace:CUSTOMER_PORTAL_CLIENT_SECRET|replace:AZURE_AD_CLIENT_SECRET|replace:PARTNER_CENTER_CLIENT_SECRET) [ -n "$expires_at" ] || die "A replacement expiry date is required." ;;
-  clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:all) [ -z "$expires_at" ] || die "Clear does not take an expiry date." ;;
+  prepare:*|replace:CUSTOMER_PORTAL_CLIENT_SECRET|replace:AZURE_AD_CLIENT_SECRET|replace:PARTNER_CENTER_CLIENT_SECRET) [ -n "$expires_at" ] || die "A replacement expiry date is required." ;;
+  review:*|switch:*|discard:*|back:*|force-back:*|finish:*|clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:apps|clear:all) [ -z "$expires_at" ] || die "This command does not take an expiry date." ;;
   *) die "Choose replace with an approved key, or clear with an approved key or all." ;;
 esac
 [ -n "$reason" ] && [ "${#reason}" -le 500 ] || die "A non-secret recovery reason of up to 500 characters is required."
@@ -54,7 +74,7 @@ grep -q 'client_secrets:' "$STYRIMP_INSTALL_ROOT/current/deploy/docker-compose.y
   || die "This installed release does not support encrypted credentials."
 require_docker
 
-if [ "$action" = replace ]; then
+if [[ "$action" == replace || "$action" == prepare ]]; then
   replacement=""
   confirmation=""
   trap 'unset replacement confirmation' EXIT
@@ -64,7 +84,7 @@ if [ "$action" = replace ]; then
   printf '\n' >&2
   [ -n "$replacement" ] && [ "$replacement" = "$confirmation" ] || die "The values are empty or do not match."
   printf '%s' "$replacement" | compose run --rm --no-deps -T api \
-    --client-secrets replace "$credential" "${client_args[@]}" --expires-at "$expires_at" --reason "$reason"
+    --client-secrets "$action" "$credential" "${client_args[@]}" --expires-at "$expires_at" --reason "$reason"
 else
-  compose run --rm --no-deps -T api --client-secrets clear "$credential" --reason "$reason"
+  compose run --rm --no-deps -T api --client-secrets "$action" "$credential" "${revision_args[@]}" --reason "$reason"
 fi

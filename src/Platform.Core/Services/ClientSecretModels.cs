@@ -92,8 +92,10 @@ public sealed class ClientSecretPayload
     public Dictionary<string, ClientSecretValue> Credentials { get; init; } = new(StringComparer.Ordinal);
 }
 
-public sealed class CurrentClientSecret(string value, Guid revision)
+public sealed class CurrentClientSecret(string value, Guid revision, string? clientId = null)
 {
+    public string? ClientId { get; } = clientId;
+    [JsonIgnore]
     public string Value { get; } = value;
     public Guid Revision { get; } = revision;
     public override string ToString() => "[redacted client secret]";
@@ -102,7 +104,8 @@ public sealed class CurrentClientSecret(string value, Guid revision)
 public sealed record ClientSecretMetadata(
     string Key, bool Configured, string Source, DateTimeOffset? ExpiresAt,
     DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired,
-    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false, DateTimeOffset? CheckedAt = null);
+    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false, DateTimeOffset? CheckedAt = null,
+    AppReplacementStatus? Replacement = null);
 
 public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, IReadOnlyList<ClientSecretMetadata> Credentials);
 

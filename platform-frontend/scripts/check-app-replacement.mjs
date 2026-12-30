@@ -1,0 +1,50 @@
+import assert from "node:assert/strict"
+
+export async function checkAppReplacement({ evaluate, wait, send, visit, resize, scheme }) {
+  const button = name => `[...document.querySelectorAll(".modal-card button")].find(b => b.innerText === "${name}" && !b.disabled)`
+  const key = async () => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : "" })
+  }
+  async function press(selector) {
+    await wait(selector)
+    await evaluate(selector + ".focus()")
+    await key()
+  }
+  const fits = async () => assert.ok(await evaluate(`[document.documentElement, ...document.querySelectorAll(".modal-content,.modal-footer,.modal-card")]
+    .every(e => e.scrollWidth <= e.clientWidth + 1)`))
+  for (const theme of ["light", "dark"]) for (const width of [690, 390]) {
+    await scheme(theme)
+    await resize(width, 800)
+    await visit("client-secrets?state=configured")
+    await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
+    await wait(`document.documentElement.dataset.theme === "${theme}"`)
+    assert.equal(await evaluate(`document.querySelectorAll('[aria-label^="Replace app for"]').length`), 2)
+    for (const name of ["Customer Portal", "Partner Center"]) {
+      const action = verb => `document.querySelector('button[aria-label="${verb} for STYRIMP - ${name}"]')`
+      await press(action("Replace app"))
+      await wait('document.activeElement.name === "clientId"')
+      await fits()
+      const id = "00000000-0000-0000-0000-00000000000" + (name === "Customer Portal" ? 8 : 9)
+      await evaluate(`document.querySelectorAll("#app-replacement input").forEach((el,i) => { el.value = ["${id}", "synthetic-preview", "01.01.2034"][i] })`)
+      await press(button("Check app"))
+      await wait(button("Switch app"))
+      assert.ok(await evaluate(`document.querySelector(".modal-content").innerText.includes("${name === "Customer Portal" ? "Approved people · 24" : "Customers · 12"}")`))
+      assert.ok(await evaluate('!document.querySelector(".modal-card input[type=password]")'))
+      await fits()
+      await press(button("Switch app"))
+      await wait('!document.querySelector(".modal-card")')
+      await press(action("Manage replacement"))
+      if (name === "Customer Portal") {
+        await press(button("Review impact"))
+        await press(button("Restore previous app"))
+      } else {
+        await press(button("Finish replacement"))
+        await wait('document.querySelector(".modal-title").innerText === "Finish replacement"')
+        await press(button("Finish replacement"))
+      }
+      await wait('!document.querySelector(".modal-card")')
+      await wait(action("Replace app"))
+      await fits()
+    }
+  }
+}

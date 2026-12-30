@@ -24,7 +24,6 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
                         ClientSecretKeys.Customer => "STYRIMP - Customer Portal",
                         _ => "All app registrations"
                     },
-                    clientId = operation.ClientId,
                     previousRevision = operation.PreviousRevision,
                     revision = operation.Revision,
                     source = operation.Source,

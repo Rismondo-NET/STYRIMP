@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react"
 import { sourceLink } from "@/lib/source"
 import { buildLinks } from "@/lib/navigation"
 import RegistrationGuide from "./RegistrationGuide"
-import CustomerAppDialog from "./CustomerAppDialog"
+import AppReplacementDialog from "./AppReplacementDialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { Copy } from "lucide-react"
@@ -16,7 +16,7 @@ import { accessTime, entraLink, nextStep, expiryStatus, looksLikeSecretId, secre
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus, type ClientSecretKey, type ClientSecretsResponse } from "@/types/client-secrets"
 import { formatDate, formatDateTime } from "@/lib/datetime"
 
-const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Use another app" }
+const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Replace app" }
 const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 const apps = {
   AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in staff and customer guests. If it fails, they cannot sign in or renew their sessions."],
@@ -29,6 +29,8 @@ function guideSection(key: ClientSecretKey, section: string) {
 }
 
 function actionLabel(item: ClientSecretStatus, mode: keyof typeof actions) {
+  if (mode === "switch" && item.replacement?.state === "prepared") return "Review replacement"
+  if (mode === "switch" && item.replacement?.state === "active") return "Manage replacement"
   if (mode === "expiry" && item.source === "environment") return "Record expiry date"
   if (mode === "installation" && item.key === "CUSTOMER_PORTAL_CLIENT_SECRET")
     return item.installationAvailable && !item.unreadable ? "Use installation values" : "Remove app"
@@ -156,13 +158,14 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
       const expiry = expiryStatus(credential)
       const next = nextStep(credential)
       const access = initialStatus.access
-      const canRevert = source === "override" && (customer || credential.installationAvailable)
+      const replacement = credential.replacement?.state
+      const canRevert = source === "override" && (!replacement || replacement === "none") && (customer || credential.installationAvailable)
       const modes: (keyof typeof actions)[] = []
       if (unreadable) {
-        if (customer) modes.push("installation")
+        if (customer && replacement !== "unreadable") modes.push("installation")
       } else {
         if (ready) modes.push("check", "replace", "expiry")
-        if (customer && configured) modes.push("switch")
+        if ((partner || customer) && ready && status.rotationEnabled) modes.push("switch")
         if (canRevert) modes.push("installation")
       }
       return <section key={key} className="registration" id={customer ? "customer-app-entry" : undefined} aria-labelledby={key}>
@@ -190,7 +193,12 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
             {partner && <><dt>Last Azure cost sync</dt><dd>{accessTime(credential, access?.costs)}</dd></>}
           </dl>
         </div>
-        {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
+        {replacement === "prepared" && <p>Replacement checked. The current app is still in use.</p>}
+        {replacement === "active" && <p>The previous app is available. Verify access before finishing the replacement.</p>}
+        {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
+        {customer && ready && <p>Administrator consent in each customer directory · Not verified</p>}
+        {partner && ready && <p>Device write permissions · Not verified</p>}
+        {replacement !== "unreadable" && next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
           <RegistrationGuide app={credential} redirects={redirects} missingHosts={missingHosts} general={links.general} customerSignIn={links.customerSignIn} />
           {customer && !unreadable && <a className="summary-link" href={links.customerSignIn + (preview && configured ? "?mode=ready" : "")}>{configured ? "Manage customer sign-in" : "Set up customer app"}</a>}
@@ -200,13 +208,14 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         </footer>
       </section>
     })}
-    {selected?.key === "CUSTOMER_PORTAL_CLIENT_SECRET" && action === "switch" ?
-      <CustomerAppDialog switching app={selected} redirects={portalRedirects} request={request} close={closeDialog} saved={result => {
-        update(result)
-        setSelectedKey(null)
-        setNotice({ error: false, message: "STYRIMP - Customer Portal saved." })
-        if (!preview) router.refresh()
-      }} />
+    {selected && action === "switch" ?
+      <AppReplacementDialog app={selected} revision={selected.revision ?? status.revision} redirects={portalRedirects}
+        request={request} close={closeDialog} update={update} done={(result, message) => {
+          update(result)
+          setSelectedKey(null)
+          setNotice({ error: false, message })
+          if (!preview) router.refresh()
+        }} />
     : selected ? <Modal title={actionLabel(selected, action)} description={CLIENT_SECRET_LABELS[selected.key]} onClose={closeDialog} isBusy={saving !== null}
       footer={<><Button variant="ghost" onClick={closeDialog} disabled={saving !== null}>Cancel</Button><Button type="submit" form="replace-client-secret" disabled={formDisabled || secretIdWarning}>{saving === selected.key ? action === "check" ? "Checking secret…" : "Saving changes…" : actionLabel(selected, action)}</Button></>}>
       <form method="post" id="replace-client-secret" className="modal-form" onSubmit={event => void replaceSecret(event, selected.key)}>

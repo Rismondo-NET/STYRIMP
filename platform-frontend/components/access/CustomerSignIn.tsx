@@ -52,7 +52,8 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
         <h2>{configured ? "STYRIMP - Customer Portal configured" : "Set up customer sign-in"}</h2>
         <div className={styles.section}>
           {!app || app.unreadable ? <p role="alert" className="notice-banner notice-banner-warning">{app?.unreadable
-            ? <>STYRIMP - Customer Portal settings cannot be read. Check the original encryption key, restore the credential backup, or <a className="summary-link" href={links.clientSecrets + (preview ? "?state=unreadable" : "") + "#customer-app-entry"}>remove the app</a> and set it up again.</>
+            ? app.replacement?.state === "unreadable" ? "App replacements cannot be read. Restore the credential backup or use SSH recovery."
+            : <>STYRIMP - Customer Portal settings cannot be read. Check the original encryption key, restore the credential backup, or <a className="summary-link" href={links.clientSecrets + (preview ? "?state=unreadable" : "") + "#customer-app-entry"}>remove the app</a> and set it up again.</>
             : "Could not read the app settings. Reload this page or check App registrations."}</p>
           : app.configured !== data.configured || data.configured && app.clientId !== data.clientId ? <p role="alert">App settings changed. Reload this page before continuing.</p>
           : <>
@@ -63,7 +64,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here. Guest access stays unchanged.</p>}
             {secrets?.rotationEnabled ? <div className={styles.actions}>
               <Button onClick={() => edit(true)}>{configured ? "Manage app" : "Set up customer app"}</Button>
-              {configured && <a className="summary-link" href={links.clientSecrets + (preview ? "?state=configured" : "") + "#customer-app-entry"}>Manage expiry and removal</a>}
+              {configured && <a className="summary-link" href={links.clientSecrets + (preview ? "?state=configured" : "") + "#customer-app-entry"}>Manage app registration</a>}
             </div> : <p>Configure encrypted storage before saving an app.</p>}
           </>}
         </div>
@@ -110,7 +111,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
             <p>{c.status === "active" ? "Active" : "Suspended"}{c.paused && " · Paused after restore"}</p>
             <p>Sign-in {c.enabled ? "on" : "off"} · {c.pending} pending · {c.approved} approved · <a className="summary-link" href={guestLink(c.id)}>{c.guests} guests ({c.suspendedGuests} suspended)</a></p>
             {!c.enabled ? <p>Turn on sign-in first to copy the consent link.</p> : configured && (consent ? <>
-              <p>Administrator consent link</p>
+              <p>Administrator consent · Not verified</p><p>Administrator consent link</p>
               <div className={appStyles.address}><code>{consent}</code><CopyValue value={consent} label={`consent link for ${c.name}`} /></div>
             </> : <p>Consent link unavailable. Check the tenant ID and reload this page.</p>)}
             <a className="summary-link" href={buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview, customerId: c.id }).accessRequests}>Review access requests</a>
