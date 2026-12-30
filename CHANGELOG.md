@@ -15,6 +15,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
 - **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
+- **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 
 ### Changed
 
