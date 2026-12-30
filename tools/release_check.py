@@ -217,7 +217,10 @@ def check_context(tree, revision):
 
 def package(directory, revision, version):
     directory.mkdir(parents=True, exist_ok=True)
-    name = f"styrimp-{version}.tar.gz"
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "tools"))
+    from publish import source_name
+    name = source_name(version)
     archive = directory / name
     subprocess.run(["git", "archive", "--format=tar.gz", f"--prefix=styrimp-{version}/", "-o", str(archive), revision], cwd=ROOT, check=True)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -225,7 +228,6 @@ def package(directory, revision, version):
     # The installed updater refuses anything unusual, so open the archive with its own rules.
     spec = importlib.util.spec_from_file_location("updater", ROOT / "deploy/updater.py")
     updater = importlib.util.module_from_spec(spec)
-    sys.dont_write_bytecode = True
     spec.loader.exec_module(updater)
     with tempfile.TemporaryDirectory() as work:
         updater.unpack(archive, Path(work) / "tree", version)

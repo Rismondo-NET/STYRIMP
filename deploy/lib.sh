@@ -82,6 +82,8 @@ compose_in() (
     trap 'rm -f "$config"' EXIT
     sed '/^UPDATE_/d' "$STYRIMP_ENV_FILE" > "$config" || exit 1
   fi
+  # The trial must use the installation identity checked by the updater.
+  unset AZURE_AD_CLIENT_ID AZURE_AD_TENANT_ID PARTNER_CENTER_TENANT_ID
   unset AZURE_AD_CLIENT_SECRET_EXPIRY PARTNER_CENTER_CLIENT_SECRET_EXPIRY CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY
   unset DEVICES_PROVIDER_WRITES_ENABLED BACKGROUND_JOBS_ENABLED CUSTOMER_PORTAL_CLIENT_ID CUSTOMER_PORTAL_CLIENT_SECRET
   local suffix
@@ -406,22 +408,34 @@ SQL
   if [ "$staff" = "$foreign" ]; then warn "No staff record belongs to the partner tenant. Check administrator access before updating."; fi
 }
 
-check_staff_cutover() {
-  local proof
-  sign_in_inventory || warn "Customer and staff sign-in counts could not be checked."
-  proof="$(staff_query <<'SQL'
+staff_confirmed() {
+  local proof tenant partner
+  tenant="$(env_value AZURE_AD_TENANT_ID)"
+  partner="$(env_value PARTNER_CENTER_TENANT_ID)"
+  if [[ ! "$tenant" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ||
+        "${tenant,,}" != "${partner,,}" || "$tenant" = 00000000-0000-0000-0000-000000000000 ]]; then
+    warn "The installed version is still running. Check AZURE_AD_TENANT_ID and PARTNER_CENTER_TENANT_ID in the installation environment. Both apps must use the same partner directory. See docs/APP-MSP.md before retrying."
+    return 1
+  fi
+  proof="$(staff_query -v mode="$1" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
 SELECT EXISTS (
-  SELECT FROM audit_events WHERE result = 'success' AND action = 'staff_membership.confirmed'
-    AND created_at BETWEEN now() - interval '7 days' AND now()
+  SELECT FROM audit_events WHERE result = 'success'
+    AND ((action = 'staff_membership.confirmed' AND created_at BETWEEN now() - interval '168 hours' AND now())
+      OR (:'mode' = 'later' AND action = 'staff_membership.cutover'
+          AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)))
+    AND :'client'::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+    AND :'tenant'::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
     AND lower(detail->>'clientId') = :'client'::uuid::text AND lower(detail->>'tenantId') = :'tenant'::uuid::text
 );
 COMMIT;
 SQL
-)" || proof=
-  if [ "$proof" != t ]; then
-    warn "Staff membership could not be confirmed. From 0.4.18 or earlier, install 0.4.19 first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Add acct to access tokens in STYRIMP - MSP, sign in again as a Partner.Admin member and retry the update within seven days."
-    exit 42
-  fi
+)" || proof=""
+  case "$proof" in
+    t) return 0 ;;
+    f) warn "Staff membership could not be confirmed. The installed version is still running. If you changed the MSP app, follow docs/APP-MSP.md and run compose up -d --no-deps web api first. Add acct to MSP access tokens. Sign out and sign in as a Partner.Admin member. Check Settings > App registrations and retry within seven days." ;;
+    *) warn "The installed version is still running. Could not read the staff check. Check database access and the app settings in the installation environment, then retry." ;;
+  esac
+  return 1
 }
