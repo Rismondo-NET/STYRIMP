@@ -115,6 +115,7 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
         Assert.Equal("success", proof.Result);
         var detail = JsonSerializer.Deserialize<Dictionary<string, string>>(proof.Detail!);
         Assert.Equal(new Dictionary<string, string> { ["clientId"] = Staff, ["tenantId"] = Partner }, detail);
+        Assert.True((await Access(member)).GetProperty("staffConfirmationCurrent").GetBoolean());
         Assert.Equal(proof.CreatedAt, (await Access(guest)).GetProperty("staffConfirmedAt").GetDateTimeOffset());
         Assert.DoesNotContain("staffCheckRequired", await member.GetStringAsync(Attention, Token));
         await db.UseDatabaseAsync(async context =>
@@ -146,6 +147,7 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
             await db.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.Action == Action)
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-8)), Token));
             Assert.Contains("staffCheckRequired", await admin.GetStringAsync(Attention, Token));
+            Assert.False((await Access(member)).GetProperty("staffConfirmationCurrent").GetBoolean());
             Assert.DoesNotContain("staffCheckRequired", await member.GetStringAsync(Attention, Token));
         }
         finally { root.Delete(true); }

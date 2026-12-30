@@ -15,6 +15,8 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
     private readonly Guid clientId = Guid.TryParse(configuration["AzureAd:ClientId"], out var client) ? client : Guid.Empty;
     private readonly Guid tenantId = Guid.TryParse(configuration["AzureAd:TenantId"], out var tenant) ? tenant : Guid.Empty;
 
+    public static bool Current(DateTimeOffset? confirmedAt) => confirmedAt >= DateTimeOffset.UtcNow - Validity;
+
     public StaffMembershipClass Classify(ClaimsPrincipal user) => StaffMembership.Classify(
         user.FindAll("acct").Select(c => c.Value).ToArray(),
         user.Claims.Where(c => c.Type is "idp" or "http://schemas.microsoft.com/identity/claims/identityprovider")

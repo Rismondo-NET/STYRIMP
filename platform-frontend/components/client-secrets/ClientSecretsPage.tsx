@@ -193,7 +193,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {key === "AZURE_AD_CLIENT_SECRET" && <>
           <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
           {access?.staffMembership === "Guest" && <p className="field-error-text">You signed in as a guest. The next version will refuse this account. Ask a partner administrator who is a directory member to sign in.</p>}
-          {access?.staffConfirmedAt && Date.now() - Date.parse(access.staffConfirmedAt) > 7 * 86_400_000 && <p>This confirmation is older than seven days. Sign out and sign in again as a partner administrator before you install the next version.</p>}
+          {access?.staffConfirmedAt && access.staffConfirmationCurrent === false && <p>This confirmation is older than seven days. Sign out and sign in again as a partner administrator before you install the next version.</p>}
           {access && (!access.staffConfirmedAt || access.staffMembership === "Unknown") && <p>In Entra ID &gt; App registrations &gt; STYRIMP - MSP &gt; Token configuration, add the optional claim <code>acct</code> to the access token. Then sign out and sign in again as a partner administrator who is a directory member.</p>}
         </>}
         {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}

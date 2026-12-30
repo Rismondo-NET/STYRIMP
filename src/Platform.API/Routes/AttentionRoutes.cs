@@ -155,7 +155,7 @@ public static class AttentionRoutes
             }).ToArray();
             // Every sign-in renews the confirmation. An old one matters only once an update is ready.
             if (proof != null && (await proof.ConfirmedAtAsync(token) is not { } confirmed ||
-                updateVersion != null && confirmed < DateTimeOffset.UtcNow - StaffMembershipProof.Validity))
+                updateVersion != null && !StaffMembershipProof.Current(confirmed)))
                 return accessPaused != false
                     ? Results.Ok(new { readAt, updateVersion, customers, accessPaused, staffCheckRequired = true })
                     : Results.Ok(new { readAt, updateVersion, customers, staffCheckRequired = true });

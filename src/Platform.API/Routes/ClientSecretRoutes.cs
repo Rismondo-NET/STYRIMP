@@ -169,7 +169,7 @@ public static class ClientSecretRoutes
         context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
 
     private sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer,
-        DateTimeOffset? StaffConfirmedAt, string StaffMembership);
+        DateTimeOffset? StaffConfirmedAt, bool StaffConfirmationCurrent, string StaffMembership);
 
     private static async Task<Access> ReadAccess(HttpContext context, CancellationToken token)
     {
@@ -179,8 +179,9 @@ public static class ClientSecretRoutes
         var devices = await db.AutopilotPartnerCenterDevices.MaxAsync(d => (DateTimeOffset?)d.SyncedAt, token);
         var costs = await db.Set<AzureCostSync>().MaxAsync(s => s.LastSuccessAt, token);
         var customer = await db.CustomerIdentities.MaxAsync(i => i.LastSignInAt, token);
+        var confirmed = await proof.ConfirmedAtAsync(token);
         return new(licenses > devices ? licenses : devices ?? licenses, costs, customer,
-            await proof.ConfirmedAtAsync(token), proof.Classify(context.User).ToString());
+            confirmed, StaffMembershipProof.Current(confirmed), proof.Classify(context.User).ToString());
     }
 
     private static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new

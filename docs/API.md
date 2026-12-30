@@ -1390,7 +1390,7 @@ without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
-Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is the current administrator’s `Member`, `Guest` or `Unknown` classification. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator.
+Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is the current administrator’s `Member`, `Guest` or `Unknown` classification. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator. `access.staffConfirmationCurrent` is true while it is at most seven days old.
 
 After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. A renewed token of an open session counts, because Microsoft issues it with the current role and claim. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. This check never changes access or blocks sign-in.
 

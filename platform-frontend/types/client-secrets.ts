@@ -18,7 +18,7 @@ export type ClientSecretStatus = {
 
 export type ClientSecretsResponse = {
   revision: string
-  access?: { inventory: string | null; costs: string | null; customer: string | null; staffConfirmedAt?: string | null; staffMembership?: "Member" | "Guest" | "Unknown" } | null
+  access?: { inventory: string | null; costs: string | null; customer: string | null; staffConfirmedAt?: string | null; staffConfirmationCurrent?: boolean; staffMembership?: "Member" | "Guest" | "Unknown" } | null
   rotationEnabled: boolean
   credentials: ClientSecretStatus[]
 }
