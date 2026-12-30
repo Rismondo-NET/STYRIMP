@@ -59,10 +59,7 @@ internal static class StaffCutover
         {
             if (!Guid.TryParse(clientId, out var app) || app == Guid.Empty ||
                 !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty) return false;
-            // Only a new database can bootstrap without proof. Staff rows may be absent on an old site.
-            if (await db.Database.SqlQuery<bool>($"""
-                SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public') AS "Value"
-                """).SingleAsync() || await RecordedAsync(db, app, tenant)) return true;
+            if (await UnusedAsync(db) || await RecordedAsync(db, app, tenant)) return true;
             // The updater checked 168 hours immediately before stopping. Allow a day for backup and migration.
             return await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (
@@ -75,6 +72,19 @@ internal static class StaffCutover
                 """).SingleAsync();
         }
         catch (Exception) { return false; }
+    }
+
+    // Nobody can have signed in while users, customers and audit events are empty. This also lets an
+    // interrupted first installation finish. Tables without our migration history belong to somebody else.
+    private static async Task<bool> UnusedAsync(PlatformDbContext db)
+    {
+        Task<bool> Ask(string sql) => db.Database.SqlQueryRaw<bool>(sql).SingleAsync();
+        if (await Ask("""SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public') AS "Value" """)) return true;
+        if (!await Ask("""SELECT to_regclass('public."__EFMigrationsHistory"') IS NOT NULL AS "Value" """)) return false;
+        foreach (var (table, rows) in new[] { ("users", "true"), ("customers", "true"), ("audit_events", $"action <> '{Marker}'") })
+            if (await Ask($"""SELECT to_regclass('public.{table}') IS NOT NULL AS "Value" """) &&
+                await Ask($"""SELECT EXISTS (SELECT FROM public.{table} WHERE {rows}) AS "Value" """)) return false;
+        return true;
     }
 
     private static Task<bool> RecordedAsync(PlatformDbContext db, Guid clientId, Guid tenantId)

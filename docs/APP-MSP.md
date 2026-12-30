@@ -195,9 +195,9 @@ Keep the working registration and a protected backup of the installation setting
 | Microsoft shows `AADSTS50011`, a redirect address mismatch | The address is missing or differs | Copy it from [Redirect addresses](#redirect-addresses). Check `https`, the port and that nothing follows `azure-ad` |
 | Microsoft asks for admin approval, or shows `AADSTS65001` | Step 7 or 8 is missing | Add `access_as_user` and grant admin consent |
 | Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and the person has none | Assign a role as in step 11. [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
-| The staff sign-in page opens again | No recognised staff role | Assign a role from step 5 to a directory member, then sign in again |
-| Staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
-| Guest sign-in has ended | The account is a guest or uses an outside identity provider | Use a partner directory member account. Customers sign in at `/` through their own organisation |
+| This account has no access to the partner console | No recognised staff role, a second role, or an outside identity provider | Assign a role from step 5 to a directory member, then sign in again |
+| Your staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
+| Guest accounts cannot open the partner console | The account is a guest in the partner directory | Use a partner directory member account. Customers sign in at `/` through their own organisation |
 | The console signs in and then fails with 401 | Wrong audience or issuer in the token | See step 4. Check that the Application ID URI is `api://<client ID>` |
 | Microsoft shows `AADSTS7000215`, or STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied instead of the Value, or the secret belongs to another app | Create a new secret and copy the **Value** |
 | Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If no partner administrator can sign in, [recover over SSH](#recover-over-ssh) |

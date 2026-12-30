@@ -188,6 +188,45 @@ public sealed class StaffMigrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_interrupted_first_installation_can_finish_but_a_used_or_foreign_database_is_held()
+    {
+        var tenant = DatabaseFactory.Partner;
+        await using var fresh = new DatabaseFactory();
+        await fresh.InitializeAsync(migrate: false);
+        Task<bool> Migrate(DatabaseFactory target, string? client = null) => target.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d,
+            new AuditService(d), client ?? Guid.NewGuid().ToString(), tenant, tenant, false, "0.4.20"));
+        Task<int> Run(DatabaseFactory target, string sql) => target.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync(sql, Token));
+
+        // Interrupted before the first migration, between two migrations and before the marker was written.
+        await Run(fresh, """CREATE TABLE "__EFMigrationsHistory" ("MigrationId" varchar(150) PRIMARY KEY, "ProductVersion" varchar(32) NOT NULL)""");
+        Assert.True(await fresh.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, Guid.NewGuid().ToString(), tenant)));
+        await fresh.UseDatabaseAsync(async d =>
+        {
+            await d.Database.MigrateAsync(d.Database.GetMigrations().ElementAt(2), Token);
+            return true;
+        });
+        Assert.True(await Migrate(fresh));
+        await Run(fresh, "DELETE FROM audit_events");
+        Assert.True(await Migrate(fresh));
+        // The client ID was corrected before anybody signed in.
+        Assert.True(await Migrate(fresh));
+
+        await fresh.UseDatabaseAsync(async d =>
+        {
+            await new AuditService(d).WriteAsync(null, null, "user.provisioned", "User", null, "success", null, Token);
+            return true;
+        });
+        Assert.False(await Migrate(fresh));
+
+        await using var foreign = new DatabaseFactory();
+        await foreign.InitializeAsync(migrate: false);
+        await Run(foreign, "CREATE TABLE other (id int)");
+        Assert.False(await Migrate(foreign));
+        Assert.False(await foreign.UseDatabaseAsync(d => d.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('public.users') IS NOT NULL AS "Value" """).SingleAsync(Token)));
+    }
+
+    [Fact]
     public async Task Restored_database_restarts_without_creating_upgrade_proof()
     {
         var app = Guid.NewGuid().ToString();

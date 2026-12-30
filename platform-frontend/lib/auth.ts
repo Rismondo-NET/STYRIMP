@@ -68,6 +68,12 @@ function staffRoles(accessToken: string) {
   return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
 }
 
+/** Only wording. Access is decided by staffRoles and again by the API. */
+function staffRefusal(acct: unknown) {
+  if (acct === "1" || acct === 1) return "StaffGuest"
+  return acct === "0" || acct === 0 ? "StaffAccess" : "StaffMembership"
+}
+
 function extractClaimSet(claims: Record<string, unknown> | null) {
   return {
     iss: typeof claims?.iss === "string" ? claims.iss : undefined,
@@ -225,6 +231,13 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
     redirect({ baseUrl, url }) {
       return baseUrl + (mode === "customer" ? "/login" : authDestination(baseUrl, url, "staff"))
     },
+    // Say why before Auth.js drops the session. The jwt callback below still refuses the same tokens.
+    signIn({ account }) {
+      if (mode === "customer" || !account?.access_token || staffRoles(account.access_token)) return true
+      const code = staffRefusal(decodeJwtPayload(account.access_token)?.acct)
+      console.warn(`Staff sign-in refused: ${code}.`)
+      return `${staffLogin}?error=${code}`
+    },
     async jwt({ token, account, profile }: any) {
       if (mode === "customer" || (account && !account.access_token)) return null
       if (account?.id_token) {
@@ -258,10 +271,7 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
 
       // Check the original access token on old cookies too, before attempting a refresh.
       const originalRoles = token.accessToken && staffRoles(token.accessToken)
-      if (!originalRoles) {
-        if (account) console.warn("Staff sign-in refused: invalid role or membership.")
-        return null
-      }
+      if (!originalRoles) return null
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
         Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)

@@ -52,6 +52,9 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
     const allowed = host !== "customer" && valid
     const accessToken = jwt({ ...claims, roles })
     const account = { id_token: jwt({ ...member, oid: "user", roles: ["Partner.Admin"] }), access_token: accessToken, expires_at: expires / 1000 }
+    const entry = callbacks.signIn({ account })
+    if (host === "customer" || valid) assert.equal(entry, true)
+    else assert.match(entry, /^\/msp\/login\?error=Staff(Membership|Guest|Access)$/)
     syncs.length = 0
     const token = await callbacks.jwt({ token: {}, account })
     assert.equal(syncs.length, allowed ? 1 : 0)
@@ -77,4 +80,12 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
     for (const url of ["/msp", "/signed-in", "//elsewhere.test", "https://elsewhere.test/login"])
       assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/login")
   }
+})
+
+test("a refused staff sign-in names its cause and nothing from the token", async () => {
+  mode = null
+  const { callbacks } = await configure()
+  for (const [claims, code] of [[{ tid: tenant }, "StaffMembership"], [{ ...member, acct: ["0", "0"] }, "StaffMembership"],
+    [{ ...member, acct: "1" }, "StaffGuest"], [{ ...member, idp: "live.com" }, "StaffAccess"], [{ ...member, roles: [] }, "StaffAccess"]])
+    assert.equal(callbacks.signIn({ account: { access_token: jwt({ roles: ["Partner.Admin"], ...claims }) } }), "/msp/login?error=" + code)
 })
