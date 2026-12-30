@@ -105,6 +105,14 @@ class HTTPSConnection:
         with open(os.getenv("CALLS", os.devnull), "a") as calls:
             print("token", path, scope, file=calls)
         partner = "partnercenter" in scope
+        if guest.failed("race"):
+            # A second setup run records its refusal while this one waits.
+            record = Path(os.environ["STYRIMP_INSTALL_ROOT"], ".updater/refused-apps")
+            record.write_text(json.dumps({"AZURE_AD_": ["Refused.", path.split("/")[1], fields["client_id"][0]]}))
+        if guest.failed("corrected") and partner:
+            # A second run corrects the saved client ID while this one waits.
+            saved = Path(os.environ["STYRIMP_INSTALL_ROOT"], "styrimp.env")
+            saved.write_text(saved.read_text().replace("30000000-0000-0000-0000-000000000009", "30000000-0000-0000-0000-000000000008"))
         if guest.failed("unreachable"):
             raise TimeoutError("fixture_hidden_value")
         if guest.failed("offline-first") and guest.failed("partner") == partner:

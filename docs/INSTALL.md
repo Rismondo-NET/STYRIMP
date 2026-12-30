@@ -310,7 +310,8 @@ not test the replacement with Microsoft. A preparation or an unconfirmed MSP
 switch is insufficient. If the check fails, setup names the file with the saved
 settings. Correct a wrong client ID there. Setup does not ask for it in this case.
 A refusal stays on record across retries and a plain uninstall until Microsoft
-accepts the app or you change its ID.
+finds the app or you change its ID. If the server cannot reach Microsoft directly
+or Microsoft reports a service lookup problem, verify in Entra that the app is active, delete `$ROOT/.updater/refused-apps` and retry.
 If the ID is right, restore or re-enable the original registration, or recover the matching credential
 volume and encryption key from backup. Retry the same release. After setup,
 sign in as **Partner.Admin** and verify Partner Center access.
