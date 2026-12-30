@@ -18,6 +18,9 @@ public sealed partial class DeviceOperationTests
     [InlineData(true, "refused", "restore_failed")]
     [InlineData(true, "timeout", "unconfirmed")]
     [InlineData(true, "restart", "restored")]
+    [InlineData(true, "throttle", "unconfirmed")]
+    [InlineData(false, "before", "unconfirmed")]
+    [InlineData(true, "before", "unconfirmed")]
     public async Task Legacy_move_without_a_group_gets_one_journaled_create(bool restoring, string scenario, string outcome)
     {
         await StartAsync();
@@ -34,9 +37,10 @@ public sealed partial class DeviceOperationTests
             "throttle" => Refusal(429),
             _ => null
         };
-        if (scenario == "restart")
+        if (scenario is "restart" or "before")
         {
-            provider.Crash = restoring ? "after-restore" : "after-add";
+            var when = scenario == "before" ? "before" : "after";
+            provider.Crash = when + (restoring ? "-restore" : "-add");
             await Assert.ThrowsAsync<WorkerCrash>(() => AdvanceAsync());
             var journal = await host.UseDatabaseAsync(db => db.AutopilotDevices.AsNoTracking().Where(d => d.BatchId == Operation)
                 .Select(d => d.GraphImportId).SingleAsync(Token));
@@ -50,6 +54,7 @@ public sealed partial class DeviceOperationTests
         await AssertOutcomes(outcome);
         Assert.Equal((restoring ? "A" : "B", true), Assert.Single(provider.Registrations, r => r.Create));
         Assert.Equal(restoring ? 2 : 1, provider.Registrations.Count);
+        Assert.Equal(scenario == "before" ? 0 : 1, provider.Writes.Count(w => w == (restoring ? "restore" : "add")));
         if (outcome is "moved" or "restored")
             Assert.Equal("profile", provider.Devices["new-Serial1"].ProfileId);
         else
@@ -97,11 +102,12 @@ public sealed partial class DeviceOperationTests
     }
 
     [Theory]
+    [InlineData("A", 2, "moved")] // The first removal has caught up; only the second lags.
     [InlineData("A", 3, "moved")]
     [InlineData("A", 4, "unconfirmed")]
     [InlineData("A", 1, "unconfirmed")]
     [InlineData("B", 1, "unconfirmed")]
-    public async Task Only_our_exact_source_summary_lag_is_tolerated_after_removal(string group, int count, string outcome)
+    public async Task Source_summary_lag_is_bounded_by_our_absent_device_ids(string group, int count, string outcome)
     {
         await StartAsync(bulk: true);
         await AdvanceAsync();
@@ -117,6 +123,101 @@ public sealed partial class DeviceOperationTests
             await AssertOutcomes("unconfirmed", "skipped");
             Assert.Equal(["delete"], provider.Writes);
         }
+    }
+
+    [Fact]
+    public async Task A_lagging_summary_cannot_supply_a_missing_survivor()
+    {
+        await StartAsync(bulk: true);
+        await AdvanceToAsync("moved");
+        provider.RemoveFromInventory("3");
+        provider.BatchCount = group => group == "A" ? 2 : null;
+        await RunAsync();
+        await AssertOutcomes("moved", "failed");
+        Assert.Single(provider.Writes, "delete");
+        Assert.True(provider.Devices.ContainsKey("2"));
+        Assert.Contains("at least one", (await DetailAsync()).GetProperty("results")[1].GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_delete_retry_returning_404_finishes_from_one_more_read(bool missing)
+    {
+        await StartAsync();
+        provider.Unsent["delete"] = 1;
+        var due = await AdvanceAsync();
+        await clock.DelayAsync(due!.Value - clock.Now, Token);
+        provider.WriteAnswer = action =>
+        {
+            Assert.Equal("delete", action);
+            if (missing) provider.RemoveFromInventory("1");
+            return Refusal(404);
+        };
+        await AdvanceAsync();
+        var reads = provider.InventoryReads;
+        Assert.Equal("removing", (await DetailAsync()).GetProperty("results")[0].GetProperty("status").GetString());
+        await RunAsync();
+        await RunAsync();
+        await AssertOutcomes("failed");
+        Assert.Equal(reads + 1, provider.InventoryReads);
+        Assert.Equal(["delete", "delete"], provider.Writes);
+        Assert.Empty(provider.Registrations);
+        var message = (await DetailAsync()).GetProperty("results")[0].GetProperty("message").GetString();
+        if (missing)
+        {
+            await AssertGuidanceAsync();
+            Assert.Contains("not registered in any Device Group", message);
+        }
+        else Assert.Contains("Check the source group", message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pending_attempt_in_an_old_journal_may_have_removed_the_device(bool inventoryUnavailable)
+    {
+        await StartAsync();
+        provider.Failure = "delete-throttle-applied";
+        await AdvanceAsync();
+        await MarkLegacyCreateAsync(create: false);
+        var saved = await host.UseDatabaseAsync(db => db.AutopilotDevices.Where(d => d.BatchId == Operation)
+            .Select(d => d.GraphImportId).SingleAsync(Token));
+        Assert.DoesNotContain("DeleteThrottled", saved);
+        Assert.DoesNotContain("ExistingGroupsOnly", saved);
+        Assert.DoesNotContain("RecoveryCreate", saved);
+        Assert.DoesNotContain("RemovalNotFound", saved);
+        Assert.Equal(1, MoveState.Read(saved!).WriteAttempts["pending"]);
+        provider.Failure = inventoryUnavailable ? "broken-inventory" : "";
+        provider.BatchCount = group => group == "A" ? 3 : null;
+        await RunAsync();
+        await AssertOutcomes(inventoryUnavailable ? "unconfirmed" : "failed");
+        await AssertGuidanceAsync();
+        var message = (await DetailAsync()).GetProperty("results")[0].GetProperty("message").GetString();
+        Assert.DoesNotContain("No removal was sent", message);
+        if (!inventoryUnavailable) Assert.Contains("not registered in any Device Group", message);
+        Assert.Equal(["delete"], provider.Writes);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("bad-prefix")]
+    [InlineData("pc-move-v1:{broken")]
+    [InlineData("pc-move-v1:{}")]
+    public async Task An_unreadable_active_move_blocks_separate_removal_with_guidance(string? journal)
+    {
+        provider.AddSourceDevice("4", "C");
+        await StartAsync();
+        await host.UseDatabaseAsync(db => db.AutopilotDevices.Where(d => d.BatchId == Operation)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(d => d.GraphImportId, journal), Token));
+        var reads = provider.InventoryReads;
+        var response = await RemoveFromGroupAsync("C", "4");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var error = (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("error");
+        Assert.Equal("MOVE_RUNNING", error.GetProperty("code").GetString());
+        Assert.Contains("Operations", error.GetProperty("message").GetString());
+        Assert.Equal(reads, provider.InventoryReads);
+        Assert.Empty(provider.Writes);
     }
 
     private async Task<HttpResponseMessage> RemoveFromGroupAsync(string group, string id)

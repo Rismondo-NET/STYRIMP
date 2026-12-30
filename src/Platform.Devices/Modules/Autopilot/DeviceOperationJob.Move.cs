@@ -20,11 +20,14 @@ public sealed partial class DeviceOperationJob
         var remaining = rows.Where(d => d.ImportStatus is "pending" or "submitted")
             .Select(d => (Device: d, State: MoveState.Read(d.GraphImportId!))).OrderBy(x => x.State.Row).ToArray();
         var (row, state) = remaining.First();
+        // Old checkpoints did not distinguish a throttled DELETE from failed sign-in.
+        // An attempt warrants a read and cautious guidance, never automatic registration.
+        state.DeleteThrottled ??= state.Step == "pending" && state.WriteAttempts.GetValueOrDefault("pending") > 0;
         var destination = state.Restoring ? state.Source : state.Target;
         var creating = false;
         if (!CanAccess(customer, state.Provider) || !DeviceProviderWrites.AreEnabled(configuration))
         {
-            return await FinishAsync(state.Step == "pending" ? "failed" : "unconfirmed",
+            return await FinishAsync(state.Step == "pending" && state.DeleteThrottled != true ? "failed" : "unconfirmed",
                 "Device changes stopped because access or writes were disabled. Ask an administrator to check the registration and profile in Partner Center.");
         }
         if (state.Next > clock.Now) return state.Next;
@@ -38,7 +41,7 @@ public sealed partial class DeviceOperationJob
         try
         {
             var removals = rows.Where(d => d.ImportStatus == "success").Select(d => MoveState.Read(d.GraphImportId!))
-                .Append(state).Where(s => s.Step != "pending" || s.DeleteThrottled)
+                .Append(state).Where(s => s.Step != "pending" || s.DeleteThrottled == true)
                 .ToLookup(s => s.Source, s => s.DeviceId, StringComparer.OrdinalIgnoreCase);
             inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token, removals);
         }
@@ -82,6 +85,10 @@ public sealed partial class DeviceOperationJob
                 return await SendAsync(() => adapter.DeleteDeviceAsync(state.Provider, state.Source, state.DeviceId, token));
 
             case "removing":
+                // A 404 after throttling cannot prove which request removed the device.
+                // Finish from this read without sending another DELETE or registration.
+                if (state.RemovalNotFound)
+                    return await FinishAsync("failed", "Microsoft could not find the device for removal. Check the source group in Partner Center.");
                 // Includes restart after a delete intent, a lost response, and an acknowledged 204.
                 if (possible.Length != 0) return await WaitAsync(null);
                 return await CheckpointAsync("removed");
@@ -227,6 +234,11 @@ public sealed partial class DeviceOperationJob
                 or HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
             {
                 row.ProviderErrorRaw = response.Body;
+                if (state.Step == "removing" && state.DeleteThrottled == true && response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    state.RemovalNotFound = true;
+                    return await CheckpointAsync("removing");
+                }
                 return state.Step switch
                 {
                     "removing" => await FinishAsync("failed", "Microsoft refused to remove the device. Check the source Device Group."),
@@ -315,7 +327,7 @@ public sealed partial class DeviceOperationJob
         {
             if (++state.Checks >= DeviceOperations.Limit)
             {
-                if (state.Step == "pending" && !state.DeleteThrottled)
+                if (state.Step == "pending" && state.DeleteThrottled != true)
                     return await FinishAsync("failed", "The inventory could not be checked. No removal was sent. Refresh devices and try again.");
                 return await FinishAsync("unconfirmed", state.Step is "profile_sent" or "checking_profile" ? CheckProfile : CheckRegistration);
             }

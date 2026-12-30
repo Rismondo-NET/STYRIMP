@@ -289,16 +289,37 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
 
         async Task CheckForMoveAsync()
         {
-            var journals = await (from row in dbContext.AutopilotDevices
-                join batch in dbContext.AutopilotBatches on row.BatchId equals batch.Id
-                where batch.CustomerId == customerId && batch.Status == "importing" &&
-                      batch.StoragePath.StartsWith(DeviceOperations.MovePrefix)
-                select row.GraphImportId).ToListAsync(cancellationToken);
-            if (journals.Select(j => MoveState.Read(j!)).Any(m =>
-                string.Equals(m.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(m.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase)))
+            var moves = await dbContext.AutopilotBatches
+                .Where(b => b.CustomerId == customerId && b.Status == "importing" &&
+                    b.StoragePath.StartsWith(DeviceOperations.MovePrefix))
+                .Select(b => new
+                {
+                    b.Total,
+                    Journals = dbContext.AutopilotDevices.Where(d => d.BatchId == b.Id)
+                        .Select(d => d.GraphImportId).ToArray()
+                }).ToListAsync(cancellationToken);
+            try
+            {
+                foreach (var move in moves)
+                {
+                    if (move.Total == 0 || move.Journals.Length != move.Total) throw new InvalidDataException();
+                    foreach (var journal in move.Journals)
+                    {
+                        var state = MoveState.Read(journal ?? throw new InvalidDataException());
+                        if (string.IsNullOrWhiteSpace(state.Source) || string.IsNullOrWhiteSpace(state.Target))
+                            throw new InvalidDataException();
+                        if (string.Equals(state.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(state.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase))
+                            throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                                "A move is using this device group. Wait for it to finish in Operations before removing devices.");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            {
                 throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                    "A move is using this device group. Wait for it to finish in Operations before removing devices.");
+                    "The groups used by an unfinished move could not be checked. Review the move in Operations before removing devices.");
+            }
         }
     }
 

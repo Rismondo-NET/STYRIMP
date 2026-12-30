@@ -751,7 +751,9 @@ Rules:
 - Max `100` device IDs per request
 - The backend validates that requested devices belong to the specified customer and Device Group before delete
 - A separate removal returns 409 `MOVE_RUNNING` while a move for this customer uses the
-  group as a source or destination. Wait for the move to finish in Operations.
+  group as a source or destination. Wait for the move to finish in Operations. If the
+  unfinished move's groups cannot be read, the same conflict blocks all separate
+  removals for that customer. Check Operations before trying again.
 - A device found in another Device Group returns `403`
 - A missing device is returned as a per-device failed result
 - HTTP 200 includes one result per distinct device in request order. `success` means removed,
@@ -828,9 +830,10 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   an unreadable or incomplete page, or more than 1,000 pages in a list stops the check.
   Moves check any collection totals and compare the members with `devicesCount` or `deviceCount`
   when supplied. Empty pages can lead to more pages. Ordinary reads tolerate duplicate IDs
-  and stale totals. A move rejects count mismatches except when a source summary exceeds
-  the returned membership by exactly the number of devices removed from that source by
-  this move whose old IDs are absent. Collection totals must still match.
+  and stale totals. After removals, a source group summary can lag behind its member list.
+  The excess count cannot exceed the number of devices removed by this move from that
+  source whose old IDs are missing. Collection totals must still match. Only listed,
+  unselected devices count toward keeping a source group available.
 - Preflight returns 200 with `{"notProvenDeviceIds":["old-1"]}`. Start repeats all checks from live
   inventory, including the original deployment profile. A saved inventory copy cannot authorize a move.
   Registration uses a hardware hash first, then a Windows product ID, then the exact OEM tuple.
@@ -864,10 +867,13 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
 - After a 429 or a failure to obtain a token, the worker waits for `Retry-After` (default 30 seconds),
   checks inventory again and retries eligible writes. If a device awaiting removal is missing,
   including after a throttled DELETE, the row fails with recovery guidance. The worker cannot
-  tell who removed it and does not register it automatically. Partner Center can accept a registration that it answered with
-  429. So the worker sends another registration only after an inventory read that began at least
-  two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
-  is sent. A device that appears even later can still be registered twice.
+  tell who removed it and does not register it automatically. If a DELETE retry after a
+  429 returns 404, the worker checks inventory again before reporting the result. A pending
+  attempt saved by an older version may also have been throttled. If the inventory cannot
+  be verified, the outcome is unconfirmed.
+  Partner Center can accept a registration that it answered with 429. The worker retries an
+  eligible registration only after an inventory read that began at least two minutes later.
+  If the device appears before that, the move ends as `unconfirmed` and nothing is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
   and profile assignment. A local credential read failure or a change of credentials during sign-in
   leaves the write attempt available for a later inventory check and retry. The counters and deadlines survive a restart. Connection failures,

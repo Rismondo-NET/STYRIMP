@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Modules.Customers;
 using Platform.Devices.Modules.Autopilot;
@@ -55,7 +56,18 @@ public sealed partial class DeviceOperationTests
     {
         var devices = await db.AutopilotDevices.Where(d => d.BatchId == Operation).ToArrayAsync(Token);
         foreach (var device in devices)
-            device.GraphImportId = (MoveState.Read(device.GraphImportId!) with { CreateTarget = create, ExistingGroupsOnly = false }).Encode();
+        {
+            // Exercise the serialized shape an older worker actually left behind.
+            const string prefix = "pc-move-v1:";
+            Assert.StartsWith(prefix, device.GraphImportId);
+            var journal = JsonNode.Parse(device.GraphImportId![prefix.Length..])!.AsObject();
+            journal["CreateTarget"] = create;
+            journal.Remove("ExistingGroupsOnly");
+            journal.Remove("RecoveryCreate");
+            journal.Remove("DeleteThrottled");
+            journal.Remove("RemovalNotFound");
+            device.GraphImportId = prefix + journal.ToJsonString();
+        }
         return await db.SaveChangesAsync(Token);
     });
 

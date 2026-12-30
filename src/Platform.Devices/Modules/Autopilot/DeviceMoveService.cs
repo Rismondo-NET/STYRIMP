@@ -23,7 +23,8 @@ internal sealed record MoveState(int Row, string Provider, string DeviceId, stri
     // Null means an older checkpoint cannot rule out a prior create. False records
     // a known failure before dispatch, true reserves the only permitted creation.
     public bool? RecoveryCreate { get; set; }
-    public bool DeleteThrottled { get; set; }
+    public bool? DeleteThrottled { get; set; }
+    public bool RemovalNotFound { get; set; }
     public string? Path { get; set; }
     public string? RegisteredId { get; set; }
     public DateTimeOffset? Next { get; set; }
@@ -56,11 +57,11 @@ internal sealed record MoveInventory(HashSet<string> Groups, List<MoveMember> Me
             var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token, requireComplete: true);
             if (group.DevicesCount is int count && count != devices.Count)
             {
-                // A source summary can lag the member list after our own deletes. Never
-                // discount an ID still present, a different group, or an unexplained gap.
+                // The summary may reflect only some of our deletes. Count only absent
+                // source IDs here. GroupConflict still requires a listed survivor.
                 var removed = removals?[group.Id].Count(id =>
                     !devices.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))) ?? 0;
-                if (count - devices.Count != removed)
+                if (count < devices.Count || count - devices.Count > removed)
                     throw new PartnerCenterApiException("The Device Group is incomplete.", null);
             }
             foreach (var device in devices)
