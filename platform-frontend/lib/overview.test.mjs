@@ -224,7 +224,7 @@ test("one platform update alert belongs only to the partner console, on Overview
 test("only partner admins see approved work to order, including for a view-only customer", () => {
   const requests = loaded([request("old"), request("new", { status: "approved" }), request("done", { status: "executed" })])
   const partner = build({ requests, audience: "partner", partnerAdmin: true, canOrder: false, links: buildLinks(scope) })
-  assert.equal(cell(partner, "Orders").proof, "1 waiting for approval, 1 to order")
+  assert.equal(cell(partner, "Orders").proof, "1 waiting for approval, 1 approved")
   assert.equal(cell(partner, "Orders").headline, "2 open")
   const stored = { ...data, customers: [{ ...storedRow, licenses: { ...storedRow.licenses, suspended: 0, toOrder: 1 } }] }
   assert.deepEqual(storedAttention(stored, scope).items.map(x => x.text), partner.attention.map(x => x.text))
@@ -269,7 +269,7 @@ test("partner Orders include license and Azure work independently of portal swit
   for (const azureEnabled of [true, false]) {
     const input = { licensesEnabled: false, azureEnabled, requests, links: buildLinks(scope) }
     const overview = build({ ...input, audience: "partner", partnerAdmin: true })
-    assert.equal(cell(overview, "Orders").proof, "1 waiting for approval, 1 to order")
+    assert.equal(cell(overview, "Orders").proof, "1 waiting for approval, 1 approved")
     assert.equal(overview.attention.length, 2)
     assert.equal(overview.attention.every(item => item.href === input.links.orders), true)
     assert.equal(overview.activity.filter(item => item.id === "license" || item.id === "azure").length, 2)

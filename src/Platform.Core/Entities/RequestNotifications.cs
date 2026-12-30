@@ -29,6 +29,8 @@ public sealed class NotificationDelivery
     [Column("id")] public Guid Id { get; set; } = Guid.NewGuid();
     [Column("batch_id")] public Guid BatchId { get; set; }
     [Column("request_id")] public Guid? RequestId { get; set; }
+    [Column("kind")] public string? Kind { get; set; }
+    [Column("reminder")] public string? Reminder { get; set; }
     [Column("decision")] public string? Decision { get; set; }
     [Column("recipient")] public required string Recipient { get; set; }
     [Column("status")] public string Status { get; set; } = "waiting";
@@ -39,9 +41,10 @@ public sealed class NotificationDelivery
     [Column("user_error_reason")] public string? UserErrorReason { get; set; }
 
     public static IEnumerable<NotificationDelivery> CreateBatch(string[] recipients, Guid batchId,
-        DateTimeOffset now, Guid? requestId = null) =>
+        DateTimeOffset now, Guid? requestId = null, string? kind = null, string? reminder = null) =>
         recipients.Select(address => new NotificationDelivery
         {
+            Kind = kind, Reminder = reminder, Status = kind == null ? "waiting" : "typed_waiting",
             BatchId = batchId, RequestId = requestId, Recipient = address,
             CreatedAt = now, UpdatedAt = now, DueAt = now
         });

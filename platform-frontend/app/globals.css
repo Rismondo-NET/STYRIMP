@@ -1100,6 +1100,9 @@ button, input, select, textarea { font-family: inherit; }
 .license-cart-product .license-console-muted-copy { display: block; font-size: var(--font-size-label); }
 .license-console-editor-summary { min-width: 0; overflow-wrap: anywhere; }
 :where(.license-cart-product) .ui-button { flex-shrink: 0; padding: 4px 8px; font-size: var(--font-size-dialog); }
+@media (max-width: 1150px) {
+  :where(.license-cart-line, .license-review-dialog) .quick-upload-radio { min-height: 44px; align-items: center; }
+}
 .license-cart-quantity { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .license-draft-amount { font-size: var(--font-size-label); font-variant-numeric: tabular-nums; }
 .license-cart-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-size: var(--font-size-label); color: var(--muted-foreground); }
