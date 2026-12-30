@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
 - **Billed cost per customer.** **Billing > Microsoft invoices > Billed cost** compares what Microsoft billed you for one customer in two months, per product and SKU: amount, quantity and difference, with a total per currency. It uses only imported, verified invoice lines. A month without a verified invoice says No data instead of zero, currencies are never added, and yearly or three-year charges billed up front are kept apart from monthly charges. Partner administrators only.
 
 ## 0.4.18 · 30.12.2026

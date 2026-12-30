@@ -252,6 +252,9 @@ Catalogue loads 50 SKUs at a time as the document scrolls, with search, category
 Without request permission the table uses the full width and omits the request column and cart.
 Trials start hidden. The term defaults to one year billed monthly where available, and seats
 start at one. Different terms or billing plans for one SKU have separate cart lines.
+Each row ends with a neutral star button (`aria-pressed`, labelled “Add {license} to favourites”) that changes at once and is
+undone with a plain message when saving fails. The Favourites switch beside Show trials shows its count and keeps the normal order.
+If the list cannot be read, the stars and the switch are hidden and one message says so. Nothing is stored in the browser.
 Catalogue and Subscriptions pair the product table with a sticky 360px Request cart on the right
 at 1440px and wider. At smaller widths the cart follows the table. The cart shows its item count,
 product icon, name, selected term or subscription change type, editable seat stepper and Remove.

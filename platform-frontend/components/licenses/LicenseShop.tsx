@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { Star } from "lucide-react"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { month, validQuantity } from "@/lib/billing"
 import { buildDraftFromCatalog, catalogResults, catalogBatch, pageSize, defaultFilters, offerId, priceKey, selectedTerm, termId, termLabel,
-  type CatalogFilters, type LicenseCatalog } from "./catalog"
+  type CatalogFilters, type CatalogOffer, type LicenseCatalog } from "./catalog"
 import type { OwnershipItem } from "./catalog"
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
 import { ProductMark } from "./ProductMark"
+import { failureMessage, favouriteKey } from "./favourites"
+import type { Favourites } from "./useFavourites"
 import { useOfferPrices, type PreviewPrices } from "./useOfferPrices"
 
 export function CatalogQuantityControl({
@@ -51,20 +54,30 @@ type ShopProps = {
   previewPrices?: PreviewPrices
   disabled: boolean
   onAdd: (draft: LicenseBasketDraft) => void
+  /** Without it the shop shows no stars and no Favourites filter. */
+  favourites?: Favourites
 }
 
 export function countryName(market: string) {
   return new Intl.DisplayNames(["en"], { type: "region" }).of(market) ?? market
 }
 
-export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerId, previewPrices, disabled, onAdd }: ShopProps) {
+export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerId, previewPrices, disabled, onAdd, favourites }: ShopProps) {
   const end = useRef<HTMLDivElement>(null)
   const [filters, setFilters] = useState(defaultFilters)
   const [batches, setBatches] = useState(1)
   const [terms, setTerms] = useState<Record<string, string>>({})
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const categories = useMemo(() => [...new Set(catalog.items.map(item => item.category))].sort(), [catalog])
-  const results = useMemo(() => catalogResults(catalog.items, subscriptions, filters), [catalog, subscriptions, filters])
+  const ready = favourites?.status === "ready"
+  const marked = favourites?.keys
+  // In the Favourites view an offer taken off the list stays until the filters change, so its star keeps its place for keyboards and undo.
+  const [kept, setKept] = useState<{ scope: string | null; keys: ReadonlySet<string> }>()
+  const keptKeys = kept?.scope === favourites?.scope ? kept?.keys : undefined
+  const effective = useMemo(() => ready ? filters : { ...filters, favourites: false }, [ready, filters])
+  const shown = useMemo(() => !keptKeys?.size ? marked : new Set([...marked ?? [], ...keptKeys]), [marked, keptKeys])
+  const results = useMemo(() => catalogResults(catalog.items, subscriptions, effective, shown), [catalog, subscriptions, effective, shown])
+  const favouriteCount = useMemo(() => marked ? catalog.items.filter(offer => marked.has(offerId(offer))).length : 0, [catalog, marked])
   const loaded = Math.min(batches * pageSize, results.length)
   useEffect(() => {
     if (!end.current || loaded >= results.length) return
@@ -77,12 +90,21 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
     observer.observe(end.current)
     return () => observer.disconnect()
   }, [batches, loaded, results])
-  const filtered = Boolean(filters.search || filters.category || filters.trials)
+  const filtered = Boolean(filters.search || filters.category || filters.trials || effective.favourites)
 
   function update(patch: Partial<CatalogFilters>) {
     setFilters(current => ({ ...current, ...patch }))
     setBatches(1)
+    setKept(undefined)
   }
+
+  function toggleFavourite(offer: CatalogOffer) {
+    if (!favourites) return
+    if (effective.favourites) setKept(current => ({ scope: favourites.scope, keys: new Set([...current?.scope === favourites.scope ? current.keys : [], offerId(offer)]) }))
+    favourites.toggle({ productId: offer.productId, skuId: offer.skuId })
+  }
+  const failed = favourites?.failure
+  const failedTitle = failed ? catalog.items.find(offer => favouriteKey(offer) === favouriteKey(failed.ref))?.title ?? "this license" : ""
 
   return <>
     <div className="license-catalog-filters">
@@ -94,17 +116,34 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
       <select className="ui-input" aria-label="Sort licenses" value={filters.sort} onChange={event => update({ sort: event.target.value === "name" ? "name" : "recommended" })}>
         <option value="recommended">Recommended first</option><option value="name">Name</option>
       </select>
-      <label><input className="customers-switch" type="checkbox" role="switch" checked={filters.trials}
-        onChange={event => update({ trials: event.target.checked })} />Show trials</label>
+      <div className="license-catalog-switches">
+        <label><input className="customers-switch" type="checkbox" role="switch" checked={filters.trials}
+          onChange={event => update({ trials: event.target.checked })} />Show trials</label>
+        {ready && <label><input className="customers-switch" type="checkbox" role="switch" checked={filters.favourites}
+          onChange={event => update({ favourites: event.target.checked })} />Favourites ({favouriteCount})</label>}
+      </div>
     </div>
+    {favourites?.status === "failed" && <p className="license-favourite-notice" role="status">
+      Could not load your favourites, so the stars are hidden. The catalogue still works.{" "}
+      <Button variant="ghost" size="sm" onClick={favourites.retry}>Retry favourites</Button>
+    </p>}
+    {failed && <p className="license-favourite-notice" role="alert">
+      {failureMessage(failedTitle, failed.favourite, failed.message)}{" "}
+      <Button variant="ghost" size="sm" onClick={favourites?.dismissFailure}>Dismiss</Button>
+    </p>}
     <div className="license-catalog-count">
       <span role="status">{results.length} {results.length === 1 ? "license" : "licenses"} · {countryName(catalog.market)} · {catalog.listMonth && `${month(catalog.listMonth)} (UTC)`}
         {priceCustomerId || previewPrices ? " · Prices excl. VAT" : ""}</span>
       {filtered ? <Button variant="ghost" size="sm" onClick={() => update(defaultFilters)}>Clear filters</Button> : null}
     </div>
     {!results.length ? <div className="empty-panel">
-      <p className="empty-panel-title">{filtered ? "No licenses match your filters" : "No licenses available"}</p>
-      <p className="empty-panel-copy">{filtered ? "Clear the filters or try a different search." : "This list has no current commercial licenses to show."}</p>
+      {effective.favourites && !favouriteCount ? <>
+        <p className="empty-panel-title">No favourites yet</p>
+        <p className="empty-panel-copy">Select the star next to a license to keep it here. Your favourites are saved for this customer and follow you to every device.</p>
+      </> : <>
+        <p className="empty-panel-title">{filtered ? "No licenses match your filters" : "No licenses available"}</p>
+        <p className="empty-panel-copy">{filtered ? "Clear the filters or try a different search." : "This list has no current commercial licenses to show."}</p>
+      </>}
     </div> : <>
       <TableWrap className="autopilot-table-wrap">
         <table className="ui-table license-console-data-table license-catalog-table" aria-label="License catalogue">
@@ -112,7 +151,8 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
           {Array.from({ length: Math.ceil(loaded / pageSize) }, (_, index) =>
             <CatalogRows key={index} items={catalogBatch(results, index)} search={filters.search} terms={terms} setTerms={setTerms}
               quantities={quantities} setQuantities={setQuantities} canRequest={canRequest} disabled={disabled}
-              priceCustomerId={priceCustomerId} previewPrices={previewPrices} onAdd={onAdd} />)}
+              priceCustomerId={priceCustomerId} previewPrices={previewPrices} onAdd={onAdd}
+              favourites={ready ? { marked: marked!, toggle: toggleFavourite } : undefined} />)}
         </table>
       </TableWrap>
       <div ref={end} role="status" className="table-secondary-text">
@@ -122,10 +162,17 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
   </>
 }
 
+function FavouriteStar({ offer, on, onToggle }: { offer: CatalogOffer; on: boolean; onToggle: (offer: CatalogOffer) => void }) {
+  return <button type="button" className="license-favourite" aria-pressed={on} aria-label={`Add ${offer.title} to favourites`} onClick={() => onToggle(offer)}>
+    <Star aria-hidden="true" />
+  </button>
+}
+
 // Keep each independently priced batch within the offer endpoint's request limit.
 type Choices = Record<string, string>
-function CatalogRows({ items, search, terms, setTerms, quantities, setQuantities, canRequest, disabled, priceCustomerId, previewPrices, onAdd }:
-  Omit<ShopProps, "catalog" | "subscriptions"> & {
+function CatalogRows({ items, search, terms, setTerms, quantities, setQuantities, canRequest, disabled, priceCustomerId, previewPrices, onAdd, favourites }:
+  Omit<ShopProps, "catalog" | "subscriptions" | "favourites"> & {
+    favourites?: { marked: ReadonlySet<string>; toggle: (offer: CatalogOffer) => void }
     items: LicenseCatalog["items"]; search: string; terms: Choices; quantities: Choices
     setTerms: Dispatch<SetStateAction<Choices>>; setQuantities: Dispatch<SetStateAction<Choices>>
   }) {
@@ -155,6 +202,7 @@ function CatalogRows({ items, search, terms, setTerms, quantities, setQuantities
               <span className="detail-mono"><Match text={id} query={search} /></span>
             </details>
           </div>
+          {favourites && <FavouriteStar offer={offer} on={favourites.marked.has(id)} onToggle={favourites.toggle} />}
         </div>
       </td>
       <td data-label="Term and billing">
