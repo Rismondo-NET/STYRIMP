@@ -106,7 +106,7 @@ nothing for another reason, and draws no conclusion about permissions from it. A
 Microsoft appears as a failure. Compare with Azure usage in Partner Center.
 
 **Support line.** Each failure shows one line to copy, for example
-`STYRIMP 0.4.18; azure-sync; period=last; stage=manifest; code=invalid:manifest-format; attempt=2026-12-26T03:08Z; failures=3`.
+`STYRIMP 0.4.20; azure-sync; period=last; stage=manifest; code=invalid:manifest-format; attempt=2026-12-26T03:08Z; failures=3`.
 It holds only the version it failed with (in the form `1.2.3`, optionally with a short suffix such as
 `-rc1`, otherwise `unknown`), the period, the stage, the fixed code, the time of this failure
 in UTC and the number of failures of this period in a row. A failure stored by

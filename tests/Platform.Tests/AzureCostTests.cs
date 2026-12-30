@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Platform.API.Services.Billing;
@@ -59,9 +60,11 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             sasToken = "?sig=sas-marker", blobCount = 2, blobs = new[] { new { name }, new { name = "b.gz" } }
         });
 
-    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null) =>
+    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null,
+        long file = 96 << 20, long all = 512 << 20) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache) { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1) };
+        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache)
+        { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all };
 
     private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
     {
@@ -1130,7 +1133,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             var bytes = Zip(Row(tenant, period == "current" ? 9 : 8, "4"));
             var content = new StreamContent(new Unsized(cut ? bytes[..^2] : bytes));
             Assert.Null(content.Headers.ContentLength);
-            return new(HttpStatusCode.OK) { Content = content };
+            return new(HttpStatusCode.OK) { Content = content, Headers = { TransferEncodingChunked = true } };
         });
         await Run(fake);
         Assert.NotEmpty(hosts);
@@ -1139,6 +1142,75 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Equal(complete ? "ok" : "failed", status.GetProperty("state").GetString());
         if (!complete) Assert.All(status.GetProperty("failedPeriods").EnumerateArray(), x => Assert.Equal("file-damaged", x.GetProperty("reason").GetString()));
         Assert.DoesNotContain("azurefd", status.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("chunked", 60, 100, null)]
+    [InlineData("stated", 60, 100, null)]
+    [InlineData("chunked", 39, 100, "file-size")]
+    [InlineData("stated", 39, 100, "file-size")]
+    [InlineData("chunked", 60, 79, "file-size")]
+    [InlineData("stated", 60, 79, "file-size")]
+    [InlineData("mixed", 60, 79, "file-size")]
+    [InlineData("mixed", 60, 80, null)]
+    [InlineData("closed", 60, 100, "file-size")]
+    [InlineData("small", 60, 100, "file-size")]
+    [InlineData("broken", 60, 100, "download-interrupted")]
+    [InlineData("offline", 60, 100, "download-interrupted")]
+    public async Task Downloads_stop_at_the_limits_and_need_a_visible_end(string kind, long file, long all, string? reason)
+    {
+        var calls = 0;
+        using var fake = new Fake(_ =>
+        {
+            calls++;
+            if (kind == "offline") throw new HttpRequestException("address-marker");
+            var unsized = kind is not ("stated" or "small") && !(kind == "mixed" && calls == 1);
+            HttpContent content = unsized ? new StreamContent(kind == "broken" ? new Severed() : new Unsized(new byte[40])) : new ByteArrayContent(new byte[kind == "small" ? 17 : 40]);
+            var answer = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            if (unsized && kind != "closed") answer.Headers.TransferEncodingChunked = true;
+            return Task.FromResult(answer);
+        });
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache, file: file, all: all);
+        var parts = new List<FileStream>();
+        try
+        {
+            var task = client.Download(Manifest("export.azurefd.net"), parts, Token);
+            if (reason == null) { await task; Assert.Equal([40L, 40L], parts.Select(x => x.Length)); return; }
+            var problem = await Assert.ThrowsAsync<SyncProblem>(() => task);
+            Assert.Equal(reason, problem.Reason);
+            Assert.DoesNotContain("marker", problem.ToString());
+            Assert.All(parts, x => Assert.True(x.Length <= file));
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task A_cancelled_download_is_no_failure()
+    {
+        using var stop = new CancellationTokenSource();
+        using var fake = new Fake(_ => { stop.Cancel(); throw new HttpRequestException("address-marker"); });
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(http, fake, cache).Download(Manifest(), [], stop.Token));
+        Assert.DoesNotContain("marker", error.ToString());
+    }
+
+    [Fact]
+    public void The_registered_download_client_refuses_redirects_and_cookies()
+    {
+        HttpMessageHandler? handler = host.Factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(AzureBillingClient));
+        while (handler is DelegatingHandler next) handler = next.InnerHandler;
+        var last = Assert.IsType<HttpClientHandler>(handler);
+        Assert.False(last.AllowAutoRedirect);
+        Assert.False(last.UseCookies);
+    }
+
+    private sealed class Severed() : MemoryStream(new byte[40])
+    {
+        public override bool CanSeek => false;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw new IOException("address-marker");
     }
 
     private sealed class Unsized(byte[] data) : MemoryStream(data)

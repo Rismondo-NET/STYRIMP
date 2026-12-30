@@ -124,9 +124,9 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       <div className={styles.summary} role="status">
         <div>Status<strong>{status.stale && status.state === "ok" ? "Out of date" : labels[status.state]}</strong></div>
         <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
-        <div>Next attempt<strong>{status.state === "running" ? "Running now" : status.nextAttemptAt && status.backgroundJobs !== false ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+        <div>Next attempt<strong>{status.nextAttemptAt && status.backgroundJobs !== false ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
       </div>
-      {status.enabled && (status.message || status.failedPeriods?.length) && <div role={current ? undefined : "alert"} className={`notice-banner ${current ? "notice-banner-info" : "notice-banner-warning"} ${styles.failed}`}>{status.failedPeriods?.length ? <>
+      {status.enabled && Boolean(status.message || status.failedPeriods?.length) && <div role={current ? undefined : "alert"} className={`notice-banner ${current ? "notice-banner-info" : "notice-banner-warning"} ${styles.failed}`}>{status.failedPeriods?.length ? <>
         {current ?? "Azure usage could not be updated."} Stored estimates are unchanged for the affected period.
         <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : <>{current} {status.message}</>}</div>}
       {(!status.enabled || status.problem === "permission") && <div>

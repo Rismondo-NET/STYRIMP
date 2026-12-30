@@ -77,13 +77,14 @@ test("stored failures stay visible while a sync runs and name their own time and
   assert.match(progress({ ...status, state: "waiting" }), /^A sync is queued\./)
   for (const other of [syncDemo("invalid"), syncDemo("ok"), { ...status, enabled: false }]) assert.equal(progress(other), null)
   const [item] = status.failedPeriods
-  assert.equal(failedText(item, when), "Failed at 2026-12-26T03:08:00Z with version 0.4.18.")
+  assert.equal(failedText(item, when), "Failed at 2026-12-26T03:08:00Z with version 0.4.20.")
   assert.equal(failedText({ ...item, failedVersion: null }, when), "Failed at 2026-12-26T03:08:00Z.")
   assert.match(failedText({ ...item, failedAt: null }, when), /older version/)
-  const { failedAt, ...old } = item
+  const old = { ...item }
+  delete old.failedAt
   assert.equal(failedText(old, when), "")
   assert.deepEqual(failedLines([old], when), [])
   assert.equal(failedLines([item, { ...item, period: "last" }], when).length, 1)
   assert.deepEqual(failedLines([item, { ...item, period: "last", failedAt: "later" }], when),
-    ["Current billing period: Failed at 2026-12-26T03:08:00Z with version 0.4.18.", "Previous billing period: Failed at later with version 0.4.18."])
+    ["Current billing period: Failed at 2026-12-26T03:08:00Z with version 0.4.20.", "Previous billing period: Failed at later with version 0.4.20."])
 })

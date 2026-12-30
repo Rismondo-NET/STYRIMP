@@ -8,9 +8,9 @@ internal static class AzureSyncReason
 {
     internal const string Unchanged = "Stored estimates are unchanged for the affected period.";
 
-    private const string Elsewhere = "The download address belongs to Microsoft but is not a storage address that STYRIMP knows.";
+    private const string Elsewhere = "The download address has a Microsoft domain but is not a storage address that STYRIMP knows.";
 
-    private const string Unknown = "The download address is not a Microsoft storage address.";
+    private const string Unknown = "STYRIMP does not recognize this download address.";
 
     private static readonly Dictionary<string, (string Stage, string Message)> Known = new(StringComparer.Ordinal)
     {
@@ -44,7 +44,7 @@ internal static class AzureSyncReason
         ["manifest-expired"] = ("manifest", "The file list of the export was unavailable."),
         ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired."),
         ["download-interrupted"] = ("download", "The download from Microsoft storage was interrupted."),
-        ["file-size"] = ("download", "A usage file has no size, is too large or arrived incomplete."),
+        ["file-size"] = ("download", "A usage file is too large or arrived incomplete."),
         ["file-damaged"] = ("file", "A usage file is damaged."),
         ["file-limit"] = ("file", "The usage files are larger than STYRIMP accepts."),
         ["row-json"] = ("rows", "A usage line could not be read."),

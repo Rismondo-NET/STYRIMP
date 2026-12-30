@@ -6,7 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Fixed
 
-- **Azure sync and Microsoft invoices.** Exports that Microsoft delivers through Azure Front Door are accepted. If a firewall limits outgoing connections, also allow HTTPS to `*.azurefd.net`. Any other address is still refused, and the support line now names its kind without the address.
+- **Azure sync and Microsoft invoices.** Exports that Microsoft delivers through Azure Front Door are accepted. If a firewall limits outgoing connections, also allow HTTPS to `*.azurefd.net`. Azure sync tries again by itself. Invoices that failed on the day of the update are read the next day. Any other address is still refused. The Azure support line, or the failure event of an invoice import, names its kind without the address.
 - **Azure sync status.** Each failure shows its own time and version, also while a new sync runs. The warning is laid out in one column again.
 
 ## 0.4.19 · 30.12.2026
