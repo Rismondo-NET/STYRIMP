@@ -352,12 +352,15 @@ log "Restoring a copy of the database next to the current one"
 sql <<'SQL'
 CREATE DATABASE :"new" OWNER :"USER";
 SQL
+# Restore into the empty copy without --create. Database settings from the source must stay inactive.
 compose exec -T postgres pg_restore -U "$user" -d "$staged" --no-owner --no-privileges --exit-on-error < "$db_dump"
 sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT count(*) FROM customers' > /dev/null 2>&1 \
   || die "This is not a STYRIMP database backup."
 if ! in_transaction; then
   log "Bringing the copy to the installed version"
-  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T migrate --migrate --stage-restore
+  # Only the isolated copy is a staged restore. A failed update takes the separate rollback path.
+  warn "After restore, staff need the acct access token claim in STYRIMP - MSP. Customers must sign in through their organisation."
+  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
 fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
