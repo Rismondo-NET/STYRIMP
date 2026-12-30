@@ -10,16 +10,20 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Guest or own account at a glance.** People, the customer drawer and the account menu show whether somebody uses a guest account in your tenant or the customer's own account.
 - **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
 - **Requests for people, licenses, mailboxes and groups.** Customers ask for a change in their Microsoft 365: give or take a license, add a person, block or allow sign-in, shared mailboxes with their members, and distribution groups with members and owners. Partner staff approve the request, make the change by hand in Microsoft's admin center, go through a short checklist and mark it as completed. STYRIMP changes nothing at Microsoft and needs no new permission.
-- **The right "May request changes".** Off for everybody. A partner administrator gives it to single people who sign in with the customer's own account, also together with the approval. The pages stay hidden until **Change requests** is turned on in the customer's portal permissions.
+- **The right "May request changes".** Off for everybody. A partner administrator gives it to single people who sign in with the customer's own account, also together with the approval. The pages stay hidden until **Change requests** is turned on in the customer's portal permissions. When access is paused, for example after a restore, everybody loses the right. Give it again after opening access.
 - **Microsoft invoices in Billing.** STYRIMP can read the monthly invoices that Microsoft sends to you, with every line, and keeps them for 24 months. Off until a partner administrator turns it on. It uses the permission of the Azure cost sync.
 - **Comparison with your own records.** For each subscription STYRIMP shows whether the billed amount matches its seats and price lists, differs, or cannot be checked, with the reason.
 - **Unusual costs.** Customers whose charges or seats in a finished month were well above their usual level are listed as a hint.
+- **Register many devices in one list.** **Register devices** on the Devices page opens one editable list. Type, scan, paste from Excel or drop a CSV, and see at once which rows need a correction. Create a device group in the same step.
+- **Devices and Operations in the shared list style.** Search, filters, columns, sorting and selection work as in the other lists. One click opens the details of a device or operation at the side, with the result of every device.
 
 ### Changed
 
 - STYRIMP shows administrator consent as **Not verified**. A sign-in attempt or request alone does not prove it.
 - Lists and counts leave out accounts from another tenant than the customer's. Such an account stays visible in **People** as **Unknown**.
 - Only partner administrators can open the details of a customer with its people.
+- **Checkboxes follow the theme.** They look the same everywhere, in light and dark mode.
+- A move whose result is unknown cannot be sent a second time. STYRIMP asks to check Operations and refresh the devices first.
 
 ### Before going back to an older version
 

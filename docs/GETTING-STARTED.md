@@ -267,7 +267,8 @@ or withdrawing the request, or add a note describing the schedule when completin
 
 A partner administrator can enable **Change requests** for one customer and explicitly grant
 **May request changes** to a person with an approved customer sign-in and a customer role.
-Both switches start off. Guest sign-in cannot use this permission. Anyone with access can read
+Both switches start off. Guest sign-in cannot use this permission. If customer access is
+paused, for example after a restore, everybody loses the permission. Give it again after opening access. Anyone with access can read
 all requests for that customer. Requests are under **Change requests** in the customer portal and the partner console.
 
 Enter the address and the requested change. Never include a password or other secret in a name,
@@ -283,8 +284,50 @@ marking it complete. STYRIMP cannot verify directory accounts, permissions or fr
 The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
 For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
 blocked and check licensing for storage, archive and hold. Leave at least one group owner.
-After restoring a backup, review grants before reopening access and explicitly re-grant any
-that were cleared.
+
+## 10. Register Windows Autopilot devices
+
+Open **Devices** for the customer and choose **Register devices**. If registration is unavailable,
+check the customer’s module access, your role and the installation’s device write setting.
+Choose a device group, or use **Device groups > Add devices** to start with a particular group.
+**Create device group** creates a group with its first devices. Choose the name carefully because
+you cannot rename it later.
+
+- Use the exact serial number, manufacturer and model from the OEM, or choose hardware hash or
+  Windows product ID under **Identify new rows by**. Different rows can use different methods.
+- Press Tab to move across and Enter to scan the next device. Turn off **Reuse manufacturer and model**
+  when new devices have different hardware.
+- Paste cells from Excel or drop a CSV with column headings. A paste with headings appends new devices.
+  Without headings, paste within a single identification method. The editor ignores Assigned User and shows a notice. **Templates** offers a CSV and a text-formatted
+  Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
+  Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
+- **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.
+  Switching customer, leaving the page or reloading loses the draft. It is held only in memory.
+
+Review the destination and resolve highlighted rows. **Complete** means the required fields are filled.
+Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. After acceptance,
+open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
+Center before unlocking the draft. Sending the same devices again can duplicate a request.
+
+### Find, move and check devices
+
+Use **Assigned** or **Unassigned** to check profile assignment. **Add filter** narrows the list by
+device group, identifier, manufacturer or model. **Columns** changes which fields you see. Open a row
+to inspect the device and its source. A saved copy shows the last sync time. Refresh it before moving.
+
+Scroll to reveal 50 more devices at a time. The header checkbox selects loaded rows. A selection can
+include devices outside the current filter. Check **Show selected** before exporting, moving or removing
+devices. **Export CSV** lets you choose the full filtered list or the current selection.
+
+Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose a destination
+outside the source groups or **Create new group**. Review the destination and the re-registration risk.
+A move removes devices before registering them again. If registration cannot be proven, confirm the
+risk explicitly. Removing devices separately also requires confirmation.
+
+Open **Operations** to find recent registrations and moves. Select an operation to see individual
+results. A finished check can include failures. Compare the number checked with the number registered
+or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations. Check unconfirmed devices in Partner Center before
+making any further changes. Active operations refresh automatically every ten seconds.
 
 ## Keep it running
 
