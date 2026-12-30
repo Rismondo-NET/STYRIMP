@@ -3,6 +3,7 @@ using Platform.Core.Services;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Models;
 using Platform.Core.Modules.Customers;
@@ -40,6 +41,11 @@ public static class ActivityRoutes
 
         return app;
     }
+
+    /// <summary>What anyone but an exact partner administrator may read, API credentials included.</summary>
+    internal static IQueryable<AuditEvent> WithoutAdministratorActions(IQueryable<AuditEvent> events) =>
+        events.Where(e => !AdminActions.Contains(e.Action) &&
+            !e.Action.StartsWith("client_secret.") && e.TargetType != "client_secret");
 
     private static async Task<IResult> ReadAsync(HttpContext context, PlatformDbContext db, Guid? customerId,
         ActivityAudience audience, CancellationToken token)
@@ -96,8 +102,7 @@ public static class ActivityRoutes
         if (viewer.IsDeviceOperatorOnly)
             events = events.Where(e => DeviceActions.Contains(e.Action));
         if (audience != ActivityAudience.Administrator)
-            events = events.Where(e => !AdminActions.Contains(e.Action) &&
-                !e.Action.StartsWith("client_secret.") && e.TargetType != "client_secret");
+            events = WithoutAdministratorActions(events);
 
         if (query.TryGetValue("area", out value))
         {
@@ -161,6 +166,9 @@ public static class ActivityRoutes
         var requests = RequestTargets(db);
         if (azureOnly) requests = requests.Where(r => r.Azure);
         else if (portal && !viewer.CanOpen("azure")) requests = requests.Where(r => !r.Azure);
+        // Names of added and removed tags are for partner administrators only.
+        var administrator = audience == ActivityAudience.Administrator;
+        var tagChanges = TagChanges(db).Where(t => administrator);
         var visibleRows = from row in rows
             join target in requests on new
             {
@@ -168,6 +176,8 @@ public static class ActivityRoutes
                 Id = RequestActions.Contains(row.Action) ? row.TargetId : null
             } equals new { CustomerId = (Guid?)target.CustomerId, Id = (Guid?)target.Id } into targets
             from request in targets.DefaultIfEmpty()
+            join change in tagChanges on row.Id equals change.Id into changes
+            from tagChange in changes.DefaultIfEmpty()
             let targetUser = row.Action == "user.role.changed" || row.Action == "guest.suspended" ||
                 row.Action == "guest.reinstated" ? db.Users
                 .Where(u => u.Id == row.TargetId && u.CustomerId == row.CustomerId && u.CustomerId != null
@@ -181,7 +191,7 @@ public static class ActivityRoutes
                 row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
-                Target = request.Label ?? targetUser ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
+                Target = request.Label ?? tagChange.Label ?? targetUser ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
             };
         if (search.Length != 0)
             visibleRows = visibleRows.Where(row => row.Actor.ToLower().Contains(search) ||
@@ -189,32 +199,26 @@ public static class ActivityRoutes
 
         var page = await visibleRows.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
             .Take(limit + 1).ToListAsync(token);
-        // Names of added and removed tags are for partner administrators only.
-        var tagEvents = audience != ActivityAudience.Administrator ? [] : page.Take(limit).Where(row => row.Action == "customer.tags.changed").Select(row => row.Id).ToArray();
-        var tagDetails = tagEvents.Length == 0 ? [] : await db.AuditEvents.AsNoTracking().Where(e => tagEvents.Contains(e.Id))
-            .Select(e => new { e.Id, e.Detail }).ToDictionaryAsync(e => e.Id, e => e.Detail, token);
         var items = page.Take(limit).Select(row =>
         {
             var action = ActivityActions.All.GetValueOrDefault(row.Action, ActivityActions.Unknown);
             return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, action.Message, row.Result!,
-                tagDetails.TryGetValue(row.Id, out var detail) ? TagChange(detail) : row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
+                row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
         }).ToArray();
         var nextCursor = page.Count > limit ? $"{items[^1].CreatedAt.UtcTicks:D19}-{items[^1].Id:N}" : null;
         return Results.Ok(new { items, nextCursor });
     }
 
-    private static string? TagChange(string? detail)
-    {
-        try
-        {
-            using var json = System.Text.Json.JsonDocument.Parse(detail ?? "{}");
-            string Names(string key) => json.RootElement.TryGetProperty(key, out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
-                ? string.Join(", ", list.EnumerateArray().Where(v => v.ValueKind == System.Text.Json.JsonValueKind.String).Select(v => v.GetString())) : "";
-            var parts = new[] { ("Added", Names("added")), ("Removed", Names("removed")) }.Where(p => p.Item2 != "").Select(p => $"{p.Item1}: {p.Item2}");
-            return string.Join(" · ", parts) is { Length: > 0 } text ? text : null;
-        }
-        catch (System.Text.Json.JsonException) { return null; }
-    }
+    private sealed record TagChange(Guid Id, string? Label);
+
+    private static IQueryable<TagChange> TagChanges(PlatformDbContext db) => db.Database.SqlQuery<TagChange>($"""
+        SELECT id AS "Id", nullif(concat_ws(' · ',
+            'Added: ' || (SELECT string_agg(tag, ', ' ORDER BY n) FROM jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(detail->'added') = 'array' THEN detail->'added' ELSE '[]'::jsonb END) WITH ORDINALITY AS list(tag, n)),
+            'Removed: ' || (SELECT string_agg(tag, ', ' ORDER BY n) FROM jsonb_array_elements_text(
+                CASE WHEN jsonb_typeof(detail->'removed') = 'array' THEN detail->'removed' ELSE '[]'::jsonb END) WITH ORDINALITY AS list(tag, n))), '') AS "Label"
+        FROM audit_events WHERE action = 'customer.tags.changed'
+        """);
 
     private sealed record RequestTarget(Guid CustomerId, Guid Id, bool Live, bool Azure, string Label);
 

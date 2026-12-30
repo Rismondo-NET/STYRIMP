@@ -223,7 +223,11 @@ export async function checkCustomerTags({ visit, resize, evaluate, wait, send, s
   await type("Another")
   await key("Enter", 13)
   await pressed(find("dialog[open] button", "Save tags"))
-  await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("The tags changed in the meantime")')
+  await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("This customer now has Gold, Someone else")')
+  assert.ok(await evaluate('document.querySelector("dialog[open] form").innerText.includes("Another")'), "the draft is kept")
+  // Cancel shows what the customer has now, not what the page had loaded.
+  await pressed(find("dialog[open] button", "Cancel"))
+  await wait('!document.querySelector("dialog[open] form") && document.querySelector("dialog[open]").innerText.includes("Someone else")')
   await send("Emulation.setScrollbarsHidden", { hidden: false })
 }
 

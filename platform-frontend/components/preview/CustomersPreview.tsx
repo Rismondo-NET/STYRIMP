@@ -35,6 +35,8 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const send: typeof fetch = async (input, init) => {
     if (String(input).startsWith(signInPath)) return access(input, init)
     if (state === "error" && String(input).startsWith("/api/v1/admin/customers/page?")) return Response.json({}, { status: 503 })
+    if (init?.method === "PUT" && state === "stale" && String(input).endsWith("/tags"))
+      return Response.json({ message: "The tags changed in the meantime. Check them and save again.", tags: ["Gold", "Someone else"] }, { status: 409 })
     if ((init?.method === "PATCH" || init?.method === "PUT") && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
     if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
       performance.mark(String(input))

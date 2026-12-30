@@ -18,13 +18,15 @@ type EditorProps = {
   suggestions: TagUse[]
   request: typeof fetch
   saved: (tags: string[]) => void
+  /** Someone else saved these tags since editing began. */
+  current: (tags: string[]) => void
   close: () => void
 }
 
 /** Edits the tags of one customer. Removing a tag undoes adding it. The API saves the list in one step. */
-export function TagEditor({ customer, suggestions, request, saved, close }: EditorProps) {
+export function TagEditor({ customer, suggestions, request, saved, current, close }: EditorProps) {
   // The list as it was when editing began. The API refuses a save when someone else changed it in the meantime.
-  const [original] = useState(customer.tags)
+  const [original, setOriginal] = useState(customer.tags)
   const [draft, setDraft] = useState(customer.tags)
   const [typed, setTyped] = useState("")
   const [problem, setProblem] = useState("")
@@ -55,8 +57,12 @@ export function TagEditor({ customer, suggestions, request, saved, close }: Edit
       })
       const body = await response.json().catch(() => null)
       if (response.ok && Array.isArray(body?.tags)) return saved(body.tags)
-      setProblem(response.status === 409 ? "The tags changed in the meantime. Choose Cancel, then Edit tags again."
-        : typeof body?.message === "string" ? body.message : "Could not save the tags. Try again.")
+      if (response.status === 409 && Array.isArray(body?.tags)) {
+        setOriginal(body.tags)
+        current(body.tags)
+        return setProblem(`The tags changed in the meantime. This customer now has ${body.tags.length ? body.tags.join(", ") : "no tags"}. Saving replaces them with your list. Cancel keeps them.`)
+      }
+      setProblem(typeof body?.message === "string" ? body.message : "Could not save the tags. Try again.")
     } catch {
       setProblem("Could not reach STYRIMP. Check your connection and try again.")
     } finally {

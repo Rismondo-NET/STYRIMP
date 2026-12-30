@@ -26,6 +26,9 @@ test("removing a tag is the undo, and a set does not depend on case or order", (
   assert.deepEqual(removeTag(["a", "b"], "a"), ["b"])
   assert.ok(sameTags(["Vip", "a"], ["A", "vip"]))
   assert.ok(!sameTags(["a"], ["a", "b"]))
+  // Like the API: both forms of the Greek sigma are one letter, and ß is not SS.
+  assert.ok(sameTags(["ΟΔΟΣ"], ["οδος"]) && sameTags(["οδοσ"], ["οδος"]))
+  assert.ok(!sameTags(["Straße"], ["STRASSE"]))
 })
 
 test("suggestions leave out chosen tags and put names that start with the text first", () => {

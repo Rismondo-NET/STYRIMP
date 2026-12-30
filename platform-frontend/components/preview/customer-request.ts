@@ -59,7 +59,7 @@ export function createCustomerFixtureRequest(
       const own = tags.get(tagRoute[1])
       if (!own) return error("This customer is unavailable. Choose another customer.", 404)
       if (!Array.isArray(body.original) || !Array.isArray(body.tags)) return error("Reload the page to include the original tags.")
-      if (!sameTags(own, body.original)) return error("The tags changed in the meantime. Reload the page and choose again.", 409)
+      if (!sameTags(own, body.original)) return Response.json({ message: "The tags changed in the meantime. Check them and save again.", tags: own }, { status: 409 })
       const inUse = [...tags.values()].flat()
       let next: string[] = []
       for (const text of body.tags) {

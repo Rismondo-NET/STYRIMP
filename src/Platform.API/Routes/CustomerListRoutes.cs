@@ -96,7 +96,7 @@ public static partial class CustomerListRoutes
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             var all = await db.Customers.GroupBy(c => c.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(token);
-            var rows = Inventory(db, search, ordering, sync, module, sort, tags, untagged);
+            var rows = Inventory(db, search, ordering, sync, module, sort, await SpellingsAsync(db, tags, token), untagged);
             var groups = await rows.GroupBy(c => c.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(token);
             var counts = all.ToDictionary(g => g.Key, g => groups.FirstOrDefault(x => x.Key == g.Key)?.Count ?? 0);
             counts[""] = groups.Sum(g => g.Count);
@@ -118,9 +118,9 @@ public static partial class CustomerListRoutes
         }).RequireAuthorization();
     }
 
-    private const int MaxFilterTags = 50;
+    private const int MaxFilterTags = 20;
 
-    /// <summary>`tags` is a JSON list of up to 50 tags, `untagged` is "true". Both are optional.</summary>
+    /// <summary>`tags` is a JSON list of up to 20 tags, `untagged` is "true". Both are optional.</summary>
     internal static bool TryTags(IQueryCollection q, out string[] tags, out bool untagged)
     {
         tags = [];
@@ -144,6 +144,15 @@ public static partial class CustomerListRoutes
             return true;
         }
         catch (JsonException) { return false; }
+    }
+
+    /// <summary>The stored spellings of the chosen tags. Whether two tags are the same is decided here only, not by the database.</summary>
+    private static async Task<string[]> SpellingsAsync(PlatformDbContext db, string[] tags, CancellationToken token)
+    {
+        if (tags.Length == 0) return [];
+        var stored = (await CustomerTagRoutes.InUseAsync(db, token)).Where(tag => tags.Contains(tag, CustomerTags.Comparer)).ToArray();
+        // An empty list means no filter. No tag is empty, so this matches no customer.
+        return stored.Length > 0 ? stored : [""];
     }
 
     private sealed record Row(Guid Id, string Name, string TenantId, string Status, string[] AllowedModules,
@@ -179,7 +188,7 @@ public static partial class CustomerListRoutes
                     AND ({search} = '' OR strpos(lower(c.name), lower({search})) > 0 OR strpos(lower(c.tenant_id), lower({search})) > 0
                         OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE strpos(lower(t), lower({search})) > 0))
                     AND ((cardinality({tags}) = 0 AND NOT {untagged}) OR ({untagged} AND cardinality(c.tags) = 0)
-                        OR EXISTS (SELECT 1 FROM unnest(c.tags) t JOIN unnest({tags}) f ON lower(t) = lower(f)))
+                        OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE t = ANY({tags})))
             ), states AS (
                 SELECT *, (failed IS NOT NULL AND (synced IS NULL OR date_trunc('milliseconds', failed) > date_trunc('milliseconds', synced))) AS device_failed
                 FROM inventory

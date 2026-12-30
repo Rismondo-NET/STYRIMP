@@ -52,7 +52,7 @@ public static partial class CustomerListRoutes
                 || keys.Any(key => !ExportColumns.Any(column => column.Key == key))) return Invalid();
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
-            var rows = Inventory(db, search, ordering, sync, module, "customer", tags, untagged);
+            var rows = Inventory(db, search, ordering, sync, module, "customer", await SpellingsAsync(db, tags, token), untagged);
             if (status != "") rows = rows.Where(c => c.Status == status);
             var items = await rows.OrderBy(c => c.SortKey == null).ThenBy(c => c.SortKey).ThenBy(c => c.Id)
                 .Take(ExportLimit + 1).ToListAsync(token);

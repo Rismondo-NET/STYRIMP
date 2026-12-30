@@ -16,6 +16,9 @@ public static class CustomerTagRoutes
     private sealed record TagUse(string Name, int Customers);
     private sealed record Spelling(string Value);
 
+    internal static Task<List<string>> InUseAsync(PlatformDbContext db, CancellationToken token) =>
+        db.Database.SqlQuery<Spelling>($"SELECT DISTINCT unnest(tags) AS \"Value\" FROM customers").Select(s => s.Value).ToListAsync(token);
+
     public static void MapCustomerTagRoutes(this IEndpointRouteBuilder app, Func<int, string, IResult> jsonMessage)
     {
         IResult Forbidden() => jsonMessage(403, "Only partner administrators can use customer tags.");
@@ -27,9 +30,9 @@ public static class CustomerTagRoutes
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
             if (http.Request.Query.Count != 0) return jsonMessage(400, "Reload the page and try again.");
             var items = await db.Database.SqlQuery<TagUse>($"""
-                SELECT min(t) AS "Name", count(*)::int AS "Customers"
+                SELECT t AS "Name", count(*)::int AS "Customers"
                 FROM customers c CROSS JOIN LATERAL unnest(c.tags) AS t
-                GROUP BY lower(t) ORDER BY lower(min(t)), min(t)
+                GROUP BY t ORDER BY lower(t), t
                 """).ToListAsync(token);
             return Results.Ok(new { items });
         }).RequireAuthorization();
@@ -50,8 +53,8 @@ public static class CustomerTagRoutes
                 .SingleOrDefaultAsync(token);
             if (customer == null) return jsonMessage(404, "This customer is unavailable. Choose another customer.");
             if (!CustomerTags.SameSet(customer.Tags, original))
-                return jsonMessage(409, "The tags changed in the meantime. Reload the page and choose again.");
-            var inUse = await db.Database.SqlQuery<Spelling>($"SELECT DISTINCT unnest(tags) AS \"Value\" FROM customers").Select(s => s.Value).ToListAsync(token);
+                return Results.Json(new { message = "The tags changed in the meantime. Check them and save again.", tags = customer.Tags }, statusCode: 409);
+            var inUse = await InUseAsync(db, token);
             if (CustomerTags.Prepare(input.Tags, inUse, out var tags) is { } problem) return jsonMessage(400, problem);
 
             var (added, removed) = CustomerTags.Difference(customer.Tags, tags);

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { TagEditor, TagList } from "@/components/customers/CustomerTags"
 import styles from "@/components/customers/CustomerTags.module.css"
-import { tagQuery, type TagUse } from "@/lib/customer-tags"
+import { maxFilterTags, tagQuery, type TagUse } from "@/lib/customer-tags"
 import { percent } from "@/lib/billing"
 import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleLabels, orderModes, visibleModules } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
@@ -105,12 +105,12 @@ export function useCustomerPages(request: typeof fetch) {
 }
 
 /** Tags and "Edit tags" in the drawer. The editor closes with the drawer, so no half-finished edit comes back. */
-function TagsRow({ row, suggestions, request, saved }: { row: Customer; suggestions: TagUse[]; request: typeof fetch; saved: (tags: string[]) => Promise<void> }) {
+function TagsRow({ row, suggestions, request, current, saved }: { row: Customer; suggestions: TagUse[]; request: typeof fetch; current: (tags: string[]) => void; saved: (tags: string[]) => Promise<void> }) {
   const [editing, setEditing] = useState(false)
   const [done, setDone] = useState(false)
   return <div className={styles.row}>
     <span>Tags</span>
-    {editing ? <TagEditor customer={row} suggestions={suggestions} request={request} close={() => setEditing(false)}
+    {editing ? <TagEditor customer={row} suggestions={suggestions} request={request} current={current} close={() => setEditing(false)}
       saved={async tags => { await saved(tags); setEditing(false); setDone(true) }} /> : <>
       <TagList tags={row.tags} />
       <Button type="button" variant="outline" size="sm" onClick={() => { setDone(false); setEditing(true) }}>Edit tags</Button>
@@ -127,7 +127,9 @@ export default function CustomerInventory({ request, userId, list, access, addre
   const [page, setPage] = useState(server.page)
   if (server.page !== page) {
     setPage(server.page)
-    setSaved({})
+    // A row that no longer matches the filter can still be open in the drawer. Keep its saved tags.
+    const fresh = new Set(server.page?.items.map(row => row.id))
+    setSaved(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !fresh.has(id))))
   }
   const rows = useMemo(() => (server.page?.items ?? []).map(row => saved[row.id] ? { ...row, tags: saved[row.id] } : row), [server.page, saved])
   const tagOptions: [string, string][] = [["", "No tags"], ...[...new Set([...tagUse.map(entry => entry.name), ...tagValues.filter(Boolean)])].map(name => [name, name] as [string, string])]
@@ -169,7 +171,8 @@ export default function CustomerInventory({ request, userId, list, access, addre
       { label: "Sync", value: sync, change: setSync, options: { "": "All sync states", failed: "Last sync failed", off: "Auto-sync off" } },
       { label: "Portal access", value: moduleKey, change: setModule, options: { "": "All modules", ...moduleLabels } },
     ]}
-    multi={[{ label: "Tag", values: tagValues, change: setTagValues, options: tagOptions, chip: value => value === "" ? "No tags" : `Tag: ${value}` }]}
+    multi={[{ label: "Tag", values: tagValues, change: setTagValues, options: tagOptions,
+      full: tagValues.filter(Boolean).length >= maxFilterTags && `You can filter by up to ${maxFilterTags} tags. Clear one to choose another.`, chip: value => value === "" ? "No tags" : `Tag: ${value}` }]}
     search={search} placeholder="Search name, tenant ID or tag" onSearch={value => setSearch(value.slice(0, 256))}
     clear={() => { setSearch(""); setView(""); setOrdering(""); setSync(""); setModule(""); setTagValues([]) }}
     identity={row => ({ icon: <Building2 size={22} aria-hidden="true" />, secondary: <Match text={row.tenantId} query={search} />,
@@ -181,7 +184,7 @@ export default function CustomerInventory({ request, userId, list, access, addre
       return <>
       <OverlayGuard busy={changes[row.id] === "saving"} dirty={false} />
       <DrawerAccess id={row.id} request={request} />
-      <TagsRow key={row.id} row={row} suggestions={tagUse} request={request} saved={async tags => {
+      <TagsRow key={row.id} row={row} suggestions={tagUse} request={request} current={tags => setSaved(previous => ({ ...previous, [row.id]: tags }))} saved={async tags => {
         setSaved(previous => ({ ...previous, [row.id]: tags }))
         await Promise.all([server.refresh(), list.readTags()])
       }} />

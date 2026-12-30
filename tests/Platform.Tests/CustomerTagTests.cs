@@ -170,6 +170,7 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(Path(customer.Id), new { tags = new string?[] { null }, original = new[] { keep } }, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Put(admin, Guid.NewGuid(), ["x"])).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Put(admin, customer.Id, ["x"], ["other"])).StatusCode);
+        Assert.Equal(await Stored(customer.Id), (await (await Put(admin, customer.Id, ["x"], ["other"])).Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("tags").Deserialize<string[]>());
         Assert.Equal([keep], await Stored(customer.Id));
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.CustomerId == customer.Id && e.Action == "customer.tags.changed", Token)));
     }
@@ -241,12 +242,20 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         Assert.Equal(new[] { b.Name, plain.Name }.Order(), both);
         Assert.Equal([a.Name], (await Names(admin, "status=active&" + Filter(red))).Where(n => n.StartsWith("Tagged A")).ToArray());
 
+        // The filter and the editor agree on what one tag is, also where PostgreSQL would lower a letter differently.
+        var greek = Unique("ΟΔΟσ");
+        var unicode = (await host.AddCustomerAsync(configure: x => { x.Name = "Unicode " + greek; x.Tags = [greek]; })).Customer;
+        Assert.Equal([unicode.Name], await Names(admin, Filter(greek.Replace('σ', 'ς'))));
+        Assert.Equal([unicode.Name], await Names(admin, Filter(greek.Replace('σ', 'Σ'))));
+        // A chosen tag that nobody has any longer matches nobody. It does not switch the filter off.
+        Assert.Empty(await Names(admin, Filter(Unique("Gone"))));
+
         // Paging keeps the tag filter in the cursor.
         var page = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/customers/page?" + Filter(red), Token);
         Assert.Equal(2, page.GetProperty("items").GetArrayLength());
         foreach (var bad in new[] { "tags=notjson", "tags=" + Uri.EscapeDataString("{}"), "tags=" + Uri.EscapeDataString("[]"), "tags=" + Uri.EscapeDataString("[\"\"]"),
             "tags=" + Uri.EscapeDataString("[\"a\\u0000\"]"), "tags=" + Uri.EscapeDataString("[1]"), "untagged=yes", "untagged=false&untagged=true",
-            Filter(Enumerable.Range(1, 51).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
+            Filter(Enumerable.Range(1, 21).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/v1/admin/customers/page?" + bad, Token)).StatusCode);
         var many = Enumerable.Range(0, 60).Select(n => new Customer
         {
@@ -315,6 +324,36 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         var entry = Assert.Single(staff.GetProperty("items").EnumerateArray(), i => i.GetProperty("message").GetString() == "Changed the customer’s tags.");
         Assert.Equal("Added: " + tag, entry.GetProperty("target").GetString());
         Assert.Equal("customers", entry.GetProperty("area").GetString());
+
+        // The search finds the change by the text it shows, but only for partner administrators.
+        async Task<int> Found(HttpClient client, string url) => (await client.GetFromJsonAsync<JsonElement>(url, Token)).GetProperty("items").GetArrayLength();
+        (await Put(admin, main.Id, [], [tag])).EnsureSuccessStatusCode();
+        Assert.Equal(2, await Found(admin, "/api/v1/admin/activity?search=" + tag.ToUpperInvariant()));
+        Assert.Equal(1, await Found(admin, "/api/v1/admin/activity?limit=1&search=" + Uri.EscapeDataString("Removed: " + tag)));
+        Assert.Equal(0, await Found(operatorClient, "/api/v1/admin/activity?search=" + tag));
+        Assert.Equal(0, await Found(viewers[0].Customer.Client, $"/api/v1/customers/{main.Id}/activity?search=" + tag));
+    }
+
+    [Fact]
+    public async Task An_api_credential_does_not_learn_that_tags_changed()
+    {
+        var admin = await host.AddPartnerAsync();
+        var customer = (await host.AddCustomerAsync()).Customer;
+        (await Put(admin, customer.Id, [Unique("Quiet")], customer.Tags)).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(new Platform.Core.Entities.AuditEvent { Id = Guid.NewGuid(), CustomerId = customer.Id, Action = "licenses.commerce_action.created", CreatedAt = DateTimeOffset.UtcNow });
+            return db.SaveChangesAsync(Token);
+        });
+        var issued = await admin.PostAsJsonAsync("/api/v1/admin/certificate/credentials", new { name = "Activity", actions = new[] { "activity:read", "customers:read" }, customerIds = new[] { customer.Id }, canRead = false }, Token);
+        issued.EnsureSuccessStatusCode();
+        using var client = host.Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", (await issued.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("token").GetString());
+        // The page size counts only what the credential may read, so nothing hints at a hidden entry.
+        var page = await client.GetFromJsonAsync<JsonElement>($"/api/v1/integration/customers/{customer.Id}/activity?limit=1", Token);
+        Assert.Equal(JsonValueKind.Null, page.GetProperty("nextCursor").ValueKind);
+        Assert.Equal("licenses", Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("area").GetString());
+        Assert.DoesNotContain("tags", await client.GetStringAsync("/api/v1/integration/customers", Token), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

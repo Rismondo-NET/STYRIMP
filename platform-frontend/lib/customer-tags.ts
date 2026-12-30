@@ -1,12 +1,16 @@
 /** Labels that partner staff put on customers. The rules are the same as in the API, which has the last word. */
 export const maxTags = 10
 export const maxTagLength = 32
+/** Tags in one filter. The API refuses more. */
+export const maxFilterTags = 20
 
 export type TagUse = { name: string; customers: number }
 
 // Control, format, separator, private-use, unassigned and lone surrogate characters. Tabs and line breaks are control characters.
 const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+// Compares like the API: one character at a time, so ß stays ß and both forms of the Greek sigma match.
+const fold = (text: string) => [...text].map(char => { const upper = char.toUpperCase(); return upper.length === char.length ? upper : char }).join("")
+const same = (a: string, b: string) => fold(a) === fold(b)
 
 /** One tag as it is stored. The error is plain language. */
 export function normalizeTag(input: string): { tag: string; error: null } | { tag: null; error: string } {

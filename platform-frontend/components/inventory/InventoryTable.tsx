@@ -23,7 +23,9 @@ export type Column<T> = ColumnSize & {
 export type InventorySort = { key: string; descending: boolean }
 type Choice = { label: string; value: string; change: (value: string) => void; options: Record<string, string> }
 /** A filter with several values at once, any of which matches. Checkboxes in the filter menu, one removable label per value. */
-type Multi = { label: string; values: string[]; change: (values: string[]) => void; options: [value: string, label: string][]; chip: (value: string) => string }
+type Multi = { label: string; values: string[]; change: (values: string[]) => void; options: [value: string, label: string][]; chip: (value: string) => string
+  /** Why no further value can be chosen, when the filter is full. The empty value stays available. */
+  full?: string | false }
 type Props<T> = {
   noun: string
   label: string
@@ -186,8 +188,9 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
           </label>)}
           {multi.map(m => <fieldset key={m.label}><legend>{m.label}</legend>
             <div>{m.options.map(([key, label]) => <label key={key}>
-              <input type="checkbox" checked={m.values.includes(key)} onChange={event => m.change(event.target.checked ? [...m.values, key] : m.values.filter(entry => entry !== key))} />{label}
+              <input type="checkbox" checked={m.values.includes(key)} disabled={!!m.full && key !== "" && !m.values.includes(key)} onChange={event => m.change(event.target.checked ? [...m.values, key] : m.values.filter(entry => entry !== key))} />{label}
             </label>)}</div>
+            {m.full && <p role="status">{m.full}</p>}
           </fieldset>)}</div>
         </details>}
         <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
