@@ -39,6 +39,12 @@ public sealed partial class DeviceOperationJob
         {
             inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token);
         }
+        catch (ClientSecretException ex) when (state.Step != "pending" && !token.IsCancellationRequested)
+        {
+            // Nothing was read. Do not give up on a removed device while the credentials are being repaired.
+            state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+            return await CheckpointAsync(state.Step);
+        }
         catch (Exception ex) when (ReadFailure(ex, token))
         {
             row.ProviderErrorRaw = (ex as PartnerCenterApiException)?.ProviderErrorRaw;

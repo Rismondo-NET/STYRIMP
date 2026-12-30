@@ -30,6 +30,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
     IAuditService auditService,
     IAutopilotRowValidationService rowValidationService,
     DeviceOperationQueue jobs,
+    DeviceOperationClock clock,
     IConfiguration configuration) : IPartnerCenterDeviceGroupCommandService
 {
     private void EnsureDeviceChangesEnabled()
@@ -163,6 +164,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
 
         string? stopReason = null;
         var started = false;
+        DateTimeOffset? lastStart = null;
         int? retryAfterSeconds = null;
         PartnerCenterDeviceGroupOperationException? unsent = null;
         foreach (var deviceId in normalizedDeviceIds)
@@ -170,6 +172,8 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
             void Record(string status, string message) =>
                 results.Add(new() { DeviceId = deviceId, Status = status, Message = message });
 
+            if (stopReason == null && clock.Now > lastStart)
+                stopReason = "Not attempted. Partner Center took too long. Refresh the device list, then remove the remaining devices.";
             if (stopReason != null)
             {
                 Record("not_attempted", stopReason);
@@ -200,6 +204,9 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                         new { operationId, deviceGroupId = normalizedDeviceGroupId, deviceIds = normalizedDeviceIds }, cancellationToken);
                     cancellationToken = CancellationToken.None;
                     started = true;
+                    // An app switch treats a removal without an outcome as running for one hour.
+                    // Stop well before that, so no removal can still be sending when a switch is allowed.
+                    lastStart = clock.Now.AddMinutes(30);
                 }
                 outcome = await DispatchAsync(() => partnerCenterAdapter.DeleteDeviceAsync(
                     partnerCenterCustomerId, normalizedDeviceGroupId, deviceId, cancellationToken));

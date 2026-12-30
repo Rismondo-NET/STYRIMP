@@ -22,17 +22,20 @@ public sealed partial class ClientSecretRotationService
             throw new ClientSecretException("APP_REPLACEMENT_UNAVAILABLE", "STYRIMP - MSP cannot be replaced yet. You can still replace its secret.", 400);
     }
 
-    private void EnsureDistinct(AppSnapshot apps, string key, Guid id)
+    private bool EnsureDistinct(AppSnapshot apps, string key, Guid id, bool recovery = false)
     {
         var other = key == ClientSecretKeys.Customer ? ClientSecretKeys.PartnerCenter : ClientSecretKeys.Customer;
         var entry = apps.Apps.GetValueOrDefault(other);
         Guid? savedCustomerId = null;
+        var compared = true;
         if (other == ClientSecretKeys.Customer)
         {
             try { savedCustomerId = store.Read(true).Credentials.GetValueOrDefault(other)?.ClientId; }
             catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
             {
-                throw new ClientSecretException(ex.Code,
+                // An emergency return over SSH must not depend on the other app's damaged file.
+                compared = false;
+                if (!recovery) throw new ClientSecretException(ex.Code,
                     "The original Customer Portal file cannot be read. Restore it before comparing app IDs.");
             }
         }
@@ -40,6 +43,7 @@ public sealed partial class ClientSecretRotationService
             id == entry?.Current?.ClientId || id == entry?.Prepared?.ClientId || id == entry?.Previous?.ClientId ||
             id == savedCustomerId)
             throw new ClientSecretException("CREDENTIAL_CLIENT_ID_INVALID", "Use a different client ID for each app, including prepared and previous apps.", 400);
+        return compared;
     }
 
     private static ClientSecretException InvalidState() => new("APP_REPLACEMENT_CONFLICT",
@@ -90,7 +94,8 @@ public sealed partial class ClientSecretRotationService
                 entry = new(next, Previous: new(currentId, current.Value, expiry));
                 break;
             case "back" or "force-back" when entry.Previous is { } previous:
-                EnsureDistinct(apps, key, previous.ClientId);
+                if (!EnsureDistinct(apps, key, previous.ClientId, step == "force-back"))
+                    op.Reason += " · Customer Portal file unreadable, app IDs not compared";
                 if (step == "back") await CheckPairAsync(op, previous, true, token);
                 // Drop the overlay only if the original can supply this exact pair.
                 CurrentClientSecret? baseline = null;
@@ -173,6 +178,16 @@ public sealed partial class ClientSecretRotationService
         var keys = (key is "all" or "apps" ? new[] { ClientSecretKeys.PartnerCenter, ClientSecretKeys.Customer } : [key])
             .Where(k => damaged || apps.Apps.GetValueOrDefault(k)?.Status.State is "prepared" or "active" or "finished").ToArray();
         if (keys.Length == 0) return;
+        if (key is not ("all" or "apps"))
+        {
+            // The replacement may hold the only readable pair. Only the explicit reset of both apps gives it up.
+            try { store.Read(key == ClientSecretKeys.Customer); }
+            catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
+            {
+                throw new ClientSecretException(ex.Code,
+                    "The original credential file cannot be read, so this replacement was kept. Restore the file from a backup first. To give up both replacements anyway, use clear apps.");
+            }
+        }
         var op = AppOperation(apps, key, null, "break-glass", "Clear app replacements · " + reason, null);
         if (damaged) await WriteAuditAsync(op, "recovery_from_unreadable_store", token);
         foreach (var k in keys) apps.Apps[k] = new(ActivatedAt: DateTimeOffset.UtcNow, Generation: op.Revision);

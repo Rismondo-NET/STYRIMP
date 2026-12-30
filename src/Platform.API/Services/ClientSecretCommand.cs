@@ -132,7 +132,7 @@ public static class ClientSecretCommand
                     await service.ReplaceAsync(key, value, expiry, revision, null, "break-glass", reason.Trim(), cancellation.Token, clientId);
                 }
             }
-            Console.WriteLine("Client secret recovery completed and audited.");
+            Console.WriteLine("Client secret recovery completed. Changes are listed in Activity.");
             return 0;
         }
         catch (ClientSecretException exception)

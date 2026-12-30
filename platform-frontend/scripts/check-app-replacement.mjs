@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
+import { withPreview } from "./console-browser.mjs"
 
+// Runs in a tab of the console check. Run on its own: node scripts/check-app-replacement.mjs
 export async function checkAppReplacement({ evaluate, wait, send, visit, resize, scheme }) {
   const button = name => `[...document.querySelectorAll(".modal-card button")].find(b => b.innerText === "${name}" && !b.disabled)`
   const key = async () => {
@@ -7,6 +10,8 @@ export async function checkAppReplacement({ evaluate, wait, send, visit, resize,
   }
   async function press(selector) {
     await wait(selector)
+    // The dialog moves the focus to its heading in the next frame. Let that happen first.
+    await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
     await evaluate(selector + ".focus()")
     await key()
   }
@@ -47,4 +52,9 @@ export async function checkAppReplacement({ evaluate, wait, send, visit, resize,
       await fits()
     }
   }
+  console.log("Checked app replacement")
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async open => { await checkAppReplacement(await open()) })
 }

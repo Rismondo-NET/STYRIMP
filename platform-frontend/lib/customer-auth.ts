@@ -21,7 +21,9 @@ export async function customerApp() {
     const pair = await readCustomerApp()
     const clientId = pair.clientId?.trim().toLowerCase()
     const clientSecret = pair.clientSecret
-    if (!clientId && !clientSecret) return null
+    // Installation values that cannot be used are a fault to report, not an app that was never set up.
+    const installed = process.env.CUSTOMER_PORTAL_CLIENT_ID?.trim() || process.env.CUSTOMER_PORTAL_CLIENT_SECRET?.trim()
+    if (!clientId && !clientSecret && !installed) return null
     if (guid(clientId) && clientSecret) return { ...pair, clientId, clientSecret }
   } catch { /* Never fall back to installation values after a storage error. */ }
   if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check STYRIMP - Customer Portal in Settings and its encrypted storage.")

@@ -596,6 +596,28 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Fact]
+    public async Task An_unreadable_store_never_ends_a_move_after_the_removal()
+    {
+        await StartAsync();
+        provider.BeforeInventory = _ =>
+        {
+            if (provider.Writes.Contains("delete")) provider.Failure = "inventory-secret";
+            return Task.CompletedTask;
+        };
+        for (var i = 0; i < DeviceOperations.Limit + 5; i++)
+        {
+            var next = Assert.NotNull(await AdvanceAsync());
+            if (next > clock.Now) await clock.DelayAsync(next - clock.Now, Token);
+        }
+        Assert.Equal(["delete"], provider.Writes);
+        provider.BeforeInventory = null;
+        provider.Failure = "";
+        await RunAsync();
+        await AssertOutcomes("moved");
+        Assert.Equal(["delete", "add", "profile"], provider.Writes);
+    }
+
+    [Fact]
     public async Task Maintenance_counts_across_customers_even_when_paused_and_excludes_manual_and_legacy_imports()
     {
         var before = await UnfinishedAsync();

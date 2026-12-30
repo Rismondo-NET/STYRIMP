@@ -389,6 +389,34 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
     }
 
     [Fact]
+    public async Task A_damaged_customer_file_blocks_back_but_not_force_back_for_Partner_Center()
+    {
+        using var f = Fixture();
+        var original = f.Store.GetCurrent(Partner);
+        using var transport = new Transport();
+        using var adapter = new PartnerCenterAdapter(transport, f.Configuration, NullLogger<PartnerCenterAdapter>.Instance,
+            f.Store, new PartnerCenterTokenCache());
+        using var services = new ServiceCollection().AddSingleton<IPartnerCenterAdapter>(adapter).BuildServiceProvider();
+        await db.UseDatabaseAsync(async database =>
+        {
+            var service = new ClientSecretRotationService(f.Store, f.Validator, f.Audit,
+                new AppReplacementChecks(database, transport, f.Configuration, services));
+            var prepared = await service.ChangeAppAsync(Partner, "prepare", f.Revision(), actor, Token,
+                Guid.NewGuid(), "synthetic-new", DateTimeOffset.UtcNow.AddDays(30));
+            var switched = await service.ChangeAppAsync(Partner, "switch", prepared.Metadata.Credentials[1].Revision!.Value, actor, Token);
+            var revision = switched.Metadata.Credentials[1].Revision!.Value;
+            File.WriteAllText(Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile), "damaged");
+            Assert.Equal("CREDENTIAL_STORE_UNREADABLE", (await Assert.ThrowsAsync<ClientSecretException>(() =>
+                service.ChangeAppAsync(Partner, "back", revision, actor, Token))).Code);
+            Assert.Equal("synthetic-new", f.Store.GetCurrent(Partner).Value);
+            await service.ChangeAppAsync(Partner, "force-back", revision, null, Token, recoveryReason: "Recovery");
+            Assert.Equal(original.Value, f.Store.GetCurrent(Partner).Value);
+            Assert.EndsWith("app IDs not compared", f.Audit.Operations.Last().Reason);
+            return true;
+        });
+    }
+
+    [Fact]
     public async Task Partner_preparation_requires_a_readable_customer_id_for_comparison()
     {
         using var f = Fixture();
@@ -433,6 +461,9 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             Assert.Equal(revision, status.Revision);
             await service.CheckAsync(key, revision, actor, Token);
             Assert.Equal("synthetic-new", f.Validator.LastValidated);
+            var kept = await Assert.ThrowsAsync<ClientSecretException>(() => service.ClearAppAsync(key, "Recovery", Token));
+            Assert.Contains("was kept", kept.Message);
+            Assert.Equal("synthetic-new", f.Store.GetCurrent(key).Value);
             var expiry = DateTimeOffset.UtcNow.AddDays(60);
             var rotated = await service.ReplaceAsync(key, "synthetic-rotated", expiry, revision, actor, "console", null, Token, customer ? next : null);
             var corrected = await service.ChangeOverrideAsync(key, rotated.Credentials[index].Revision!.Value, actor, expiry.AddDays(1), Token);
