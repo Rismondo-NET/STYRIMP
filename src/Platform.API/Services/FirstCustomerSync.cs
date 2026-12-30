@@ -55,23 +55,25 @@ internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audi
             return FirstSyncStart.Unavailable;
         }
 
-        try
+        // One refused job does not stop the other. The marker stays and nothing is repeated: the hourly sync reads the customer anyway.
+        var devicesQueued = devices && Queue(() => jobs.Enqueue<SyncScheduledAutopilotPartnerCenterDevicesJob>(job => job.RunAsync(CancellationToken.None)));
+        var licensesQueued = licenses && Queue(() => jobs.Enqueue<LicenseSyncJob>(job => job.RunAsync(CancellationToken.None)));
+        var complete = devicesQueued == devices && licensesQueued == licenses;
+        await RecordAsync(complete, target, actor, devicesQueued, licensesQueued);
+        return complete ? FirstSyncStart.Started : FirstSyncStart.Unavailable;
+
+        bool Queue(Action enqueue)
         {
-            if (devices) jobs.Enqueue<SyncScheduledAutopilotPartnerCenterDevicesJob>(job => job.RunAsync(CancellationToken.None));
-            if (licenses) jobs.Enqueue<LicenseSyncJob>(job => job.RunAsync(CancellationToken.None));
+            try { enqueue(); return true; }
+            catch (Exception ex)
+            {
+                logger.LogWarning("A job of the first sync could not be queued ({Type}).", ex.GetType().Name);
+                return false;
+            }
         }
-        catch (Exception ex)
-        {
-            // The marker stays and is not repeated. Setup shows that nothing was queued; the hourly sync reads the customer anyway.
-            logger.LogWarning("The first sync could not be queued ({Type}).", ex.GetType().Name);
-            await RecordAsync(false, target, actor, devices, licenses);
-            return FirstSyncStart.Unavailable;
-        }
-        await RecordAsync(true, target, actor, devices, licenses);
-        return FirstSyncStart.Started;
     }
 
-    /// <summary>The outcome event carries no exception text. If it cannot be written, setup shows that the outcome is unconfirmed.</summary>
+    /// <summary>`not_queued` means that at least one job was refused. The detail names the ones that were queued. The outcome event carries no exception text. If it cannot be written, setup shows that the outcome is unconfirmed.</summary>
     private async Task RecordAsync(bool queued, Guid target, Guid actor, bool devices, bool licenses)
     {
         try { await audit.WriteAsync(target, actor, queued ? "setup.first_sync.queued" : "setup.first_sync.not_queued", "customer", target,

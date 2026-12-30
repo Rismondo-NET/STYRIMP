@@ -28,8 +28,10 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         public List<string> Jobs { get; } = [];
         /// <summary>Queueing fails for this many more jobs, like a Hangfire store that is down.</summary>
         public int Failures;
+        public string? Refused;
         public string Create(Job job, IState state)
         {
+            if (job.Type.Name == Refused) throw new InvalidOperationException("The job store is unavailable.");
             if (Failures > 0) { Failures--; throw new InvalidOperationException("The job store is unavailable."); }
             lock (Jobs) Jobs.Add(job.Type.Name);
             return Guid.NewGuid().ToString();
@@ -274,6 +276,27 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         Assert.Equal(["failed", "not-queued"], [State(await Setup(client)), Reason(await Setup(client))]);
     }
 
+    [Theory]
+    [InlineData("LicenseSyncJob", "SyncScheduledAutopilotPartnerCenterDevicesJob", true)]
+    [InlineData("SyncScheduledAutopilotPartnerCenterDevicesJob", "LicenseSyncJob", false)]
+    public async Task One_refused_job_does_not_stop_the_other_and_the_outcome_names_what_was_queued(string refused, string queued, bool devices)
+    {
+        await Reset();
+        var jobs = new Recorder { Refused = refused };
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        var customer = (await host.AddCustomerAsync(configure: c => c.AllowedModules = ["autopilot", "licenses"])).Customer;
+        await using (var scope = app.Services.CreateAsyncScope())
+            Assert.Equal(FirstSyncStart.Unavailable, await scope.ServiceProvider.GetRequiredService<FirstCustomerSync>().StartAsync(customer.Id, Guid.NewGuid(), Token));
+        Assert.Equal([queued], jobs.Jobs);
+        Assert.Equal(0, await Events(FirstCustomerSync.Queued));
+        var outcome = await host.UseDatabaseAsync(d => d.AuditEvents.SingleAsync(e => e.Action == FirstCustomerSync.NotQueued, Token));
+        using var detail = JsonDocument.Parse(outcome.Detail!);
+        Assert.Equal(devices, detail.RootElement.GetProperty("devices").GetBoolean());
+        Assert.Equal(!devices, detail.RootElement.GetProperty("licenses").GetBoolean());
+        Assert.Equal(["failed", "not-queued"], [State(await Setup(client)), Reason(await Setup(client))]);
+    }
+
     [Fact]
     public async Task Two_administrators_adding_customers_after_a_failed_enqueue_queue_and_record_nothing_twice()
     {
@@ -464,6 +487,10 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         });
         var none = await Setup(client);
         Assert.Equal(["stalled", "nothing-on"], [State(none), Reason(none)]);
+
+        // A suspended customer is not read. Setup names no sync for it and goes on with an active one.
+        await host.UseDatabaseAsync(d => d.Customers.ExecuteUpdateAsync(c => c.SetProperty(x => x.Status, "suspended"), Token));
+        Assert.Equal("none", State(await Setup(client)));
     }
 
     [Fact]

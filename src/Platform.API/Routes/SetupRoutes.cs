@@ -63,8 +63,8 @@ internal static class SetupRoutes
         {
             var marker = await db.AuditEvents.AsNoTracking().TagWith("Partner setup").Where(e => e.Action == FirstCustomerSync.Marker)
                 .OrderBy(e => e.CreatedAt).Select(e => new { e.CustomerId, e.CreatedAt }).FirstOrDefaultAsync(token);
-            if (marker?.CustomerId is not { } id)
-                return new { state = "none", reason = (string?)null, customerId = (Guid?)null, customerName = (string?)null, startedAt = (DateTimeOffset?)null, waitUntil = (DateTimeOffset?)null };
+            var nothing = new { state = "none", reason = (string?)null, customerId = (Guid?)null, customerName = (string?)null, startedAt = (DateTimeOffset?)null, waitUntil = (DateTimeOffset?)null };
+            if (marker?.CustomerId is not { } id) return nothing;
 
             var own = db.AuditEvents.TagWith("Partner setup").Where(e => e.CustomerId == id);
             var customer = await db.Customers.AsNoTracking().TagWith("Partner setup").Where(c => c.Id == id).Select(c => new
@@ -82,8 +82,9 @@ internal static class SetupRoutes
             var wantsDevices = customer.AllowedModules.Contains("autopilot");
             var wantsLicenses = customer.AllowedModules.Contains("licenses") || customer.AllowedModules.Contains("azure");
             var done = (wantsDevices || wantsLicenses) && (!wantsDevices || doneAt != null) && (!wantsLicenses || customer.LicensesLastSyncSuccessAt != null);
-            var eligible = customer.Status == "active" &&
-                ((wantsDevices && customer.AutopilotPartnerCenterSyncEnabled) || (customer.AllowedModules.Contains("licenses") && customer.LicensesSyncEnabled));
+            // A suspended customer is not read, so nobody is sent there to sync. Setup continues with an active one.
+            if (!done && customer.Status != "active") return nothing;
+            var eligible = (wantsDevices && customer.AutopilotPartnerCenterSyncEnabled) || (customer.AllowedModules.Contains("licenses") && customer.LicensesSyncEnabled);
             var failed = (failedAt != null && (doneAt == null || failedAt > doneAt)) ||
                 (customer is { LicensesLastSyncStatus: "failed" } && customer.LicensesLastSyncAttemptAt >= marker.CreatedAt);
             var now = DateTimeOffset.UtcNow;

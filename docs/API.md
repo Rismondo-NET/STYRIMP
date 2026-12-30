@@ -1717,10 +1717,10 @@ started, `done` when that customer has the evidence for each area that is on, `s
 result (`reason` is `jobs-off`; `nothing-on` for no sync switch left on; `unconfirmed` when the attempt left no outcome event
 and a minute has passed, so it is not known whether the jobs were queued; or `late` for no result 30 minutes after the jobs were
 queued), `waiting` while Partner Center asked this API process to wait (`waitUntil` then holds the time), `failed` after a failed
-read that no later success followed or as soon as the attempt recorded that queueing failed (`reason` is then `not-queued`), and
+read that no later success followed or as soon as the attempt recorded that not every job was queued (`reason` is then `not-queued`), and
 `queued` otherwise, for the first minute without an outcome event and then for at most 30 minutes after the `queued` event.
-Evidence of the customer comes first, then what stops the read, then the recorded refusal to queue, the wait, a failure and the
-unconfirmed state. The wait is held in memory by this process, so a restart forgets it.
+Evidence of the customer comes first, then what stops the read, the wait, a failure, the recorded refusal to queue and the
+unconfirmed state. While that customer is suspended and has no complete read, `state` is `none`. The wait is held in memory by this process, so a restart forgets it.
 
 After `POST /api/admin/customers` saved the **first** customer of an installation, the API queues the existing
 read-only jobs through Hangfire, without changing their signatures or calling anything else: the device sync when Devices
@@ -1728,7 +1728,8 @@ is on and its sync switch is on, and the license sync when Licenses is on and it
 installation** and never repeated. The database and Hangfire are two stores, so there is no exactly-once promise either. The
 audit event `setup.first_sync.started` is committed first, under a PostgreSQL advisory lock, so two administrators adding customers
 at the same moment decide once. The jobs are queued after it, and an outcome event records the result: `setup.first_sync.queued`,
-or `setup.first_sync.not_queued` with result `failure` and no error text when queueing threw. A marker always means that the
+or `setup.first_sync.not_queued` with result `failure` and no error text when at least one job was refused. The detail names the
+jobs that were queued, and one refused job does not stop the other. A marker always means that the
 attempt was made, whatever its outcome. If it did not work, the regular hourly sync reads the customer anyway, and the customer
 page offers **Sync now**. Nothing is queued or recorded while background jobs are off, when the customer is not active, when an
 earlier customer exists, or when no module is on. Nothing here can fail the add, and the add response is unchanged. Sync reads
