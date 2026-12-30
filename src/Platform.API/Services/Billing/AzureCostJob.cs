@@ -9,7 +9,7 @@ using Platform.Core.Services;
 namespace Platform.API.Services.Billing;
 
 internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient client, IAuditService audit,
-    ILogger<AzureCostJob> logger)
+    ILogger<AzureCostJob> logger, IConfiguration? config = null)
 {
     /// <summary>Shortest pause between two requests for one export, whatever Microsoft answers.</summary>
     internal TimeSpan MinimumDelay { get; init; } = TimeSpan.FromSeconds(5);
@@ -98,10 +98,10 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 db.ChangeTracker.Clear();
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
                 op.FailureCount++;
-                op.Problem = stored;
                 if (problem.Code != "temporary") op.OperationId = null;
                 if (op.OperationId == null) op.StartedAt = null;
                 var failedAt = DateTimeOffset.UtcNow;
+                op.Problem = AzureSyncReason.Stamp(stored, failedAt, config?["STYRIMP_VERSION"]);
                 op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
                     failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
@@ -125,6 +125,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         var issue = pending.Where(x => x.Problem != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
         if (issue != null)
         {
+            issue = AzureSyncReason.Read(issue).Problem;
             var (_, reason, message) = AzureSyncReason.Describe(issue);
             status.Problem = AzureSyncReason.Code(issue);
             status.UserErrorReason = status.Problem is "invalid" or "storing" || reason != null ? message + " " + AzureSyncReason.Unchanged : message;

@@ -67,7 +67,7 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
   await wait('document.querySelector("input[aria-label^=\\"Customer sign-in for\\"]")?.disabled')
   await visit("customer?customerId=cust-1")
   await search("noah@")
-  assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("Suspended in STYRIMP")'))
+  assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("No access")'))
   await visit("customer?customerId=cust-1&state=inventory")
   await wait('document.querySelector("table[aria-rowcount=\\"1001\\"]")')
   assert.ok(await evaluate('document.querySelectorAll("tbody tr").length < 100'))
@@ -78,15 +78,7 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await visit("customer-sign-in?mode=ready")
     await wait('document.querySelector("tbody input[role=switch]")')
     await noSelection()
-    const guests = 'document.querySelector("label input[role=switch]")'
-    for (const next of ["off", "on"]) {
-      assert.equal(await evaluate(guests + ".checked"), next === "off")
-      await evaluate(guests + ".click()")
-      await wait(`${button(`Turn ${next} new guests`)}`)
-      await evaluate(button(`Turn ${next} new guests`) + ".click()")
-      await wait(`!document.querySelector(".modal-card") && document.body.innerText.includes("New guests turned ${next}.")`)
-    }
-    assert.ok(await evaluate(guests + '.getAttribute("aria-label") === "New guests" && !!document.getElementById(' + guests + '.getAttribute("aria-describedby"))'))
+    assert.ok(await evaluate('document.body.innerText.includes("Former guest accounts")'))
     assert.ok(await evaluate(`[...document.querySelectorAll('tbody input[role=switch], th button, button[aria-pressed], input[type=search]')]
       .filter(e => e.offsetWidth).every(e => e.offsetWidth >= 44 && e.offsetHeight >= 44)`))
     await search("Contoso")
@@ -101,44 +93,21 @@ export async function checkPortalSettings({ resize, visit, evaluate, wait }) {
     await wait('document.querySelector(".modal-card")')
     assert.ok(await evaluate('!document.querySelector("dialog[open] article")'))
   }
-  await resize(690)
-  for (const [mode, theme] of [["ready", "light"], ["ready", "dark"], ["stale", "dark"], ["save-failed", "light"]]) {
-    await visit("customer-sign-in/guests?customerId=cust-1&mode=" + mode)
+  for (const width of [390, 690, 1440]) for (const theme of ["light", "dark"]) {
+    await resize(width)
+    await visit("customer-sign-in/former-guests?customerId=cust-1&mode=ready")
     await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
     await wait(`document.documentElement.dataset.theme === "${theme}"`)
     await wait('document.querySelectorAll("tbody tr").length === 3')
     await click("tbody button[aria-haspopup=dialog]")
-    for (const action of mode === "ready" ? ["Suspend guest", "Reinstate guest"] : ["Suspend guest"]) {
-      await wait(button(action))
-      await evaluate(`{ const b = ${button(action)}; b.focus(); b.click() }`)
-      await wait('document.querySelector(".modal-card")')
-      assert.ok(await evaluate('document.querySelector(".modal-card").innerText.includes("Entra")'))
-      assert.ok(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth && [...document.querySelectorAll(".modal-card,.modal-footer,.modal-content")].every(e => e.scrollWidth <= e.clientWidth + 1)'))
-      assert.ok(await evaluate('document.querySelector(".modal-card").innerText.includes("guest-000")'))
-      await click(".modal-footer button:last-child")
-      await wait('!document.querySelector(".modal-card") && document.querySelector("dialog[open] .notice-banner")')
-      await wait('document.activeElement?.innerText === "' + (mode === "save-failed" || action === "Reinstate guest" ? "Suspend guest" : "Reinstate guest") + '"')
-      const expected = mode === "stale" ? "Guest access changed" : mode === "save-failed" ? "Could not confirm" :
-        action === "Suspend guest" ? "Guest suspended." : "Guest reinstated."
-      assert.ok(await evaluate(`document.querySelector("dialog[open]").innerText.includes("${expected}")`))
-      assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'), 3)
-    }
+    await wait('document.querySelector("dialog[open]")?.innerText.includes("Next step")')
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'))
+    assert.ok(await evaluate('!document.querySelector("dialog[open] button.ui-button-destructive")'))
   }
-  // A refused change is an alert, and the focus never gets lost behind the closed dialog.
-  await visit("customer-sign-in?mode=stale")
-  await wait('document.querySelector("label input[role=switch]")')
-  await evaluate('document.querySelector("label input[role=switch]").focus()')
-  await click("label input[role=switch]")
-  await wait(button("Turn on new guests"))
-  await evaluate(`{ const b = ${button("Turn on new guests")}; b.click(); b.click() }`)
-  await wait('!document.querySelector(".modal-card") && document.querySelector(".notice-banner-error[role=alert]")')
-  assert.ok(await evaluate('document.activeElement !== document.body && !document.querySelector("label input[role=switch]").checked'))
+  await resize(690)
   await visit("customer-sign-in?mode=empty")
-  await wait('document.body.innerText.includes("3 guests of 1 customer still sign in through your directory")')
-  await visit("customer-sign-in?mode=paused")
-  await wait('document.querySelector("label input[role=switch]:disabled")')
-  await wait('document.querySelectorAll("tbody tr").length === 2')
-  assert.ok(await evaluate('!document.body.innerText.includes("still sign in through your directory")'), "Paused guests cannot sign in")
+  await wait('document.querySelector("tbody tr")')
+  assert.ok(await evaluate('!document.body.innerText.includes("Former guest accounts")'))
   for (const page of ["general", "customer-modules"]) {
     await visit(page)
     const toggle = 'document.querySelector("input[role=switch]")'

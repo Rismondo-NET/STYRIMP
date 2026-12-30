@@ -1,6 +1,6 @@
 import { checkQuotations } from "./check-quotations.mjs"
 import { checkAccounting } from "./check-accounting.mjs"
-import { checkManifestPrivacy } from "./check-manifest.mjs"
+import { checkManifestPrivacy, checkRegistrationDialogs } from "./check-manifest.mjs"
 import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
@@ -318,6 +318,7 @@ await withPreview(async newTab => {
   await checkConnections(other)
   await checkCustomerApp(other)
   await checkAppReplacement(other)
+  await checkRegistrationDialogs(other)
   await checkFirstRun(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")

@@ -5,7 +5,7 @@ import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./
 import { customerRedirects } from "@/lib/general-settings"
 import { autopilotCustomers } from "./fixtures"
 import { CustomerAccess } from "@/components/access/CustomerAccess"
-import Guests from "@/components/access/Guests"
+import FormerGuests from "@/components/access/FormerGuests"
 import AccessRequests from "@/components/access/AccessRequests"
 import CustomerSignIn from "@/components/access/CustomerSignIn"
 import { signInPath, type Action, type Person, type State } from "@/lib/access-requests"
@@ -31,7 +31,7 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       requestedAt: new Date(Date.UTC(2026, 11, 24, 10, -i)).toISOString(), lastSignInAt: "2026-12-24T11:16:00Z",
     }
   })
-  const guests = Array.from({ length: mode === "pages" ? 111 : 4 }, (_, i) => {
+  const guests = Array.from({ length: mode === "empty" ? 0 : mode === "pages" ? 111 : 4 }, (_, i) => {
     const c = autopilotCustomers[i === 3 ? 1 : 0]
     return { id: "guest-" + i, customerId: c.id, customer: c.name, customerStatus: c.status, paused: customers.find(row => row.id === c.id)?.paused ?? false,
       displayName: "Example Guest " + (i + 1), email: `guest${i + 1}@example.test`, entraOid: "guest-00" + i,
@@ -39,7 +39,6 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
   })
   let stale = mode === "stale"
   let reads = 0
-  let newGuests = mode === "ready"
   return async (input, init) => {
     if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
     if (mode === "loading") await new Promise(resolve => setTimeout(resolve, 3000))
@@ -61,32 +60,23 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       const body = JSON.parse(String(init.body))
       const conflict = stale
       stale = false
-      const guest = guests.find(g => pathname === signInPath + "/" + g.customerId + "/guests/" + g.id)
-      if (guest) {
-        if (mode === "save-failed") return new Response(null, { status: 500 })
-        if (guest.suspendedAt !== body.expectedSuspendedAt) return new Response(null, { status: 409 })
-        guest.suspendedAt = body.suspended ? "2026-12-30T10:00:00Z" : null
-        return new Response(null, { status: conflict ? 409 : 204 })
-      }
       const [, id, change] = pathname.match(/identities\/([^/]+)\/([^/]+)/) ?? []
       const person = people.find(p => p.id === id)
       if (person) {
         const next: Record<Action, State> = { approve: "Approved", reject: "Rejected", "change-role": "Approved",
-          suspend: "Suspended", reactivate: "Approved", revoke: "Revoked", "return-to-guest": "Revoked", "allow-request": "Pending" }
+          suspend: "Suspended", reactivate: "Approved", revoke: "Revoked", "allow-request": "Pending" }
         person.status = conflict ? "Rejected" : next[change as Action]
         person.revision += "1"
         person.role = ["Approved", "Suspended"].includes(person.status) ? body.role ?? person.role : null
         if (change === "approve" || change === "change-role") person.mayRequestChanges = Boolean(body.mayRequestChanges ?? person.mayRequestChanges)
-        else if (["reject", "revoke", "return-to-guest"].includes(change)) person.mayRequestChanges = false
+        else if (["reject", "revoke"].includes(change)) person.mayRequestChanges = false
         if (person.status === "Approved") {
           person.userId ??= body.guestId || "new"
           person.wasGuest = person.guestBlocked = Boolean(body.guestId || person.wasGuest)
         }
-        if (change === "return-to-guest") person.guestBlocked = false
       } else {
         const customer = customers.find(c => pathname === signInPath + "/" + c.id)
         if (customer) customer.enabled = body.enabled
-        else if (pathname.endsWith("/new-guests") && !conflict) newGuests = body.enabled
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
@@ -94,7 +84,7 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       return new Response(null, { status: 503 })
     if (pathname === signInPath && mode === "replaced")
       clientId = "00000000-0000-0000-0000-" + String(++reads + 5).padStart(12, "0")
-    if (pathname === signInPath) return Response.json({ configured, clientId, appProblem: mode === "unreadable" ? mode : configured ? null : "missing", newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
+    if (pathname === signInPath) return Response.json({ configured, clientId, appProblem: mode === "unreadable" ? mode : configured ? null : "missing", newGuests: false, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c,
         hasCustomerAccounts: people.some(p => p.customerId === c.id && p.status === "Approved"),
         hasGuestAccounts: guests.some(g => g.customerId === c.id && !g.suspendedAt),
@@ -142,7 +132,7 @@ export default function AccessPreview({ settings, mode, customerId, guests }: { 
     <CustomerAccess id={autopilotCustomers[0].id} tenant={autopilotCustomers[0].tenantId} request={request} preview />
     <CustomerSignIn customers={autopilotCustomers} initial={{ ...initial, rotationEnabled: false }} redirects={redirects} request={request} preview />
   </>
-  if (guests) return <Guests userId="preview" customerId={customerId} request={request} preview />
+  if (guests) return <FormerGuests userId="preview" customerId={customerId} request={request} preview />
   return settings ? <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview /> :
     <AccessRequests userId="preview" customerId={customerId} request={request} preview />
 }

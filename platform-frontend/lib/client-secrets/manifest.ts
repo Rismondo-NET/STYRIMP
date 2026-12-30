@@ -1,10 +1,7 @@
 import type { ClientSecretStatus } from "../../types/client-secrets"
 
 export const manifestLimit = 1024 * 1024
-export const roles = [
-  "Partner.Admin", "Partner.DeviceOperator", "Customer.Viewer", "Customer.DeviceOperator",
-  "Customer.LicenseManager", "Customer.BillingReader", "Customer.Admin",
-]
+export const roles = ["Partner.Admin", "Partner.DeviceOperator"]
 export const graphScopes = {
   openid: "37f7f235-527c-4136-accd-4a02d197296e",
   profile: "14dad69e-099b-42c9-810b-d002981feec1",

@@ -217,9 +217,6 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
     [InlineData("Customer.LicenseManager", false, true, "licenses,azure,prices")]
     [InlineData("Customer.BillingReader", false, false, "costs,azure-costs")]
     [InlineData("Customer.Admin", true, true, "autopilot,licenses,azure,costs,azure-costs,prices")]
-    [InlineData("Customer.LicenseManager+Customer.BillingReader", false, true, "licenses,azure,costs,azure-costs,prices")]
-    [InlineData("Customer.DeviceOperator+Customer.LicenseManager", true, true, "autopilot,licenses,azure,prices")]
-    [InlineData("Customer.Unknown", false, false, "")]
     public async Task Each_customer_role_opens_only_its_own_areas(string role, bool devices, bool licenses, string areas)
     {
         var customer = await host.AddCustomerAsync(role, c =>
@@ -288,6 +285,17 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
         Assert.Equal("view_only", closed.GetProperty("licensesCommerceMode").GetString());
     }
 
+    [Theory]
+    [InlineData("Customer.LicenseManager+Customer.BillingReader")]
+    [InlineData("Customer.DeviceOperator+Customer.LicenseManager")]
+    [InlineData("Customer.Unknown")]
+    public async Task Old_customer_role_claims_cannot_open_any_area(string role)
+    {
+        var customer = await host.AddLegacyCustomerAsync(role);
+        foreach (var path in new[] { "/api/me", "/api/v1/modules", $"/api/v1/customers/{customer.Customer.Id}/licenses/actions" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await customer.Client.GetAsync(path, Token)).StatusCode);
+    }
+
     [Fact]
     public async Task An_unknown_partner_role_opens_no_area()
     {
@@ -296,7 +304,7 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
         foreach (var path in new[] { "/ping", "/attention", "/activity", "/devices/autopilot/capabilities", "/licenses/actions", "/azure/actions", "/billing/estimate" })
             Assert.Equal(HttpStatusCode.Forbidden, (await unknown.GetAsync($"/api/v1/customers/{customer.Customer.Id}{path}", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await (await host.AddPartnerAsync("Partner.DeviceOperator")).GetAsync($"/api/v1/customers/{customer.Customer.Id}/attention", Token)).StatusCode);
-        Assert.DoesNotContain((await Get(unknown, "/api/v1/modules")).EnumerateArray(), m => m.GetProperty("enabled").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await unknown.GetAsync("/api/v1/modules", Token)).StatusCode);
 
         ResolvedRequestContext With(params string[] roles) => new() { IsPartnerUser = true, Roles = roles, AllowedModules = ["licenses"] };
         Assert.False(With("Partner.Unknown", "Customer.Admin").CanOpen("licenses"));
@@ -340,7 +348,8 @@ public sealed class BillingDatabaseTests(DatabaseFactory host, ITestOutputHelper
         var admin = await host.AddPartnerAsync();
         var user = await host.UseDatabaseAsync(db => db.Users.Where(u => u.CustomerId == customer.Customer.Id).Select(u => u.Id).SingleAsync(Token));
         var root = $"/api/admin/customers/{customer.Customer.Id}";
-        using var saved = await admin.PostAsJsonAsync($"{root}/users/{user}/role", new { role = "customer.billingreader" }, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{root}/users/{user}/role", new { role = "customer.billingreader" }, Token)).StatusCode);
+        using var saved = await admin.PostAsJsonAsync($"{root}/users/{user}/role", new { role = "Customer.BillingReader" }, Token);
         saved.EnsureSuccessStatusCode();
         Assert.Equal("Customer.BillingReader", (await Get(admin, root)).GetProperty("users")[0].GetProperty("role").GetString());
         Assert.False((await admin.PostAsJsonAsync($"{root}/users/{user}/role", new { role = "Partner.Admin" }, Token)).IsSuccessStatusCode);

@@ -63,7 +63,7 @@ class ComposeEnvironmentTests(unittest.TestCase):
         env.update(PATH=os.environ["PATH"], HOME=str(Path.home()))
         for project, repo, version in (("skye", "skye", "update-trial"), ("skye", "skye", "0.3.0"),
                                        ("skye", "styrimp", "update-trial"), ("skye", "styrimp", "0.4.0"),
-                                       ("styrimp", "styrimp", "update-trial"), ("styrimp", "styrimp", "0.4.20")):
+                                       ("styrimp", "styrimp", "update-trial"), ("styrimp", "styrimp", "0.4.21")):
             prefix = project.upper()
             values = {**env, "POSTGRES_DB": project, "POSTGRES_USER": project,
                       prefix + "_HOSTNAME": "console.example.test", prefix + "_INSTALL_ROOT": "/fixture",
@@ -81,6 +81,8 @@ class ComposeEnvironmentTests(unittest.TestCase):
             for name in ("api", "migrate"):
                 self.assertEqual(services[name]["environment"]["STYRIMP_VERSION"], version)
                 self.assertNotIn("STYRIMP_STAGED_RESTORE", services[name]["environment"])
+            self.assertEqual(services["api"]["depends_on"]["migrate"]["condition"], "service_completed_successfully")
+            self.assertIn("api", services["web"]["depends_on"])
             self.assertEqual(services["api"]["environment"]["STYRIMP_PUBLIC_URL"], "https://console.example.test")
             self.assertEqual(services["caddy"]["environment"]["STYRIMP_HOSTNAME"], "console.example.test")
             self.assertEqual(services["caddy"]["environment"]["STYRIMP_HTTPS_PORT"], "9443")
@@ -105,10 +107,10 @@ class ComposeEnvironmentTests(unittest.TestCase):
     def test_exported_settings_do_not_reach_compose(self):
         with tempfile.TemporaryDirectory() as folder:
             docker = Path(folder) / "docker"
-            docker.write_text('#!/bin/sh\ntest -z "$AZURE_AD_TENANT_ID$AZURE_AD_CLIENT_ID$AZURE_AD_CLIENT_SECRET_EXPIRY$PARTNER_CENTER_CLIENT_SECRET_EXPIRY$CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY" || exit 1\necho "value=${DEVICES_PROVIDER_WRITES_ENABLED-unset},${BACKGROUND_JOBS_ENABLED-unset} args=$*"\n')
+            docker.write_text('#!/bin/sh\ntest -z "$PARTNER_CENTER_TENANT_ID$AZURE_AD_TENANT_ID$AZURE_AD_CLIENT_ID$AZURE_AD_CLIENT_SECRET_EXPIRY$PARTNER_CENTER_CLIENT_SECRET_EXPIRY$CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY" || exit 1\necho "value=${DEVICES_PROVIDER_WRITES_ENABLED-unset},${BACKGROUND_JOBS_ENABLED-unset} args=$*"\n')
             docker.chmod(0o755)
             environment = {**os.environ, "STYRIMP_INSTALL_ROOT": folder, "PATH": f"{folder}:{os.environ['PATH']}", "DEVICES_PROVIDER_WRITES_ENABLED": "true", "BACKGROUND_JOBS_ENABLED": "true"}
-            environment.update(AZURE_AD_TENANT_ID="foreign", AZURE_AD_CLIENT_ID="foreign")
+            environment.update(PARTNER_CENTER_TENANT_ID="foreign", AZURE_AD_TENANT_ID="foreign", AZURE_AD_CLIENT_ID="foreign")
             for prefix in ("AZURE_AD", "PARTNER_CENTER", "CUSTOMER_PORTAL"):
                 environment[prefix + "_CLIENT_SECRET_EXPIRY"] = "31.12.2032"
             result = subprocess.run(["bash", "-c", '. "$1"; compose_in /release ps', "test", str(LIB)],

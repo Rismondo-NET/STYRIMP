@@ -1,17 +1,17 @@
 # App registrations
 
-STYRIMP uses three app registrations in your partner directory. Two are required before you install. The third is optional and can be added at any time.
+STYRIMP uses three app registrations in your partner directory. Two are required before you install. You need the third before customers can sign in. To move existing customers, see [Retire guest accounts](GUEST-ISOLATION.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/app-registrations-overview-dark.svg">
-  <img alt="Three rows. STYRIMP - MSP signs in your staff and guests through Entra ID. STYRIMP - Partner Center lets STYRIMP read Partner Center and, optionally, Microsoft Graph billing. STYRIMP - Customer Portal signs in people of a customer with their own organisation. Under each row: what stops when it fails" src="images/app-registrations-overview-light.svg">
+  <img alt="Three rows. STYRIMP - MSP signs in your staff through Entra ID. STYRIMP - Partner Center lets STYRIMP read Partner Center and, optionally, Microsoft Graph billing. STYRIMP - Customer Portal signs in people of a customer with their own organisation. Under each row: what stops when it fails" src="images/app-registrations-overview-light.svg">
 </picture>
 
 | App | What it does | Needed | When it fails | Guide |
 | --- | --- | --- | --- | --- |
-| **STYRIMP - MSP** | Signs in your staff, and guests from customers. Carries their STYRIMP roles | Always | Staff and guests cannot sign in. Customer organisation sign-in continues. Recovery runs over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
+| **STYRIMP - MSP** | Signs in members of your partner staff. Carries their STYRIMP roles | Always | Staff cannot sign in. Customer organisation sign-in continues. Recovery runs over SSH | [Set up STYRIMP - MSP](APP-MSP.md) |
 | **STYRIMP - Partner Center** | Reads customers, licenses, subscriptions, Azure entitlements and devices. With one more permission it also reads Azure costs | Always | New customers cannot be checked and syncs stop. Sign-in keeps working | [Set up STYRIMP - Partner Center](APP-PARTNER-CENTER.md) |
-| **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Only for customer sign-in without a guest account | Organisation sign-in stops. Staff and guests continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
+| **STYRIMP - Customer Portal** | Lets people of a customer sign in with their own organisation account | Required for customer sign-in | Organisation sign-in stops. Staff continue | [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) |
 
 The names are suggestions for Entra. An app that already exists keeps its name, its IDs and its assignments. STYRIMP finds an app by its client ID, never by its name. Older guides and installations call the first two the sign-in app and the Partner Center (integration) app, and the third the customer app.
 
@@ -20,8 +20,7 @@ The names are suggestions for Entra. An app that already exists keeps its name, 
 | You want | Apps |
 | --- | --- |
 | Staff only | STYRIMP - MSP and STYRIMP - Partner Center |
-| Customers as guests in your directory (older option) | The same two. Guests sign in through STYRIMP - MSP. See [Restrict guest access](GUEST-ISOLATION.md) |
-| Customers with their own organisation account (recommended) | All three |
+| Customer sign-in through their organisation | All three |
 | Azure costs from Microsoft | STYRIMP - Partner Center with `PartnerBilling.Read.All`. See [Azure costs](AZURE-COSTS.md) |
 
 Each app has its own client ID. Create all three in the same partner directory. STYRIMP compares tenant IDs to recognise your staff, and it refuses a Customer Portal client ID that equals one of the other two.
@@ -73,7 +72,7 @@ Open **Settings > App registrations** as a partner administrator with the exact 
 | --- | --- | --- |
 | **Configured** | A tenant ID, a client ID and a secret are present | That Microsoft accepts them |
 | **Secret accepted by Microsoft** | STYRIMP itself sent this very secret to Microsoft and got an app token, at the time shown. **Check secret** does this on request: it requests a token for Microsoft Graph, or for Partner Center for that app, reads no data and changes nothing | That sign-in, consent or any permission works. A secret from the installation that STYRIMP never sent shows "Not checked by STYRIMP" |
-| **Staff check** | A partner administrator signed in as a member of the partner directory with this MSP app on the date shown | That every administrator is a member. A guest sees a warning even if another administrator confirmed the check |
+| **Staff check** | A partner administrator signed in as a member of the partner directory with this MSP app on the date shown | That every administrator can sign in. STYRIMP checks each staff account on every request |
 | **Your current sign-in**, **Last license or device sync**, **Last Azure cost sync**, **Last customer sign-in** | STYRIMP saw real work succeed with this app, at the time shown. STYRIMP - MSP shows when your current session signed in, STYRIMP - Partner Center the last sync of each kind, STYRIMP - Customer Portal the last customer sign-in | That an earlier sign-in or sync proves the new secret works |
 
 After a change, wait until a time appears. “Not seen since the change on DD.MM.YYYY” means the last recorded use was earlier. “Not seen yet” means there is no recorded use. Older staff sessions can show “Before this version was installed”.
@@ -113,7 +112,7 @@ Microsoft Learn documents the [Microsoft Graph manifest](https://learn.microsoft
 
 Before you install:
 
-- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, optional claim `acct` on the access token, seven app roles, Web redirect address, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
+- [ ] STYRIMP - MSP: single tenant, `api://<client ID>`, scope `access_as_user`, optional claim `acct` on the access token, the two app roles `Partner.Admin` and `Partner.DeviceOperator`, Web redirects for staff hosts only, delegated permissions `openid`, `profile`, `email`, `offline_access` and `access_as_user` with admin consent, secret Value and expiry noted
 - [ ] `Partner.Admin` assigned to at least one person, ideally two
 - [ ] STYRIMP - Partner Center: created in Partner Center **App management**, key and expiry noted
 - [ ] The two client IDs differ, the tenant IDs are the same
@@ -124,7 +123,7 @@ After the first sign-in, on **Settings > App registrations**:
 - [ ] Each installation secret has an expiry date, or you recorded it
 - [ ] **Check secret** shows **Secret accepted by Microsoft** for both
 - [ ] An assigned person who is not a Global Administrator can sign in
-- [ ] In **Entra ID > App registrations > STYRIMP - MSP > Token configuration**, add `acct` to the access token. Sign out and sign in again as a partner administrator who is a directory member. **Staff check** must show a confirmation within the last seven days for the next update.
+- [ ] Check the **Staff check** date. When upgrading from 0.4.19 or 0.4.20, sign in as a partner administrator who is a directory member within seven days before the update.
 - [ ] STYRIMP - MSP shows a time under **Your current sign-in**. STYRIMP - Partner Center shows a time under **Last license or device sync** after the first sync
 
 For customer sign-in:

@@ -65,7 +65,12 @@ internal static class CustomerIdentityRoutes
         Map("reactivate", IdentityChange.Reactivate);
         Map("revoke", IdentityChange.Revoke);
         Map("allow-request", IdentityChange.AllowRequest);
-        Map("return-to-guest", IdentityChange.ReturnToGuest);
+        // This retired command also answers when the portal app is absent.
+        app.MapPost("/api/v1/admin/customers/{customerId:guid}/identities/{identityId:guid}/return-to-guest",
+            (HttpContext http) => http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)
+                ? message(410, "Guest sign-in has ended. Use organisation sign-in instead.")
+                : message(403, "Only partner administrators can change customer sign-in."))
+            .RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
 
         void Map(string action, IdentityChange change)
         {
@@ -80,11 +85,11 @@ internal static class CustomerIdentityRoutes
                     (change is IdentityChange.Approve or IdentityChange.ChangeRole ? !IdentityStates.IsAssignable(input.Role) : input.Role != null) ||
                     input.MayRequestChanges.HasValue && (input.ExpectedRevision == null || change is not (IdentityChange.Approve or IdentityChange.ChangeRole)) ||
                     input.GuestId != null && change != IdentityChange.Approve)
-                    return message(400, "Check the current state, role and guest selection and try again.");
+                    return message(400, "Check the current state, role and selected record and try again.");
                 var service = http.Identities();
                 return await service.ChangeAsync(customerId, identityId, actor.UserId, expected, change, input.Role, input.GuestId, token, input.ExpectedRevision, input.MayRequestChanges)
                     ? Results.NoContent() : service.SuspendedGuestLink
-                        ? message(409, "This guest is suspended. Reinstate the guest first or approve without linking a guest.")
+                        ? message(409, "This record is suspended. Approve the request without continuing it.")
                         : message(409, "This change is no longer available. Reload the request and check its status.");
             });
         }

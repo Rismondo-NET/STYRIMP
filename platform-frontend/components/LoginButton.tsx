@@ -20,18 +20,16 @@ function MicrosoftIcon({ className }: MicrosoftIconProps) {
   )
 }
 
-export default function LoginButton({ staff, returnTo, preview = false, guestOnly = false, organisation = false }: { staff?: boolean; returnTo?: string; preview?: boolean; guestOnly?: boolean; organisation?: boolean }) {
+export default function LoginButton({ staff, returnTo, preview = false, customerHost = false, organisation = false }: { staff?: boolean; returnTo?: string; preview?: boolean; customerHost?: boolean; organisation?: boolean }) {
   const { submit, problem } = useCustomerAction()
+  if (!staff) return <div className="login-choices">
+    {organisation ? <Button size="lg" onClick={() => { if (!preview) void submit("signin/customer", returnTo) }}>Sign in with your organisation</Button>
+      : <p>Customer sign-in is not set up yet. Contact your partner administrator.</p>}
+    {!customerHost && <a className="summary-link" href={preview ? undefined : staffLogin}>Partner staff</a>}
+    {problem && <p role="alert">{problem}</p>}
+  </div>
   const microsoft = () => {
-    if (!preview) void signIn("azure-ad", { callbackUrl: completionAddress(staff ? "admin" : "customer", returnTo) })
-  }
-  if (organisation) {
-    return <div className="login-choices">
-      <Button size="lg" onClick={() => { if (!preview) void submit("signin/customer", returnTo) }}>Sign in with your organisation</Button>
-      <Button variant="outline" onClick={microsoft}>Guest account</Button>
-      {!guestOnly && <a className="ui-button ui-button-outline ui-button-size-default" href={preview ? undefined : staffLogin}>Partner staff</a>}
-      {problem && <p role="alert">{problem}</p>}
-    </div>
+    if (!preview) void signIn("azure-ad", { callbackUrl: completionAddress("admin", returnTo) })
   }
   return (
     <Button className="login-button" variant="outline" size="lg" disabled={preview} onClick={microsoft}>

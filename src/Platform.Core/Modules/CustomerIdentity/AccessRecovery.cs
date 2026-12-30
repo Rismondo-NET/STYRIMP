@@ -126,8 +126,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             state = new AccessState
             {
                 Installation = file.Record?.Installation ?? supplied?.Installation ?? (unbound ? Guid.Empty : Guid.NewGuid()),
-                // An update from a version without this table keeps its behavior. A new installation starts with the switch off.
-                NewGuests = update && result == RestoreResult.Initialize
+                NewGuests = false
             };
             db.Add(state);
         }
@@ -279,7 +278,6 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             : $"All customers are paused since {state.HeldAt:u}: {state.Reason}. " + (state.RecordApplied
                 ? "The access record was applied." : "No access record was applied, so later restrictions may be missing."));
         output.WriteLine($"Installation {state.Installation}, change {state.Counter}.");
-        output.WriteLine($"New guests: {(state.NewGuests ? "set up at their first sign-in" : "refused")}.");
         foreach (var item in state.Unmatched) output.WriteLine($"Decide yourself: {item}");
         foreach (var c in await db.Customers.AsNoTracking().OrderBy(c => c.Id).ToListAsync(token))
         {
@@ -292,7 +290,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.MayRequestChanges ? ", may request changes" : "")}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
             foreach (var u in await db.Users.AsNoTracking().Where(u => u.CustomerId == c.Id).ToListAsync(token))
                 if (!people.Any(i => i.UserId == u.Id && (i.GuestBlocked || i.GuestKey == null)))
-                    output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): role comes from Entra{(u.GuestSuspendedAt is { } at ? $", suspended since {at:u}" : "")}");
+                    output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): no access{(u.GuestSuspendedAt is { } at ? $", suspended since {at:u}" : "")}");
         }
 
         static string List(string[] items) => items.Length == 0 ? "none" : string.Join(", ", items);

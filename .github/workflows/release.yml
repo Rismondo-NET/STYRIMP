@@ -32,7 +32,9 @@ jobs:
           # The installer job uses a shallow checkout. Here the released helpers are available.
           test "$(git rev-parse --is-shallow-repository)" = false
           python3 deploy/tests/updater_test.py Protocol.test_released_updaters_download_only_preparation \
-            Transaction.test_console_installs_preparation_before_cutover_and_rechecks_at_install
+            Transaction.test_console_installs_preparation_before_cutover_and_rechecks_at_install \
+            Transaction.test_released_0419_console_holds_0420_and_manual_update_does_not \
+            Transaction.test_released_0419_console_installs_0420_after_the_staff_check
           python3 tools/release_check.py --tag "$GITHUB_REF_NAME" --package dist
           checksums=(dist/styrimp-*.sha256)
           test "${#checksums[@]}" -eq 1
@@ -87,6 +89,9 @@ jobs:
         with:
           persist-credentials: false
           path: checked
-          sparse-checkout: tools
+          # The publisher applies the release rules of the installed updater.
+          sparse-checkout: |
+            tools
+            deploy
       - name: Verify and publish the checked releases
         run: python3 -I checked/tools/publish.py publish

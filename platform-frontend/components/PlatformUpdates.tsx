@@ -207,7 +207,7 @@ export default function PlatformUpdates({ initial, preview = false, disconnected
     }
   }
 
-  const staffCheck = <p>The next version requires a staff check confirmed within the last seven days. See <a className="summary-link" href={buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview }).clientSecrets}>App registrations</a>.</p>
+  const staffCheck = <p>Check the date of the last staff confirmation in <a className="summary-link" href={buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview }).clientSecrets}>App registrations</a>.</p>
   if (!status) return <div className="portal-page-stack">
     <h1 className="page-heading">Platform updates</h1><SettingsNav preview={preview} active="updates" />
     {staffCheck}

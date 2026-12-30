@@ -89,9 +89,9 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const [retriedCatalog, setRetriedCatalog] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState(state === "windows-stale" ? "2026-04-17T10:00:00Z" : "2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
-  const organisationAccount = audience === "customer" && searchParams.get("account") === "organisation"
+  const organisationAccount = audience === "customer"
   const me = { ...buildPreviewMe(audience, mode), organisationAccount, accountMethod: audience === "admin"
-    ? "Signed in as staff" : organisationAccount ? "Your organisation's account" : "Guest of your provider" }
+    ? "Signed in as staff" : "Your organisation's account" }
   if (page === "admin-overview" && searchParams.get("role") === "operator") me.roles = ["Partner.DeviceOperator"]
   if (audience === "customer" && searchParams.get("role") === "viewer") me.roles = ["Customer.Viewer"]
   const customer = switcherCustomers.find((item) => item.id === selectedCustomer) || switcherCustomers[0]
@@ -127,7 +127,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     setActions((current) => [...created, ...current])
     return { submittedDraftIds: drafts.map((draft) => draft.id) }
   }
-  if (page === "login") return <LoginView preview />
+  if (page === "login") return <LoginView staff preview />
   if (page === "role-required") return <RoleRequiredView preview />
   if (admin && !selection.customer && !showAll && page !== "client-secrets") {
     return <PortalShell preview variant="admin" active={isOrders ? "orders" : "overview"} title={isOrders ? "Orders" : undefined} me={me} customers={switcherCustomers} unavailableId={requested ?? undefined}>

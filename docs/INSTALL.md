@@ -31,7 +31,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
 | Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
-| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`, or to Azure Front Door: `*.azurefd.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
 | Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Arrange for an administrator to [register the apps](APP-REGISTRATION.md), grant consent and assign users after you print the addresses. |
 
@@ -60,11 +60,11 @@ during an update so the old release can restart after a failed trial.
 ### Two separate app registrations
 
 Print your addresses with `--prepare` as shown under [Install](#install). Then follow [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
-for staff and guests and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
+for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
 Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
-[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is optional. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0421-or-later).
 
-### Optional customer organisation sign-in
+### Set up customer organisation sign-in
 
 For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
 As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
@@ -77,8 +77,8 @@ In **Settings > App registrations**, **Replace secret** keeps the client ID.
 **Replace app** ends customer organisation sessions when you switch. Obtain consent again in each organisation.
 The saved pair takes precedence over both installation values. **Use installation values**
 checks those values before switching back. Without an installation pair, **Remove app**
-turns off customer organisation sign-in. Approvals, roles and guest sign-in stay in place.
-Leave the app unset in both places for staff and guest sign-in only.
+turns off customer organisation sign-in. Approvals and roles stay in place.
+Leave the app unset in both places for staff sign-in only.
 
 Alternatively, set both values on the server. The API and web service receive the pair.
 On an installed server, open the environment file with
@@ -102,7 +102,7 @@ values and repeating the restart. People, roles and decisions stay stored.
 
 Use a separate web app for accounts in any organisational directory. [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) lists every step, including
 the redirect address for each console host, the token settings and the consent of the
-customer's administrator. Keep the existing staff and guest callback.
+customer's administrator. Keep the existing staff callback.
 Turn on sign-in for the customer before sending the consent link to their administrator. Each user still needs partner approval and a role.
 
 ### Permissions by feature
@@ -133,15 +133,16 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 
 ## Install
 
-1. Download **styrimp-X.Y.Z.tar.gz** and its **.sha256** asset from the
+1. Download **styrimp-X.Y.Z.tgz** and its **.sha256** asset from the
    [GitHub releases](https://github.com/Rismondo-NET/STYRIMP/releases). Skip
    GitHub’s automatic source archives. Replace X.Y.Z with the release version.
+   For 0.4.20 and earlier, use `.tar.gz` in place of `.tgz`.
    Verify the digest before extracting. Stop on any mismatch and obtain a fresh
    copy from the trusted release. Keep this directory until installation succeeds.
 
    ```bash
-   sha256sum -c styrimp-X.Y.Z.tar.gz.sha256 &&
-     tar -xzf styrimp-X.Y.Z.tar.gz &&
+   sha256sum -c styrimp-X.Y.Z.tgz.sha256 &&
+     tar -xzf styrimp-X.Y.Z.tgz &&
      cd styrimp-X.Y.Z &&
      sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --prepare
    ```
@@ -238,8 +239,8 @@ generated the encryption key, this file holds its only copy.
    ```
 
 3. In Entra **Enterprise applications > STYRIMP - MSP > Users and groups**,
-   assign your administrator the role **Partner Admin** (`Partner.Admin`). Confirm consent and open the
-   printed console URL. For a redirect mismatch, compare the scheme, DNS name,
+   assign **Partner Admin** (`Partner.Admin`) to a directory member. Add `acct` to the MSP app’s
+   access tokens. Confirm consent and open `/msp` at the printed console URL. For a redirect mismatch, compare the scheme, DNS name,
    port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
    For a role-required screen, check the assignment in the partner directory
    and sign out and back in to refresh the token.
@@ -364,11 +365,13 @@ your private fork, replace `X.Y.Z` with the release version and set `repo` to th
 directory. Download the two installation files from each tag, keeping their original names.
 From 0.4.2 on, the companion tag also provides `styrimp-sources-X.Y.Z-amd64.tar` and its checksum for the matching
 source packages, recipes, image digests and license texts. Installation does not require these two files.
+For 0.4.20 and earlier, replace `.tgz` with `.tar.gz` in the source archive commands below.
+The image bundle keeps its `.tar.gz` name.
 
 ```bash
 version=X.Y.Z
 repo=OWNER/REPOSITORY
-gh release download "v$version" --repo "$repo" --pattern "styrimp-$version.tar.gz*"
+gh release download "v$version" --repo "$repo" --pattern "styrimp-$version.tgz*"
 gh release download "images-v$version" --repo "$repo" --pattern "styrimp-images-$version-amd64.tar.gz*"
 ```
 
@@ -380,9 +383,9 @@ Stop if either check fails and download the files again.
 ```bash
 version=X.Y.Z
 bundle="$PWD/styrimp-images-$version-amd64.tar.gz"
-sha256sum -c "styrimp-$version.tar.gz.sha256" &&
+sha256sum -c "styrimp-$version.tgz.sha256" &&
   sha256sum -c "$bundle.sha256" &&
-  tar -xzf "styrimp-$version.tar.gz" &&
+  tar -xzf "styrimp-$version.tgz" &&
   cd "styrimp-$version"
 ```
 
@@ -555,21 +558,19 @@ answers file. Existing environment files need no changes.
    internal TLS, Caddy issues a separate certificate automatically. The host
    checks the listener for each name and rolls back if verification fails.
 3. Enter **Customer host name** without a scheme, port or path. Register the
-   Web redirect URIs shown for each name. Use `/api/auth/callback/azure-ad`
-   on STYRIMP - MSP for guests and `/api/customer-auth/callback/customer`
-   on STYRIMP - Customer Portal if enabled. Keep the existing registrations.
+   Web redirect URI ending in `/api/customer-auth/callback/customer` for this
+   name on STYRIMP - Customer Portal. Keep the existing staff host registrations.
 4. Save and apply the settings. The host checks that the new name resolves and that
    the certificate covers it and the console name before changing anything. Confirm the customer login page
-   and guest sign-in from a customer device. DNS resolution alone cannot verify
+   and organisation sign-in from a customer device. DNS resolution alone cannot verify
    proxy routing. Clear the field and apply again to remove this address.
 
 Caddy uses the incoming Host to restrict the customer address. Staff pages,
-administrative APIs and machine APIs return 404 there. Guests can still use the
-STYRIMP - MSP registration. Partner sessions are refused. Only Caddy should be exposed.
+administrative APIs and machine APIs return 404 there. Partner sessions are refused. Only Caddy should be exposed.
 The internal and external administration names retain both portals so existing
-bookmarks, guest callbacks and recovery access keep working. Cookies stay on
+bookmarks, customer callbacks and recovery access keep working. Cookies stay on
 the name used to sign in. Adding the first customer address or removing it
-switches the staff and guest cookie names. Sign in again when prompted.
+switches the staff cookie names. Sign in again when prompted.
 Restrict access to administration names separately
 if they should be reachable only from a private network.
 
@@ -651,7 +652,17 @@ the private output and its path. Keep it private.
 
 Startup and migration stop if the database contains a migration unknown to this release.
 Install the release that created the backup or a newer release and retry the restore.
-Keep the migration history intact. Older releases may lack this check.
+Keep the migration history intact. An April 2026 installation can have two entries for
+the first migration. Keep both. The earlier entry is accepted only alongside the final one.
+Older releases may lack this check.
+
+**Restoring into 0.4.21 or later** works even if the backup predates the staff check.
+Use `restore.sh` from the installed release. Older scripts cannot request a staged
+migration safely and the command stops before replacing the database. The restored
+database can restart with the same MSP app and tenant, even after an update rolls
+back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
+record, [confirm staff membership](#before-updating-to-0421-or-later) before the next update.
+Staff need the `acct` access token claim even on the first sign-in after restore.
 
 Restoring an older backup loses renewal requests and decisions recorded after that backup.
 It can also reopen requests that staff have already scheduled. Microsoft keeps its own
@@ -674,17 +685,10 @@ sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-2026010
 
 Customer sign-in, existing sessions and customer mail pause during the review. Staff can
 still sign in. STYRIMP keeps the stricter restrictions from the database and the access
-record. A missing customer returns suspended. **New guests** is off after a restore, because the
-backup can be older than your decision. Guests missing from both the backup and the access record need it on once more.
-Review the tenant IDs, guests, people, roles and modules before opening access.
-
-A guest suspended in either copy stays suspended, even if they were reinstated later in the other copy.
-A missing guest with a recorded suspension returns suspended. Check object IDs and home tenants for
-any differences. An account that now belongs to partner staff or to a customer sign-in is not suspended
-as a guest. It is listed as a difference, so decide during the review. Later restores can list it again. Lifting a pause keeps individual suspensions. After review, use **Settings > Customer sign-in**
-to reinstate a guest if appropriate. Versions with guest suspension can read records from 0.4.10. Older versions pause
-customer access when they encounter a record with guest suspensions. A database downgrade is blocked
-while a guest suspension remains.
+record. A missing customer returns suspended. Review the tenant IDs, people, roles
+and modules before opening access. Former guests cannot sign in as guests, even
+after a pause is lifted. They need organisation sign-in and an approved role.
+Check any differences in object IDs and home tenants against your records.
 
 Every pause removes **May request changes** from everybody. Give it again after opening access.
 An older version cannot read an access record containing a **May request changes** grant
@@ -695,7 +699,7 @@ downgrading drops closed change request history.
 
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
 If prompted, check the record first. Compare each customer with your current records,
-including guest roles in Entra. Resolve differences, then confirm each review. Lift
+including organisation sign-in and role assignments. Resolve differences, then confirm each review. Lift
 one pause at a time or mark every customer reviewed and choose **Lift all pauses**
 when available. Refresh and review again if access changes. If a record write fails,
 check free space and permissions on the server and retry. Customers remain paused
@@ -723,7 +727,7 @@ takes more than six hours, customers are paused as after a restore. Check and op
 
 After restoring a **whole-machine snapshot**, keep the server isolated and run
 `sudo ./access.sh pause` before reconnecting it. A snapshot can roll back the database
-and the live record together. STYRIMP cannot detect this. Check later changes, including **New guests**, against
+and the live record together. STYRIMP cannot detect this. Check later access changes against
 a newer copy or your own records. A database loss just after a change can also lose
 that decision if the record had not yet been written. The same applies as long as a full disk prevents
 writing, so free the space soon. Customers stay out until then. `restore.sh` always pauses access, a
@@ -839,6 +843,53 @@ of archive retention. Check free space and the host service, then use
 
 ## Platform updates
 
+### Before updating to 0.4.21 or later
+
+Guest sign-in ends in 0.4.21. Customers who relied on it lose access until they
+sign in through their organisation and receive a role. People already approved
+with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md#before-updating-on-0419-or-0420)
+and set up the Customer Portal app before the maintenance window.
+
+1. **On 0.4.18 or earlier, install [0.4.20](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20) first.**
+   In **Settings > Platform updates**, check for updates, install 0.4.20 and
+   reload the console. Older helpers offer the last `.tar.gz` release.
+   If you already run **0.4.19 or 0.4.20**, go straight to step 2.
+2. In the **STYRIMP - MSP** app registration, choose **Token configuration >
+   Add optional claim > Access**, select `acct` and choose **Add**. Sign out
+   and sign in again at `/msp/login` as a **Partner.Admin** who is a member of the
+   partner directory. A guest cannot complete this check.
+3. In **Settings > App registrations**, check the confirmation date under
+   **Staff check**. Check for updates again and install the new version within
+   seven days. Changing the MSP app ID or tenant requires a new confirmation.
+
+Both update methods check before building and again just before downtime.
+If the check fails, the installed version keeps running. This also applies to an
+existing installation with no staff records. The manual update reports sign-in
+counts when available. Check the database connection and server clock if the
+confirmation is unreadable, expired or dated in the future.
+
+Verify that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` identify the same
+partner directory. If you changed the MSP app or corrected the settings, follow
+[Change the MSP app on the installed version](APP-MSP.md#change-the-msp-app-on-the-installed-version)
+before signing in again. The installed services still use the old settings until
+you run `compose up -d --no-deps web api` as shown there. Repeat steps 2 and 3.
+
+The migration check allows one extra day for the backup after shutdown. This
+does not extend the seven-day window for starting an update. Once the switch is
+complete, later updates can use the recorded switch for the same app and tenant.
+
+If the console cannot offer 0.4.20, download **styrimp-0.4.20.tar.gz** and
+**styrimp-0.4.20.tar.gz.sha256** from the
+[0.4.20 release](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20).
+In a new directory containing both files, run the following, then continue at step 2.
+
+```bash
+sha256sum -c styrimp-0.4.20.tar.gz.sha256 &&
+  tar -xzf styrimp-0.4.20.tar.gz &&
+  cd styrimp-0.4.20 &&
+  sudo ./deploy/update.sh
+```
+
 ### Configure the release source
 
 Existing installations first need a manual upgrade to a release containing the updater.
@@ -896,6 +947,23 @@ The host checks at boot when enabled and daily at 03:00 UTC, subject to
 provider delays. It never installs releases on a timer. Existing disabled
 timers stay disabled on upgrade. Manual checks remain available.
 
+### From 0.4.19 to 0.4.20
+
+The console of 0.4.19 asks for the staff check before it installs 0.4.20. If the
+check is missing, the update stops and the installed version keeps running.
+Choose one of these:
+
+- **Confirm staff, then update in the console.** In the **STYRIMP - MSP** app
+  registration, choose **Token configuration > Add optional claim > Access**,
+  select `acct` and choose **Add**. Sign out and sign in again as a
+  **Partner.Admin** who is a member of the partner directory. **Settings > App
+  registrations** then shows the date under **Staff check**. Update within seven
+  days. The version after 0.4.20 needs this claim too.
+- **[Update manually](#update-manually).** The script in 0.4.20 does not ask for the check.
+
+From 0.4.18 or earlier, the console installs 0.4.20 without the check. Guest
+sign-in keeps working in 0.4.20.
+
 ### Update from the console
 
 1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
@@ -932,12 +1000,13 @@ upgrade from a release without the work lock, pause users and confirm no device
 operations are active before starting. Keep the extracted directory until success.
 
 ```bash
-sha256sum -c styrimp-X.Y.Z.tar.gz.sha256
-tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
-sudo ./deploy/update.sh
+sha256sum -c styrimp-X.Y.Z.tgz.sha256 &&
+  tar -xzf styrimp-X.Y.Z.tgz &&
+  cd styrimp-X.Y.Z &&
+  sudo ./deploy/update.sh
 ```
 
-If the release file ends in `.tgz`, use that name instead. The steps stay the same.
+For 0.4.20 and earlier, use `.tar.gz` in place of `.tgz`.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -985,6 +1054,13 @@ it. It removes the release folders and images of older versions and build cache
 that was not used for 24 hours. Backups and data volumes are never touched.
 
 ### Recover an interrupted update
+
+A failure at **migrate** happens after services stop and the backup finishes.
+The candidate checks staff membership again as a fallback before applying migrations.
+If that check fails, the updater restores the backup and restarts the previous
+version. A rollback to 0.4.19 or 0.4.20 restores guest sign-in under the previous settings,
+including the stored **New guests** choice. Verify access, repeat the staff check
+and retry. Do not use a downgrade to recover after commit.
 
 The service resumes on boot even with the daily timer disabled. To inspect an
 interruption, use the commands below. The private journal contains the current
@@ -1063,11 +1139,11 @@ host when configured, otherwise to the same host as partner links.
    default** restores STYRIMP branding when saved. Branding applies to all emails.
 
 The two switches start off and work independently. Changing a switch or recipient
-affects future events. Existing queued messages retain their recipients. Customer
+affects future events. Existing queued messages retain their recipients. Delivery stops if the recipient no longer has an approved organisation account or if a continued guest record has changed address. Customer
 updates require a valid `email` claim from Microsoft Entra at sign-in. Existing
 users need to sign in again after the upgrade. Check **Users** on the customer
 page for missing addresses. A missing address never blocks the request decision.
-The sign-in name, including a guest username, is never a fallback mailbox.
+The sign-in name is never a fallback mailbox.
 
 The browser converts PNG, JPEG, WebP or SVG logos into a PNG up to 1200 × 400
 pixels and 256 KiB. Mail displays the embedded logo within 180 × 40 pixels.

@@ -44,11 +44,16 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
     public DbSet<LicenseFavourite> LicenseFavourites => Set<LicenseFavourite>();
     public DbSet<User> Users => Set<User>();
-    // Guest sign-in remains independent of customer identities, including after a return to the guest account.
+    // Legacy records include people returned to guest sign-in before the upgrade.
     public IQueryable<User> GuestUsers() => Users.Where(u => u.CustomerId != null &&
         !CustomerIdentities.Any(i => i.UserId == u.Id && (i.GuestKey == null || i.GuestBlocked)));
 
     public DbSet<UserRole> UserRoles => Set<UserRole>();
+    // Check the same, approved organisation identity when queueing and claiming customer mail.
+    public IQueryable<User> PortalRecipients() => Users.Where(u => u.CustomerId != null &&
+        CustomerIdentities.Any(i => i.UserId == u.Id && i.CustomerId == u.CustomerId &&
+            i.Status == IdentityState.Approved && u.HomeTenantId == i.TenantId.ToString() && u.EntraOid == i.ObjectId.ToString()));
+
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<AutopilotBatch> AutopilotBatches => Set<AutopilotBatch>();
     public DbSet<AutopilotDevice> AutopilotDevices => Set<AutopilotDevice>();

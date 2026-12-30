@@ -126,7 +126,6 @@ public sealed class CustomerIdentityRulesTests
             [(Pending, Approve)] = Approved, [(Pending, Reject)] = Rejected, [(Approved, ChangeRole)] = Approved,
             [(Approved, Suspend)] = Suspended, [(Suspended, Reactivate)] = Approved, [(Approved, Revoke)] = Revoked,
             [(Suspended, Revoke)] = Revoked, [(Revoked, AllowRequest)] = Pending, [(Rejected, AllowRequest)] = Pending,
-            [(Approved, ReturnToGuest)] = Revoked
         };
         foreach (var state in Enum.GetValues<IdentityState>())
             foreach (var change in Enum.GetValues<IdentityChange>())
@@ -138,9 +137,7 @@ public sealed class CustomerIdentityRulesTests
     {
         var off = new AccessFacts(Approved, CustomerRoles.Viewer, true, true, true, false, false);
         Assert.Null(IdentityStates.RoleOf(off));
-        foreach (var state in new[] { Pending, Suspended, Revoked, Rejected }) Assert.Null(IdentityStates.After(state, ReturnToGuest));
-        // The way back for a revoked person: ask again, approval, then the return.
-        Assert.Equal(Revoked, IdentityStates.After(IdentityStates.After(IdentityStates.After(Revoked, AllowRequest)!.Value, Approve)!.Value, ReturnToGuest));
+        Assert.Equal(Approved, IdentityStates.After(IdentityStates.After(Revoked, AllowRequest)!.Value, Approve));
     }
 
     [Fact]

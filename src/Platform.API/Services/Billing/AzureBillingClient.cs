@@ -137,6 +137,13 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         @"\A[a-z0-9]{3,24}\.(?:(?:blob|dfs)\.core\.windows\.net|z(?:[0-9]{2}|[1-9])\.(?:blob|dfs)\.storage\.azure\.net)\z",
         RegexOptions.CultureInvariant);
 
+    // Microsoft also delivers exports through Azure Front Door. Like a storage account, such a name does not show who owns it.
+    // What makes an address trustworthy is its source: the manifest of our own export, read from graph.microsoft.com with our
+    // token, as Microsoft documents. No other caller, setting or file can supply it. This pattern only limits where that may
+    // lead: one endpoint, at most one Front Door zone. The download carries no token of ours and follows no redirect.
+    private static readonly Regex FrontDoor = new(
+        @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:[a-z][0-9]{2}\.)?azurefd\.net\z", RegexOptions.CultureInvariant);
+
     private static (List<string> Names, Uri? Root, string Sas) Files(JsonElement manifest, Guid tenant)
     {
         if (manifest.GetProperty("partnerTenantId").GetGuid() != tenant) throw Invalid("manifest-tenant");
@@ -156,11 +163,15 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
         if (!manifest.TryGetProperty("rootDirectory", out var address) || !Uri.TryCreate(address.GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
             !host.IsDefaultPort || host.UserInfo != "" || host.Query != "" || host.Fragment != "") throw Invalid("manifest-address");
-        if (!Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host.Host));
+        var frontDoor = FrontDoor.IsMatch(host.Host);
+        if (!frontDoor && !Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host));
         var sas = manifest.TryGetProperty("sasToken", out var key) ? key.GetString()?.TrimStart('?') ?? "" : "";
-        if (sas.Length == 0 || sas.Contains('#')) throw Invalid("manifest-access");
+        if (sas.Length == 0 || sas.Contains('#') || frontDoor && !Regex.IsMatch(sas, @"(?:\A|&)sig=[^&]")) throw Invalid("manifest-access");
         return (names, host, sas);
     }
+
+    internal long MaxFile { get; init; } = PriceListReader.MaxFile;
+    internal long MaxTotal { get; init; } = 512L * 1024 * 1024;
 
     internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
@@ -172,13 +183,17 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             var url = new Uri(host!.AbsoluteUri.TrimEnd('/') + "/" + name + "?" + sas);
             if (url.Authority != host.Authority) throw Invalid("manifest-address");
             await CheckEnabled();
-            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await Transfer(() => http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token), token);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw (int)response.StatusCode is 403 or 410
                     ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
                     : new SyncProblem("temporary", IntegrationGraphToken.Retry(response), reason: "download-interrupted");
-            if (response.Content.Headers.ContentLength is not long length || length is < 18 or > PriceListReader.MaxFile ||
-                (total += length) > 512L * 1024 * 1024) throw Invalid("file-size");
+            // A proxy may leave the length out. The limits then apply while reading. Without a length only a chunked answer
+            // or HTTP/2 shows where the file ends. A plain connection that just closes could be cut between two gzip members.
+            var stated = response.Content.Headers.ContentLength;
+            var length = stated ?? Math.Min(MaxFile, MaxTotal - total);
+            if (stated == null && response.Headers.TransferEncodingChunked != true && response.Version.Major < 2 ||
+                stated != null && (length < 18 || length > MaxFile || total + length > MaxTotal)) throw Invalid("file-size");
             var options = new FileStreamOptions
             {
                 Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
@@ -189,20 +204,29 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             parts.Add(part);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            await using var stream = await Transfer(() => response.Content.ReadAsStreamAsync(timeout.Token), token);
             var buffer = new byte[65536];
             while (true)
             {
-                int n;
-                try { n = await stream.ReadAsync(buffer, timeout.Token); }
-                // A broken transfer, not a full disk.
-                catch (IOException) { throw new SyncProblem("temporary", reason: "download-interrupted"); }
+                var n = await Transfer(() => stream.ReadAsync(buffer, timeout.Token).AsTask(), token);
                 if (n == 0) break;
                 if (part.Position + n > length) throw Invalid("file-size");
                 await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
             }
-            if (part.Length != length) throw Invalid("file-size");
+            if (part.Length < 18 || stated != null && part.Length != length) throw Invalid("file-size");
+            total += part.Length;
             part.Position = 0;
+        }
+    }
+
+    // A broken connection, not a full disk or bad data. Its message can name the address, so it goes no further.
+    private static async Task<T> Transfer<T>(Func<Task<T>> read, CancellationToken token)
+    {
+        try { return await read(); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new SyncProblem("temporary", reason: "download-interrupted");
         }
     }
 }

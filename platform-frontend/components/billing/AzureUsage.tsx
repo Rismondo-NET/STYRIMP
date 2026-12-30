@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { billing, count, date, month } from "@/lib/billing"
 import { buildLinks } from "@/lib/navigation"
 import { sourceLink } from "@/lib/source"
-import { emptyResult, groupFailures, kinds, noUsageHeading, periodName, retryLines, storedFigures, type FailedPeriod, type SyncStatus } from "@/lib/azure-sync"
+import { emptyResult, failedLines, groupFailures, kinds, noUsageHeading, periodName, progress, retryLines, storedFigures, type FailedPeriod, type SyncStatus } from "@/lib/azure-sync"
 import styles from "../azure/Costs.module.css"
 
 const path = billing + "/azure-costs/sync"
@@ -45,6 +45,7 @@ function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; ba
     <span>{item.category ? kinds[item.category] + ". " : ""}{item.message}</span>
     {item.nextStep && (item.needsAction || backgroundJobs !== false) && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
       {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
+    {failedLines(group, value => date(value, true)).map(line => <span key={line}>{line}</span>)}
     {retryLines(group, value => date(value, true), backgroundJobs).map(line => <span key={line}>{line}</span>)}
     {group.map(p => p.diagnostic && <SupportLine key={p.period} period={group.length > 1 ? periodName(p.period) : undefined} line={p.diagnostic} />)}
   </li>
@@ -109,6 +110,7 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
     } catch { setError("Could not confirm the change. Reload the page before trying again.") }
     finally { setBusy(false) }
   }
+  const current = status && progress(status)
   return <section className={`portal-page-stack ${styles.page}`}>
     <h1 className="page-heading">Billing</h1>
     <BillingTabs tab="usage" />
@@ -124,9 +126,9 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
         <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
         <div>Next attempt<strong>{status.nextAttemptAt && status.backgroundJobs !== false ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
       </div>
-      {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.failedPeriods?.length ? <>
-        Azure usage could not be updated. Stored estimates are unchanged for the affected period.
-        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : status.message}</div>}
+      {status.enabled && Boolean(status.message || status.failedPeriods?.length) && <div role={current ? undefined : "alert"} className={`notice-banner ${current ? "notice-banner-info" : "notice-banner-warning"} ${styles.failed}`}>{status.failedPeriods?.length ? <>
+        {current ?? "Azure usage could not be updated."} Stored estimates are unchanged for the affected period.
+        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : <>{current} {status.message}</>}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>

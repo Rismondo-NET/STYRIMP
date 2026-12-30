@@ -25,15 +25,16 @@ const failures: Record<string, Detail> = {
 }
 
 export function syncDemo(state?: string): SyncStatus {
-  const detail = state === "invalid" ? failures.verify : state === "nousage-failed" ? failures.temporary : state ? failures[state] : undefined
+  const syncing = state === "syncing"
+  const detail = state === "invalid" || syncing ? failures.verify : state === "nousage-failed" ? failures.temporary : state ? failures[state] : undefined
   const failed = Boolean(detail) || state === "stale" || state === "nousage-failed"
   const next = state === "permission" || state === "signin" ? "2026-12-27T03:00:00Z" : "2026-12-26T07:08:00Z"
   const line = (period: "current" | "last", at: Detail): Failure => ({
-    ...at, period, nextAttemptAt: next, failureCount: 3,
-    diagnostic: `STYRIMP 0.4.18; azure-sync; period=${period}; stage=${at.stage}; code=${at.problem}${at.reason ? ":" + at.reason : ""}; attempt=2026-12-26T03:08Z; failures=3`,
+    ...at, period, nextAttemptAt: next, failureCount: 3, failedAt: "2026-12-26T03:08:00Z", failedVersion: "0.4.20",
+    diagnostic: `STYRIMP 0.4.20; azure-sync; period=${period}; stage=${at.stage}; code=${at.problem}${at.reason ? ":" + at.reason : ""}; attempt=2026-12-26T03:08Z; failures=3`,
   })
   return {
-    enabled: state !== "off", state: failed ? "failed" : state === "off" || state === "running" ? state : state === "never" ? "never" : "ok",
+    enabled: state !== "off", state: syncing ? "running" : failed ? "failed" : state === "off" || state === "running" ? state : state === "never" ? "never" : "ok",
     stale: failed, problem: detail ? detail.problem : state === "stale" ? "temporary" : null,
     failedPeriods: !detail ? [] : state === "invalid" ? [line("current", detail), line("last", { ...detail, stage: "rows", reason: "row-EntitlementId", message: "A usage line has a missing or unusable EntitlementId value." })]
       : [line("current", detail), ...(state === "permission" || state === "signin" ? [line("last", detail)] : [])],

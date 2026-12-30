@@ -205,13 +205,11 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         var id = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1), c => Row(c, "soon", In(TimeSpan.FromHours(5))));
         var exact = await host.AddPartnerAsync("Partner.Admin");
         Assert.NotEqual(JsonValueKind.Null, License(await exact.GetFromJsonAsync<JsonElement>("/api/v1/admin/attention", Token), id).GetProperty("returnWindows").ValueKind);
-        // Other spellings pass the older checks, but are not the administrator role.
+        // Staff access needs the exact role, so other spellings are refused everywhere.
         foreach (var role in new[] { "partner.admin", "PARTNER.ADMIN" })
         {
             var spelled = await host.AddPartnerAsync(role);
-            var attention = await spelled.GetFromJsonAsync<JsonElement>("/api/v1/admin/attention", Token);
-            Assert.DoesNotContain("closing", attention.GetRawText());
-            Assert.DoesNotContain("returnWindows\":{", attention.GetRawText());
+            Assert.Equal(HttpStatusCode.Forbidden, (await spelled.GetAsync("/api/v1/admin/attention", Token)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await spelled.GetAsync($"/api/v1/admin/customers/{id}/licenses/subscriptions/page?renewal=window", Token)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await spelled.GetAsync($"/api/v1/admin/licenses/export?customerId={id}&renewal=window", Token)).StatusCode);
         }

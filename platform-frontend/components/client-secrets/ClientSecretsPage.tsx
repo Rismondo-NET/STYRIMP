@@ -19,9 +19,9 @@ import { formatDate, formatDateTime } from "@/lib/datetime"
 const actions = { check: "Check secret", replace: "Replace secret", expiry: "Correct expiry date", installation: "Use installation secret", switch: "Replace app" }
 const docs = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/"
 const apps = {
-  AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in staff and customer guests. If it fails, they cannot sign in or renew their sessions."],
+  AZURE_AD_CLIENT_SECRET: ["MSP", "Required", "Signs in partner staff. If it fails, they cannot sign in or renew their sessions."],
   PARTNER_CENTER_CLIENT_SECRET: ["PARTNER-CENTER", "Required", "Reads customers, licenses and devices. If it fails, these syncs stop. Azure costs also need PartnerBilling.Read.All."],
-  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Optional", "Lets customers sign in with their own organisation. If it fails, organisation sign-in stops. Guests can still use STYRIMP - MSP."],
+  CUSTOMER_PORTAL_CLIENT_SECRET: ["CUSTOMER-PORTAL", "Optional", "Lets customers sign in with their own organisation. If it fails, customers cannot sign in."],
 }
 
 function guideSection(key: ClientSecretKey, section: string) {
@@ -199,15 +199,13 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
         {key === "AZURE_AD_CLIENT_SECRET" && <>
           <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
-          {access?.staffMembership === "Guest" && <p className="field-error-text">You signed in as a guest. The next version will refuse this account. Ask a partner administrator who is a directory member to sign in.</p>}
-          {access?.staffConfirmedAt && access.staffConfirmationCurrent === false && <p>This confirmation is older than seven days. Sign out and sign in again as a partner administrator before you install the next version.</p>}
-          {access && (!access.staffConfirmedAt || access.staffMembership === "Unknown") && <p>In Entra ID &gt; App registrations &gt; STYRIMP - MSP &gt; Token configuration, add the optional claim <code>acct</code> to the access token. Then sign out and sign in again as a partner administrator who is a directory member.</p>}
+          {access && (!access.staffConfirmedAt || access.staffConfirmationCurrent === false) && <p>To renew the staff check, sign out and sign in again as a partner administrator who is a directory member.</p>}
         </>}
         {customer && ready && <p>Administrator consent in each customer directory · Not verified</p>}
         {partner && ready && <p>Device write permissions · Not verified</p>}
         {replacement !== "unreadable" && next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
-          <RegistrationGuide app={credential} redirects={redirects} missingHosts={missingHosts} general={links.general} customerSignIn={links.customerSignIn} />
+          <RegistrationGuide app={credential} redirects={redirects} missingHosts={customer ? missingHosts : missingHosts.filter(host => host !== "customer")} general={links.general} customerSignIn={links.customerSignIn} />
           {customer && !unreadable && <a className="summary-link" href={links.customerSignIn + (preview && configured ? "?mode=ready" : "")}>{configured ? "Manage customer sign-in" : "Set up customer app"}</a>}
           {modes.map(mode => <Button key={mode} variant="outline" size="sm" disabled={formDisabled}
             onClick={() => { setNotice(null); setSecretIdWarning(false); setAction(mode); setSelectedKey(key) }}

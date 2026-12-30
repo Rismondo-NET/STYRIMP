@@ -30,9 +30,15 @@ export type Person = {
 export type Page = { items: Person[]; counts: Partial<Record<State, number>>; more: boolean }
 export type Guest = { id: string; displayName: string; email: string; entraOid: string; suspendedAt: string | null }
 export type GuestRow = Guest & { customerId: string; customer: string; customerStatus: string; paused: boolean }
-export function guestChange(guest: GuestRow) {
-  if (guest.suspendedAt && (guest.paused || guest.customerStatus !== "active")) return null
-  return { suspended: !guest.suspendedAt, expectedSuspendedAt: guest.suspendedAt }
+export function nextStep(record: GuestRow, settings: SignInSettings) {
+  const customer = settings.customers.find(c => c.id === record.customerId)
+  if (record.paused || customer?.paused) return "Review paused access"
+  if (record.customerStatus !== "active") return "Review customer suspension"
+  if (!settings.configured || !customer?.enabled) return "Turn on organisation sign-in"
+  if (record.suspendedAt) return "Approve without continuing this record"
+  if (customer.pending) return "Check pending requests"
+  if (customer.approved) return "Check for approval under another record"
+  return "Ask the person to sign in"
 }
 export type State = "Pending" | "Approved" | "Suspended" | "Rejected" | "Revoked"
 export const categories = { Pending: "Pending", Approved: "Approved", Suspended: "Suspended", Closed: "Rejected and revoked" }
@@ -60,21 +66,16 @@ export const decisions = {
   "change-role": ["Change role", "The new role replaces the current role at once."],
   suspend: ["Suspend access", "This person loses portal access until you reactivate it."],
   reactivate: ["Reactivate access", "The existing role applies again when customer sign-in is available."],
-  revoke: ["Revoke access", "Remove the role. A new approval is required for access. Guest access stays blocked if previously transferred. To give back guest sign-in, use Return to guest sign-in instead."],
+  revoke: ["Revoke access", "Remove the role. A new approval is required for access."],
   "allow-request": ["Allow another request", "Move this person back to Pending. They still need approval."],
-  "return-to-guest": ["Return to guest sign-in", "Revoke customer sign-in and restore the previous guest sign-in and its Entra permissions, including any staff access. A guest suspension still applies."],
 }
 export type Action = keyof typeof decisions
-export function availableActions(person: Pick<Person, "status" | "guestBlocked">, customer: SignInCustomer | undefined, configured: boolean, busy: boolean): Action[] {
+export function availableActions(person: Pick<Person, "status">, customer: SignInCustomer | undefined, configured: boolean, busy: boolean): Action[] {
   if (busy || !configured || !customer) return []
   const open = !customer.paused && customer.status === "active"
   switch (person.status) {
     case "Pending": return open ? ["approve", "reject"] : ["reject"]
-    case "Approved": {
-      const actions: Action[] = open ? ["change-role", "suspend", "revoke"] : ["suspend", "revoke"]
-      if (open && person.guestBlocked) actions.push("return-to-guest")
-      return actions
-    }
+    case "Approved": return open ? ["change-role", "suspend", "revoke"] : ["suspend", "revoke"]
     case "Suspended": return open ? ["reactivate", "revoke"] : ["revoke"]
     case "Rejected": case "Revoked": return ["allow-request"]
     default: return []

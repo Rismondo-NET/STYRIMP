@@ -76,3 +76,10 @@ test("one staff check for the administrator across all customers until confirmed
   assert.deepEqual(alerts(scope.roles, undefined), [])
   assert.deepEqual(alerts(["Partner.DeviceOperator"], true), [])
 })
+
+test("staff confirmation and former guest alerts can appear together only for an administrator", () => {
+  const data = { readAt, staffCheckRequired: true, customers: [{ ...rows[0], formerGuestsOnly: true }, rows[1]] }
+  const alerts = roles => partnerSummary(customers, data, { ...scope, roles }).snapshot.items.map(item => item.id)
+  assert.deepEqual(alerts(scope.roles), ["a:former-guests", "staff-check"])
+  assert.deepEqual(alerts(["Partner.DeviceOperator"]), [])
+})

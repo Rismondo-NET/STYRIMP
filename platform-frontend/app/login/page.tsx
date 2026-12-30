@@ -18,11 +18,11 @@ export default async function LoginPage({ searchParams }: PageProps) {
 
   // When the last refresh failed the user can still choose to sign in again.
   if (!resolvedSearchParams?.error && session && session.kind !== "customer" && !session.error) {
-    redirect(target && !session.user?.roles?.some(role => role.startsWith("Partner.")) ? target : "/dashboard")
+    redirect("/dashboard")
   }
 
   const errorCode = resolvedSearchParams?.error || ""
   const errorMessage = loginErrorMessage(errorCode)
 
-  return <LoginView returnTo={target} guestOnly={await portalMode() === "customer"} organisation={!!await customerApp()} errorMessage={errorMessage} />
+  return <LoginView returnTo={target} customerHost={await portalMode() === "customer"} organisation={!!await customerApp()} errorMessage={errorMessage} />
 }
