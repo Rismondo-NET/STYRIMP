@@ -84,8 +84,15 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
 
 test("a refused staff sign-in names its cause and nothing from the token", async () => {
   mode = null
+  const baseUrl = "https://console.example.test"
   const { callbacks } = await configure()
   for (const [claims, code] of [[{ tid: tenant }, "StaffMembership"], [{ ...member, acct: ["0", "0"] }, "StaffMembership"],
-    [{ ...member, acct: "1" }, "StaffGuest"], [{ ...member, idp: "live.com" }, "StaffAccess"], [{ ...member, roles: [] }, "StaffAccess"]])
-    assert.equal(callbacks.signIn({ account: { access_token: jwt({ roles: ["Partner.Admin"], ...claims }) } }), "/msp/login?error=" + code)
+    [{ ...member, acct: "1" }, "StaffGuest"], [{ ...member, idp: "live.com" }, "StaffAccess"], [{ ...member, roles: [] }, "StaffAccess"]]) {
+    const url = callbacks.signIn({ account: { access_token: jwt({ roles: ["Partner.Admin"], ...claims }) } })
+    assert.equal(url, "/msp/login?error=" + code)
+    // Auth.js sends this address through the redirect callback before the browser sees it.
+    for (const sent of [url, baseUrl + url]) assert.equal(callbacks.redirect({ baseUrl, url: sent }), baseUrl + url)
+  }
+  for (const url of ["/msp/login?error=Other", "/msp/login?error=StaffGuest&returnTo=/msp", "https://elsewhere.test/msp/login?error=StaffGuest"])
+    assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/signed-in?staff=1")
 })

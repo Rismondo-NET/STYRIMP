@@ -3,6 +3,9 @@ import { ADMIN_PREFIX, buildLinks, type NavigationInput } from "./navigation.ts"
 type Side = NavigationInput["variant"]
 export const staffLogin = ADMIN_PREFIX + "/login"
 
+// Auth.js passes the address of a refused sign-in through its redirect callback. Only these exact ones survive.
+const staffRefusals = new Set(["StaffMembership", "StaffGuest", "StaffAccess"].map(code => `${staffLogin}?error=${code}`))
+
 function destinations(variant: Side) {
   return new Set(Object.values(buildLinks({ variant, roles: [] }))
     .map(link => link.split(/[?#]/, 1)[0])
@@ -42,7 +45,7 @@ export function authDestination(baseUrl: string, url: string, kind: "staff" | "o
   const path = url.startsWith(baseUrl + "/") ? url.slice(baseUrl.length) : url
   if (path === "/login") return path
   if (kind === "organisation") return returnAddress(path, "customer") ?? "/dashboard"
-  if (path === staffLogin) return staffLogin
+  if (path === staffLogin || staffRefusals.has(path)) return path
   if (path.split("?", 1)[0] !== "/signed-in") return completionAddress("admin", undefined)
   const params = new URLSearchParams(path.slice("/signed-in".length))
   return completionAddress("admin", params.get("returnTo"))

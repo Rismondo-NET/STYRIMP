@@ -276,7 +276,8 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         var app = Guid.NewGuid().ToString();
         var tenant = DatabaseFactory.Partner;
         Task<bool> Ready() => host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant));
-        Assert.False(await Ready());
+        // Nobody uses this installation yet, so there is nobody to lock out.
+        Assert.True(await Ready());
         await host.AddPartnerAsync();
         Assert.False(await Ready());
         await host.UseDatabaseAsync(async d =>
