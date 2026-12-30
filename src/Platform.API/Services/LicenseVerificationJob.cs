@@ -33,7 +33,8 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 (a.Metadata == null || !EF.Functions.JsonExists(a.Metadata, "verification") ||
                     EF.Functions.JsonContains(a.Metadata, """{"verification":null}""") ||
                     EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"pending"}}""") ||
-                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}"""))
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}""") ||
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"uncheckable","checksAgain":true}}"""))
             select new
             {
                 Request = new LicenseCommerceAction
@@ -43,7 +44,9 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                     RenewalSeats = a.RenewalSeats, RequestedQuantity = a.RequestedQuantity, RequestedSeatDelta = a.RequestedSeatDelta
                 },
                 c.PartnerCenterId, c.LicensesLastSyncSuccessAt,
+                // A change made now leaves the instruction for the renewal in place.
                 Superseded = completedLicenses.Any(later => later.CustomerId == a.CustomerId && later.Id != a.Id &&
+                    (a.RenewalDate == null || later.RenewalDate != null) &&
                     later.PartnerCenterSubscriptionId!.ToLower() == a.PartnerCenterSubscriptionId!.ToLower() && later.ExecutedAt >= a.ExecutedAt)
             }).ToArrayAsync(token);
 
@@ -96,10 +99,15 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 action.RenewalDate != key.RenewalDate || (action.RenewalDate != null && sync != row.LicensesLastSyncSuccessAt)) continue;
             var (expected, offer, check) = LicenseCommerceService.VerificationData(action, now);
             var previous = check?.State;
-            if (previous is not (null or "pending" or "differs")) continue;
+            if (previous is not (null or "pending" or "differs") && check is not { State: "uncheckable", ChecksAgain: true }) continue;
+            // Seats changed after the renewal no longer show what the renewal did.
+            DateTimeOffset? renewed = action is { RenewalDate: { } day, ActionType: "change_quantity" }
+                ? new(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null;
+            var renewal = action.RenewalDate != null;
             // Completion holds FOR SHARE on the customer. Recheck after taking the conflicting
             // lock, so another request cannot finish between this check and the audit.
             var superseded = previous != "differs" && await completedLicenses.AnyAsync(later => later.CustomerId == key.CustomerId && later.Id != key.Id &&
+                (!renewal || later.RenewalDate != null || later.ExecutedAt >= renewed) &&
                 later.PartnerCenterSubscriptionId!.ToLower() == action.PartnerCenterSubscriptionId!.ToLower() &&
                 later.ExecutedAt >= completed, token);
             var item = await db.LicenseSubscriptions.AsNoTracking().SingleOrDefaultAsync(s =>
@@ -113,13 +121,18 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             {
                 if (Day(sync) < action.RenewalDate) continue;
                 result = RenewalWorkflow.Outcome(action, expected, offer, item, sync);
+                // Seen active well after the renewal, so a later end belongs to something else.
+                if (check is { State: "differs", Observed: "Still active" or "Renewed", ReadAt: { } seen } &&
+                    Day(seen) > action.RenewalDate.Value.AddDays(2) && result.State is "pending" or "confirmed")
+                    result = new("uncheckable", sync, result.Observed, "The subscription was still active after the renewal. Check its history in Partner Center.");
             }
             else
                 result = Scheduled(action, expected, offer, item, details, readAt, failure);
 
             if (result == check || JsonNode.Parse(action.Metadata ?? "{}") is not JsonObject metadata) continue;
             // Keep the evidence and its date. Rotate failed detail attempts behind other reads.
-            if (previous == "differs" && result.State is ("pending" or "uncheckable") && !result.MatchesAtLastCheck)
+            if (previous == "differs" && (result.State == "pending" && result is { MatchesAtLastCheck: false, Observed: not RenewalWorkflow.Ended } ||
+                result is { State: "uncheckable", Observed: not "Deleted" }))
             {
                 if (action.RenewalDate is null || action.RenewalDate <= today) continue;
                 metadata["attemptedAt"] = readAt;
@@ -165,7 +178,8 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
         };
         if (type == "cancel" && status == "not_returned")
             return new(sync >= completed.AddHours(26) ? "uncheckable" : "pending", sync, observed,
-                "The subscription is missing from the list. Check for deletion in Partner Center.");
+                "The subscription is missing from the list. Check for deletion in Partner Center.",
+                ChecksAgain: sync >= completed.AddHours(26));
         var state = matches ? "confirmed" : sync - completed >= TimeSpan.FromHours(26) ? "differs" : "pending";
         return new(state, sync, observed, state switch
         {

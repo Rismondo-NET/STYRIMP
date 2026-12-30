@@ -97,7 +97,8 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
         string Check() => RenewalWorkflow.Outcome(action, 4, original, item, Now).State;
         Assert.Equal(state, Check());
         item.RawPayload = """{"commitmentStartDate":"2026-03-26","commitmentEndDate":"2027-03-24"}""";
-        Assert.Equal("uncheckable", Check());
+        // Another start cannot confirm the renewal. A wrong seat count is still a difference.
+        Assert.Equal(seats == 4 ? "uncheckable" : "differs", Check());
     }
 
     [Fact]
@@ -361,6 +362,7 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
             {
                 db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed",
                     ActionType = "change_quantity", PartnerCenterSubscriptionId = id.ToString(), RequestedQuantity = 4,
+                    RenewalCommitmentStart = Now.AddMonths(-11), RenewalSeats = 8, RenewalDate = new(2026, 3, 29),
                     CreatedAt = Now.AddHours(-1), UpdatedAt = Now, ExecutedAt = Now });
                 return db.SaveChangesAsync(Token);
             });
@@ -463,6 +465,123 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
         var (_, key) = await EndedCancellation("active", """{"commitmentEndDate":"bad"}""");
         var staff = await host.AddPartnerAsync();
         Assert.Contains(key.ToString(), await staff.GetStringAsync("/api/v1/admin/attention", Token));
+    }
+
+    private async Task<(LicenseCommerceAction Action, Core.Models.LicenseVerification Check)> NextSync(Guid key, int days, string status,
+        Action<LicenseSubscription>? change = null)
+    {
+        var at = Now.AddDays(days);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var customer = (await db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token)).CustomerId;
+            var item = await db.LicenseSubscriptions.SingleAsync(s => s.CustomerId == customer, Token);
+            (await db.Customers.SingleAsync(c => c.Id == customer, Token)).LicensesLastSyncSuccessAt = at;
+            item.Status = status;
+            if (status != "not_returned") item.LastSeenAt = at;
+            change?.Invoke(item);
+            return await db.SaveChangesAsync(Token);
+        });
+        await RunAsync(at);
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.AsNoTracking().SingleAsync(a => a.Id == key, Token));
+        return (action, LicenseCommerceService.VerificationData(action, at).Check!);
+    }
+
+    [Fact]
+    public async Task A_cancellation_missing_after_renewal_is_checked_again_when_Microsoft_returns_it()
+    {
+        var (_, key) = await EndedCancellation("disabled");
+        var missing = (await NextSync(key, 1, "not_returned")).Check;
+        Assert.Equal("uncheckable", missing.State);
+        Assert.True(missing.ChecksAgain);
+        Assert.Equal("confirmed", (await NextSync(key, 2, "deleted")).Check.State);
+    }
+
+    [Theory]
+    [InlineData(0, "confirmed")]
+    [InlineData(5, "uncheckable")]
+    public async Task A_deletion_long_after_an_active_read_does_not_confirm_the_cancellation(int activeDays, string state)
+    {
+        var (_, key) = await EndedCancellation("active");
+        if (activeDays > 0) Assert.Equal("Still active", (await NextSync(key, activeDays, "active")).Check.Observed);
+        var ended = (await NextSync(key, activeDays + 1, "disabled")).Check;
+        Assert.Equal(activeDays == 0 ? "pending" : "differs", ended.State);
+        var (action, check) = await NextSync(key, activeDays + 2, "deleted");
+        Assert.Equal(state, check.State);
+        Assert.False(check.ChecksAgain);
+        Assert.Contains("verification", action.Metadata);
+    }
+
+    [Theory]
+    [InlineData("cancel", null, "Auto-renew on without a scheduled action", "differs")]
+    [InlineData("cancel", "2026-05-01", null, "uncheckable")]
+    public async Task Only_a_later_renewal_request_replaces_a_renewal_request(string type, string? laterRenewal, string? observed, string state)
+    {
+        var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now);
+        var customer = user.Customer.Id;
+        var id = Guid.NewGuid();
+        var key = Guid.NewGuid();
+        var end = DateTimeOffset.Parse("2026-04-30T23:59:59Z");
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = id.ToString(),
+                Status = "active", Quantity = 9, LastSeenAt = Now, CommitmentEndAt = end });
+            db.LicenseCommerceActions.Add(new() { Id = key, CustomerId = customer, Status = "executed", ActionType = type,
+                PartnerCenterSubscriptionId = id.ToString(), RenewalCommitmentStart = Now.AddMonths(-11), RenewalSeats = 8,
+                RenewalDate = new(2026, 5, 1), CreatedAt = Now.AddDays(-4), UpdatedAt = Now.AddDays(-3), ExecutedAt = Now.AddDays(-3),
+                Metadata = """{"verification":{"state":"pending","matchesAtLastCheck":true}}""" });
+            db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = "change_quantity",
+                PartnerCenterSubscriptionId = id.ToString(), RequestedQuantity = 9, RenewalSeats = laterRenewal == null ? null : 10,
+                RenewalCommitmentStart = laterRenewal == null ? null : Now.AddMonths(-11),
+                RenewalDate = laterRenewal == null ? null : DateOnly.Parse(laterRenewal),
+                CreatedAt = Now.AddDays(-2), UpdatedAt = Now.AddDays(-2), ExecutedAt = Now.AddDays(-2) });
+            return db.SaveChangesAsync(Token);
+        });
+        host.PartnerCenter.SubscriptionDetailsById[(user.Customer.PartnerCenterId, id)] = () => new(null, EndOfTerm.Unknown, false, end);
+        await RunAsync();
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token));
+        var check = LicenseCommerceService.VerificationData(action, Now).Check!;
+        Assert.Equal(state, check.State);
+        Assert.Equal(observed, check.Observed);
+        Assert.Equal(state == "differs", (await (await host.AddPartnerAsync()).GetStringAsync("/api/v1/admin/attention", Token)).Contains(key.ToString()));
+    }
+
+    [Theory]
+    [InlineData(8, false, "differs")]
+    [InlineData(4, false, "uncheckable")]
+    [InlineData(8, true, "uncheckable")]
+    public async Task Wrong_seats_after_renewal_alert_without_dates_unless_seats_changed_again(int seats, bool changedLater, string state)
+    {
+        var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now);
+        var customer = user.Customer.Id;
+        var key = Guid.NewGuid();
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = "seats",
+                Status = "active", Quantity = seats, LastSeenAt = Now, RawPayload = """{"commitmentEndDate":"bad"}""" });
+            db.LicenseCommerceActions.Add(new() { Id = key, CustomerId = customer, Status = "executed", ActionType = "change_quantity",
+                PartnerCenterSubscriptionId = "seats", RequestedQuantity = 4, RenewalSeats = 8, RenewalCommitmentStart = Now.AddYears(-1),
+                RenewalDate = new(2026, 3, 25), CreatedAt = Now.AddDays(-4), UpdatedAt = Now.AddDays(-3), ExecutedAt = Now.AddDays(-3) });
+            if (changedLater)
+                db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = "change_quantity",
+                    PartnerCenterSubscriptionId = "seats", RequestedQuantity = 8, CreatedAt = Now.AddHours(-6), UpdatedAt = Now.AddHours(-5), ExecutedAt = Now.AddHours(-5) });
+            return db.SaveChangesAsync(Token);
+        });
+        await RunAsync();
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token));
+        Assert.Equal(state, LicenseCommerceService.VerificationData(action, Now).Check!.State);
+    }
+
+    [Theory]
+    [InlineData("""{"productId":"PRODUCT","offerId":{"sku":{"id":"0001"}},"skuId":1,"sku":{"id":"1"}}""", true)]
+    [InlineData("""{"productId":null,"sku":null}""", true)]
+    [InlineData("""{"productId":"PRODUCT","offerId":{"sku":{"id":"1"}},"skuId":"1","sku":{"id":"2"}}""", false)]
+    [InlineData("""{"skuId":{"id":"1"}}""", false)]
+    [InlineData("""{"productId":5}""", false)]
+    [InlineData("""{"productId":{"id":"PRODUCT"}}""", false)]
+    public void Conflicting_or_unreadable_product_identifiers_never_make_an_offer(string payload, bool readable)
+    {
+        var item = new LicenseSubscription { OfferId = "PRODUCT:1:A", SkuId = "1", TermDuration = "P1Y", BillingCycle = "monthly", RawPayload = payload };
+        Assert.Equal(readable, RenewalOffer.From(item) != null);
     }
 
     [Theory]
