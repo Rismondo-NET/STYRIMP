@@ -162,6 +162,23 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 
 The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
 
+## Change the MSP app on the installed version
+
+Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
+
+1. Prepare the replacement in the same partner directory as Partner Center. Check the redirect addresses, `acct` access token claim, consent and `Partner.Admin` assignment to a directory member.
+2. Check for a saved MSP secret in **Settings > App registrations**. It takes precedence over the installation secret. If one is saved, choose **Use installation secret** while the original app is still configured. If that check fails, set a valid installation secret for the original app, reload the services as in step 4 and try again. Confirm the original sign-in works before proceeding.
+3. Find the [installation path and environment file](INSTALL.md#start-here). Use `sudoedit` to set `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` and `AZURE_AD_CLIENT_SECRET_EXPIRY` for the new app. Check that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` both name the partner directory where the apps are registered. Correct any mismatch before continuing.
+4. With PostgreSQL running, reload the two services from the **installed** release.
+
+   ```bash
+   ROOT=/opt/styrimp   # use your installation path
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" bash -c '. "$STYRIMP_INSTALL_ROOT/current/deploy/lib.sh"; compose up -d --no-deps web api'
+   ```
+
+   Editing the file alone leaves the services on the old app. A full start runs the migration check before the API can start. Using `--no-deps` here keeps the current database in place and leaves all staff access checks active.
+5. In a private window, sign in at `/msp/login` as a member with `Partner.Admin`. Check the new app and **Staff check** date under **Settings > App registrations**. Retry the update within seven days. If sign-in fails, restore the working settings and repeat step 4 before investigating.
+
 ## Check that it works
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
