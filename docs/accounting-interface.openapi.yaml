@@ -92,7 +92,7 @@ components:
       description: Cannot supply a complete answer. Use 429 or 503 with Retry-After for temporary limits.
       headers:
         Retry-After:
-          description: Delay in seconds or HTTP date
+          description: Delay in seconds or HTTP date, only on 429 and 503, capped at 15 minutes
           schema: { type: string }
   schemas:
     Identifier:
@@ -115,6 +115,7 @@ components:
     ReadAt:
       type: string
       format: date-time
+      description: UTC observation up to 15 minutes old or 60 seconds ahead. Future times are capped at server time.
       pattern: 'Z$'
     Info:
       type: object
@@ -122,7 +123,11 @@ components:
       required: [interfaceVersion, source, timeZone]
       properties:
         interfaceVersion: { type: integer, const: 1 }
-        source: { type: string, pattern: '\S' }
+        source:
+          type: string
+          maxLength: 200
+          pattern: '\S'
+          not: { pattern: '[\x00-\x1F\x7F-\x9F]' }
         timeZone: { type: string, description: IANA time zone or UTC, minLength: 1 }
     InvoicePage:
       type: object
@@ -155,8 +160,15 @@ components:
         customerNumber: { $ref: '#/components/schemas/Identifier' }
         id: { $ref: '#/components/schemas/Identifier' }
         version: { $ref: '#/components/schemas/Version' }
-        number: { type: string, pattern: '\S' }
-        kind: { type: string, enum: [invoice, creditNote] }
+        number:
+          type: string
+          maxLength: 128
+          pattern: '\S'
+          not: { pattern: '[\x00-\x1F\x7F-\x9F]' }
+        kind:
+          type: string
+          enum: [invoice, creditNote]
+          description: Invoice total must be nonnegative and open is negative only if overpaid. Credit note total and open must be nonpositive.
         date: { type: string, format: date }
         due: { type: string, format: date }
         currency: { $ref: '#/components/schemas/Currency' }
@@ -165,6 +177,15 @@ components:
         disputed: { type: boolean }
         cancelled: { type: boolean }
         hasDocument: { type: boolean }
+      if:
+        properties: { kind: { const: invoice } }
+      then:
+        properties:
+          total: { pattern: '^(?!-)|^-0\.0+$' }
+      else:
+        properties:
+          total: { pattern: '^-|^0\.0+$' }
+          open: { pattern: '^-|^0\.0+$' }
     BalanceRead:
       type: object
       additionalProperties: false

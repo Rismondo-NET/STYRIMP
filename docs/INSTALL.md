@@ -72,7 +72,7 @@ then choose **Check and save**. STYRIMP checks the pair with Microsoft
 and uses it immediately. Changing the ID ends sessions for the previous app.
 
 In **Settings > App registrations**, **Replace secret** keeps the client ID.
-**Use another app** ends customer sessions when the ID changes. Obtain consent again in each organisation.
+**Replace app** ends customer organisation sessions when you switch. Obtain consent again in each organisation.
 The saved pair takes precedence over both installation values. **Use installation values**
 checks those values before switching back. Without an installation pair, **Remove app**
 turns off customer organisation sign-in. Approvals, roles and guest sign-in stay in place.
@@ -880,7 +880,7 @@ timers stay disabled on upgrade. Manual checks remain available.
    Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
-   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
+   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` or `styrimp-X.Y.Z.tgz` and its `.sha256` file.
    The stable `0.2.0` follows `0.2.0-dev.abc1234`. Older versions are never offered.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
@@ -911,6 +911,8 @@ sha256sum -c styrimp-X.Y.Z.tar.gz.sha256
 tar -xzf styrimp-X.Y.Z.tar.gz && cd styrimp-X.Y.Z
 sudo ./deploy/update.sh
 ```
+
+If the release file ends in `.tgz`, use that name instead. The steps stay the same.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -1163,6 +1165,12 @@ It is written only to the root-readable environment file. Existing ciphertext re
 key; keep it with restricted backups. The SMTP password also uses this key, with
 a separate encryption purpose. Other credentials remain environment-only.
 
+### Whole-app replacements
+
+Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
+
+Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. If only its pending journal is damaged, STYRIMP audits and discards the journal when it can read the saved file. An active replacement and its saved way back remain usable if the original file is damaged. Restore the original file before clearing a replacement. Staff sign-in remains available if its own credentials are readable.
+
 ### Recover over SSH when sign-in is unavailable
 
 Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here. Pass it as `STYRIMP_INSTALL_ROOT` as below. Without it the script uses the standard installation folder.
@@ -1178,14 +1186,39 @@ recovery reason. Replace `PARTNER_CENTER_CLIENT_SECRET` the same way.
 The API web server need not run; Docker, PostgreSQL and the encrypted volume must
 be available. Validation and auditing are required before activation.
 
-Revert one override to the environment bootstrap value:
+For whole-app recovery set `KEY=PARTNER_CENTER_CLIENT_SECRET` or `KEY=CUSTOMER_PORTAL_CLIENT_SECRET`. STYRIMP - MSP allows secret rotation only. Use `review` to see the impact, then `back` to check and restore the exact previous pair while it is still retained.
+
+```bash
+KEY=PARTNER_CENTER_CLIENT_SECRET
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" review "$KEY" --reason "Review recovery"
+REVISION='<revision from review>'
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" back "$KEY" --revision "$REVISION" --reason "Restore previous app"
+```
+
+If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation and, if the Customer Portal file is damaged, the comparison of app IDs. Running device operations block Partner Center `switch` and `back`. Unknown results do not block them. Keep the previous app until you have checked those devices in Partner Center. The recovery commands `force-back`, `clear-app` and `clear` report device counts and proceed even when work is running or counts are unavailable. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
+
+For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
+
+Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original app is missing or its file cannot be read, the command keeps the replacement and tells you to restore the original first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"
+```
+
+If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear apps --reason "Restore both original registrations"
+```
+
+Revert one original secret override to the environment bootstrap value:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
+If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
@@ -1209,11 +1242,11 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
   --reason "Remove saved customer app"
 ```
 
-An unreadable STYRIMP - Customer Portal registration never needs `clear all`. Remove it with the command
+An unreadable original `customer-app.json` never needs `clear all`. Remove it with the command
 above or with **Remove app** in **Settings > App registrations**, then save it again under **Settings > Customer sign-in**.
 Staff and Partner Center overrides stay in place.
 
-The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.
+The script leaves installation IDs, encryption and session signing keys unchanged.
 
 ### Back up and restore encrypted credentials
 
@@ -1225,7 +1258,10 @@ The optional [accounting connection](ACCOUNTING.md) stores its write-only token
 in `accounting-token.json` in the same encrypted archive. The address, switches
 and customer links are in the database. Pause accounting edits while backing up.
 Restore the matching database, credential archive and key together. Restore
-checks the encrypted file if present. An archive without it removes the token.
+checks the encrypted accounting token if present. A token encrypted with another
+key prevents the credential restore. Use the matching key and archive. After
+key recovery, replace a removed token before making a new backup.
+An archive without it removes the token.
 A missing, unreadable or mismatched token prevents invoice reads. Verify the
 address and links before resuming access. Replace or remove the token in
 **Settings > Accounting**.

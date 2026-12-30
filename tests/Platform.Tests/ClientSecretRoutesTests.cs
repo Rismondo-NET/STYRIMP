@@ -41,6 +41,9 @@ public sealed class ClientSecretRoutesTests
                 new { }, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync("/api/v1/admin/client-secrets/" + ClientSecretKeys.Customer,
             new { }, TestContext.Current.CancellationToken)).StatusCode);
+        foreach (var step in new[] { "prepare", "review", "switch", "discard", "back", "finish" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(
+                "/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET/app/" + step, new { }, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, get.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
         Assert.Equal(0, factory.Validator.Calls);
@@ -241,6 +244,10 @@ public sealed class ClientSecretRoutesTests
         Assert.Equal(app, row.GetProperty("clientId").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await Save(app)).StatusCode);
         var expectedRevision = row.GetProperty("revision").GetGuid();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path,
+            new { clientId = Guid.NewGuid(), value = "synthetic-other", expiresAt, expectedRevision }, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(
+            "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/app/prepare", new { }, token)).StatusCode);
         var removed = await client.PostAsJsonAsync(path + "/installation", new { expectedRevision }, token);
         removed.EnsureSuccessStatusCode();
         var after = await removed.Content.ReadFromJsonAsync<JsonElement>(token);

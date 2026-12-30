@@ -22,6 +22,9 @@ export type OverviewInput = {
   disabledModules?: string[]
   autopilotEnabled?: boolean
   billingEnabled?: boolean
+  invoices?: boolean
+  licenseBilling?: boolean
+  azureBilling?: boolean
   /** The shell shows Change requests. Not used for the figures. */
   changesEnabled?: boolean
   /** Areas the role includes. An area outside it is left out, not reported as turned off. */
@@ -206,7 +209,8 @@ export function buildOverview(input: OverviewInput): Overview {
 
   const standing = topics.filter((item) => item.topic === "Autopilot" ? views.devices : views.licenses)
   if (!standing.length) standing.push({ topic: "Billing", ...(input.billingEnabled
-    ? { headline: "Open Billing", href: links.billing, proof: "Estimated recurring charges", state: "neutral" as const }
+    ? { headline: "Open Billing", href: links.billing, proof: input.invoices && !input.licenseBilling && !input.azureBilling
+        ? "Invoices and open balances" : "Estimated recurring charges", state: "neutral" as const }
     : input.moduleError ? unavailable : off("Billing", "costs", "azure-costs", "invoices")) })
 
   const now = input.readAt ? Date.parse(input.readAt) : Date.now()

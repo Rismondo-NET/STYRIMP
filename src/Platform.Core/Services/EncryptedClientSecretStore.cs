@@ -7,8 +7,9 @@ using Microsoft.Extensions.Configuration;
 namespace Platform.Core.Services;
 
 /// <summary>The API and recovery CLI are the only writers. Readers reload the atomic encrypted snapshot.</summary>
-public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
+public sealed partial class EncryptedClientSecretStore : IRuntimeClientSecrets
 {
+    internal AccountingTokenStore Accounting => new(this, _configuration);
     public const string FileName = "client-secrets.json";
     public const string CustomerFile = "customer-app.json";
     private static string Journal(bool customer) => customer ? "customer-app.pending.json" : "client-secrets.pending.json";
@@ -55,14 +56,15 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     public CurrentClientSecret GetCurrent(string key)
     {
         EnsureSupported(key);
-        var payload = Read(key == ClientSecretKeys.Customer);
-        var value = payload.Credentials.TryGetValue(key, out var replacement)
-            ? replacement.Value : EnvironmentValue(key);
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            throw new ClientSecretException("CREDENTIAL_NOT_CONFIGURED", "The application client secret is not configured. Ask a partner administrator to replace it.");
-        }
-        return new CurrentClientSecret(value, payload.Revision);
+        var apps = key == ClientSecretKeys.AzureAd ? null : ReadApps();
+        var app = apps?.Apps.GetValueOrDefault(key);
+        var original = app?.Current == null ? Read(key == ClientSecretKeys.Customer) : new();
+        var pair = Resolve(key, original, app) ?? throw new ClientSecretException("CREDENTIAL_NOT_CONFIGURED",
+            "The application client secret is not configured. Ask a partner administrator to replace it.");
+        if (key == ClientSecretKeys.Customer && apps?.Apps.GetValueOrDefault(ClientSecretKeys.PartnerCenter) is { } partner &&
+            new[] { partner.Current, partner.Prepared, partner.Previous }.Any(p => p?.ClientId.ToString() == pair.ClientId))
+            throw Unreadable();
+        return pair;
     }
 
     public bool ValidCustomerId(Guid? id) => id.HasValue && id != Guid.Empty &&
@@ -85,7 +87,11 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 
     internal Guid? InstallationId => InstallationApp().Id;
 
-    public Guid? ReadCustomerId() => Read(true).Credentials.GetValueOrDefault(ClientSecretKeys.Customer)?.ClientId ?? InstallationId;
+    public Guid? ReadCustomerId()
+    {
+        try { return Guid.Parse(GetCurrent(ClientSecretKeys.Customer).ClientId!); }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_NOT_CONFIGURED") { return null; }
+    }
 
     public Guid? CustomerId()
     {
@@ -169,12 +175,13 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 
     // The journal and audit keep their random file revision. Only the opaque edit token
     // also covers the installation values that could become active on this write.
-    public Guid EditRevision(ClientSecretPayload payload, bool customer, bool unreadable = false)
+    public Guid EditRevision(ClientSecretPayload payload, bool customer, bool unreadable = false, Guid appsRevision = default)
     {
         if (!Enabled) return payload.Revision;
         using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, _bindingKey!);
         mac.AppendData("styrimp:edit-revision:v1"u8);
         mac.AppendData(payload.Revision.ToByteArray());
+        if (appsRevision != Guid.Empty) mac.AppendData(appsRevision.ToByteArray());
         mac.AppendData([unreadable ? (byte)1 : (byte)0]);
         foreach (var key in customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff)
         {
@@ -209,7 +216,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
                 expiry, replacement?.ChangedAt ?? (installed ? payload.ActivationTime(key) : null),
                 expiry is not null && expiry <= now.AddDays(30),
                 expiry is not null && expiry <= now,
-                customer && !unreadable ? replacement?.ClientId ?? InstallationId : null,
+                customer ? unreadable ? null : id : OriginalId(key),
                 revision, installed, unreadable, checkedAt);
         }).ToArray());
     }
@@ -350,7 +357,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
                 throw Unreadable();
             }
             var envelope = JsonSerializer.Deserialize<SecretEnvelope>(stream, JsonOptions) ?? throw Unreadable();
-            return envelope.Decrypt<T>(_key!, customer ? CustomerData : AssociatedData);
+            return envelope.Decrypt<T>(_key!, Purpose(name, customer));
         }
         catch (FileNotFoundException)
         {
@@ -369,7 +376,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
 
     private void WriteEncrypted<T>(string name, T value, bool customer)
     {
-        var envelope = SecretEnvelope.Encrypt(_key!, customer ? CustomerData : AssociatedData, value);
+        var envelope = SecretEnvelope.Encrypt(_key!, Purpose(name, customer), value);
         var tempPath = Path.Combine(_root!, $"{name}.{Guid.NewGuid():N}.tmp");
         try
         {

@@ -93,7 +93,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
 
     private sealed class Fake(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler, IRuntimeClientSecrets
     {
-        public CurrentClientSecret GetCurrent(string key) => new("fake", Guid.Empty);
+        public CurrentClientSecret GetCurrent(string key) => new("fake", Guid.Empty, "00000000-0000-0000-0000-000000000002");
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
             request.RequestUri!.Host == "login.microsoftonline.com" ? Task.FromResult(Json(new { access_token = "fake", expires_in = 3600 })) : send(request);
     }

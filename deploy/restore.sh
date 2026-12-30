@@ -370,7 +370,7 @@ if [ -n "$credentials_archive" ]; then
   # shellcheck disable=SC2016
   secrets_root="$(compose run --rm --no-deps -T --entrypoint sh api -ec 'printf %s "${CLIENT_SECRETS_ROOT:?}"')"
   compose run --rm --no-deps -T -e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" api --client-secrets check > /dev/null \
-    || die "The credentials in $credentials_archive cannot be read with the key in $STYRIMP_ENV_FILE. Set CLIENT_SECRETS_ENCRYPTION_KEY from the matching env backup, then restore again."
+    || die "The client credentials or accounting token in $credentials_archive cannot be read with the key in $STYRIMP_ENV_FILE. Set CLIENT_SECRETS_ENCRYPTION_KEY from the matching env backup, then restore again."
 fi
 
 record "swap $before $parts"
@@ -392,7 +392,7 @@ if ! in_transaction; then
     exit 1'
   if [ -n "$credentials_archive" ]; then
     # shellcheck disable=SC2016
-    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; for file in client-secrets.json customer-app.json; do [ ! -e "$file" ] || cat "$file" > /dev/null; done'
+    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; for file in client-secrets.json customer-app.json app-replacements.json; do [ ! -e "$file" ] || cat "$file" > /dev/null; done'
   fi
 fi
 

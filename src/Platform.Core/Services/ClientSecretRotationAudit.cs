@@ -13,7 +13,7 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
         try
         {
             await auditService.WriteAsync(null, operation.UserId, Prefix + phase, "client_secret",
-                operation.Revision, phase is "success" or "checked" ? "success" : phase == "prepare" ? "prepared" : "failure",
+                operation.Revision, phase is "success" or "checked" or "reviewed" ? "success" : phase == "prepare" ? "prepared" : "failure",
                 new
                 {
                     credential = operation.Key,
@@ -22,9 +22,9 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
                         ClientSecretKeys.AzureAd => "STYRIMP - MSP",
                         ClientSecretKeys.PartnerCenter => "STYRIMP - Partner Center",
                         ClientSecretKeys.Customer => "STYRIMP - Customer Portal",
+                        "accounting" => "Accounting token",
                         _ => "All app registrations"
                     },
-                    clientId = operation.ClientId,
                     previousRevision = operation.PreviousRevision,
                     revision = operation.Revision,
                     source = operation.Source,

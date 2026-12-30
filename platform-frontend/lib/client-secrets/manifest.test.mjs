@@ -151,3 +151,11 @@ test("other platforms, role spelling, harmless slashes and secrets in lists", ()
   assert.ok(changes(run(slash)).includes("Web redirect"))
   assert.match(run({ ...good(), tags: ["eyJhbGciOi.example"] }).warning, /Possible secret/)
 })
+
+test("MSP needs exactly one acct on the access token, regardless of ID token claims", () => {
+  for (const accessToken of [undefined, [], [{ name: "acct" }, { name: "acct" }]]) {
+    const m = good()
+    m.optionalClaims = { idToken: [{ name: "acct" }], accessToken }
+    assert.deepEqual(changes(run(m)), ["acct"])
+  }
+})

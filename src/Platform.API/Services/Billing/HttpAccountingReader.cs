@@ -13,6 +13,7 @@ internal sealed class HttpAccountingReader : IAccountingReader, IDisposable
 {
     internal const int MaxJsonBytes = 2 * 1024 * 1024;
     private readonly HttpClient client;
+    internal SemaphoreSlim? Dispatch { get; set; }
     internal TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(10);
 
     internal HttpAccountingReader(string origin, string bearer, bool allowPrivate = false)
@@ -64,7 +65,8 @@ internal sealed class HttpAccountingReader : IAccountingReader, IDisposable
         return Get(path, "application/pdf", AccountingReader.MaxPdfBytes, (response, bytes) =>
         {
             string Header(string name) => response.Headers.GetValues(name).Single();
-            if (Header("Accounting-Customer") != Segment(customerNumber) || Header("Accounting-Id") != Segment(id)
+            if (Header("Accounting-Customer") != Segment(customerNumber)) throw new ForeignCustomer();
+            if (Header("Accounting-Id") != Segment(id)
                 || Header("Accounting-Version") != version.ToString(CultureInfo.InvariantCulture))
                 throw new InvalidDataException();
             return new ExternalDocument(customerNumber, id, version, "application/pdf", bytes);
@@ -124,15 +126,29 @@ internal sealed class HttpAccountingReader : IAccountingReader, IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(Timeout);
-        using var response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        // Serialize only the start of SendAsync with a settings commit, never the response.
+        var dispatch = Dispatch;
+        if (dispatch != null) await dispatch.WaitAsync(deadline.Token);
+        Task<HttpResponseMessage> pending;
+        try
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            pending = client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        }
+        finally { dispatch?.Release(); }
+        using var response = await pending;
         if (response.StatusCode != HttpStatusCode.OK)
         {
             var retry = response.Headers.RetryAfter;
-            if (retry != null || response.StatusCode == HttpStatusCode.TooManyRequests)
+            if (response.StatusCode == HttpStatusCode.TooManyRequests ||
+                response.StatusCode == HttpStatusCode.ServiceUnavailable && retry != null)
             {
                 var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromMinutes(1);
                 throw new TryLater(delay < TimeSpan.Zero ? TimeSpan.Zero : delay);
             }
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new UnauthorizedAccessException();
+            if ((int)response.StatusCode >= 500) throw new HttpRequestException();
             throw new InvalidDataException();
         }
         var headers = response.Content.Headers;

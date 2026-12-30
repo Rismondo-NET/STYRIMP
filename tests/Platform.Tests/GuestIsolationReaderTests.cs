@@ -92,7 +92,7 @@ public sealed class GuestIsolationReaderTests
         internal bool Pause;
         internal string[] Stalled = [];
         public CurrentClientSecret GetCurrent(string key) => key == ClientSecretKeys.PartnerCenter
-            ? new("secret-marker", Guid.Empty) : throw new InvalidOperationException();
+            ? new("secret-marker", Guid.Empty, Id(10).ToString()) : throw new InvalidOperationException();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {

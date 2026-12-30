@@ -36,7 +36,11 @@ read time when available and leaves amounts unknown. STYRIMP keeps a successful
 result in memory for up to 30 seconds. The last good time is also in memory.
 Changing settings or links clears both. No invoices or PDFs are saved to disk.
 A download checks the current link, list and document version again and records
-an audit event before sending the attachment.
+an audit event before sending the attachment. To match an `accounting.download`
+event, select the same STYRIMP customer and document version. Hash the exact
+document `id` from the invoice response as UTF-8, without URL encoding or a
+trailing newline. Compare the lowercase SHA-256 hex digest with
+`documentIdSha256`. For example, run `printf '%s' "$id" | sha256sum` locally.
 
 ## Building a bridge
 
@@ -49,7 +53,8 @@ Use the exact linked customer number, including leading zeros. Never infer a cus
 from a name or email. Encode each identifier as one path segment.
 
 1. Return interface version 1, the source name and its IANA time zone from `/v1/info`.
-   Due dates follow that calendar.
+   Due dates follow that calendar. Limit the source name to 200 characters
+   and the displayed invoice number to 128. Neither may contain control characters.
 2. Start invoices at page 1 without a cursor. Keep the UTC `readAt` observation time
    fixed across pages. Return each ID once. Change its version whenever the invoice
    or PDF changes. For each nonfinal page send `"end": false` and a fresh opaque
@@ -58,15 +63,23 @@ from a name or email. Encode each identifier as one path segment.
 3. Return a separate UTC observation time and one explicit open balance per currency.
    Send all amounts as decimal strings such as `"12.50"` or `"-3.015"`. Include a
    decimal point, up to 18 digits before it and 1–10 after it. Only report zero
-   when the source confirms it.
+   when the source confirms it. An invoice's `total` must be zero or
+   positive. Its `open` amount is negative only if it was overpaid. For credit notes both
+   must be zero or negative. A balance can have either sign
+   and may include payments on account.
 4. Serve a complete `application/pdf` up to 10 MiB only if the customer, ID and
    requested version still match. Echo those values in the three required response
    headers. Percent-encode the customer and ID as in the path, using uppercase hex
    and leaving only letters, digits and `-._~` unescaped. Ignore any suggested filename
    from the source.
 
-Observation times must be no more than 15 minutes old and cannot be in the future.
-Each response has a 10-second deadline. JSON bodies are limited to 2 MiB each.
+Observation times must be no more than 15 minutes old. STYRIMP allows up to
+60 seconds of clock skew ahead and records the earliest of both observations
+and its current time. A read has 60 seconds in total, including all pages,
+balances and any PDF. Each response has a 10-second limit and each JSON body
+a 2 MiB limit.
 Return an error for missing or uncertain data. For temporary limits send
-`Retry-After` with HTTP 429 or 503. An incomplete, stale or inconsistent read
+`Retry-After` with HTTP 429 or 503. STYRIMP caps the pause at 15 minutes.
+Saving settings or changing a link cancels pending reads and clears the pause.
+The one-minute connection check limit still applies. An incomplete, stale or inconsistent read
 leaves only the last successful read time available. No partial totals are shown.

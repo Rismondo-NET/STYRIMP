@@ -464,7 +464,7 @@ public sealed class InventoryProviderTests(DatabaseFactory host) : IClassFixture
         public CurrentClientSecret GetCurrent(string key)
         {
             read?.Invoke();
-            return new("synthetic-secret", Guid.Empty);
+            return new("synthetic-secret", Guid.Empty, "00000000-0000-0000-0000-000000000002");
         }
     }
 

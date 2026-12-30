@@ -6,6 +6,19 @@ namespace Platform.Core.Modules.Customers;
 
 public sealed partial class PartnerCenterAdapter
 {
+    // A candidate token must never enter the live token cache.
+    public async Task CheckAppAccessAsync(string bearer, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, _partnerCenterApiUrl + "/customers?size=1");
+        request.Headers.Authorization = new("Bearer", bearer);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw new PartnerCenterApiException("The read check failed.", null, response.StatusCode, response.Headers.RetryAfter?.ToString());
+        await response.Content.LoadIntoBufferAsync(1024 * 1024, token);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+        if (json.RootElement.GetProperty("items").ValueKind != JsonValueKind.Array) throw new JsonException();
+    }
+
     public async Task<IReadOnlyCollection<PartnerCenterCustomer>> GetCustomersAsync(CancellationToken cancellationToken = default)
     {
         static PartnerCenterApiException Incomplete() =>

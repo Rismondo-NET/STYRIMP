@@ -197,7 +197,7 @@ Keep the redirect addresses of STYRIMP - MSP as they are.
 4. Fill in **Client (application) ID**, **Secret value** (the secret **Value**, never the Secret ID) and **Expiry date** (DD.MM.YYYY). The client ID must differ from STYRIMP - MSP and STYRIMP - Partner Center.
 5. Choose **Check and save**. STYRIMP checks the pair with Microsoft in your partner directory and uses it at once. No restart.
 
-Later, **Manage app** on **Settings > Customer sign-in** opens the same dialog for the saved app. **Replace secret**, **Correct expiry date** and **Use another app** are on the card under **Settings > App registrations**.
+Later, **Manage app** on **Settings > Customer sign-in** opens the same dialog for the saved app. **Replace secret**, **Correct expiry date** and **Replace app** are on the card under **Settings > App registrations**.
 
 You see **Sign in with your organisation** on the sign-in page, and the card under **Settings > App registrations** shows **Configured** Yes with the client ID.
 
@@ -249,9 +249,15 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. Wait until **Last customer sign-in** shows a time. A change of client ID also requires a fresh sign-in.
 4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.
 
-**Replace secret** is not **Use another app**. **Use another app** switches to a different client ID. It ends all customer sessions, and every customer administrator must give consent again for the new app. Use it only when you really change the app.
+For the original registration, **Use installation values** checks the server pair before restoring it. Without a server pair, **Remove app** turns organisation sign-in off. Approvals, roles and guest sign-in stay.
 
-The way back: when the server holds its own Customer Portal pair, **Use installation values** switches back to it after a check. Without such a pair the action is called **Remove app**: there is no way back, and removing the saved app turns organisation sign-in off. Approvals, roles and guest sign-in stay.
+## Replace the app
+
+Register the new app with its own scope, claims, redirect addresses and secret. Follow [Replace an app](APP-REGISTRATION.md#replace-an-app). **Check app** requests a Graph token in the partner directory. Open **Check manifest for the new app** in the review dialog to compare the new client ID and redirect addresses locally.
+
+Review the number of customers with sign-in on and the number of approved people. After switching, old app tokens are refused. Everyone using organisation sign-in must sign in again. Staff and guests continue. Every customer administrator must consent to the new app. Send the updated [consent link](#consent-in-each-customer-directory) to each one. Consent remains **Not verified** even after a sign-in. Existing approvals and roles stay with the same person in the same directory.
+
+Verify a fresh sign-in before finishing the change. Going back also requires a fresh sign-in. Check consent for the restored app.
 
 ## Recover over SSH
 
@@ -263,9 +269,9 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" repla
   --client-id '<client ID>' --expires-at 2027-06-30T00:00:00Z --reason "Restore customer sign-in"
 ```
 
-The script asks for the Value twice without showing it, checks it with Microsoft and writes an audit event. `--client-id` is required for this app. Use the expiry date at 00:00 UTC.
+The script asks for the Value twice without showing it, checks it with Microsoft and writes an audit event. Supply the active client ID. Use `review` then `back CUSTOMER_PORTAL_CLIENT_SECRET` with the reported `--revision` to check and restore the previous app. Use the expiry date at 00:00 UTC.
 
-`clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"`, run the same way, removes the saved app. Then the server pair applies, or organisation sign-in is off. An unreadable Customer Portal file never needs `clear all`. Note that `clear all`, used for the other store, removes the saved Customer Portal app too: keep its client ID, a valid secret Value and its expiry date at hand. See [What each clear removes](APP-MSP.md#what-each-clear-removes). [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
+`clear-app CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"` removes only the replacement and restores the original app. `clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"` removes the saved app only when no replacement exists. Then the server pair applies, or organisation sign-in is off. For an unreadable replacement file see `clear apps` in the recovery guide. Note that `clear all`, used for the other store, removes the saved Customer Portal app too: keep its client ID, a valid secret Value and its expiry date at hand. See [What each clear removes](APP-MSP.md#what-each-clear-removes). [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
 
 ## With Entra application proxy
 
