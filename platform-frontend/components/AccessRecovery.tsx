@@ -48,7 +48,7 @@ function Evidence({ customer: c, unmatched }: { customer: RecoveryCustomer; unma
     {c.guests.map(g => <p key={g.id}>{g.displayName} {g.email}<small>Object {g.entraOid} · Home tenant {g.homeTenantId}</small>{g.suspendedAt && <strong>Suspended since {formatDateTime(g.suspendedAt)} (Vienna) · </strong>}Role set in Entra</p>)}
     <h3>People ({c.people.length})</h3>
     {c.people.map(p => <p key={p.id}>{p.displayName} {p.email}<small>Object {p.objectId} · Tenant {p.tenantId}</small>
-      {p.status} · {roleTitle(p.role)}{p.mayRequestChanges && " · May request changes"}{!p.userId && " · No linked account"}
+      {p.status} · {roleTitle(p.role)}{p.mayRequestChanges && " · May request changes (removed when access opens)"}{!p.userId && " · No linked account"}
       {p.guestKey && <small>Earlier guest {p.guestKey} · Home tenant {p.guestHomeTenant} · {p.guestBlocked ? "Blocked" : "Not blocked"}</small>}</p>)}
   </section>
 }
