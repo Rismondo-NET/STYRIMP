@@ -247,6 +247,11 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         var unicode = (await host.AddCustomerAsync(configure: x => { x.Name = "Unicode " + greek; x.Tags = [greek]; })).Customer;
         Assert.Equal([unicode.Name], await Names(admin, Filter(greek.Replace('σ', 'ς'))));
         Assert.Equal([unicode.Name], await Names(admin, Filter(greek.Replace('σ', 'Σ'))));
+        Assert.Equal([unicode.Name], await Names(admin, "search=" + Uri.EscapeDataString(greek.Replace('σ', 'ς'))));
+        Assert.Empty(await Names(admin, Filter(greek.Replace('Ο', 'O'))));
+        // The browser follows the same rule: letters outside ASCII never equal an ASCII letter.
+        Assert.False(Platform.Core.Modules.Customers.CustomerTags.SameSet(["ı"], ["I"]));
+        Assert.False(Platform.Core.Modules.Customers.CustomerTags.SameSet(["ſ"], ["S"]));
         // A chosen tag that nobody has any longer matches nobody. It does not switch the filter off.
         Assert.Empty(await Names(admin, Filter(Unique("Gone"))));
 
@@ -255,7 +260,7 @@ public sealed class CustomerTagTests(DatabaseFactory host) : IClassFixture<Datab
         Assert.Equal(2, page.GetProperty("items").GetArrayLength());
         foreach (var bad in new[] { "tags=notjson", "tags=" + Uri.EscapeDataString("{}"), "tags=" + Uri.EscapeDataString("[]"), "tags=" + Uri.EscapeDataString("[\"\"]"),
             "tags=" + Uri.EscapeDataString("[\"a\\u0000\"]"), "tags=" + Uri.EscapeDataString("[1]"), "untagged=yes", "untagged=false&untagged=true",
-            Filter(Enumerable.Range(1, 21).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
+            Filter(Enumerable.Range(1, 11).Select(n => "t" + n).ToArray()), "tags=" + Uri.EscapeDataString("[\"" + new string('a', 40) + "\"]") })
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/v1/admin/customers/page?" + bad, Token)).StatusCode);
         var many = Enumerable.Range(0, 60).Select(n => new Customer
         {

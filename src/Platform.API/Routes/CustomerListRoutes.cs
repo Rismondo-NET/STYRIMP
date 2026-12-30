@@ -59,7 +59,7 @@ public static partial class CustomerListRoutes
             var active = groups.Where(g => g.Status == "active").Sum(g => g.Ids.Length);
             var single = active == 1 ? await db.Customers.Where(c => c.Status == "active")
                 .Select(c => new { c.Id, c.Name, c.Status }).SingleAsync(token) : null;
-            var devices = Inventory(db, "", "", "", "", "customer", [], false).Where(c => c.AllowedModules.Contains("autopilot"));
+            var devices = Inventory(db, "", "", "", "", "customer", new([], []), false).Where(c => c.AllowedModules.Contains("autopilot"));
             var totals = await devices.Where(c => c.Status == "active").GroupBy(c => 1)
                 .Select(g => new { Missing = g.Count(c => c.AutopilotPartnerCenterLastSyncedAt == null),
                     Registered = g.Sum(c => c.AutopilotPartnerCenterDeviceCount) }).SingleOrDefaultAsync(token);
@@ -96,7 +96,7 @@ public static partial class CustomerListRoutes
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             var all = await db.Customers.GroupBy(c => c.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(token);
-            var rows = Inventory(db, search, ordering, sync, module, sort, await SpellingsAsync(db, tags, token), untagged);
+            var rows = Inventory(db, search, ordering, sync, module, sort, await SpellingsAsync(db, tags, search, token), untagged);
             var groups = await rows.GroupBy(c => c.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(token);
             var counts = all.ToDictionary(g => g.Key, g => groups.FirstOrDefault(x => x.Key == g.Key)?.Count ?? 0);
             counts[""] = groups.Sum(g => g.Count);
@@ -118,9 +118,9 @@ public static partial class CustomerListRoutes
         }).RequireAuthorization();
     }
 
-    private const int MaxFilterTags = 20;
+    private const int MaxFilterTags = 10;
 
-    /// <summary>`tags` is a JSON list of up to 20 tags, `untagged` is "true". Both are optional.</summary>
+    /// <summary>`tags` is a JSON list of up to 10 tags, `untagged` is "true". Both are optional.</summary>
     internal static bool TryTags(IQueryCollection q, out string[] tags, out bool untagged)
     {
         tags = [];
@@ -146,13 +146,18 @@ public static partial class CustomerListRoutes
         catch (JsonException) { return false; }
     }
 
-    /// <summary>The stored spellings of the chosen tags. Whether two tags are the same is decided here only, not by the database.</summary>
-    private static async Task<string[]> SpellingsAsync(PlatformDbContext db, string[] tags, CancellationToken token)
+    /// <summary>Stored spellings: those of the chosen tags, and those that contain the search text.</summary>
+    private sealed record TagMatches(string[] Chosen, string[] Found);
+
+    /// <summary>Whether tags match is decided here only. The database lowers some letters differently.</summary>
+    private static async Task<TagMatches> SpellingsAsync(PlatformDbContext db, string[] tags, string search, CancellationToken token)
     {
-        if (tags.Length == 0) return [];
-        var stored = (await CustomerTagRoutes.InUseAsync(db, token)).Where(tag => tags.Contains(tag, CustomerTags.Comparer)).ToArray();
-        // An empty list means no filter. No tag is empty, so this matches no customer.
-        return stored.Length > 0 ? stored : [""];
+        if (tags.Length == 0 && search == "") return new([], []);
+        var stored = await CustomerTagRoutes.InUseAsync(db, token);
+        var chosen = stored.Where(tag => tags.Contains(tag, CustomerTags.Comparer)).ToArray();
+        // An empty list means no filter. No tag is empty, so [""] matches no customer.
+        return new(tags.Length > 0 && chosen.Length == 0 ? [""] : chosen,
+            search == "" ? [] : stored.Where(tag => tag.Contains(search, StringComparison.OrdinalIgnoreCase)).ToArray());
     }
 
     private sealed record Row(Guid Id, string Name, string TenantId, string Status, string[] AllowedModules,
@@ -166,7 +171,7 @@ public static partial class CustomerListRoutes
     // The cursor uses fixed-width UTC timestamps and shifted hundredths for signed numeric(6,2) markups.
     // Partner administrators only. A tag filter matches any of its tags, and "untagged" adds customers without tags.
     private static IQueryable<Row> Inventory(PlatformDbContext db, string search, string ordering, string sync, string module, string sort,
-        string[] tags, bool untagged) =>
+        TagMatches tags, bool untagged) =>
         db.Database.SqlQuery<Row>($"""
             WITH devices AS (
                 SELECT customer_id, count(*)::int AS devices, max(synced_at) AS synced
@@ -186,9 +191,9 @@ public static partial class CustomerListRoutes
                 LEFT JOIN devices d ON d.customer_id = c.id LEFT JOIN attempts a ON a.customer_id = c.id
                 WHERE ({ordering} = '' OR c.licenses_commerce_mode = {ordering})
                     AND ({search} = '' OR strpos(lower(c.name), lower({search})) > 0 OR strpos(lower(c.tenant_id), lower({search})) > 0
-                        OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE strpos(lower(t), lower({search})) > 0))
-                    AND ((cardinality({tags}) = 0 AND NOT {untagged}) OR ({untagged} AND cardinality(c.tags) = 0)
-                        OR EXISTS (SELECT 1 FROM unnest(c.tags) t WHERE t = ANY({tags})))
+                        OR c.tags && {tags.Found})
+                    AND ((cardinality({tags.Chosen}) = 0 AND NOT {untagged}) OR ({untagged} AND cardinality(c.tags) = 0)
+                        OR c.tags && {tags.Chosen})
             ), states AS (
                 SELECT *, (failed IS NOT NULL AND (synced IS NULL OR date_trunc('milliseconds', failed) > date_trunc('milliseconds', synced))) AS device_failed
                 FROM inventory
