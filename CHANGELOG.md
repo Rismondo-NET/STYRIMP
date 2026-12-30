@@ -2,6 +2,24 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.18 · next release
+
+### New
+
+- **Register many devices in one list.** **Register devices** on the Devices page opens one editable list. Type, scan, paste from Excel or drop a CSV, and see at once which rows need a correction. Create a device group in the same step.
+- **Devices and Operations in the shared list style.** Search, filters, columns, sorting and selection work as in the other lists. One click opens the details of a device or operation at the side, with the result of every device.
+
+### Changed
+
+- **Checkboxes follow the theme.** They look the same everywhere, in light and dark mode.
+- A move whose result is unknown cannot be sent a second time. STYRIMP asks to check Operations and refresh the devices first.
+
+## 0.4.17 · 30.12.2026
+
+### Fixed
+
+- **Updates work again on installations from April 2026.** Updating to 0.4.15 or 0.4.16 stopped at the database step with "This database needs a newer version of STYRIMP". Restoring a backup of such an installation stopped the same way. The check now recognizes the first database baseline, which these installations recorded twice. The failed update changed no data and went back to the previous version. If this happened to you, update to this version directly. Databases of a really newer version are still refused.
+
 ## 0.4.16 · 30.12.2026
 
 ### New
