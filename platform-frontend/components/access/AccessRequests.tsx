@@ -90,7 +90,10 @@ export default function AccessRequests({ userId, customerId, unavailable, previe
           search={search} placeholder="Search accounts or customers" onSearch={value => setSearch(value.slice(0, 256))} clear={clear}
           identity={p => ({ icon: <UserRound size={20} />, secondary: p.email || "No email supplied" })}
           empty={list.isPending || list.error ? null : search || customer ? <p>No matching requests. <button className="summary-link" onClick={clear}>Clear filters</button></p>
-            : <p>{state === "Pending" ? "No pending requests. New requests will appear here after customers sign in." : "No accounts in this category. Choose another status."}</p>}
+            : state !== "Pending" ? <p>No accounts in this category. Choose another status.</p>
+            : data.configured && !data.customers.some(c => c.enabled)
+              ? <p>No pending requests. People can only ask for access once sign-in is on for their customer. <a className="summary-link" href={links.customerSignIn}>Turn on customer sign-in</a></p>
+              : <p>No pending requests. A request appears here when someone signs in with their organisation account.</p>}
           actions={() => <div className={styles.actions} ref={setFooter} />}
           details={person => <Review footer={footer} key={person.id} person={person} settings={data} busy={busy} setBusy={setBusy} refresh={refresh} request={request} />} />
         <div ref={end} className={styles.more} role="status">

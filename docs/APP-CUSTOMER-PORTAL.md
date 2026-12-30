@@ -229,6 +229,7 @@ Until an administrator of the customer has consented, every member sees **Admini
 | No **Sign in with your organisation** button | No app is saved, the saved app cannot be read, or the server values are incomplete or reuse another app's client ID | **Settings > App registrations** says which. Fix it there or on the server |
 | Microsoft shows `AADSTS50011` | The redirect address of this host is missing | Add it from [Redirect addresses](#redirect-addresses) |
 | **Administrator approval needed** | No consent in the customer's directory yet | Send the consent link. See [Consent in each customer directory](#consent-in-each-customer-directory) |
+| **Pending approval** | The request is saved and waits for a partner administrator. STYRIMP does not email the person about the decision | Approve it under **Access requests**, assign a role, then tell the person to choose **Check again** |
 | **Multifactor authentication needed**, also after a second sign-in | The customer does not require multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |
 | **Access refused** | Not a member of the customer's directory, `acct` missing, `idtyp` present, sign-in off for this customer, the person refused, or access paused after a restore. The page does not say which | Check steps 3 and 4, then **Settings > Customer sign-in** and **Access requests** |
 | Your own staff are refused | People of your partner directory never use this app | They choose **Partner staff** |
