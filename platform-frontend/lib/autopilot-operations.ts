@@ -85,7 +85,7 @@ export function uploadFailures(details: unknown) {
 }
 
 /** The header holds seconds or a date. Without a usable value the API waits 30 seconds. */
-function retrySeconds(header: string | null) {
+export function retrySeconds(header: string | null) {
   const seconds = Number(header ?? NaN)
   if (header?.trim() && Number.isFinite(seconds)) return seconds
   const until = Date.parse(header ?? "")
@@ -152,4 +152,14 @@ export async function removeDevices(devices: AutopilotDevice[], base: string, se
     }
   }
   return { removed, failures, notes, uncertain }
+}
+
+// The summary's failed count includes restored, skipped and unconfirmed devices.
+export function resultCounts(rows: Pick<DeviceProgress["results"][number], "status">[]) {
+  return {
+    failed: rows.filter(row => row.status === "failed" || row.status === "restore_failed").length,
+    restored: rows.filter(row => row.status === "restored").length,
+    skipped: rows.filter(row => row.status === "skipped").length,
+    unconfirmed: rows.filter(row => resultLabel(row.status) === "Unconfirmed").length,
+  }
 }

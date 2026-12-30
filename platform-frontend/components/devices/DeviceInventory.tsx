@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react"
-import { ChevronDown, Laptop } from "lucide-react"
+import { CheckCircle2, ChevronDown, Laptop, MinusCircle } from "lucide-react"
 import { CopyValue, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { Button } from "@/components/ui/button"
@@ -30,19 +30,26 @@ function describeDeviceSource(device: AutopilotDevice) {
   return device.source === "partner_center" ? "Partner Center" : device.source
 }
 
-const defaults = { keys: ["serial", "group", "registration", "uploaded"], height: 56, widths: {} }
+const defaults = { keys: ["serial", "group", "registration", "assignment"], height: 56, widths: {} }
 const initialSort = { key: "uploaded", descending: true }
-const categories = { all: "All", assigned: "Assigned", identity: "Hardware hash or product ID", oem: "Serial, manufacturer and model" }
+const categories = { all: "All", assigned: "Assigned", unassigned: "Unassigned" }
+const identifiers = { hash: "Hardware hash", product: "Windows product ID", identity: "Hardware hash or product ID", oem: "Serial, manufacturer and model" }
 const presence = (present: boolean) => present ? "Present" : "Not available"
 
 const columns: Column<AutopilotDevice>[] = [
   { key: "serial", label: "Serial", width: 238, min: 170, max: 520, text: d => d.serialNumber || "Not available", sort: d => d.serialNumber },
-  { key: "group", label: "Device Group", width: 148, min: 124, max: 420, text: d => d.deviceGroupName || d.deviceGroupId },
-  { key: "registration", label: "Registration", width: 174, min: 130, max: 340, text: d => getRegistrationIdentity(d).label,
+  { key: "group", label: "Device group", width: 148, min: 124, max: 420, text: d => d.deviceGroupName || d.deviceGroupId },
+  { key: "registration", label: "Identifier", width: 174, min: 130, max: 340, text: d => getRegistrationIdentity(d).label,
     cell: device => {
       const identity = getRegistrationIdentity(device)
       return <span className={"autopilot-registration-status is-" + identity.tone}><span className="autopilot-status-dot" aria-hidden="true" />{identity.label}</span>
     } },
+  { key: "assignment", label: "Assignment", width: 145, min: 130, max: 300,
+    text: device => matchesDeviceViewTab(device, "assigned") ? "Assigned" : "Unassigned",
+    cell: device => matchesDeviceViewTab(device, "assigned")
+      ? <span className="autopilot-registration-status is-good"><CheckCircle2 size={16} />Assigned</span>
+      : <span className="autopilot-registration-status is-muted"><MinusCircle size={16} />Unassigned</span> },
+  { key: "by", label: "Uploaded by", width: 200, min: 120, max: 400, text: d => d.uploadedBy },
   { key: "uploaded", label: "Uploaded", width: 162, min: 110, max: 320, text: d => formatDateTime(d.uploadedDate), sort: d => Date.parse(d.uploadedDate || "") },
   { key: "manufacturer", label: "Manufacturer", width: 150, min: 120, max: 360, text: d => d.manufacturer },
   { key: "model", label: "Model", width: 168, min: 100, max: 380, text: d => d.model },
@@ -95,16 +102,18 @@ function details(device: AutopilotDevice) {
   const fields = [
     ...columns.map(column => ({ label: column.label, value: column.text(device), copy: column.key === "id" || (column.key === "serial" && !!device.serialNumber) })),
     { label: "Hardware hash", value: presence(device.hardwareHashPresent), copy: false },
-    { label: "Device Group ID", value: device.deviceGroupId, copy: true },
+    ...(device.deviceGroupId !== device.deviceGroupName ? [{ label: "Device group ID", value: device.deviceGroupId, copy: true }] : []),
     { label: "Profile ID", value: device.profileId, copy: true },
     { label: "Policy ID", value: device.policyId, copy: true },
   ]
-  return fields.map(({ label, value, copy }) => <div key={label}><span>{label}</span>{value || "Not available"}
+  return <>{fields.map(({ label, value, copy }) => <div key={label}><span>{label}</span>{value || "Not available"}
     {copy && value && <CopyValue label={label} value={value} />}
-  </div>)
+  </div>)}
+    <p className="field-helper-text">Registration identifies the device in Partner Center. Profile assignment is tracked separately.</p>
+  </>
 }
 
-export function DeviceInventory({ inventory, selectable, userId, groups, notice, selected, onSelection, actions }: {
+export function DeviceInventory({ inventory, selectable, userId, groups, notice, selected, onSelection, actions, move }: {
   inventory: Inventory
   selectable: boolean
   userId: string
@@ -112,6 +121,7 @@ export function DeviceInventory({ inventory, selectable, userId, groups, notice,
   notice: string | null
   selected: Set<string>
   onSelection: (ids: string[]) => void
+  move?: (device: AutopilotDevice) => void
   actions: ReactNode
 }) {
   const { devices, rows, selectedRows, view, setView, counts, filters, setFilters, clear, order } = inventory
@@ -128,13 +138,14 @@ export function DeviceInventory({ inventory, selectable, userId, groups, notice,
         <Match text={device.deviceGroupName || device.deviceGroupId} query={search} />
       </span>,
     } : column)}
-    category={{ label: "Registration", value: view, initial: "all", options: categories, counts, change: value => setView(value as DeviceViewTab) }}
+    category={{ label: "Assignment", value: view, initial: "all", options: categories, counts, change: value => setView(value as DeviceViewTab) }}
     filters={[
-      filter("deviceGroupId", "Device Group", "All groups", groupOptions),
+      filter("deviceGroupId", "Device group", "All groups", groupOptions),
+      filter("identifier", "Identifier", "All identifiers", identifiers),
       filter("manufacturer", "Manufacturer", "All manufacturers", deviceChoices(devices, "manufacturer")),
       filter("model", "Model", "All models", deviceChoices(devices, "model")),
     ]}
-    search={search} placeholder="Serial, model or Device Group" onSearch={search => setFilters(current => ({ ...current, search }))} clear={clear}
+    search={search} placeholder="Search devices" onSearch={search => setFilters(current => ({ ...current, search }))} clear={clear}
     selectable={selectable} selection={selectable ? { ids: selected, rows: selectedRows, change: onSelection, actions } : undefined}
     identity={device => ({
       icon: <Laptop size={22} aria-hidden="true" />,
@@ -145,6 +156,9 @@ export function DeviceInventory({ inventory, selectable, userId, groups, notice,
       </>,
     })}
     details={details}
+    actions={move ? (device, close) => <Button disabled={Boolean(device.snapshotSyncedAt)}
+      title={device.snapshotSyncedAt ? "Refresh devices to replace the saved copy before moving." : undefined}
+      onClick={() => { close(); move(device) }}>Move device</Button> : undefined}
     empty={<div className="empty-panel">
       <p className="empty-panel-title">{devices.length > 0 ? "No devices match this view" : notice ? "No device data available" : "No Autopilot devices"}</p>
       <p className="empty-panel-copy">{devices.length > 0 ? "Clear the filters or choose All devices to see the available devices." : notice ? "Partner Center did not return current devices, and no synced copy is available. Refresh devices later to try again." : "No Partner Center-registered Autopilot devices were found."}</p>

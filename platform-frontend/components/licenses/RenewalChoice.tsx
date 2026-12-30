@@ -25,9 +25,9 @@ export function RenewalChoice({ audience, draft, item, disabled, onChange }: Pro
     { key: "now", checked: !choice.atRenewal, label: "Now", help: null },
     { key: "renewal", checked: choice.atRenewal, label: `At renewal on ${renewalDay(choice.date)}`, help: renewalPromise(audience === "admin") },
   ] as const
-  return <>{seats}<fieldset className="quick-upload-identity" disabled={disabled}>
+  return <>{seats}<fieldset className="radio-group" disabled={disabled}>
     <legend className="field-label">When should it happen?<span className="sr-only"> {draft.title}</span></legend>
-    {options.map(option => <label key={option.key} className={option.checked ? "quick-upload-radio is-active" : "quick-upload-radio"}>
+    {options.map(option => <label key={option.key} className={option.checked ? "radio-option is-active" : "radio-option"}>
       <input type="radio" name={name} value={option.key} checked={option.checked} onChange={() => onChange(option.key)} />
       <span>{option.label}{option.help && <span className="field-helper-text">{option.help}</span>}</span>
     </label>)}
