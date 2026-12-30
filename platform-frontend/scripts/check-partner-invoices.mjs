@@ -166,9 +166,12 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await visit(history + "&from=2026-11&to=2026-12")
   await wait(text("12.2026: Not verified."))
   assert.ok(await evaluate(text("left out") + " && " + text("Cannot compare these months")))
-  await visit(history + "&from=2026-11&to=2026-10")
-  await wait(text("Choose two different months, the earlier one first"))
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("select[name=from], select[name=to]")].map(s => s.value)'), ["2026-10", "2026-11"])
+  // The wrong order, and a bookmark that is older than the months kept.
+  for (const months of ["&from=2026-11&to=2026-10", "&from=2024-11&to=2024-12"]) {
+    await visit(history + months)
+    await wait(text("Choose two different months of the last 24, the earlier one first"))
+    assert.deepEqual(await evaluate('[...document.querySelectorAll("select[name=from], select[name=to]")].map(s => s.value)'), ["2026-10", "2026-11"])
+  }
   await visit(history + "&state=large")
   await wait(text("products with the largest differences are shown"))
   assert.ok(await evaluate(text("500 products") + " && " + text("37 more are included in the totals")))
