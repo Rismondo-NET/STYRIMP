@@ -65,8 +65,8 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
       assert.ok(await evaluate(seen), where + await evaluate('"hidden focus on " + (document.activeElement.getAttribute("aria-label") ?? (document.activeElement.innerText || document.activeElement.type))'))
     }
   }
-  for (const [theme, width, height] of [["light", 1440, 900], ["dark", 960, 540], ["light", 1000, 460], ["dark", 690, 900], ["light", 390, 844], ["dark", 320, 180]]) {
-    const large = width > 800 && height > 420, where = `${theme} ${width}x${height}: `
+  for (const [theme, width, height] of [["light", 1440, 900], ["dark", 1000, 640], ["light", 1440, 639], ["dark", 690, 900], ["light", 390, 844], ["dark", 320, 180]]) {
+    const large = width > 800 && height >= 640, where = `${theme} ${width}x${height}: `
     const expected = large ? `card.width === Math.min(1040, innerWidth - 48) && card.height <= innerHeight * .85 + 1` : "card.width === innerWidth && card.height === innerHeight"
     await scheme(theme)
     await resize(width, height)
@@ -86,6 +86,9 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
         await press('[...document.querySelectorAll(".modal-card nav button")].at(-1)')
         await wait(`document.querySelector(".modal-card nav [aria-current=step]").innerText.startsWith("${steps}")`)
         assert.ok(await evaluate(seen), where + "the chosen step stays visible in the list")
+        assert.ok(await evaluate(`(() => { const area = document.querySelector(".modal-content").getBoundingClientRect(), list = document.querySelector(".modal-card nav").getBoundingClientRect()
+          const title = [...document.querySelectorAll(".modal-content h4")].find(e => e.getClientRects().length).getBoundingClientRect()
+          return title.top >= area.top && title.bottom <= area.bottom && list.top >= area.top && list.bottom <= area.bottom })()`), where + "the list fits and the chosen step is in view")
         await press('document.querySelectorAll(".modal-card nav button")[1]')
         await wait('document.querySelector(".modal-card nav [aria-current=step]").innerText.startsWith("2")')
         assert.ok(await evaluate('document.activeElement.getAttribute("aria-current") === "step"'), where + "the list keeps the focus")
@@ -99,7 +102,10 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
       await wait('document.querySelector(".modal-content [role=status]").innerText.includes("needed")')
       assert.ok(await box(expected), where + app + " check fits")
       assert.equal(await evaluate('document.querySelector(".modal-content section h4").innerText'), "Needs a change")
-      if (app === "MSP") await tabThrough(where + "check, ")
+      if (app === "MSP") {
+        if (height > 500) await evaluate('document.querySelector(".modal-content textarea").style.height = "300px"')
+        await tabThrough(where + "check, ")
+      }
       await press("", "Escape")
       await wait('!document.querySelector(".modal-card")')
       assert.ok(await evaluate(`document.activeElement === ${open}`), where + "focus returns to the button")
