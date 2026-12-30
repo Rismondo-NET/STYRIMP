@@ -7,10 +7,14 @@ const snapshots = ["2026-12-22", "2026-11-30"].map((day, i) => ({
 }))
 
 export function syncDemo(state?: string): SyncStatus {
-  const failed = state === "permission" || state === "stale"
+  const failed = state === "permission" || state === "stale" || state === "invalid"
   return {
     enabled: state !== "off", state: failed ? "failed" : state === "off" || state === "running" ? state : "ok",
     stale: failed, problem: failed ? state : null,
+    failedPeriods: state === "invalid" ? [
+      { period: "current", problem: "invalid", stage: "manifest", reason: "manifest-format", message: "The export uses a file format that STYRIMP does not support.", nextAttemptAt: "2026-12-26T07:08:00Z" },
+      { period: "last", problem: "invalid", stage: "rows", reason: "row-EntitlementId", message: "A usage line has a missing or unusable EntitlementId value.", nextAttemptAt: "2026-12-26T07:08:00Z" },
+    ] : [],
     message: failed ? state === "permission" ? "Microsoft refused access to partner billing." : "Microsoft billing is temporarily unavailable." : null,
     lastSuccessAt: snapshots[0].syncedAt, lastAttemptAt: failed ? "2026-12-26T03:08:00Z" : snapshots[0].syncedAt,
     nextAttemptAt: state === "off" ? null : failed ? "2026-12-27T03:00:00Z" : "2026-12-24T03:00:00Z",

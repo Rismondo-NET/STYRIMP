@@ -1517,7 +1517,7 @@ updater, audit or database. No raw provider or host error is exposed.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `months` |
+| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `failedPeriods`, `months` |
 | PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
 | POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
@@ -1527,6 +1527,12 @@ License billing (`costs`) and Azure billing (`azure-costs`) are independent. Exi
 start with Azure billing off, including customers with both `azure` and `costs`. The Azure
 subscription inventory permission is independent of both reports. Partner reports ignore
 the portal switches and include `portalVisible` after applying the customer’s own choices.
+
+`failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
+`problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. The same fixed codes
+appear in the log and the failure event. Provider answers, addresses and identifiers never do.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
 (distinct count) and `keptEarlierData`. Times are nullable UTC timestamps. Only administrators

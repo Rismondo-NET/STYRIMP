@@ -49,7 +49,7 @@ Use only the permission named above for this feature.
 
 The worker checks for due work every five minutes. After both periods answer, the next
 daily check is at 03:00 UTC. Microsoft prepares the current and preceding months separately.
-One can update while the other fails. Turning sync off stops new requests and keeps the
+One can update while the other fails. The page names the period, the step and the reason. Turning sync off stops new requests and keeps the
 stored estimates. It leaves Entra consent in place.
 
 | Status or symptom | What to do |
@@ -63,7 +63,10 @@ stored estimates. It leaves Entra consent in place.
 | Not eligible or request not accepted | Check the partner billing currency. Confirm partner type, usage billing and public cloud with the CSP administrator. Consent alone cannot make an account eligible. |
 | No data | Check the partner currency and whether usage exists. A period with no available data can be a successful response. Check again after the next update. |
 | Throttled or temporarily unavailable | Wait for the next attempt. The worker backs off and respects Microsoft's retry interval. |
-| Damaged or incomplete data | The affected snapshot stays in place. Retry later and contact support if it recurs. |
+| File list | Microsoft finished the export, but its description could not be used: wrong tenant, unknown file format, wrong file count or no Microsoft storage address. Check the partner tenant in Settings. Report the shown reason if it recurs. |
+| Download or File check | A usage file arrived incomplete or damaged. The next attempt requests a new export. Allow the storage addresses in [outgoing connections](INSTALL.md). |
+| Usage lines | One line has a missing or unusable value. The whole period is refused so that no amount is lost silently. Report the shown field name. |
+| Saving | Check the free disk space and the database. |
 | Kept earlier data | The replacement was empty, ended earlier or contained fewer lines for the preceding month. Review the date before using the estimate. |
 | Out of date | Check for a failed or disabled sync. A report warns after 48 hours without a complete successful sync or when the earlier snapshot was kept. |
 
