@@ -13,7 +13,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     me={{ displayName: "Partner administrator", roles: ["Partner.Admin"] }}>
     <GeneralSettings preview initial={{
       values: { customerHostname: "customers.example.test", externalHostname: "access.example.test", deviceChanges: false, backgroundJobs: true },
-      dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.2.0", consoleAddress: "https://console.example.test",
+      dnsNames: ["console.example.test", "access.example.test", "customers.example.test"], version: "0.4.19", consoleAddress: "https://console.example.test",
       revision: "preview", lastResult: null, pending: false, recovering: false,
     }} />
   </PortalShell>

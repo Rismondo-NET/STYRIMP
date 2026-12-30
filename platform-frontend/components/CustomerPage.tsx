@@ -245,7 +245,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         </Panel>}
       </div>
       <div className="customer-column">
-        <Panel title="Ordering and prices">
+        <Panel id="prices" title="Ordering and prices">
           <label className="customer-field"><span className="field-label">License requests</span>
             <select className="ui-input" value={customer.licensesCommerceMode} disabled={busy}
               onChange={(event) => void change(`${base}/licenses`, "PATCH", { commerceMode: event.target.value }, "License requests saved.")}>

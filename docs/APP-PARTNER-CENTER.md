@@ -25,6 +25,8 @@ Check the account type first. Without it nothing below works.
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). The sheet lists this app without a redirect URI. Create it in Partner Center.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
@@ -63,9 +65,9 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
 
 5. **Optional: Azure costs.** Decide this first: `PartnerBilling.Read.All` lets the app read billing data of the **whole partner account**, including customers that are not in STYRIMP. Every integration that uses this app gets the same access. With a shared app, its owners must agree.
 
-   In the same app open **API permissions > Add a permission > Microsoft Graph > Application permissions**. Select `PartnerBilling.Read.All` and choose **Add permissions**. Then a Privileged Role Administrator or Global Administrator chooses **Grant admin consent for <directory name>** and confirms with **Yes**.
+   In the same app open **API permissions > Add a permission > Microsoft Graph > Application permissions**. Select `PartnerBilling.Read.All` and choose **Add permissions**. Then a Privileged Role Administrator or Global Administrator chooses **Grant admin consent for \<directory name>** and confirms with **Yes**.
 
-   You see `PartnerBilling.Read.All` with **Type** Application and "Granted for <directory name>". Then follow [Azure costs](AZURE-COSTS.md) to turn on the sync.
+   You see `PartnerBilling.Read.All` with **Type** Application and "Granted for \<directory name>". Then follow [Azure costs](AZURE-COSTS.md) to turn on the sync.
 
 ## Permissions
 
@@ -88,11 +90,11 @@ Where each part belongs:
 
 | Question | Value |
 | --- | --- |
-| STYRIMP - Partner Center tenant ID | **Directory (tenant) ID** from step 4. The installer proposes the tenant of STYRIMP - MSP. Keep it |
 | STYRIMP - Partner Center client ID | The **App ID** from step 2. It equals **Application (client) ID** in Entra |
 | STYRIMP - Partner Center secret | The **Key** from step 2 |
 | STYRIMP - Partner Center expiry | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
-| Device changes (under **Advanced settings**) | `false`. Turn them on later in **Settings > General**, only when STYRIMP may change real devices |
+
+Setup uses the tenant of STYRIMP - MSP and leaves device changes off. Both are listed in the summary. Turn device changes on later in **Settings > General**, only when STYRIMP may change real devices.
 
 **Later.** Open **Settings > App registrations > STYRIMP - Partner Center**.
 
@@ -116,6 +118,7 @@ Use a distinct client ID for each app. To change this one later, [replace the ap
 | "Partner Center rejected STYRIMP - Partner Center" when you add a customer | The key is wrong or expired, the app is not in **App management**, or Partner Center refuses app-only access for this call | Check client ID and tenant ID against Entra. Choose **Check secret**. Create a new key and [replace it](#rotate-the-secret-without-downtime) |
 | "Partner Center has no customer with this tenant ID" | The ID is not a customer of your account, or has no reseller relationship | Check the ID: [Find a customer's tenant ID](GETTING-STARTED.md#find-a-customers-tenant-id) |
 | "Partner Center could not confirm this tenant right now" | Partner Center was busy or unreachable | Try again in a few minutes |
+| "Partner Center is busy. Try again in about 2 minutes." | Partner Center asked STYRIMP to pause. A page waits at most 10 seconds and sends nothing more before the time shown | Wait for the time shown. The button to try again stays locked until then. Automatic syncs and device operations wait as before |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The value is not the key of this app | Copy the key again, or create a new one with **Add key** |
 | STYRIMP says "This client secret has expired in Entra" | The key ran out | Create a new key and replace it |
 | STYRIMP says "Application … was not found in tenant …" | Wrong client ID or tenant ID on the server | Compare with **Overview** in Entra |

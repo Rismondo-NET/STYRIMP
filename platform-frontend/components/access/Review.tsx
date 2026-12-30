@@ -79,7 +79,7 @@ export default function Review({ footer, person, request, settings, refresh, bus
       reset()
       await refresh(current)
       const now = `${current.status} · ${roleLabel(current)}`
-      setNotice(result.ok ? `Decision saved. Current access: ${now}.`
+      setNotice(result.ok ? `Decision saved. Current access: ${now}.${change === "approve" ? " STYRIMP does not email the person. Ask them to choose Check again or sign in again." : ""}`
         : current.revision !== person.revision
           ? `Another decision changed this request from ${person.status} · ${roleLabel(person)} to ${now}. Review it before trying again.`
           : (await result.json().catch(() => null))?.message ?? `This action is unavailable. Current access: ${now}. Check the customer status, guest and request limits.`)

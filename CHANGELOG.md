@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **First installation.** Run `sudo ./deploy/install.sh --prepare` to check the VM and print the exact Web addresses for app registration. Setup then asks only for the address, the certificate and the two apps, and fills in the usual defaults. If it is interrupted, run it again to keep your non-secret answers or start over.
 - **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
 - **Billed cost per customer.** **Billing > Microsoft invoices > Billed cost** compares what Microsoft billed you for one customer in two months, per product and SKU: amount, quantity and difference, with a total per currency. It uses only imported, verified invoice lines. A month without a verified invoice says No data instead of zero, currencies are never added, and yearly or three-year charges billed up front are kept apart from monthly charges. Partner administrators only.
 - **Replace an app registration.** In Settings > App registrations, partner administrators can check a new Partner Center or Customer Portal app, review who and what will be affected, then switch without restarting. Keep the previous pair for recovery until access is verified. **Replace secret** keeps the current client ID.
@@ -15,10 +16,14 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
+- **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
 
 ### Changed
 
 - **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
+- **First sign-in and first approval say what to do next.** The page for a staff account without a role names the Entra steps for the first administrator. A person waiting for approval sees their account and organisation, and is told that STYRIMP sends no email about the decision. Approving a request reminds you to tell the person. An empty request list says when it stays empty because no customer has sign-in on.
+- **The setup list uses the names of the pages.** The price step reads **Upload price list**, offers **Set markup**, and says that customers see prices after both. The notice for a shop without markup links to the default markup under Settings and no longer points to Billing.
+- **Enter no longer discards your setup answers.** At the last question of the guided setup, Enter asks again, and only `cancel` ends it. Declining Docker returns to the summary. The README leads from the check to the first sign-in.
 - **Azure usage and Microsoft invoices from newer storage addresses.** STYRIMP now also accepts the Data Lake and DNS zone addresses that Microsoft documents for its storage. Every other address is still refused. A refusal now tells a wrong host, a malformed address and a missing access key apart, without showing the address: for Azure usage in the support line, for Microsoft invoices in the detail of the audit record in the database.
 
 ### Prepare for the next update
