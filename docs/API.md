@@ -2367,7 +2367,9 @@ Each customer has `id`, `name`, `markupMissing` (after inheritance), nullable
 `subscriptionsReadAt` and `lastSyncStatus`, `inventoryStale`, `unpriced`,
 `incomplete` and `totals`. The time since the last successful read is the
 difference between `asOf` and `subscriptionsReadAt`. A missing read, a failed
-latest sync or a read older than 48 hours sets `inventoryStale`. The customer
+latest sync or a read older than 48 hours or in the future sets
+`inventoryStale`. An active customer without the `licenses` module is listed
+only while stored active subscriptions remain. The customer
 is incomplete if the inventory is stale or any stored subscription lacks a
 selling price. The whole report is incomplete if any customer is incomplete.
 An empty totals array means no active licenses in storage. Check the read

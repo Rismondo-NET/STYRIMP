@@ -17,9 +17,13 @@ export function salesPeriod(t: SalesTotal) {
   return `${cycle(t.billingCycle)} · ${t.currency}`
 }
 
+// A missing price affects its own cycle. An outdated inventory can hide subscriptions in every cycle.
+export const incompleteTotal = (total: SalesTotal, inventoryStale: boolean) => total.unpriced > 0 || inventoryStale
+
 export function inventoryAge(asOf: string, customer: SalesCustomer) {
   const failed = customer.lastSyncStatus === "failed" || customer.lastSyncStatus === "error"
   const minutes = customer.subscriptionsReadAt ? Math.floor((Date.parse(asOf) - Date.parse(customer.subscriptionsReadAt)) / 60000) : null
+  if (minutes !== null && minutes < 0) return "Out of date"
   const age = minutes === null ? "Never synced" : minutes < 1 ? "Just now" : minutes < 60 ? `${minutes} min ago`
     : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / 1440)} d ago`
   return failed ? `${age} · Sync failed` : minutes !== null && customer.inventoryStale ? `${age} · Out of date` : age
@@ -29,9 +33,9 @@ export function inventoryAge(asOf: string, customer: SalesCustomer) {
 export function salesRows(report: RecurringSales): SalesRow[] {
   return report.customers.flatMap(customer => {
     const inventory = inventoryAge(report.asOf, customer)
-    const state = customer.incomplete ? "Incomplete" : customer.totals.length ? "Priced" : "No subscriptions"
     return (customer.totals.length ? customer.totals : [null]).map(total => ({
-      id: JSON.stringify([customer.id, total?.currency, total?.billingCycle]), customer, total, inventory, state,
+      id: JSON.stringify([customer.id, total?.currency, total?.billingCycle]), customer, total, inventory,
+      state: !total ? customer.incomplete ? "Incomplete" : "No subscriptions" : incompleteTotal(total, customer.inventoryStale) ? "Incomplete" : "Priced",
       period: total ? salesPeriod(total) : customer.subscriptionsReadAt ? "No active subscriptions" : "Inventory unavailable",
     }))
   })

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { count, date, estimateStatus } from "@/lib/billing"
 import { statusCategories } from "@/lib/inventory-table"
 import {
-  amount, missing, rate, salesCsv, salesFields, salesPeriod, salesRows,
+  amount, incompleteTotal, missing, rate, salesCsv, salesFields, salesPeriod, salesRows,
   type RecurringSales, type SalesRow, type SalesTotal,
 } from "@/lib/recurring-sales"
 import { BillingTabs } from "./AzureUsage"
@@ -22,13 +22,13 @@ function download(rows: SalesRow[], keys: string[], asOf: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-function summary(total: SalesTotal) {
+function summary(total: SalesTotal, stale: boolean) {
   return <div key={salesPeriod(total)} className="billing-totals">
     <strong>{salesPeriod(total)}</strong>
     <span>Selling price <strong>{amount(total, "sellingPrice")}</strong></span>
     <span>Partner cost <strong>{amount(total, "partnerCost")}</strong></span>
     <span>Margin <strong>{amount(total, "margin")}{total.marginPercent !== null && ` · ${rate(total)}`}</strong></span>
-    <span>{count(total.subscriptions - total.unpriced)} of {count(total.subscriptions)} priced{total.unpriced > 0 && " · Incomplete"}</span>
+    <span>{count(total.subscriptions - total.unpriced)} of {count(total.subscriptions)} stored subscriptions priced{incompleteTotal(total, stale) && " · Incomplete"}</span>
   </div>
 }
 
@@ -61,14 +61,14 @@ function SalesInventory({ report }: { report: RecurringSales }) {
     storageKey={`styrimp:inventory:recurring-sales:${user}`} selectable={false}
     columns={columns} rows={filter.rows} defaults={{ keys: ["name", "sellingPrice", "partnerCost", "margin", "marginPercent", "unpriced", "inventory"], widths: {}, height: 56 }}
     identity={r => ({ icon: <Building2 size={20} aria-hidden="true" />, secondary: <>
-      {r.period}{r.customer.incomplete && " · Incomplete"}{r.customer.markupMissing && " · Markup missing"}
+      {r.period}{r.state === "Incomplete" && " · Incomplete"}{r.customer.markupMissing && " · Markup missing"}
     </> })}
     category={{ ...filter, label: "Customer estimate", change: setView }}
     filters={report.totals.length ? [{ label: "Billing cycle", value: period, change: setPeriod,
       options: { "": "All cycles", ...Object.fromEntries(report.totals.map(t => [salesPeriod(t), salesPeriod(t)])) } }] : []}
     search={search} placeholder="Search estimates" onSearch={setSearch} clear={() => { setSearch(""); setView(""); setPeriod("") }}
     empty={<p className="empty-panel">No matching estimates. Try another search or clear the filters.</p>}
-    localExport={(matches, keys) => <div className="billing-heading">
+    localExport={(matches, keys) => <div className="billing-heading billing-list-heading">
       <h2>Customer estimates</h2>
       <Button variant="outline" disabled={!matches.length} onClick={() => download(matches, keys, report.asOf)}>Export CSV · {count(matches.length)} matching {matches.length === 1 ? "row" : "rows"}</Button>
     </div>}
@@ -96,9 +96,9 @@ export default function RecurringSalesPage({ report }: { report: RecurringSales 
     <h1 className="page-heading">Billing</h1>
     <BillingTabs tab="recurring-sales" />
     {!report ? <div role="alert" className="empty-panel">Recurring sales could not be loaded. Reload the page to try again.</div>
-      : !report.customers.length ? <div className="empty-panel">No active customers. Add a customer and sync licenses to see estimates.</div> : <>
+      : !report.customers.length ? <div className="empty-panel">No active customers with licenses. Turn on Licenses for a customer and sync to see estimates.</div> : <>
         <div className="billing-heading">
-          <h2>All active customers · {count(report.customers.length)}</h2>
+          <h2>Active customers with licenses · {count(report.customers.length)}</h2>
           <p>Calculated {date(report.asOf, true)} Vienna time</p>
         </div>
         <p>Estimate at current list prices. Running terms keep their original price. Excludes VAT, Azure usage and actual invoices.</p>
@@ -108,8 +108,8 @@ export default function RecurringSalesPage({ report }: { report: RecurringSales 
           Open a customer to check the details.
         </p>}
         {report.totals.length ? <>
-          <p className="billing-note">Totals cover all customers, regardless of filters. Only subscriptions with both prices count. Margin % is margin divided by selling price.</p>
-          {report.totals.map(summary)}
+          <p className="billing-note">Totals cover all these customers, regardless of filters. Only subscriptions with both prices count. Margin % is margin divided by selling price.</p>
+          {report.totals.map(total => summary(total, stale > 0))}
         </> : <p>No active subscriptions in the stored inventory. Sync licenses to check for changes.</p>}
         <SalesInventory report={report} />
       </>}

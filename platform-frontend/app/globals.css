@@ -1692,6 +1692,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .billing-page small { display: block; }
 .billing-heading, .billing-row, .billing-totals { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .billing-heading { justify-content: space-between; }
+.billing-list-heading { margin-bottom: var(--space-3); }
 .billing-row { align-items: end; padding: 0; margin: 0; border: 0; min-width: 0; }
 .billing-row > span, .billing-row > a, .billing-row > strong { padding-bottom: 8px; }
 .billing-row > a.summary-link { align-items: end; }
@@ -1708,6 +1709,7 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 .billing-page .ui-table td:last-child { min-width: 128px; }
 .billing-totals, .billing-form { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .billing-totals strong { font-variant-numeric: tabular-nums; font-size: var(--font-size-heading-card); margin-left: 6px; }
+.billing-totals > strong:first-child { margin-left: 0; }
 .billing-form { display: grid; gap: var(--space-3); min-width: 0; }
 .billing-page .ui-table tbody + tbody { border-top: 1px solid var(--table-row-border); }
 @media (max-width: 1150px) {

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
+using Platform.Core.Modules.Customers;
 
 namespace Platform.API.Services.Billing;
 
@@ -44,7 +45,9 @@ internal sealed partial class EstimateService
         var day = DateOnly.FromDateTime(now.UtcDateTime);
         await using var snapshot = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
         var settings = await db.BillingSettings.AsNoTracking().SingleAsync(token);
-        var customers = await db.Customers.AsNoTracking().Where(c => c.Status == "active").OrderBy(c => c.Name).ThenBy(c => c.Id)
+        // A customer without Licenses and without stored subscriptions is not billed here. It must not keep the report incomplete.
+        var customers = await db.Customers.AsNoTracking().Where(c => c.Status == "active" &&
+                (c.AllowedModules.Contains("licenses") || ActiveSubscriptions().Any(s => s.CustomerId == c.Id))).OrderBy(c => c.Name).ThenBy(c => c.Id)
             .Select(c => new { c.Id, c.Name, Market = c.BillingMarket ?? settings.Market,
                 Markup = c.BillingMarkupPercent ?? settings.MarkupPercent, c.LicensesLastSyncSuccessAt, c.LicensesLastSyncStatus })
             .ToListAsync(token);
@@ -74,7 +77,7 @@ internal sealed partial class EstimateService
                 EstimateLine(pair.Sub, pair.Key, book, customer.Markup, settings.Currency, now)).ToArray();
             all.AddRange(lines);
             var read = customer.LicensesLastSyncSuccessAt;
-            var stale = read == null || read < now.AddHours(-48) || customer.LicensesLastSyncStatus is "failed" or "error";
+            var stale = !RenewalWorkflow.Fresh(read, now) || customer.LicensesLastSyncStatus is "failed" or "error";
             return new SalesCustomer(customer.Id, customer.Name, customer.Markup == null, read, customer.LicensesLastSyncStatus,
                 stale, SalesTotal.Group(lines));
         }).ToArray();

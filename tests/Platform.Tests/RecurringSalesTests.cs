@@ -62,6 +62,8 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
         });
         var third = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = read.AddDays(-3));
         var never = await host.AddCustomerAsync();
+        var future = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = DateTimeOffset.UtcNow.AddHours(3));
+        var devicesOnly = await host.AddCustomerAsync(configure: c => c.AllowedModules = ["autopilot"]);
         var suspended = await host.AddCustomerAsync(configure: c => c.Status = "suspended");
         await BillingDatabaseTests.Import(admin, BillingTests.Header + BillingTests.Row +
             BillingTests.Row.Replace("Monthly", "Annual") + BillingTests.Row.Replace("EUR,120.06", "GBP,999"));
@@ -83,9 +85,11 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
         var report = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<RecurringSales>(Token))!;
         Assert.True(report.Incomplete);
         Assert.Equal(2, report.Unpriced);
-        Assert.Equal(4, report.Customers.Length);
+        Assert.Equal(5, report.Customers.Length);
         SalesCustomer Customer(SignedInCustomer owner) => report.Customers.Single(c => c.Id == owner.Customer.Id);
         Assert.DoesNotContain(report.Customers, c => c.Id == suspended.Customer.Id);
+        Assert.DoesNotContain(report.Customers, c => c.Id == devicesOnly.Customer.Id);
+        Assert.True(Customer(future).InventoryStale);
         Assert.True(Customer(first).Incomplete);
         Assert.False(Customer(first).InventoryStale);
         Assert.False(Customer(first).MarkupMissing);
@@ -126,7 +130,7 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
             {
                 var id = Guid.NewGuid();
                 db.Customers.Add(new Customer { Id = id, Name = $"Example {index}", TenantId = Guid.NewGuid().ToString(),
-                    PartnerCenterId = Guid.NewGuid().ToString(), LicensesLastSyncSuccessAt = read });
+                    PartnerCenterId = Guid.NewGuid().ToString(), LicensesLastSyncSuccessAt = read, AllowedModules = ["licenses"] });
                 for (var n = 0; n < subscriptionsEach; n++)
                     db.LicenseSubscriptions.Add(new LicenseSubscription { Id = Guid.NewGuid(), CustomerId = id,
                         PartnerCenterSubscriptionId = Guid.NewGuid().ToString(), Quantity = 1, Status = "active",
@@ -139,7 +143,7 @@ public sealed class RecurringSalesTests(DatabaseFactory host) : IClassFixture<Da
             .UseNpgsql(connection).AddInterceptors(reads).Options);
         var report = await new EstimateService(db).RecurringSalesAsync(Token);
         Assert.InRange(reads.Count, 1, 4);
-        Assert.Equal(customerCount + 4, report.Customers.Length);
+        Assert.Equal(customerCount + 5, report.Customers.Length);
         var monthly = report.Totals.Single(t => t.BillingCycle == "MONTHLY");
         Assert.Equal(customerCount * subscriptionsEach + 2, monthly.Subscriptions);
         Assert.Equal(0, monthly.Unpriced);
