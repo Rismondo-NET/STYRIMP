@@ -1,4 +1,5 @@
 using Hangfire.Server;
+using Platform.Core.Services;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Infrastructure;
 using Platform.Devices.Modules.Autopilot;
@@ -51,6 +52,12 @@ internal sealed class UpdateGuard(UpdateExchange exchange, GeneralSettingsExchan
             return;
         }
         using (lease) await next(context);
+    }
+
+    internal static bool MspBusy(IServiceProvider services)
+    {
+        try { return services.GetRequiredService<EncryptedClientSecretStore>().Msp().ConfirmBy.HasValue; }
+        catch (ClientSecretException) { return true; }
     }
 
     // Called at confirmation and again from the host, with new work blocked,

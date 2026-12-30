@@ -140,6 +140,8 @@ var clientId = azureAdSection["ClientId"] ?? throw new InvalidOperationException
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApi(azureAdSection);
 
+builder.Services.AddMspAuthentication(clientId);
+if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<MspSwitchWatch>();
 builder.Services.AddCustomerAuthentication(tenantId);
 builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
 builder.Services.AddAuthorization();
@@ -232,7 +234,7 @@ var app = builder.Build();
 if (args.Contains("--update-ready", StringComparer.Ordinal))
 {
     using var scope = app.Services.CreateScope();
-    Environment.ExitCode = await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
+    Environment.ExitCode = UpdateGuard.MspBusy(scope.ServiceProvider) || await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
         scope.ServiceProvider.GetRequiredService<DeviceOperationReader>(), CancellationToken.None) ? 1 : 0;
     if (Environment.ExitCode == 0 && builder.Configuration["STYRIMP_VERSION"] == "update-trial")
         await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access.MarkUpdateAsync();
@@ -257,8 +259,22 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
     var stagedRestore = args.Contains("--stage-restore") && Environment.GetEnvironmentVariable("STYRIMP_STAGED_RESTORE") == "1";
+    MspActivation active;
+    try
+    {
+        if (stagedRestore && Environment.GetEnvironmentVariable("STYRIMP_RESTORE_CREDENTIALS") == "1")
+            await migrationScope.ServiceProvider.GetRequiredService<ClientSecretRotationService>().RecoverMspAsync(CancellationToken.None, restored: true);
+        active = migrationScope.ServiceProvider.GetRequiredService<EncryptedClientSecretStore>().Msp();
+    }
+    catch (ClientSecretException)
+    {
+        Console.Error.WriteLine("Cannot read the MSP app. Restore credentials or use client-secrets.sh clear-app AZURE_AD_CLIENT_SECRET over SSH.");
+        Environment.ExitCode = 1;
+        return;
+    }
     if (!await StaffCutover.MigrateAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(),
-        clientId, tenantId, stagedRestore, builder.Configuration["STYRIMP_VERSION"]))
+        active.ClientId.ToString(), tenantId, stagedRestore, builder.Configuration["STYRIMP_VERSION"],
+        active.Generation == Guid.Empty ? null : active.Generation))
     {
         Console.Error.WriteLine(StaffCutover.Hold);
         Environment.ExitCode = 1;

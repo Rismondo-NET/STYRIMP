@@ -2,16 +2,14 @@ import { authDestination, staffLogin } from "./sign-in-return"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
-import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
+import { readMspApp, staffSessionKey, type StaffApp } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
-const clientId = process.env.AZURE_AD_CLIENT_ID ?? ""
 const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`
 const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`
-const apiScope = `api://${clientId}/access_as_user`
 const accessTokenRefreshBufferMs = 60_000
 
-if (!tenantId || !clientId) {
+if (!tenantId || !process.env.AZURE_AD_CLIENT_ID) {
   throw new Error("Missing Azure AD authentication environment variables.")
 }
 
@@ -74,12 +72,12 @@ function getAccessTokenExpiry(accessToken: string): number | undefined {
 // expired client secret, is temporary for the user and keeps the session.
 const rejectedRefresh = new Set<unknown>(["invalid_grant", "interaction_required", "login_required", "consent_required"])
 
-async function refreshAccessToken(token: any) {
+async function refreshAccessToken(token: any, app: StaffApp) {
   // Without a refresh token the user signs in again. Auth.js ends the session for null.
   if (!token.refreshToken) return null
 
   try {
-    const { value: clientSecret } = await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")
+    const { clientId, clientSecret } = app
     const response = await fetch(tokenEndpoint, {
       method: "POST",
       headers: {
@@ -90,7 +88,7 @@ async function refreshAccessToken(token: any) {
         client_secret: clientSecret,
         grant_type: "refresh_token",
         refresh_token: token.refreshToken,
-        scope: `openid profile email offline_access ${apiScope}`,
+        scope: `openid profile email offline_access api://${clientId}/access_as_user`,
       }),
     })
 
@@ -157,6 +155,8 @@ export async function safeAuth() {
       return null
     }
 
+    // A damaged staff store must leave the customer portal and sign-in page available.
+    try { await readMspApp() } catch { return null }
     throw error
   }
 }
@@ -170,7 +170,14 @@ const splitHost = (mode: string | null) => mode === "customer" || mode === "admi
 
 export const { handlers, auth, signIn, signOut } = NextAuth(async () => signInConfig(await portalMode()))
 
-const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
+const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => {
+  const app = await readMspApp()
+  return staffConfig(mode, app)
+}
+
+const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecret } = app): NextAuthConfig => ({
+  secret: staffSessionKey(app),
+  logger: { error() { console.warn("[auth] Staff authentication failed.") } },
   ...(splitHost(mode) && { cookies: customerCookies(true, "authjs") }),
   trustHost: true,
   providers: [
@@ -180,12 +187,12 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
       type: "oidc",
       issuer,
       clientId,
-      clientSecret: (await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")).value,
+      clientSecret,
       checks: ["pkce", "state", "nonce"],
       idToken: true,
       authorization: {
         params: {
-          scope: `openid profile email offline_access ${apiScope}`,
+          scope: `openid profile email offline_access api://${clientId}/access_as_user`,
           prompt: "select_account",
         },
       },
@@ -238,7 +245,7 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
       if (!token.accessToken || !staffRoles(token.accessToken)) return null
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
-        Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)
+        Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token, app)
       if (!current) return null
       const roles = staffRoles(current.accessToken)
       return roles ? { ...current, roles } : null

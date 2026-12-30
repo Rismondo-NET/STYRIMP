@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+  TrialSession: "Your session ended during the trial. Sign in and start the trial again. The active app has not changed.",
   Configuration: "Authentication is not configured correctly yet. Check the environment variables and try again.",
   AccessDenied: "Microsoft sign-in was denied. Please try again or contact support.",
   Verification: "The session could not be verified. Please sign in again.",

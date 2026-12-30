@@ -38,7 +38,7 @@ public static class ClientSecretRoutes
                 var access = context.Request.Query["access"] == "true"
                     ? await ReadAccess(context, cancellationToken)
                     : null;
-                return Results.Ok(MetadataResponse(metadata, configuration, access));
+                return Results.Ok(MetadataResponse(metadata, configuration, access, context));
             }
             catch (ClientSecretException exception)
             {
@@ -98,7 +98,7 @@ public static class ClientSecretRoutes
                 var actor = context.GetRequiredResolvedRequestContext();
                 var metadata = await service.ReplaceAsync(key, request.Value, request.ExpiresAt.Value,
                     request.ExpectedRevision.Value, actor.UserId, "console", null, cancellationToken, request.ClientId);
-                return Results.Ok(MetadataResponse(metadata, configuration));
+                return Results.Ok(MetadataResponse(metadata, configuration, context: context));
             }
             catch (JsonException)
             {
@@ -148,7 +148,7 @@ public static class ClientSecretRoutes
                     var metadata = action == "check"
                         ? await service.CheckAsync(key, revision, actor, token)
                         : await service.ChangeOverrideAsync(key, revision, actor, expiry, token);
-                    return Results.Ok(MetadataResponse(metadata, configuration));
+                    return Results.Ok(MetadataResponse(metadata, configuration, context: context));
                 }
                 catch (JsonException)
                 {
@@ -184,7 +184,7 @@ public static class ClientSecretRoutes
             confirmed, StaffMembershipProof.Current(confirmed), proof.Classify(context.User).ToString());
     }
 
-    internal static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new
+    internal static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null, HttpContext? context = null) => new
     {
         access,
         metadata.Revision,
@@ -200,7 +200,9 @@ public static class ClientSecretRoutes
                 credential.InstallationAvailable,
                 credential.Unreadable,
                 credential.ClientId,
-                credential.Replacement,
+                Replacement = credential.Replacement is { ProvenBy: { } actor } replacement &&
+                    (!Guid.TryParse(context?.GetRequiredResolvedRequestContext().EntraOid, out var current) || actor != current)
+                    ? replacement with { ProvenUntil = null } : credential.Replacement,
                 credential.Configured,
                 credential.Source,
                 credential.ExpiresAt,

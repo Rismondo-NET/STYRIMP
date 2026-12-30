@@ -15,6 +15,12 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
 {
     public async Task<AppImpact> ImpactAsync(string key, CancellationToken token)
     {
+        if (key == ClientSecretKeys.AzureAd)
+        {
+            var tenant = config["AzureAd:TenantId"]?.ToLowerInvariant();
+            // The staff table only records profile changes, not each sign-in.
+            return new(0, Staff: await db.Users.CountAsync(u => u.CustomerId == null && u.HomeTenantId.ToLower() == tenant, token));
+        }
         if (key == ClientSecretKeys.Customer)
             return new(await db.Customers.CountAsync(c => c.PortalSignInEnabled, token),
                 await (await SignInAccounts.ApprovedAsync(db, token)).CountAsync(token));

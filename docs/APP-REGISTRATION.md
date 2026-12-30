@@ -86,7 +86,7 @@ The card also shows the client ID with **Open in Entra**, where the secret comes
 
 ## Replace an app
 
-Use **Replace secret** for a new secret on the same app. To change the client ID of **STYRIMP - Partner Center** or **STYRIMP - Customer Portal**, use the following steps. STYRIMP - MSP supports secret changes only.
+Use **Replace secret** for a new secret on the same app. To change the client ID of **STYRIMP - Partner Center** or **STYRIMP - Customer Portal**, use the following steps. For **STYRIMP - MSP**, follow [Replace the staff app](APP-MSP.md#replace-the-staff-app). A trial sign-in is required before switching or going back.
 
 1. Register the new app in the same partner directory. Keep both apps and their secrets working. Each app must have a distinct client ID, including any prepared or previous app.
 2. On the existing card choose **Replace app**. Enter the new client ID, secret **Value** and expiry (DD.MM.YYYY). Choose **Check app**. STYRIMP saves a successful preparation encrypted. The current app stays in use.

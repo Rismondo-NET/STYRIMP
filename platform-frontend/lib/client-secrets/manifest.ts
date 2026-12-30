@@ -154,7 +154,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       "Missing or different scope ID, API or type. Choose this app’s delegated access_as_user.", permissions)
     if (access.some(item => item.resource === graph && item.id === userRead))
       note("User.Read", "STYRIMP does not use this permission. Check with other owners before removing it in API permissions.", "Hint")
-    note("Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin under Enterprise apps > Users and groups.")
+    note("Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin for your account and a role for each staff member under Enterprise apps > Users and groups.")
   }
   // Consent grants everything the app lists, for the customer app in every customer directory.
   const expected = (item: typeof access[number]) => item.resource === graph && (item.type === "Scope"

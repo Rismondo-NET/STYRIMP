@@ -1,4 +1,4 @@
-import { createDecipheriv } from "node:crypto"
+import { createDecipheriv, createHmac } from "node:crypto"
 import { open } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 
@@ -31,10 +31,10 @@ function decryptStore(raw, key, customer, environment) {
   const envelope = JSON.parse(raw)
   if (!isRecord(envelope) || envelope.version !== 1) throw new Error(STORAGE_ERROR)
   const decipher = createDecipheriv("aes-256-gcm", key, decodeBase64(envelope.nonce, 12))
-  decipher.setAAD(customer === "apps" ? Buffer.from("styrimp-app-replacements:v1") : customer ? Buffer.from("styrimp-customer-app:v1") : STORE_AAD)
+  decipher.setAAD(customer === "msp" ? Buffer.from("styrimp-msp-app:v1") : customer === "apps" ? Buffer.from("styrimp-app-replacements:v1") : customer ? Buffer.from("styrimp-customer-app:v1") : STORE_AAD)
   decipher.setAuthTag(decodeBase64(envelope.tag, 16))
   const payload = JSON.parse(Buffer.concat([decipher.update(decodeBase64(envelope.ciphertext)), decipher.final()]).toString("utf8"))
-  if (customer === "apps") return validateApps(payload, environment)
+  if (customer === "apps" || customer === "msp") return validateApps(payload, environment, customer === "msp")
   if (!isRecord(payload) || typeof payload.revision !== "string" || payload.revision === BOOTSTRAP_REVISION || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.revision) || !validTimestamp(payload.updatedAt) || !isRecord(payload.credentials)) {
     throw new Error(STORAGE_ERROR)
   }
@@ -58,15 +58,24 @@ function installationCustomerId(env) {
   return id
 }
 
-function validateApps(snapshot, env) {
+function validateApps(snapshot, env, msp) {
   if (!isRecord(snapshot) || !guid(snapshot.revision) || !isRecord(snapshot.apps)) throw new Error(STORAGE_ERROR)
-  const ids = new Set([env.AZURE_AD_CLIENT_ID?.trim().toLowerCase()])
+  if (msp && Object.keys(snapshot.apps).length !== 1) throw new Error(STORAGE_ERROR)
+  const ids = new Set([(msp ? env.PARTNER_CENTER_CLIENT_ID : env.AZURE_AD_CLIENT_ID)?.trim().toLowerCase()])
   for (const [name, app] of Object.entries(snapshot.apps)) {
-    if (![partnerKey, customerKey].includes(name) || !isRecord(app) ||
+    if ((msp ? name !== CLIENT_SECRET_KEYS[0] : ![partnerKey, customerKey].includes(name)) || !isRecord(app) ||
+        (app.confirmBy != null && (!msp || !app.previous || !validTimestamp(app.confirmBy) ||
+          Date.parse(app.confirmBy) !== Date.parse(app.activatedAt) + 1800000 || app.trial || app.proof)) ||
+        (app.trial && app.proof) ||
         (app.prepared != null) !== (app.preparedAt != null) || (app.prepared && !app.prepared.expiresAt) ||
         (app.previous && (!app.current || app.prepared)) || (app.current && !app.activatedAt) ||
         (app.preparedAt != null && !validTimestamp(app.preparedAt)) ||
         (app.activatedAt != null ? !validTimestamp(app.activatedAt) || !guid(app.generation) : app.generation !== BOOTSTRAP_REVISION))
+      throw new Error(STORAGE_ERROR)
+    const trial = app.trial ?? app.proof
+    if (trial != null && (!msp || !guid(trial.actor) || !validTimestamp(trial.at) ||
+      trial.target !== (app.prepared ? "prepared" : app.previous ? "previous" : null) ||
+      !decodeBase64(trial.binding, 32) || (app.trial ? !decodeBase64(trial.ticketHash, 32) : trial.ticketHash != null)))
       throw new Error(STORAGE_ERROR)
     const other = name === customerKey ? env.PARTNER_CENTER_CLIENT_ID : installationCustomerId(env)
     for (const pair of [app.current, app.prepared, app.previous]) {
@@ -81,9 +90,9 @@ function validateApps(snapshot, env) {
   return snapshot
 }
 
-// Resolve both fields from one snapshot. The fixed staff app stays available for recovery.
+// Resolve both fields from one snapshot. Each sign-in app has an independent file.
 async function resolve(name, env) {
-  const snapshot = name === CLIENT_SECRET_KEYS[0] ? null : await readStore(env, "apps")
+  const snapshot = await readStore(env, name === CLIENT_SECRET_KEYS[0] ? "msp" : "apps")
   const entry = snapshot?.apps[name]
   const generation = entry?.activatedAt ? entry.generation : undefined
   const customer = name === customerKey
@@ -95,7 +104,7 @@ async function resolve(name, env) {
   if (customer && clientId && [env.AZURE_AD_CLIENT_ID, env.PARTNER_CENTER_CLIENT_ID,
     ...["current", "prepared", "previous"].map(field => snapshot?.apps[partnerKey]?.[field]?.clientId)]
     .some(id => id && id.trim().toLowerCase() === clientId.trim().toLowerCase())) throw new Error(STORAGE_ERROR)
-  return { clientId, value: saved?.value ?? (customer ? clientId && env[name].trim() : env[name]), generation,
+  return { clientId, entry, value: saved?.value ?? (customer ? clientId && env[name].trim() : env[name]), generation,
     revision: entry?.current ? generation : original?.revision ?? BOOTSTRAP_REVISION }
 }
 
@@ -121,7 +130,7 @@ async function readStore(environment, customer) {
     try {
       const key = decodeBase64(encodedKey, 32)
       try {
-        file = await open(join(root, customer === "apps" ? "app-replacements.json" : customer ? "customer-app.json" : "client-secrets.json"), "r")
+        file = await open(join(root, customer === "msp" ? "msp-app.json" : customer === "apps" ? "app-replacements.json" : customer ? "customer-app.json" : "client-secrets.json"), "r")
       } catch (error) {
         if (error?.code !== "ENOENT") throw error
       }
@@ -138,4 +147,23 @@ async function readStore(environment, customer) {
     }
   }
   return payload
+}
+
+export async function readMspApp(environment = process.env) {
+  const { clientId, value, generation, entry } = await resolve(CLIENT_SECRET_KEYS[0], environment)
+  if (!clientId || !value) throw new Error(STORAGE_ERROR)
+  return { clientId, clientSecret: value, generation, activatedAt: entry?.activatedAt, confirmBy: entry?.confirmBy }
+}
+
+export function staffSessionKey(app, environment = process.env) {
+  const root = environment.AUTH_SECRET || environment.NEXTAUTH_SECRET
+  if (!root) throw new Error(STORAGE_ERROR)
+  return app.generation ? createHmac("sha256", root).update("msp-session:v1:" + app.clientId + ":" + app.generation).digest("base64url") : root
+}
+
+export async function readTrialPair(clientId, target, environment = process.env) {
+  const entry = (await readStore(environment, "msp"))?.apps[CLIENT_SECRET_KEYS[0]]
+  const pair = target === "prepared" ? entry?.prepared : target === "previous" ? entry?.previous : null
+  if (!pair || pair.clientId !== clientId || entry.trial?.target !== target || entry.confirmBy) throw new Error(STORAGE_ERROR)
+  return { clientId, clientSecret: pair.value }
 }

@@ -111,6 +111,9 @@ public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, 
 
 public sealed class ClientSecretOperation
 {
+    public string Completion { get; set; } = "success";
+    public Guid? ProvenApp { get; set; }
+    public Guid? ProvenTenant { get; set; }
     public Guid Revision { get; init; }
     public Guid PreviousRevision { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

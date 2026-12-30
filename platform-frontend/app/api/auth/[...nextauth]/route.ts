@@ -1,12 +1,16 @@
 import { withForwardedOrigin } from "@/lib/auth-origin"
 import { clearOtherSession } from "@/lib/customer-auth"
 import { NextRequest } from "next/server"
-import { handlers } from "@/lib/auth"
+import { trialCallback } from "@/lib/msp-trial"
+import { handlers, safeAuth } from "@/lib/auth"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: NextRequest) {
-  const response = await handlers.GET(withForwardedOrigin(request))
+  const forwarded = withForwardedOrigin(request)
+  const trial = await trialCallback(forwarded, safeAuth)
+  if (trial) return trial
+  const response = await handlers.GET(forwarded)
   return request.nextUrl.pathname === "/api/auth/callback/azure-ad"
     ? clearOtherSession(request, response, false) : response
 }

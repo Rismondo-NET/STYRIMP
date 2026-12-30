@@ -26,6 +26,14 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
     const path = new URL(String(input), "http://preview.invalid").pathname
     const base = "/api/v1/admin/client-secrets"
     if (path === base && (!init?.method || init.method === "GET")) return Response.json(status)
+    if (path === "/api/msp-app-trial" && init?.method === "POST") {
+      const app = status.credentials[0]
+      if (!app.replacement || JSON.parse(String(init.body)).expectedRevision !== app.revision)
+        return Response.json({ message: "Reload the app settings." }, { status: 409 })
+      app.replacement.provenUntil = new Date(Date.now() + 900000).toISOString()
+      app.revision += "-trial"
+      return Response.json({ settings: status })
+    }
     const [key, mode, step] = path.slice(base.length + 1).split("/")
     if (!path.startsWith(`${base}/`) || init?.method !== (mode ? "POST" : "PUT") || (mode && !["installation", "expiry", "check", "app"].includes(mode)) || !status.credentials.some(item => item.key === key)) return Response.json({ message: "No fixture is available for this preview action." }, { status: 404 })
     if (!status.rotationEnabled) return Response.json({ message: "Credential replacement is unavailable." }, { status: 503 })
@@ -44,6 +52,8 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
     if (mode === "app") {
       const now = new Date().toISOString()
       const replacement = current.replacement
+      if (key === "AZURE_AD_CLIENT_SECRET" && ["switch", "back"].includes(step) && !replacement?.provenUntil)
+        return Response.json({ message: "Run the trial sign-in first." }, { status: 409 })
       if (step === "prepare") {
         if (status.credentials.some(c => c.clientId === body.clientId || c.replacement?.preparedId === body.clientId))
           return Response.json({ message: "Use a different client ID for each app." }, { status: 400 })
@@ -52,7 +62,7 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
         previous.set(key, { ...current, replacement: null })
         Object.assign(current, { clientId: replacement?.preparedId, expiresAt: replacement?.preparedExpiry, changedAt: now,
           checkedAt: null, source: "override", installationAvailable: false, expired: false, expiresSoon: false,
-          replacement: { state: "active", previousId: current.clientId } })
+          replacement: { state: "active", previousId: current.clientId, previousExpiry: current.expiresAt } })
       } else if (step === "back") {
         Object.assign(current, previous.get(key), { changedAt: now, checkedAt: null })
         previous.delete(key)
@@ -61,7 +71,7 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
         previous.delete(key)
       }
       if (step !== "review") current.revision = (current.revision ?? status.revision) + "-next"
-      const impact = customer ? { customers: 8, approved: 24 } : { customers: 12, deviceOperations: state === "blocked" ? 1 : 0, unknownDeviceOperations: 2, costs: true, invoices: false }
+      const impact = key === "AZURE_AD_CLIENT_SECRET" ? { customers: 0, staff: 14 } : customer ? { customers: 8, approved: 24 } : { customers: 12, deviceOperations: state === "blocked" ? 1 : 0, unknownDeviceOperations: 2, costs: true, invoices: false }
       return Response.json({ settings: status, impact })
     }
     if (mode === "check") {

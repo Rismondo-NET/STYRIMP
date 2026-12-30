@@ -78,6 +78,9 @@ export async function proxyToPlatformApi(
   const session = await safeAuth()
   const bearerToken = session?.accessToken
   const pathname = (options?.path ?? path).split("?", 1)[0]
+  // Only the server-side trial callback may exchange tickets and proposed app tokens.
+  if (/^\/api\/v1\/admin\/client-secrets\/[^/]+\/app\/trial(?:-result)?\/?$/i.test(decodeURIComponent(pathname)))
+    return new NextResponse(null, { status: 404 })
   if (/^\/api\/v1\/customer-sign-in\/?$/i.test(pathname)) return new NextResponse(null, { status: 404 })
   if (session?.kind === "customer" && /^\/api\/(?:v1\/)?admin(?:\/|$)/i.test(pathname))
     return new NextResponse(null, { status: 403 })

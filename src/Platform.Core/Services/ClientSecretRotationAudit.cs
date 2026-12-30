@@ -12,11 +12,22 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
     {
         try
         {
+            var proof = phase == "success" && operation.ProvenApp.HasValue && operation.ProvenTenant.HasValue;
+            await using var tx = proof ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
+            if (proof)
+            {
+                var detail = new { clientId = operation.ProvenApp, tenantId = operation.ProvenTenant };
+                await auditService.WriteAsync(null, operation.UserId, "staff_membership.confirmed", "application",
+                    operation.Revision, "success", detail, cancellationToken);
+                await auditService.WriteAsync(null, operation.UserId, "staff_membership.cutover", "installation",
+                    operation.Revision, "success", detail, cancellationToken);
+            }
             await auditService.WriteAsync(null, operation.UserId, Prefix + phase, "client_secret",
-                operation.Revision, phase is "success" or "checked" or "reviewed" ? "success" : phase == "prepare" ? "prepared" : "failure",
+                operation.Revision, phase is "success" or "checked" or "reviewed" or "trial_started" or "trial_passed" or "confirmed" or "reverted_unconfirmed" ? "success" : phase == "prepare" ? "prepared" : "failure",
                 new
                 {
                     credential = operation.Key,
+                    clientId = operation.ProvenApp,
                     application = operation.Key switch
                     {
                         ClientSecretKeys.AzureAd => "STYRIMP - MSP",
@@ -32,6 +43,7 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
                     expiresAt = operation.ExpiresAt,
                     requestedAt = operation.RequestedAt
                 }, cancellationToken);
+            if (tx != null) await tx.CommitAsync(cancellationToken);
         }
         catch
         {

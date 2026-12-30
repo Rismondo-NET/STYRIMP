@@ -1213,9 +1213,13 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 ### Whole-app replacements
 
+For [staff sign-in](APP-MSP.md#replace-the-staff-app), STYRIMP uses a separate encrypted `msp-app.json` and pending journal in the same backed-up volume. A damaged MSP file blocks staff access. Customer sign-in remains independent. Restore checks the backup with the configured encryption key and reports the staff client ID. Restoring a backup taken before an administrator confirmed a switch returns to the previous pair. Updates wait for confirmation or automatic return.
+
+**Rolling back to 0.4.19** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
+
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
 
-Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. If only its pending journal is damaged, STYRIMP audits and discards the journal when it can read the saved file. An active replacement and its saved way back remain usable if the original file is damaged. Restore the original file before clearing a replacement. Staff sign-in remains available if its own credentials are readable.
+Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable shared replacement file disables Partner Center and Customer Portal. If only its pending journal is damaged, STYRIMP audits and discards the journal when it can read the saved file. An active replacement and its saved way back remain usable if the original file is damaged. Restore the original file before clearing a replacement. Staff sign-in remains available if its own credentials are readable.
 
 ### Recover over SSH when sign-in is unavailable
 
@@ -1232,7 +1236,7 @@ recovery reason. Replace `PARTNER_CENTER_CLIENT_SECRET` the same way.
 The API web server need not run; Docker, PostgreSQL and the encrypted volume must
 be available. Validation and auditing are required before activation.
 
-For whole-app recovery set `KEY=PARTNER_CENTER_CLIENT_SECRET` or `KEY=CUSTOMER_PORTAL_CLIENT_SECRET`. STYRIMP - MSP allows secret rotation only. Use `review` to see the impact, then `back` to check and restore the exact previous pair while it is still retained.
+For whole-app recovery set `KEY=AZURE_AD_CLIENT_SECRET`, `KEY=PARTNER_CENTER_CLIENT_SECRET` or `KEY=CUSTOMER_PORTAL_CLIENT_SECRET`. Use `review` to see the impact, then `back` to check and restore the exact previous pair while it is still retained.
 
 ```bash
 KEY=PARTNER_CENTER_CLIENT_SECRET
@@ -1243,7 +1247,19 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" back 
 
 If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation and, if the Customer Portal file is damaged, the comparison of app IDs. Running device operations block Partner Center `switch` and `back`. Unknown results do not block them. Keep the previous app until you have checked those devices in Partner Center. The recovery commands `force-back`, `clear-app` and `clear` report device counts and proceed even when work is running or counts are unavailable. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
 
-For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
+For MSP, a normal console switch returns automatically after 30 minutes without an administrator sign-in. If the current app has stopped working and you need a prepared app immediately, use the emergency command below. It checks the secret but **skips the trial and automatic return**. Keep SSH open and verify the app and assignments first. The ordinary SSH `switch` command refuses MSP.
+
+```bash
+KEY=AZURE_AD_CLIENT_SECRET
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare emergency staff app"
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" review "$KEY" --reason "Review staff recovery"
+REVISION='<revision from review>'
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" force-switch "$KEY" --revision "$REVISION" --reason "Recover staff sign-in"
+```
+
+If already prepared, start with `review`. Use the real expiry date. For a damaged MSP replacement file, restore a backup or use `clear-app AZURE_AD_CLIENT_SECRET` with a reason after verifying the original credentials. An SSH change of staff app ends staff sessions and requires a fresh administrator sign-in for the staff check. The recovery commands are audited. Verify sign-in before running `finish` with a fresh review revision.
+
+For a new Partner Center or Customer Portal app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 
 Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original app is missing or its file cannot be read, the command keeps the replacement and tells you to restore the original first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
 
@@ -1251,7 +1267,7 @@ Use `clear-app "$KEY"` to remove only that app's prepared, active or finished re
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"
 ```
 
-If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
+If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **Partner Center and Customer Portal** replacements and retain all original credentials, run the following command after verifying those credentials.
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear apps --reason "Restore both original registrations"
@@ -1264,7 +1280,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
+If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards all three whole-app replacements too. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \

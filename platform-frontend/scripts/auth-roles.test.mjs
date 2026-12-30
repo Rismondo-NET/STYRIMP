@@ -17,7 +17,7 @@ vm.runInNewContext(outputText, {
     if (name === "./sign-in-return") return returns
     if (name === "./customer-auth") return { customerCookies: () => ({}) }
     if (name === "next-auth") return { __esModule: true, default: factory => { configure = factory; return {} } }
-    if (name === "@/lib/client-secrets/store.mjs") return { readCurrentClientSecret: async () => ({ value: "placeholder" }) }
+    if (name === "@/lib/client-secrets/store.mjs") return { readMspApp: async () => ({ clientId: "test", clientSecret: "placeholder" }), staffSessionKey: () => "synthetic" }
     throw new Error(name)
   },
 })

@@ -85,6 +85,8 @@ public static class UpdateRoutes
                         return Error(409, "UPDATE_CHANGED", UpdateStatus.Explain("changed")!);
                     if ((action is "check" or "prepare" || source is { Token.Length: > 0 }) && status.RetryAt > DateTimeOffset.UtcNow)
                         return Error(429, "UPDATE_LIMITED", UpdateStatus.Explain("limited")!);
+                    if (action == "install" && UpdateGuard.MspBusy(context.RequestServices))
+                        return Error(409, "UPDATE_MSP_BUSY", "Confirm the new staff app or recover it over SSH before installing.");
                     if (action == "install" && await UpdateGuard.IsBusyAsync(db, operations, token))
                         return Error(409, "UPDATE_DEVICE_WORK", UpdateStatus.Explain("drain")!);
 

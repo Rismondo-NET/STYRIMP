@@ -2,6 +2,8 @@ export type ClientSecretKey = "AZURE_AD_CLIENT_SECRET" | "PARTNER_CENTER_CLIENT_
 
 export type AppImpact = {
   customers: number
+  staff?: number | null
+  recentSignIns?: number | null
   approved?: number | null
   deviceOperations?: number | null
   unknownDeviceOperations?: number | null
@@ -15,6 +17,10 @@ export type ClientSecretStatus = {
     originalUnreadable?: boolean
     preparedId?: string | null
     previousId?: string | null
+    previousExpiry?: string | null
+    confirmBy?: string | null
+    provenUntil?: string | null
+    trialError?: string | null
     preparedExpiry?: string | null
     preparedAt?: string | null
   } | null

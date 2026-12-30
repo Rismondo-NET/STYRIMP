@@ -4,14 +4,20 @@ public sealed partial class ClientSecretRotationService(
     EncryptedClientSecretStore store,
     IClientSecretValidator validator,
     IClientSecretRotationAudit audit,
-    IAppReplacementChecks? checks = null)
+    IAppReplacementChecks? checks = null,
+    TimeProvider? clock = null)
 {
+    private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
+
     public async Task<ClientSecretsMetadata> GetMetadataAsync(CancellationToken cancellationToken)
     {
         if (!store.Enabled) return Metadata();
         await using var lease = await store.AcquireLockAsync(cancellationToken);
-        try { await ReconcileAppsAsync(cancellationToken); }
-        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
+        foreach (var msp in new[] { false, true })
+        {
+            try { await ReconcileAppsAsync(cancellationToken, msp); }
+            catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
+        }
         foreach (var customer in new[] { false, true })
         {
             try { await ReconcileAsync(cancellationToken, customer); }
@@ -22,7 +28,10 @@ public sealed partial class ClientSecretRotationService(
 
     private ClientSecretsMetadata Metadata()
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = Now;
+        AppSnapshot? staffApp;
+        try { store.ReadAppPending(true); staffApp = store.ReadApps(true); }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { staffApp = null; }
         AppSnapshot? apps;
         try { store.ReadAppPending(); apps = store.ReadApps(); }
         catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { apps = null; }
@@ -41,7 +50,7 @@ public sealed partial class ClientSecretRotationService(
                 unreadable = true;
             }
             var result = store.Metadata(original, now, customer, unreadable);
-            return result with { Credentials = result.Credentials.Select(item => store.WithApp(item, original, apps, now)).ToArray() };
+            return result with { Credentials = result.Credentials.Select(item => store.WithApp(item, original, item.Key == ClientSecretKeys.AzureAd ? staffApp : apps, now)).ToArray() };
         }
         var staff = Snapshot(false);
         return staff with { Credentials = [.. staff.Credentials, .. Snapshot(true).Credentials] };
@@ -200,12 +209,14 @@ public sealed partial class ClientSecretRotationService(
         if (key is "all" or "apps")
         {
             await ClearAppsAsync(key, reason, cancellationToken);
+            if (key == "all") await ClearAppsAsync(ClientSecretKeys.AzureAd, reason, cancellationToken, resetAll: true);
             if (key == "apps") return Metadata();
         }
-        else if (key != ClientSecretKeys.AzureAd)
+        else
         {
-            await ReconcileAppsAsync(cancellationToken);
-            if (store.ReadApps().Apps.GetValueOrDefault(key) is { } entry && (entry.Current != null || entry.Prepared != null))
+            var msp = key == ClientSecretKeys.AzureAd;
+            await ReconcileAppsAsync(cancellationToken, msp);
+            if (store.ReadApps(msp).Apps.GetValueOrDefault(key) is { } entry && (entry.Current != null || entry.Prepared != null))
                 throw new ClientSecretException("APP_REPLACEMENT_EXISTS",
                     "This app has a replacement. Use clear-app for this key first to restore the original app.", 409);
         }
@@ -302,7 +313,7 @@ public sealed partial class ClientSecretRotationService(
         {
             store.FlushDirectory();
         }
-        var phase = prepared && published ? "success" : "interrupted";
+        var phase = prepared && published ? operation.Completion : "interrupted";
         if (!await audit.ExistsAsync(operation.Revision, phase, cancellationToken))
         {
             await WriteAuditAsync(operation, phase, cancellationToken);
@@ -373,12 +384,9 @@ public sealed partial class ClientSecretRotationService(
     private async Task<(AppSnapshot Apps, ClientSecretPayload Original, bool Unreadable)> ForEditAsync(
         string key, Guid expected, CancellationToken token, bool allowRemoval = false)
     {
-        AppSnapshot apps = new(Guid.Empty, new());
-        if (key != ClientSecretKeys.AzureAd)
-        {
-            await ReconcileAppsAsync(token);
-            apps = store.ReadApps();
-        }
+        var msp = key == ClientSecretKeys.AzureAd;
+        await ReconcileAppsAsync(token, msp);
+        var apps = store.ReadApps(msp);
         var customer = key == ClientSecretKeys.Customer;
         var unreadable = false;
         ClientSecretPayload original = new();

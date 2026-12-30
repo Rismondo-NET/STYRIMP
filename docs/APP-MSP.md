@@ -189,6 +189,19 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 
 Microsoft's wording and codes can change. Use them as a hint.
 
+## Replace the staff app
+
+Use **Replace secret** when only the secret changes. For a different client ID, keep the current app and its secret working and keep SSH access available.
+
+1. Set up a second single-tenant app in the same partner directory using the steps above. Check the Application ID URI, `access_as_user`, the `acct` access token claim, both staff roles, delegated permissions, admin consent and every staff Web redirect. In **Enterprise apps > Users and groups**, assign yourself Partner Admin and assign each staff member their role. STYRIMP cannot see assignments.
+2. In **Settings > App registrations > STYRIMP - MSP > Replace app**, enter the new client ID, secret **Value** and expiry date. Choose **Check app**. The current app stays active. Check the proposed manifest and review the impact. **Discard preparation** cancels the change.
+3. Choose **Start trial sign-in** and use your current member account. This verifies the current host only. Check the other redirects separately, including any external application proxy address. If Microsoft shows an error page, return to the console, correct the registration and start again. The trial creates no session.
+4. Open **Review replacement > Review impact**. The person who passed the trial has 15 minutes to choose **Switch app**. All staff sign in again. Customer sessions, API credentials and certificates stay in place.
+5. Sign in as a member with **Partner.Admin** by the time shown on the staff login page. Without that sign-in within 30 minutes, STYRIMP automatically returns to the previous app. Keep both apps valid during this interval.
+6. Verify staff access on each host. To go back later, choose **Manage replacement > Review impact**, run a trial with the previous app and choose **Restore previous app**. Otherwise choose **Finish replacement** to remove the saved previous pair. Retire the old secret and registration in Entra only when you no longer need them for rollback.
+
+If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Version 0.4.19 always uses the original staff app, even after Finish.
+
 ## Rotate the secret without downtime
 
 Do this before the expiry date. STYRIMP reminds partner administrators from 30 days before a known date.
@@ -246,8 +259,8 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
-| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
-| `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
+| `clear-app KEY` | Only the selected app replacement | Original app, including its saved override |
+| `clear apps` | Partner Center and Customer Portal replacements | Original apps, including saved overrides |
 | `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app. Also the accounting token, but only if it cannot be read | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
