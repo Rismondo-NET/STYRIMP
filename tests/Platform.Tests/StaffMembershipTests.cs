@@ -3,6 +3,8 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Services;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Services;
@@ -128,6 +130,25 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
 
         await db.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.Action == Action)
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-1)), Token));
+        // An old confirmation needs attention only while an update is ready.
+        var root = Directory.CreateTempSubdirectory("staff-update-");
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "status.json"), JsonSerializer.Serialize(new
+            {
+                state = "available", installedVersion = "1.0.0", release = new { version = "1.2.3", releaseId = 123, notes = "" }
+            }));
+            using var updating = app.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+                services.AddSingleton(new UpdateExchange(root.FullName, "1.0.0"))));
+            using var admin = updating.CreateClient();
+            admin.DefaultRequestHeaders.Authorization = member.DefaultRequestHeaders.Authorization;
+            Assert.DoesNotContain("staffCheckRequired", await admin.GetStringAsync(Attention, Token));
+            await db.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.Action == Action)
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-8)), Token));
+            Assert.Contains("staffCheckRequired", await admin.GetStringAsync(Attention, Token));
+            Assert.DoesNotContain("staffCheckRequired", await member.GetStringAsync(Attention, Token));
+        }
+        finally { root.Delete(true); }
         (await member.PostAsync(Login, null, Token)).EnsureSuccessStatusCode();
         Assert.Equal(2, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.Action == Action, Token)));
     }

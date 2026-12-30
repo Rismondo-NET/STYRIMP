@@ -1085,7 +1085,8 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
                 self.assertFalse((self.private / "operation").exists())
                 self.assertNotRegex(self.trace.read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
         # A development build of the cutover version is held too.
-        fixture.write_text(setup)
+        # So is an installation where nobody has signed in yet.
+        fixture.write_text(setup + "DELETE FROM pg_temp.users;\n")
         (self.source / "VERSION").write_text("0.4.20-dev.abc1234")
         result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True, env=environment, text=True, timeout=30)
         self.assertEqual(result.returncode, 42, result.stderr)

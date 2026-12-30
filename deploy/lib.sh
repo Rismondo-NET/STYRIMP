@@ -412,7 +412,7 @@ check_staff_cutover() {
   proof="$(staff_query <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
-SELECT NOT EXISTS (SELECT FROM users WHERE customer_id IS NULL) OR EXISTS (
+SELECT EXISTS (
   SELECT FROM audit_events WHERE result = 'success' AND action = 'staff_membership.confirmed'
     AND created_at BETWEEN now() - interval '7 days' AND now()
     AND lower(detail->>'clientId') = :'client'::uuid::text AND lower(detail->>'tenantId') = :'tenant'::uuid::text

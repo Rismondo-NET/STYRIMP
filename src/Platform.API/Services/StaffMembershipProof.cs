@@ -9,6 +9,8 @@ namespace Platform.API.Services;
 public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService audit, IConfiguration configuration,
     ILogger<StaffMembershipProof> logger)
 {
+    // The updater accepts a confirmation for this long.
+    public static readonly TimeSpan Validity = TimeSpan.FromDays(7);
     private const string Action = "staff_membership.confirmed";
     private readonly Guid clientId = Guid.TryParse(configuration["AzureAd:ClientId"], out var client) ? client : Guid.Empty;
     private readonly Guid tenantId = Guid.TryParse(configuration["AzureAd:TenantId"], out var tenant) ? tenant : Guid.Empty;
@@ -26,7 +28,8 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
             .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
     }
 
-    // Only after successful MSP provisioning. A session can revisit the sign-in completion page.
+    // Only after successful MSP provisioning. A session can revisit the sign-in completion page and renew
+    // its token first. That is sufficient: Entra issues it for this app with the current role and acct.
     public async Task TryRecordAsync(ClaimsPrincipal user, Guid userId, CancellationToken token)
     {
         try
@@ -48,7 +51,7 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72617485)", token);
             if ((await ConfirmedAtAsync(token))?.UtcDateTime.Date == DateTime.UtcNow.Date) return;
 
-            await audit.WriteAsync(null, userId, Action, "application", null, "success", new { clientId, tenantId }, token);
+            await audit.WriteAsync(null, userId, "staff_membership.confirmed", "application", null, "success", new { clientId, tenantId }, token);
             await transaction.CommitAsync(token);
         }
         catch
