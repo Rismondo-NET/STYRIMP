@@ -282,7 +282,7 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 - PUT requires the original GET result and the complete new selection, for example
   `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
   An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
-  `costs`, `azure-costs`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
+  `costs`, `azure-costs`, `invoices`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
   Under a row lock the API checks active status again (403 for suspension), then compares the
   original keys and switches with current settings. A difference returns 409 and changes nothing.
   Reload the page before editing again. Success returns the updated GET representation.
@@ -393,7 +393,10 @@ Customer route rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Optional `search` (literal name or tenant ID, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Each item also carries `tags`, the partner's own labels (alphabetical, up to 10). Optional `search` (literal name, tenant ID or tag, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `tags` (JSON array of 1 to 20 tags, a customer with any of them matches, up to 2,048 characters), `untagged` (`true` adds customers without tags; combined with `tags` it matches either), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/tags` | Exact `Partner.Admin`, no-store, no query string. Tags in use: `{ items: [{ name, customers }] }`, alphabetical, one spelling per tag. A tag leaves the list when no customer has it. |
+| PUT | `/api/v1/admin/customers/{customerId}/tags` | Exact `Partner.Admin`. Body `{ tags, original }`. `tags` is the complete new list, `original` the list the editor opened with (required, 400 when missing). Up to 10 tags of 1 to 32 characters each. Spaces are trimmed and collapsed, control, format and unassigned characters are refused, duplicates are removed without regard to case, and a tag that exists on any customer in another spelling takes that spelling. A list that differs from `original` in the database changes nothing and returns 409 with `message` and the current `tags`. Unknown customer 404, invalid tag 400 with a plain message. Returns `{ id, tags }`. A change records `customer.tags.changed` with the added and removed tags (administrator audience); saving the same list records nothing. Customers never receive tags in any route, activity entry, webhook or export. |
+| GET | `/api/v1/admin/customers/export` | Exact `Partner.Admin`, no-store. CSV of every customer matching the page filters (`search`, `status`, `ordering`, `sync`, `module`, `tags`, `untagged`) in name order. `columns` lists distinct keys, starting with `customer`, from `customer`, `status`, `access`, `devices`, `markup`, `azureMarkup`, `ordering`, `deviceSync`, `licenseSync`, `tenant` and `tags` (tags joined with `; `). Spreadsheet formula protection applies. Sort, direction and cursor are not allowed. Above 10,000 customers it returns 400 and asks for narrower filters. Records `customers.exported` with the columns, count, status and whether search or a tag filter was used (never the tag names). |
 | GET | `/api/v1/admin/customers/selection` | Partner administrators and device operators. Returns `{ hasCustomers, customer }`. Omit `customerId` for the first customer by name then ID, use `none` for existence only, or a GUID to select that exact customer. Missing customers return null. Device operators receive only the device view. |
 | GET | `/api/v1/admin/customers/picker` | Same roles. Up to 50 choices (`id`, `name`, `tenantId`, `status`) ordered by name then ID in `{ items, total, counts, nextCursor }`. Optional literal `search` by name or tenant ID (256 characters), `mode` (picker, or commands for words in the name), `cursor`. Invalid or repeated parameters and mismatched cursors return 400. |
 | GET | `/api/v1/admin/customers/directory` | Exact `Partner.Admin`. All compact choices for certificate scopes and customer sign-in settings. |
@@ -445,7 +448,7 @@ Route notes:
 
 Both pages read local audit history. These GET requests neither write events nor call a provider.
 
-- `GET /api/v1/customers/{customerId}/activity` requires authentication and customer scope. A customer user reads only the history of the areas their role opens and that are enabled: devices, licenses and Azure requests. Turning off Azure also hides its past requests, including deleted ones. User accounts and roles are visible to `Customer.Admin`. Changes the partner makes to the account, modules, sync or request settings, markup and prices are never included. A suspension blocks the next request. Partner actors appear as **Your partner**. The actor filter searches this label too.
+- `GET /api/v1/customers/{customerId}/activity` requires authentication and customer scope. A customer user reads only the history of the enabled areas their role opens, including devices, licenses, Azure requests and published quotations. Turning off Azure also hides its past requests, including deleted ones. User accounts and roles are visible to `Customer.Admin`. Changes the partner makes to the account, modules, sync or request settings, markup and prices are never included. A suspension blocks the next request. Partner actors appear as **Your partner**. The actor filter searches this label too.
 - `GET /api/v1/admin/activity` requires `Partner.Admin` or `Partner.DeviceOperator`. Omit `customerId` for all customers and partner-wide activity. `Partner.DeviceOperator` reads device events only. Only the exact `Partner.Admin` role can see credential and general settings events.
 
 | Query parameter | Meaning |
@@ -809,7 +812,8 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
   is sent. A device that appears even later can still be registered twice.
   The limit is 40 attempts per device for each of removal, target registration, restoration
-  and profile assignment. The counters and deadlines survive a restart. Connection failures,
+  and profile assignment. A local credential read failure or a change of credentials during sign-in
+  leaves the write attempt available for a later inventory check and retry. The counters and deadlines survive a restart. Connection failures,
   timeouts and 5xx responses after dispatch only trigger read checks.
 
 `GET .../operations` returns `items` with the latest 20 tracked operations and any active move.
@@ -875,7 +879,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 | POST | `/api/auth/sync-login` | Finishes staff sign-in. Creates or updates the staff record and audits it. A linked staff account must complete this step to remove its old customer link. Refused accounts get 403 before provisioning. This route never creates customers or calls Partner Center |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. |
-| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Former guests have no access |
+| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Former guests have no access |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
 | POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Requires `Partner.Admin` and an exact assignable customer role. Returns 409 for a former guest record. Approve an organisation request instead |
 
@@ -1101,6 +1105,33 @@ The server also accepts separate product and SKU IDs, a combined
 `productId:skuId` in either ID field, or `productId:skuId:availability` in
 `targetOfferId`. Numeric SKU padding is ignored. A lone ID that cannot
 identify both product and SKU is insufficient when the list is readable.
+
+**License favourites**
+
+- `GET|PUT|DELETE /api/v1/admin/customers/{customerId}/licenses/favourites` requires `Partner.Admin`. `Partner.DeviceOperator` alone is refused.
+- `GET|PUT|DELETE /api/v1/customers/{customerId}/licenses/favourites` requires customer scope and the `licenses` module. Every customer role that can read the catalogue can keep favourites.
+
+Both are exactly as open as the catalogue route beside them. They belong to the signed-in user and
+the customer in the path. The user is never part of a request, so nobody can read or change the favourites
+of another person, partner staff included. A body with any other field is refused with 400.
+Responses are `Cache-Control: no-store`.
+
+`GET` returns `{ items: [{ productId, skuId }] }` in the order they were added, limited to offers in the
+customer's current catalogue (the same read as `licenses/catalog`). An unreadable list returns the same 503.
+
+`PUT` adds one offer and `DELETE` removes one. Both take `{ "productId": "…", "skuId": "…" }` (JSON, 4 KB at most)
+in the catalogue's normalized form: the product ID in upper case, a numeric SKU ID without leading zeroes. Equivalent
+spellings are normalized and each ID has at most 64 characters. Both answer
+`{ productId, skuId, favourite }` with 200 and are idempotent, also for requests that arrive at the same time. An
+audit event is written only when a row really changed.
+
+- `PUT` returns 400 when the offer is not in the current catalogue, 503 when the catalogue cannot be read and 409
+  when the user already keeps 200 favourites for this customer. An offer that is already saved stays a success at the limit.
+- `DELETE` needs no catalogue. It also removes an offer that has left it, but an unknown customer still returns 404 and a suspended one 403.
+- All three return 403 without the right role, customer scope or module.
+
+A favourite whose offer leaves the catalogue stays stored, is not listed and counts toward the limit. It
+is listed again when the offer returns. Favourites are deleted with their user or customer.
 
 ### Read-only Partner Center discovery
 
@@ -1356,7 +1387,11 @@ without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
-Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
+Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is `Member`. Accounts classified as `Guest` or `Unknown` receive 403 before this route runs. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator. Future dates are ignored. `access.staffConfirmationCurrent` is true only for the last seven days.
+
+After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. A renewed token of an open session counts, because Microsoft issues it with the current role and claim. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. Recording this event never grants access. A failure to record it does not block sign-in.
+
+The other nullable UTC timestamps are
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
 STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
@@ -1372,9 +1407,9 @@ access shown may belong to a previous credential.
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
-Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers the original file and installation values and, for replaceable apps, the shared replacement snapshot. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
+Each entry includes the non-secret active `clientId` and configured `tenantId`, or null if unavailable. Customer Portal uses the partner home tenant. The example IDs above are synthetic. Each entry has `revision`, `installationAvailable` and `unreadable`. Always use the **entry** revision for an edit. It covers installation values and, for replaceable apps, the shared replacement snapshot. It also covers the original credential file while that file supplies the active app. The top-level revision remains the original staff file edit token. A stale request returns 409 before provider validation.
 
-The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+The optional `replacement` object includes `state` (`none`, `prepared`, `active`, `finished` or `unreadable`) and nullable `preparedId`, `preparedExpiry`, `preparedAt` and `previousId`. Dates are UTC. A missing object means there is no replacement. `replacement.originalUnreadable` reports a damaged original file separately. An active replacement remains usable for checks, rotation, expiry corrections, going back and finishing. An unreadable replacement file disables Partner Center and Customer Portal until recovery. The original staff and customer files remain separate. Use the original encryption key, restore a backup or see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 
 ### POST /api/v1/admin/client-secrets/{key}/app/{step}
 
@@ -1383,7 +1418,7 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 | Step | Effect |
 | --- | --- |
 | `prepare` | Also send a new `clientId` (UUID), write-only `value` (up to 8,192 characters) and future UTC `expiresAt`. Checks the pair in the configured tenant. Keeps the current app active, saves the checked pair encrypted and returns impact. The ID must differ from other original, current, previous and prepared apps. |
-| `review` | Refreshes impact for a prepared change or for going back. |
+| `review` | Refreshes impact for a prepared change or for going back. Records `client_secret.reviewed` without checking credentials. |
 | `discard` | Removes the preparation. |
 | `switch` | Rechecks the prepared pair, saves the exact previous pair and activates the new one. |
 | `back` | Checks the previous pair and restores it. A failed check leaves the current pair active. Only SSH can skip this check. |
@@ -1391,9 +1426,9 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 
 Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, running `deviceOperations`, which block the switch, `unknownDeviceOperations`, which do not, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
 
-Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center switching and restoration recheck for running or unconfirmed device operations under the writer lock immediately before publication.
+Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center `switch` and `back` recheck for running device operations under the writer lock immediately before publication. Unfinished moves and automatically tracked uploads block the change. Upload and removal requests without an outcome also block it for one hour. A removal starts no further device after 30 minutes and reports the rest as `not_attempted`. Every request, including the wait for a token, ends after 20 minutes. So nothing can still be sending after that hour. Older unresolved requests, manual and legacy imports and unconfirmed results are reported as unknown and do not block a switch. Lock contention returns 409 and leaves the current app unchanged. SSH `force-back` and clear commands report the counts and proceed even if work is running.
 
-Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
+Changes use the encrypted pending journal protocol and `client_secret` audit phases. The audit reason names the step. Step messages omit client and tenant IDs. No secret or token is returned. Failure codes follow PUT below, with 409 also for an invalid transition, a pending device operation or trying to apply installation credentials to another app. After an unconfirmed change reload settings before retrying.
 
 ### POST /api/v1/admin/client-secrets/{key}/check
 
@@ -1445,7 +1480,7 @@ are refused. Success returns the same metadata as GET with a fresh revision.
   is discarded without validation, using the revision returned by GET. The staff file is
   never touched. Other actions on an unreadable entry return 503.
 
-Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. Both use the same encrypted journal, actor and audit phases as replacement.
+Secret checks, rotation and expiry corrections always use the current app, including after finishing a replacement. The installation action returns 409 while a change is prepared or a replacement pair is in use. A different installation client ID returns 409 `APP_REPLACEMENT_REQUIRED`. Use the app replacement steps to change IDs. Both use the same encrypted journal, actor and audit phases as replacement.
 A stale revision or switching back without an override returns 409. SSH recovery remains separate.
 
 Rejected replacements read only the structured numeric AADSTS `error_codes`
@@ -1513,7 +1548,7 @@ change whose access record could not be written returns 503 with
 ## Attention
 
 - `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
-- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. Only exact Partner.Admin receives `staffCheckRequired: true` while the configured MSP app and tenant have no staff confirmation, or while an update is ready and the latest confirmation is older than seven days. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
 
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
@@ -1867,6 +1902,50 @@ partner Azure, customer license, partner license. Without a markup, prices are n
 breakdown line is the difference between consecutive rounded cumulative amounts in display
 order, so each breakdown adds up to the displayed total.
 
+## License quotations
+
+For one customer use `/api/v1/admin/customers/{customerId}/quotations` (exact
+`Partner.Admin`) or `/api/v1/customers/{customerId}/quotations` (own active
+organisation, `prices` enabled, Viewer, LicenseManager or Admin). Only the
+customer route takes answers. It also requires `licenses`, LicenseManager or
+Admin and a mode that allows license requests. Responses use `no-store`.
+
+| Method and suffix | Audience | Behaviour |
+| --- | --- | --- |
+| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. |
+| GET `/{id}/pdf` | Both | Download the frozen version with number, version, validity and totals by billing period excluding VAT. |
+| POST | Staff | Same input and 128 KiB limit as the estimate PDF below. Save a draft at current selling prices. An unavailable price rejects the whole quotation and identifies the product and SKU. |
+| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft and recalculate validity from today. |
+| POST `/{id}/send` | Staff | Publish a valid draft to the portal when prices are enabled. Supersede a still-sent version, even if expired. An existing acceptance blocks sending. |
+| POST `/{id}/revise` | Staff | Start a new draft for the latest sent, declined or withdrawn version using current prices and 14 days of validity. The prior version stays visible. |
+| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
+| POST `/{id}/withdraw` | Staff | Withdraw a sent or accepted version before conversion. |
+| POST `/{id}/delete` | Staff | Require `confirm: true`. Delete one unconverted version, including a draft. Deletion never reopens an earlier answer. |
+| POST `/{id}/convert` | Staff | Create one local license request per line on an accepted, unexpired version without a newer draft. Check the offers and request mode first. A failure rolls back every request, its activity and the conversion. |
+
+Every POST to an existing version requires its last `updatedAt` in the JSON
+body. A stale change, repeated conversion or incompatible state returns 409.
+A missing or invisible version returns 404. Request mode `view_only` refuses
+conversion with 403. In `self_service` the local requests start approved,
+in `approval_required` they await approval. Each confirmation note contains
+only the quotation number, version and line number. No price is copied to
+a request. No order, provider write or email results from this workflow.
+
+POST returns the affected version, except deletion which returns `{ id }`.
+The version fields are `id`, `number`, `version`, `label`, `status`, `expired`,
+`replaced` (a declined version followed by another publication), `currency`,
+`priceListMonth`, `validUntil`, `note`, `answerNote`, `createdAt`, `sentAt`,
+`answeredAt`, `convertedAt`, `updatedAt`, `items` and `totals`. Each line has
+the estimate `item`, `name`, `unitPrice`, `total` and nullable `requestId`
+(staff only, null for customers). Totals have `billingCycle` and `amount`.
+Amounts are decimal strings in the quotation currency. Validity includes
+the whole final Vienna day. Expiry is derived and leaves the stored status
+intact. The expired filter groups expired sent, accepted and declined
+versions before conversion. The portal excludes drafts from all results,
+including counts, downloads and Activity. The Billing area of customer
+Activity includes only published events for visible versions. The target
+shows the quotation number and version while that version exists.
+
 ## Billing estimates
 
 All routes require authentication. All partner
@@ -2009,7 +2088,7 @@ A request for the next renewal has a `renewalDate` and the open statuses `renewa
 | `/customers/{customerId}/subscriptions` | `subscriptions:read` | `id`, `partnerCenterSubscriptionId`, `friendlyName`, `skuId`, `skuPartNumber`, `quantity`, `status`, `isAzurePlan`, `termDuration`, `billingCycle`, `autoRenewEnabled`, `commitmentEndAt`, `lastSeenAt` |
 | `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `renewalDate`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
 | `/customers/{customerId}/billing-estimate` | `billing:read` | Subscription `id`, `billingCycle`, estimated selling `unitPrice` and `total` (null if unavailable), `currency` |
-| `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result` |
+| `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result`. Entries for partner administrators only, such as changed customer tags, are left out, as in webhooks |
 | `/platform` | `platform:read` | `installedVersion` and `availableVersion` (null when unknown), independent of customer scope |
 
 `commitmentEndAt` is the end as Microsoft sent it, in UTC. Year 9999 means no end date and null means unknown. Read its UTC date as the last day of the term.
@@ -2355,6 +2434,7 @@ arithmetic. A trailing question mark below means the value can be null.
 | GET | `/{number}/csv` | Audited UTF-8 CSV attachment of all matching rows |
 | GET | `/{number}/reconciliation` | Reconciliation object |
 | GET | `/unusual?month=YYYY-MM-01` | Change report for a closed month |
+| GET | `/customers/{customerId}/history` | Billed cost of one customer in two months. Optional `from` and `to` as YYYY-MM. |
 
 Both line and CSV reads accept optional query filters `customerId`,
 `tenantId`, `subscriptionId` and `chargeType` together. Charge types ignore case. Other filters are exact. CSV includes pricing currency and exchange rate. The number starts with
@@ -2394,3 +2474,124 @@ after changes. A queued request runs on the next available five-minute tick.
   show nonzero subtotal changes against it by
   `{subscriptionId, productId, skuId, chargeType, delta}`, including charges
   that disappeared. With no cost baseline the array is empty.
+
+### Billed cost history
+
+`GET /customers/{customerId}/history?from=YYYY-MM&to=YYYY-MM` shows what Microsoft
+billed the partner for one customer in two months. It reads only stored invoice
+lines of verified invoices (`complete` is true). It never uses seats, price lists or
+markup, estimates nothing and has no customer route or export. Give both `from` and
+`to` or neither. They must be two different months of the 24 kept, `from` first, and
+not later than the current UTC month. Otherwise the answer is 400. An unknown
+customer returns 404. Without months, the two latest months that have verified
+invoices are used.
+
+A month is the month in which the invoice was issued (`invoiceDate`), as in the
+change report. The charge period of a line plays no part. Amounts are line subtotals
+before tax in the currency of the invoice. Currencies are never added or compared.
+
+- `{customerId, from?, to?, months, rows, totals, truncated, omitted, unassigned}`.
+  `from` and `to` are null when fewer than two months have verified invoices, and
+  then `rows`, `totals` and `unassigned` are empty.
+- `months` always lists the 24 kept months, oldest first, as `{month, state, invoices,
+  unverified, currencies, soFar}`. State is `data` (at least one verified invoice),
+  `unverified` (invoices exist but none is verified) or `none`. `currencies` are those
+  of the verified invoices. Unverified invoices are left out of every figure.
+- `rows` are empty unless both chosen months have state `data`. A row is one
+  `{currency, frequency, productId, skuId, productName, skuName, from, to, difference}`.
+  `frequency` is `monthly`, `once` (annual, annually, yearly, triennial or triennially,
+  billed in full up front) or `other` (anything else, including none). Rows of different
+  frequencies are never merged. Lines without a product or SKU ID are grouped by their names
+  as well. `from` and `to` are null when that month has no verified
+  invoice in the row's currency: that is no data, not zero. `difference` is `to` minus
+  `from`, or null if either is null. A month with invoices in the currency but no line
+  for the product has `lines` 0 and amount 0.
+- A side is `{amount, lines, credit, creditLines, change, changeLines, quantity}`.
+  `amount` is the sum of all lines, so credits and other charges are part of it.
+  A credit is a line with a negative subtotal or a credit reason. `change` covers every
+  other line whose charge type is not `new`, `renew` or `cycleCharge`, for example added
+  seats or a type STYRIMP does not know. `credit` and `change` are the parts of `amount` that these lines
+  contribute. `quantity` sums the billable quantity (else the quantity) of regular
+  non-credit lines only, and is null when there is none.
+- `totals` has one `{currency, frequency, from, to, fromLines, toLines, difference}` per
+  currency and frequency, over all lines, also those beyond the rows returned.
+- Rows with a difference come first, then the others, each by the absolute change, largest
+  first, and limited to 500.
+  `truncated` is true and `omitted` counts the products left out of the rows.
+- `unassigned` lists, for each chosen month that has some,
+  `{month, lines, invoices, numbers}`: lines of verified invoices that matched no customer
+  in STYRIMP when they were imported, with up to five invoice numbers, most lines first. They are never
+  assigned to the requested customer. Open the invoice lines to see them.
+
+Both reads happen in one repeatable-read transaction and the answer is marked `no-store`.
+
+## Customer invoices and accounting settings
+
+These routes use `Cache-Control: no-store`. The [accounting bridge](ACCOUNTING.md)
+has a separate [OpenAPI contract](accounting-interface.openapi.yaml). No route
+places orders, takes payments or changes the accounting system.
+
+### Settings and customer numbers
+
+Only exact `Partner.Admin` may use `/api/v1/admin/accounting`. The console checks
+the origin of writes. Send JSON up to 8 KiB. All edits and checks take the
+current integer `revision`. Stale requests return 409. Every successful edit
+advances the shared revision, returns `{revision}`, cancels pending reads, clears cached invoice reads and provider pauses
+and writes an audit event without the token or customer number.
+
+| Method | Path under the settings route | Request and result |
+| --- | --- | --- |
+| GET | base | `{address, allowPrivateAddress, enabled, revision, updatedAt, tokenState, customers}` |
+| PUT | base | `{revision, address, allowPrivateAddress, enabled, token?, removeToken?}` |
+| POST | `/check` | `{revision}` reads only `/v1/info` and returns `{message}`. Once per minute. A wait returns 429 with `Retry-After`. An invalid service reply returns 502. |
+| PUT | `/customers/{customerId}` | `{revision, number}` links a number or unlinks it with explicit null. |
+
+`address` is an HTTPS origin or null. Both switches default to false.
+`updatedAt` is UTC or null before the first change. `tokenState` is `missing`,
+`saved`, `unreadable` or `unavailable` (storage is unconfigured). The API never
+returns the token. Omitting it keeps the saved value only for the exact same
+address. Send a new bearer token of up to 4,096 characters to replace it.
+To remove it send `removeToken:true` and `enabled:false`. Enabling without
+an address and a usable token for it returns 400. Checks require an enabled
+connection.
+
+Each customer has `{id, name, tenantId, status, number}`. The number is null
+until linked. Use 1–128 printable ASCII characters without outer spaces,
+excluding `.` and `..`. Matching is exact. Unlink an existing number before
+assigning a new one. Conflicting links return 409. A suspended customer may
+only be unlinked.
+
+### Reading invoices
+
+Use `/api/v1/customers/{customerId}/accounting` with customer scope, the
+`invoices` module and `Customer.BillingReader` or `Customer.Admin`. The module
+starts off independently of license and Azure billing. Staff use
+`/api/v1/admin/customers/{customerId}/accounting` with exact `Partner.Admin`.
+Portal choices affect customer access only. Both require an active customer.
+Access and the link are checked again after a read and before a download.
+
+- `GET /invoices` returns `{state:"ready", revision, lastGoodRead, balances, invoices}`.
+  `balances` maps each currency code to its open amount. Amounts and versions
+  are decimal strings. Times are UTC. A confirmed empty list is `[]`.
+- Each invoice has `{id, version, number, kind, date, due, currency, total, open,
+  disputed, hasDocument, payment, timing}`. Dates are ISO calendar dates.
+  Kind is `Invoice` (nonnegative total) or `CreditNote`
+  (nonpositive amounts). Payment is `Open`, `PartPaid`, `Paid`, `Overpaid` (negative
+  open amount), `CreditNote` or `Cancelled`. Timing is `Upcoming`, `Today`,
+  `Overdue` or `NotApplicable`.
+- `GET /balances` returns the same complete read without the invoice array.
+- When data cannot be shown, either list route returns `{state, message,
+  lastGoodRead, invoices:null, balances:null}`. State is `disabled`, `unlinked`,
+  `unreadable` or `changed` (reload the page). The last good time may be null.
+  Only 429 and 503 can set a provider pause, capped at 15 minutes. A read
+  has 60 seconds including pagination and download. The last good time is
+  the earlier snapshot capped at server time, allowing 60 seconds of clock skew
+  ahead. Never treat an unknown amount as zero.
+- `GET /document?id=…&version=…&revision=…` takes the URL-encoded ID, listed
+  version and settings revision from the invoice response. It rereads the
+  list and verifies the PDF against the customer, ID and version. A mismatch
+  or unavailable file returns 409. Success records an audit event and sends
+  `application/pdf` as attachment `document.pdf` with `X-Content-Type-Options:
+  nosniff`. PDFs are never cached. The `accounting.download` audit contains
+  `revision`, `version` and `documentIdSha256`, the lowercase SHA-256 hex digest
+  of the exact UTF-8 document ID. See [matching downloads](ACCOUNTING.md).

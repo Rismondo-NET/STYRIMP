@@ -8,7 +8,7 @@ With this app, people of a customer sign in with the account of their own organi
 
 - Signs in members of a customer's own directory, with multifactor authentication.
 - Opens nothing by itself. STYRIMP records an access request, and a partner administrator approves it and chooses the role. Roles in the token are ignored.
-- Refuses guests of the customer's directory, personal Microsoft accounts and people of your own partner directory. Your staff use **Partner staff** on the sign-in page.
+- Refuses guests of the customer's directory, personal Microsoft accounts and people of your own partner directory. Your staff use `/msp` on the console host.
 
 When it fails, only organisation sign-in stops. Staff continue, so you fix it in the console.
 
@@ -201,7 +201,7 @@ Later, **Manage app** on **Settings > Customer sign-in** opens the same dialog f
 
 You see **Sign in with your organisation** on the sign-in page, and the card under **Settings > App registrations** shows **Configured** Yes with the client ID.
 
-Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
+Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Set up customer organisation sign-in](INSTALL.md#set-up-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
 
 ## Consent in each customer directory
 
@@ -231,7 +231,7 @@ Until an administrator of the customer has consented, every member sees **Admini
 | **Administrator approval needed** | No consent in the customer's directory yet | Send the consent link. See [Consent in each customer directory](#consent-in-each-customer-directory) |
 | **Multifactor authentication needed**, also after a second sign-in | The customer does not require multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |
 | **Access refused** | Not a member of the customer's directory, `acct` missing, `idtyp` present, sign-in off for this customer, the person refused, or access paused after a restore. The page does not say which | Check steps 3 and 4, then **Settings > Customer sign-in** and **Access requests** |
-| Your own staff are refused | People of your partner directory never use this app | They choose **Partner staff** |
+| Your own staff are refused | People of your partner directory never use this app | They open `/msp` on the console host |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied, or the secret is from another app | Copy the **Value** of a secret of this app |
 | STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one and replace it |
 
@@ -271,7 +271,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" repla
 
 The script asks for the Value twice without showing it, checks it with Microsoft and writes an audit event. Supply the active client ID. Use `review` then `back CUSTOMER_PORTAL_CLIENT_SECRET` with the reported `--revision` to check and restore the previous app. Use the expiry date at 00:00 UTC.
 
-`clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"`, run the same way, removes the whole-app replacement first and restores the original app. Without a whole-app replacement it removes the saved app. Then the server pair applies, or organisation sign-in is off. For an unreadable replacement file see `clear apps` in the recovery guide. Note that `clear all`, used for the other store, removes the saved Customer Portal app too: keep its client ID, a valid secret Value and its expiry date at hand. See [What each clear removes](APP-MSP.md#what-each-clear-removes). [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
+`clear-app CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"` removes only the replacement and restores the original app. `clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"` removes the saved app only when no replacement exists. Then the server pair applies, or organisation sign-in is off. For an unreadable replacement file see `clear apps` in the recovery guide. Note that `clear all`, used for the other store, removes the saved Customer Portal app too: keep its client ID, a valid secret Value and its expiry date at hand. See [What each clear removes](APP-MSP.md#what-each-clear-removes). [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
 
 ## With Entra application proxy
 

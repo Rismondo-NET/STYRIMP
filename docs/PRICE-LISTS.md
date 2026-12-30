@@ -27,6 +27,40 @@ leaves prices on request. Older lists stay visible for diagnosis. There is no
 country or currency substitution. The UI uses de-AT numbers, Europe/Vienna
 timestamps and English labels. No tax calculation, payment or order occurs.
 
+## Quotations
+
+Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.
+
+1. Choose a customer in **Billing → Licenses**. Select **Create estimate**,
+   add products and quantities, then choose **Save as quotation**. You can
+   set a validity of 1 to 30 days (default 14) and include a customer note.
+   **Download PDF** here still creates a one-off estimate without saving it.
+2. Open **Billing → Quotations** and check the draft. Saving an edit updates
+   all selling prices and starts the validity period again. Each saved version
+   keeps its prices, even when the price list or markup changes. Totals exclude
+   VAT and are separate for each billing period.
+3. Enable **Store prices** for the customer. Choose **Send quotation** and confirm.
+   The customer can now open **Quotations** in the portal and download the
+   same PDF. STYRIMP sends no email.
+4. Viewers can read quotations. A license manager or customer administrator
+   with **Licenses** enabled and permission to request licenses can accept
+   or decline, add a note and change
+   the answer through the last valid day in Vienna, until requests are created.
+5. On an accepted version choose **Create requests** and confirm. Check
+   **Orders** for the local requests. Self-service approves them immediately.
+   Approval mode leaves them waiting for staff approval. If any offer is
+   unavailable, no requests are created. After expiry, make a new quotation.
+
+**Revise quotation** starts another draft at current prices. The customer
+can still answer the previous version until the replacement is sent.
+If the customer accepts before you send, delete the new draft to create
+requests from the accepted version, or withdraw the acceptance before
+sending the revision. A declined or withdrawn version keeps that status.
+
+You can withdraw sent or accepted versions and delete individual versions
+after confirmation. A converted quotation stays with its request references
+and can no longer be changed or deleted.
+
 ## Compare offers
 
 In **Settings → Price lists**, choose **Compare lists** for an active upload.

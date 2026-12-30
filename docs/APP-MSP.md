@@ -62,7 +62,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Choose **Add scope**. You see `api://<client ID>/access_as_user` under **Scopes defined by this API**. With Admins only, users cannot consent themselves. You grant consent for the whole directory in step 8.
 
-4. **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
+4. **Add the staff claim.** In **Token configuration > Add optional claim**, select **Access**, choose `acct` and select **Add**. In the manifest this puts `acct` in `optionalClaims.accessToken`. Keep the other claims. No new permission is needed.
+
+   **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
    - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
 
@@ -130,7 +132,7 @@ Register each address as **Web**. **Settings > App registrations** shows the exa
 | Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
 | External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
 
-Nothing follows `azure-ad`, not even a slash.
+Nothing follows `azure-ad`, not even a slash. Leave the customer-only host off this app. Register that address on STYRIMP - Customer Portal.
 
 ## Create the secret
 
@@ -162,6 +164,8 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
+
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19, confirm membership there within seven days before the update.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
@@ -174,7 +178,9 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 | Microsoft shows `AADSTS50011`, a redirect address mismatch | The address is missing or differs | Copy it from [Redirect addresses](#redirect-addresses). Check `https`, the port and that nothing follows `azure-ad` |
 | Microsoft asks for admin approval, or shows `AADSTS65001` | Step 7 or 8 is missing | Add `access_as_user` and grant admin consent |
 | Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and the person has none | Assign a role as in step 11. [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
-| "Your account signed in but has no STYRIMP role" | The token has no role STYRIMP knows | Assign a role, then sign out and in. Check the value against step 5, including capitals |
+| The staff sign-in page opens again | No recognised staff role | Assign a role from step 5 to a directory member, then sign in again |
+| Staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
+| Guest sign-in has ended | The account is a guest or uses an outside identity provider | Use a partner directory member account. Customers sign in at `/` through their own organisation |
 | The console signs in and then fails with 401 | Wrong audience or issuer in the token | See step 4. Check that the Application ID URI is `api://<client ID>` |
 | Microsoft shows `AADSTS7000215`, or STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied instead of the Value, or the secret belongs to another app | Create a new secret and copy the **Value** |
 | Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If no partner administrator can sign in, [recover over SSH](#recover-over-ssh) |
@@ -228,7 +234,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
 ### What each clear removes
 
-`replace` is the normal recovery. For Partner Center and Customer Portal with a pending or active whole-app replacement (including a finished one), a single-key `clear` first removes that replacement and returns to the original app. The single-key rows below describe what happens without a replacement. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
+`replace` is the normal recovery. A single-key `clear` is refused while the app has a prepared, active or finished replacement. Use `clear-app` with that key to restore the original app first. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
@@ -240,8 +246,9 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
+| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
 | `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
-| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
+| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app. Also the accounting token, but only if it cannot be read | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 
@@ -255,6 +262,6 @@ The script keeps the MSP client ID and all tenant IDs unchanged. If the app itse
 
 ## What only a live tenant can confirm
 
-- That an app set up as above receives and accepts an access token (step 4).
+- That a real MSP access token includes `acct` after step 4, and how the `idp` claim identifies federated members.
 - That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the sign-in after **Assignment required? Yes**, for an assigned person who is not a Global Administrator.
 - Microsoft's exact menu names, messages and error codes.

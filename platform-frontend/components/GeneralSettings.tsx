@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
 import SettingsNav from "@/components/SettingsNav"
-import { generalChange, generalPath, hostError, hostWarning, type GeneralStatus, type GeneralValues } from "@/lib/general-settings"
+import { customerRedirects, generalChange, generalPath, hostError, hostWarning, type GeneralStatus, type GeneralValues } from "@/lib/general-settings"
 import styles from "./GeneralSettings.module.css"
 
 const outcomes = {
@@ -96,8 +96,10 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
   const customerError = hostError(customer, status.consoleAddress) ||
     (customer && customer === host ? "Choose a name different from the external host." : "")
   const invalid = externalError || customerError
-  const origins = [status.consoleAddress, !externalError && host && "https://" + host,
-    !customerError && customer && "https://" + customer].filter(Boolean)
+  const previewSettings = { ...status, values: { ...values,
+    externalHostname: externalError ? "" : host, customerHostname: customerError ? "" : customer } }
+  const staffRedirects = customerRedirects(previewSettings, true)
+  const portalRedirects = customerRedirects(previewSettings)
   const change = generalChange(status, { ...values, externalHostname: host, customerHostname: customer })
   const result = status.lastResult?.state
   const notice = status.recovering ? "The host is restoring the previous settings. If this continues, ask the host administrator to check recovery."
@@ -165,10 +167,10 @@ export default function GeneralSettings({ initial, preview = false }: { initial:
           <dl>
             {host && !externalError && <><dt>External URL</dt><dd>https://{host}/</dd>
               <dt>Translate URLs in headers</dt><dd>No. Pass the external host name through to the console.</dd></>}
-            {origins.length > 0 && <><dt>Web redirect URIs for STYRIMP - MSP</dt>
-            {origins.map(origin => <dd key={String(origin)}>{origin}/api/auth/callback/azure-ad</dd>)}
-            <dt>Web redirect URIs for STYRIMP - Customer Portal, if enabled</dt>
-            {origins.map(origin => <dd key={String(origin)}>{origin}/api/customer-auth/callback/customer</dd>)}</>}
+            {staffRedirects.length > 0 && <><dt>Web redirect URIs for STYRIMP - MSP</dt>
+              {staffRedirects.map(uri => <dd key={uri}>{uri}</dd>)}
+              <dt>Web redirect URIs for STYRIMP - Customer Portal, if enabled</dt>
+              {portalRedirects.map(uri => <dd key={uri}>{uri}</dd>)}</>}
           </dl>
         </div>
       </section>

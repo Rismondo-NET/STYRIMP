@@ -68,3 +68,18 @@ test("server figures match device failures to the alert scope and reject a chang
   assert.equal(summary.snapshot.items[0].customer, "Customer b")
   assert.equal(partnerSummary(figures, { readAt, customers: [rows[0], { ...rows[1], id: "c" }] }, scope).orders, null)
 })
+
+test("one staff check for the administrator across all customers until confirmed", () => {
+  const alerts = (roles, staffCheckRequired) => partnerSummary(customers, { readAt, customers: rows, staffCheckRequired },
+    { ...scope, roles }).snapshot.items.filter(item => item.id === "staff-check")
+  assert.deepEqual(alerts(scope.roles, true).map(item => item.href), ["/msp/settings/client-secrets"])
+  assert.deepEqual(alerts(scope.roles, undefined), [])
+  assert.deepEqual(alerts(["Partner.DeviceOperator"], true), [])
+})
+
+test("staff confirmation and former guest alerts can appear together only for an administrator", () => {
+  const data = { readAt, staffCheckRequired: true, customers: [{ ...rows[0], formerGuestsOnly: true }, rows[1]] }
+  const alerts = roles => partnerSummary(customers, data, { ...scope, roles }).snapshot.items.map(item => item.id)
+  assert.deepEqual(alerts(scope.roles), ["a:former-guests", "staff-check"])
+  assert.deepEqual(alerts(["Partner.DeviceOperator"]), [])
+})

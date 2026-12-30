@@ -1,8 +1,11 @@
+import { checkQuotations } from "./check-quotations.mjs"
+import { checkAccounting } from "./check-accounting.mjs"
 import { checkManifestPrivacy } from "./check-manifest.mjs"
 import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
+import { checkCustomerTags } from "./check-customer-tags.mjs"
 import { checkConnections } from "./check-connections.mjs"
 import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
@@ -18,6 +21,7 @@ import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
+import { checkFavourites } from "./check-favourites.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -294,9 +298,13 @@ await withPreview(async newTab => {
   await checkChangeRequests(other)
   await checkRenewals(other)
   await checkCustomers(other)
+  await checkCustomerTags(other)
   await checkBackdrop(other)
   await checkSeatComparison(other)
+  await checkFavourites(other)
   await checkPartnerInvoices(other)
+  await checkAccounting(other)
+  await checkQuotations(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)

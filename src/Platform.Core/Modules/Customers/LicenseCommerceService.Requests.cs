@@ -78,7 +78,11 @@ public sealed partial class LicenseCommerceService
         var buy = !azure && input.ActionType == "buy";
         var title = buy ? await offerChecker.CheckAsync(customerId, input, cancellationToken) : null;
 
-        await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        // Quotation conversion owns one transaction for all lines and their audit records.
+        var shared = dbContext.Database.CurrentTransaction != null;
+        if (shared && buy && title == null)
+            throw new LicenseRequestRejectedException("The offer could not be verified. Check the catalogue and try again.");
+        await using var tx = shared ? null : await dbContext.Database.BeginTransactionAsync(cancellationToken);
         if (await LockActiveCustomerAsync(customerId, cancellationToken) != mode)
             throw new LicenseRequestRejectedException("Request settings changed. Reload the page and try again.");
 
@@ -163,7 +167,7 @@ public sealed partial class LicenseCommerceService
             message = "No Microsoft purchase or change was made."
         }, cancellationToken);
         if (renewal != null) await RenewalWorkflow.QueueAsync(dbContext, auditService, action, now, cancellationToken);
-        await tx.CommitAsync(cancellationToken);
+        if (tx != null) await tx.CommitAsync(cancellationToken);
         return ToSummary(action, actor, creator);
     }
 

@@ -118,7 +118,7 @@ public sealed class ClientSecretOperation
     public Guid? UserId { get; init; }
     public string Key { get; init; } = string.Empty;
     public string Source { get; init; } = "console";
-    public string? Reason { get; init; }
+    public string? Reason { get; set; }
     public DateTimeOffset RequestedAt { get; init; }
     public DateTimeOffset? ExpiresAt { get; init; }
 }

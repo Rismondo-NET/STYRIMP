@@ -27,6 +27,20 @@ export function isCustomerModulesPath(path: string) {
   return /^\/api\/v1\/customers\/[^/]+\/modules\/?$/i.test(path.split("?", 1)[0])
 }
 
+export function isAccountingSettingsPath(path: string) {
+  return /^\/api\/v1\/admin\/accounting(?:\/customers\/[^/]+)?\/?$/i.test(path.split("?", 1)[0])
+}
+
 export function isFlytimpPath(path: string) {
   return /^\/api\/v1\/admin\/customers\/[^/]+\/flytimp(?:\/visibility)?\/?$/i.test(path.split("?", 1)[0])
+}
+
+/** A person's own favourite licenses for one customer, in the partner console or the customer portal. */
+export function isFavouritesPath(path: string) {
+  return /^\/api\/v1\/(?:admin\/)?customers\/[^/]+\/licenses\/favourites\/?$/i.test(path.split("?", 1)[0])
+}
+
+/** The tags that partner administrators put on one customer. */
+export function isCustomerTagsPath(path: string) {
+  return /^\/api\/v1\/admin\/customers\/[^/]+\/tags\/?$/i.test(path.split("?", 1)[0])
 }

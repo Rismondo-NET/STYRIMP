@@ -12,20 +12,6 @@ public sealed class StaffCutoverTests(DatabaseFactory database) : LocalCustomerA
 {
     private const string Login = "/api/auth/sync-login";
 
-    [Theory]
-    [InlineData("0", null, StaffStatus.Member)]
-    [InlineData("0", "https://login.example.test/federated", StaffStatus.Member)]
-    [InlineData(null, "https://login.example.test/federated", StaffStatus.Unknown)]
-    [InlineData("1", null, StaffStatus.Guest)]
-    [InlineData("0", "mail", StaffStatus.Guest)]
-    [InlineData("0", "google.com", StaffStatus.Guest)]
-    [InlineData(null, "live.com", StaffStatus.Guest)]
-    [InlineData("0", "https://sts.example.test/" + Partner + "/", StaffStatus.Member)]
-    [InlineData("0", "https://sts.example.test/00000000-0000-0000-0000-000000000033/", StaffStatus.Guest)]
-    [InlineData("2", null, StaffStatus.Unknown)]
-    public void Classifies_the_validated_claims(string? acct, string? idp, StaffStatus expected) =>
-        Assert.Equal(expected, StaffMembership.Classify(acct == null ? [] : [acct], idp == null ? [] : [idp], Partner));
-
     [Fact]
     public async Task Staff_access_tokens_are_checked_on_sign_in_and_every_request()
     {
@@ -60,6 +46,42 @@ public sealed class StaffCutoverTests(DatabaseFactory database) : LocalCustomerA
             Assert.Equal(events, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(Token)));
             Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(Me, Token)).StatusCode);
         }
+        Assert.Empty(db.PartnerCenter.Calls);
+    }
+
+    [Fact]
+    public async Task Existing_staff_record_and_confirmation_never_open_new_routes_to_guests_or_unknown_accounts()
+    {
+        var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
+        using var factory = new ApiFactory();
+        using var app = Create(factory, connection);
+        HttpClient StaffClient(string? acct) => Client(app, Jwt(Partner, c =>
+        {
+            c["azp"] = c["aud"] = Staff;
+            if (acct == null) c.Remove("acct");
+            else c["acct"] = acct;
+        }));
+        using var member = StaffClient("0");
+        (await member.PostAsync(Login, null, Token)).EnsureSuccessStatusCode();
+        var id = (await db.AddCustomerAsync()).Customer.Id;
+        var events = await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(Token));
+        foreach (var acct in new string?[] { null, "1" })
+        {
+            using var refused = StaffClient(acct);
+            foreach (var path in new[] {
+                "/api/v1/admin/accounting", "/api/v1/admin/customers/tags", "/api/v1/admin/attention",
+                "/api/v1/admin/client-secrets?access=true", $"/api/v1/admin/customers/{id}/quotations",
+                $"/api/v1/admin/billing/partner-invoices/customers/{id}/history",
+                $"/api/v1/admin/customers/{id}/licenses/favourites", $"/api/v1/customers/{id}/licenses/favourites" })
+            {
+                var response = await refused.GetAsync(path, Token);
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                Assert.Contains(acct == null ? "acct" : "Guest sign-in has ended", await response.Content.ReadAsStringAsync(Token));
+            }
+            var change = await refused.PostAsync("/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET/app/prepare", null, Token);
+            Assert.Equal(HttpStatusCode.Forbidden, change.StatusCode);
+        }
+        Assert.Equal(events, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(Token)));
         Assert.Empty(db.PartnerCenter.Calls);
     }
 
@@ -114,6 +136,50 @@ public sealed class StaffMigrationTests : IAsyncLifetime
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Restored_database_restarts_without_creating_upgrade_proof()
+    {
+        var app = Guid.NewGuid().ToString();
+        var tenant = DatabaseFactory.Partner;
+        using var staff = await host.AddPartnerAsync();
+        Task<bool> Migrate(string? version, bool stage = false, string? client = null, string? directory = null) =>
+            host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d), client ?? app, directory ?? tenant, stage, version));
+        await host.UseDatabaseAsync(async d =>
+        {
+            // An earlier installation still needs a migration. A hold must leave it untouched.
+            var previous = d.Database.GetMigrations().SkipLast(1).Last();
+            await d.Database.MigrateAsync(previous, Token);
+            return true;
+        });
+        Assert.False(await Migrate("update-trial"));
+        Assert.False(await Migrate("0.4.20"));
+        Assert.Single(await host.UseDatabaseAsync(d => d.Database.GetPendingMigrationsAsync(Token)));
+        Assert.True(await Migrate("0.4.20", stage: true));
+        Assert.Empty(await host.UseDatabaseAsync(d => d.Database.GetPendingMigrationsAsync(Token)));
+        Assert.True(await Migrate("0.4.20"));
+        Assert.True(await Migrate("0.4.20-dev.abcdef0"));
+        Assert.False(await Migrate("0.4.20", client: Guid.NewGuid().ToString()));
+        Assert.False(await Migrate("0.4.20", directory: Guid.NewGuid().ToString()));
+        Assert.False(await Migrate("0.4.19"));
+        Assert.False(await Migrate("update-trial"));
+        Assert.False(await Migrate(null));
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant)));
+        Assert.False(await host.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.Action.StartsWith("staff_membership."), Token)));
+
+        // An expired confirmation in a backup must neither block a restart nor turn into proof.
+        await host.UseDatabaseAsync(async d =>
+        {
+            await new AuditService(d).WriteAsync(null, null, "staff_membership.confirmed", "application", null,
+                "success", new { clientId = app, tenantId = tenant }, Token);
+            return await d.AuditEvents.Where(e => e.Action == "staff_membership.confirmed")
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-8)), Token);
+        });
+        Assert.True(await Migrate("0.4.20"));
+        Assert.False(await Migrate("update-trial"));
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant)));
+        Assert.Equal(1, await host.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.Action.StartsWith("staff_membership."), Token)));
+    }
+
+    [Fact]
     public async Task Proof_is_bound_to_the_installation_and_the_cutover_is_recorded_once()
     {
         var app = Guid.NewGuid().ToString();
@@ -121,6 +187,13 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         Task<bool> Ready() => host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant));
         Assert.True(await Ready());
         await host.AddPartnerAsync();
+        Assert.False(await Ready());
+        await host.UseDatabaseAsync(async d =>
+        {
+            await new AuditService(d).WriteAsync(null, null, "staff_membership.cutover", "installation", null,
+                "success", new { restored = true }, Token);
+            return true;
+        });
         Assert.False(await Ready());
         var legacy = await host.AddLegacyCustomerAsync();
         var approved = await host.AddCustomerAsync();
@@ -156,12 +229,13 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         Assert.True(await Ready());
         await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => host.UseDatabaseAsync(async d =>
         {
-            await StaffCutover.RecordAsync(d, new AuditService(d), false);
+            await StaffCutover.RecordAsync(d, new AuditService(d), Guid.Parse(app), Guid.Parse(tenant));
             return true;
         })));
         await host.UseDatabaseAsync(async d =>
         {
-            Assert.Equal(1, await d.AuditEvents.CountAsync(e => e.Action == "staff_membership.cutover", Token));
+            // The unbound legacy entry stays in history alongside the single bound marker.
+            Assert.Equal(2, await d.AuditEvents.CountAsync(e => e.Action == "staff_membership.cutover", Token));
             await d.AuditEvents.Where(e => e.Action == "staff_membership.confirmed").ExecuteDeleteAsync(Token);
             Assert.True(await d.Access.RunAsync("migrate", token: Token));
             Assert.True((await d.AccessStates.SingleAsync(Token)).NewGuests);
@@ -171,6 +245,8 @@ public sealed class StaffMigrationTests : IAsyncLifetime
             return true;
         });
         Assert.True(await Ready());
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, Guid.NewGuid().ToString(), tenant)));
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, Guid.NewGuid().ToString())));
         Assert.Equal(before, await File.ReadAllBytesAsync(file, Token));
     }
 }

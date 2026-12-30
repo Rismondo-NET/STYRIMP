@@ -210,7 +210,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.False((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
         settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
         Assert.True(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
-        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Restore original", Token);
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.CustomerFile), "broken", Token);
@@ -513,7 +513,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.Equal(Unauthorized, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         using var current = Client(app, Jwt(tenant, c => c["azp"] = c["aud"] = next.ToString()));
         Assert.Equal(Forbidden, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
-        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Restore original", Token);
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal(NotFound, (await current.GetAsync(SignIn, Token)).StatusCode);
         Assert.Equal(Unauthorized, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
@@ -717,10 +717,14 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         [
             "DELETE /api/v1/attention/silenced",
             "DELETE /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices",
+            "DELETE /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/me",
             "GET /api/modules",
             "GET /api/v1/attention/silenced",
             "GET /api/v1/customer-sign-in/",
+            "GET /api/v1/customers/{customerId:guid}/accounting/balances",
+            "GET /api/v1/customers/{customerId:guid}/accounting/document",
+            "GET /api/v1/customers/{customerId:guid}/accounting/invoices",
             "GET /api/v1/customers/{customerId:guid}/activity",
             "GET /api/v1/customers/{customerId:guid}/attention",
             "GET /api/v1/customers/{customerId:guid}/azure/actions",
@@ -746,6 +750,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus/{skuId}/availabilities",
+            "GET /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/lookup",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/ownership",
@@ -754,6 +759,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats",
             "GET /api/v1/customers/{customerId:guid}/modules",
             "GET /api/v1/customers/{customerId:guid}/ping",
+            "GET /api/v1/customers/{customerId:guid}/quotations",
+            "GET /api/v1/customers/{customerId:guid}/quotations/{id:guid}/pdf",
             "GET /api/v1/customers/{customerId:guid}/software",
             "GET /api/v1/devices/autopilot/template",
             "GET /api/v1/me",
@@ -774,7 +781,10 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "POST /api/v1/customers/{customerId:guid}/licenses/actions",
             "POST /api/v1/customers/{customerId:guid}/licenses/actions/{actionId:guid}/cancel",
             "POST /api/v1/customers/{customerId:guid}/licenses/refresh",
+            "POST /api/v1/customers/{customerId:guid}/quotations/{id:guid}/accept",
+            "POST /api/v1/customers/{customerId:guid}/quotations/{id:guid}/decline",
             "PUT /api/v1/attention/silenced",
+            "PUT /api/v1/customers/{customerId:guid}/licenses/favourites",
             "PUT /api/v1/customers/{customerId:guid}/modules",
         ];
         Assert.Equal(expected, paths);

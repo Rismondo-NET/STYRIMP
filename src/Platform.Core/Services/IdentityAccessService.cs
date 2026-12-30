@@ -30,9 +30,9 @@ namespace Platform.Core.Services
                 throw new AccessRejectedException("This sign-in is for partner staff. Customers must sign in through their organisation.");
 
             var membership = StaffMembership.Classify(input.AccountClaims, input.IdentityProviders, _partnerTenantId!);
-            if (membership == StaffStatus.Guest)
+            if (membership == StaffMembershipClass.Guest)
                 throw new AccessRejectedException("Guest sign-in has ended. Sign in with a member account of the partner directory.");
-            if (membership != StaffStatus.Member)
+            if (membership != StaffMembershipClass.Member)
                 throw new AccessRejectedException("Staff membership could not be verified. Add the acct claim to access tokens in STYRIMP - MSP, then sign in again.");
         }
 

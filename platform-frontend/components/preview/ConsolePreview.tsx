@@ -23,7 +23,7 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, registrationRequest, groups } from "./fixtures"
 import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
@@ -135,7 +135,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   if (page === "dashboard" || page === "admin-overview") {
     const failed = { data: null, error: "Unavailable in this preview state" }
     const uploads = devices.map((device, index) => ({ ...device, uploadedDate: new Date(Date.UTC(2026, 3, index < 12 ? 18 : 20, 12, index < 12 ? 0 : index)).toISOString() }))
-    return <OverviewView preview softwareFixture={softwareFixture(state)} readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
+    return <OverviewView preview pricesEnabled={!admin && state !== "no-prices"} softwareFixture={softwareFixture(state)} readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
       canRegisterDevices={capabilities.canUploadToExistingDeviceGroup} licensesEnabled={searchParams.get("licenses") !== "disabled"} azureEnabled customerStatus={customer.status}
       autopilotEnabled={searchParams.get("autopilot") !== "disabled"}
       licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}
@@ -168,7 +168,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       : state === "inventory" ? { ...azureInventory, plans: plans.map((plan, index) => index === 0 ? plan : {
         ...plan, subscriptions: plan.subscriptions.map(subscription => ({ ...subscription, id: plans[0].subscriptions[0].id })),
       }) } : azureInventory
-    return <PortalShell preview attention={attention} variant={audience} active="azure"
+    return <PortalShell preview attention={attention} pricesEnabled={!admin && state !== "no-prices"} variant={audience} active="azure"
       licensesEnabled azureEnabled billingEnabled={!viewer} me={me} customerId={selectedCustomer} customers={switcherCustomers}>
       <PreviewAzure userId={me.userId} tabs={!viewer && <a className="summary-link" href={azureBillingUrl(admin, { customerId: admin ? selectedCustomer : undefined }, true)}>View costs</a>} key={selectedCustomer} customerId={selectedCustomer} roles={me.roles} commerceMode={mode}
         customers={admin ? switcherCustomers : undefined}
@@ -185,7 +185,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       id: showAll && item !== switcherCustomers[0] ? `${item.id}-${row.id}` : row.id,
     }))).filter(row => state !== "calm" || row.status === "executed")
     const links = buildLinks({ variant: audience, roles: me.roles, customerId: selectedCustomer, preview: true })
-    return <PortalShell preview attention={attention} variant={audience} active="orders" allCustomers={admin}
+    return <PortalShell preview attention={attention} pricesEnabled={!admin && state !== "no-prices"} variant={audience} active="orders" allCustomers={admin}
       licensesEnabled={!azureOnly} azureEnabled={!licensesOnly} me={me} customerId={showAll ? undefined : selectedCustomer} customers={switcherCustomers}>
       <PreviewOrders userId={me.userId} key={`${showAll}:${selectedCustomer}:${requestId}:${azureOnly}:${licensesOnly}`} audience={audience} allCustomers={showAll} requestId={requestId}
         customerId={showAll ? undefined : selectedCustomer}
@@ -194,7 +194,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     </PortalShell>
   }
   const isLicenses = page.endsWith("licenses")
-  return <PortalShell preview attention={attention} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
+  return <PortalShell preview attention={attention} pricesEnabled={!admin && state !== "no-prices"} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
     {isLicenses ?
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
         previewComparison={previewComparison}
@@ -204,7 +204,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
           : state === "catalog-error" && !retriedCatalog ? null : previewCatalog}
-        previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
+        previewFavourites={previewFavourites(`${audience}:${selectedCustomer}`, state)} previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
         shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" /> : null}
         error={state === "error" ? "License data could not be loaded." : null}
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}

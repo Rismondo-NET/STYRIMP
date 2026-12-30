@@ -22,14 +22,28 @@ public sealed partial class ClientSecretRotationService
             throw new ClientSecretException("APP_REPLACEMENT_UNAVAILABLE", "STYRIMP - MSP cannot be replaced yet. You can still replace its secret.", 400);
     }
 
-    private void EnsureDistinct(AppSnapshot apps, string key, Guid id)
+    private bool EnsureDistinct(AppSnapshot apps, string key, Guid id, bool recovery = false)
     {
         var other = key == ClientSecretKeys.Customer ? ClientSecretKeys.PartnerCenter : ClientSecretKeys.Customer;
         var entry = apps.Apps.GetValueOrDefault(other);
+        Guid? savedCustomerId = null;
+        var compared = true;
+        if (other == ClientSecretKeys.Customer)
+        {
+            try { savedCustomerId = store.Read(true).Credentials.GetValueOrDefault(other)?.ClientId; }
+            catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
+            {
+                // An emergency return over SSH must not depend on the other app's damaged file.
+                compared = false;
+                if (!recovery) throw new ClientSecretException(ex.Code,
+                    "The original Customer Portal file cannot be read. Restore it before comparing app IDs.");
+            }
+        }
         if (id == Guid.Empty || id == store.OriginalId(ClientSecretKeys.AzureAd) || id == store.OriginalId(other) ||
             id == entry?.Current?.ClientId || id == entry?.Prepared?.ClientId || id == entry?.Previous?.ClientId ||
-            other == ClientSecretKeys.Customer && id == store.Read(true).Credentials.GetValueOrDefault(other)?.ClientId)
+            id == savedCustomerId)
             throw new ClientSecretException("CREDENTIAL_CLIENT_ID_INVALID", "Use a different client ID for each app, including prepared and previous apps.", 400);
+        return compared;
     }
 
     private static ClientSecretException InvalidState() => new("APP_REPLACEMENT_CONFLICT",
@@ -44,9 +58,7 @@ public sealed partial class ClientSecretRotationService
         if (actor == null && !ssh || step == "force-back" && !ssh) throw InvalidState();
         await using var lease = await store.AcquireLockAsync(token);
         var customer = key == ClientSecretKeys.Customer;
-        await ReconcileAsync(token, customer);
-        var original = store.Read(customer);
-        var apps = await AppsForEditAsync(key, original, expectedRevision, token);
+        var (apps, original, _) = await ForEditAsync(key, expectedRevision, token);
         var entry = apps.Apps.GetValueOrDefault(key) ?? new();
         var current = store.Resolve(key, original, entry);
         if (current == null || !Guid.TryParse(current.ClientId, out var currentId) || currentId == Guid.Empty)
@@ -67,7 +79,7 @@ public sealed partial class ClientSecretRotationService
                 break;
             case "review" when entry.Prepared != null || entry.Previous != null:
                 impact = await Checks.ImpactAsync(key, token);
-                await WriteAuditAsync(op, "checked", token);
+                await WriteAuditAsync(op, "reviewed", token);
                 return (Metadata(), impact);
             case "discard" when entry.Prepared != null:
                 entry = entry with { Prepared = null, PreparedAt = null };
@@ -82,9 +94,13 @@ public sealed partial class ClientSecretRotationService
                 entry = new(next, Previous: new(currentId, current.Value, expiry));
                 break;
             case "back" or "force-back" when entry.Previous is { } previous:
-                EnsureDistinct(apps, key, previous.ClientId);
+                if (!EnsureDistinct(apps, key, previous.ClientId, step == "force-back"))
+                    op.Reason += " · Customer Portal file unreadable, app IDs not compared";
                 if (step == "back") await CheckPairAsync(op, previous, true, token);
-                var baseline = store.Resolve(key, original, null);
+                // Drop the overlay only if the original can supply this exact pair.
+                CurrentClientSecret? baseline = null;
+                try { baseline = store.Resolve(key, store.Read(customer), null); }
+                catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
                 entry = new(baseline?.ClientId == previous.ClientId.ToString() && baseline.Value == previous.Value ? null : previous);
                 break;
             case "finish" when entry.Previous != null:
@@ -93,7 +109,7 @@ public sealed partial class ClientSecretRotationService
             default: throw InvalidState();
         }
         apps.Apps[key] = entry;
-        await PublishAppAsync(apps, op, switching, token);
+        await PublishAppAsync(apps, op, switching, token, guard: key == ClientSecretKeys.PartnerCenter && step is "switch" or "back");
         return (Metadata(), impact);
     }
 
@@ -144,7 +160,7 @@ public sealed partial class ClientSecretRotationService
         Source = source, Reason = reason, RequestedAt = DateTimeOffset.UtcNow, ExpiresAt = expiry?.ToUniversalTime()
     };
 
-    private async Task<bool> ClearAppsAsync(string key, string reason, CancellationToken token)
+    private async Task ClearAppsAsync(string key, string reason, CancellationToken token)
     {
         AppSnapshot apps;
         var damaged = false;
@@ -161,12 +177,26 @@ public sealed partial class ClientSecretRotationService
         }
         var keys = (key is "all" or "apps" ? new[] { ClientSecretKeys.PartnerCenter, ClientSecretKeys.Customer } : [key])
             .Where(k => damaged || apps.Apps.GetValueOrDefault(k)?.Status.State is "prepared" or "active" or "finished").ToArray();
-        if (keys.Length == 0) return false;
+        if (keys.Length == 0) return;
+        if (key is not ("all" or "apps"))
+        {
+            // The replacement may hold the only usable pair. Only the explicit reset of both apps gives it up.
+            try
+            {
+                if (!Guid.TryParse(store.Resolve(key, store.Read(key == ClientSecretKeys.Customer), null)?.ClientId, out _))
+                    throw new ClientSecretException("APP_NOT_CONFIGURED",
+                        "There is no original app to return to, so this replacement was kept. Restore the original first. To give up both replacements anyway, use clear apps.", 409);
+            }
+            catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
+            {
+                throw new ClientSecretException(ex.Code,
+                    "The original credential file cannot be read, so this replacement was kept. Restore the file from a backup first. To give up both replacements anyway, use clear apps.");
+            }
+        }
         var op = AppOperation(apps, key, null, "break-glass", "Clear app replacements · " + reason, null);
         if (damaged) await WriteAuditAsync(op, "recovery_from_unreadable_store", token);
         foreach (var k in keys) apps.Apps[k] = new(ActivatedAt: DateTimeOffset.UtcNow, Generation: op.Revision);
-        await PublishAppAsync(apps, op, false, token, keys.Contains(ClientSecretKeys.PartnerCenter));
-        return true;
+        await PublishAppAsync(apps, op, false, token);
     }
 
     private async Task PublishAppAsync(AppSnapshot apps, ClientSecretOperation op, bool switching,
@@ -177,8 +207,7 @@ public sealed partial class ClientSecretRotationService
         store.WriteAppPending(new(op, snapshot));
         await WriteAuditAsync(op, "prepare", token);
         // Keep the database gate through the atomic rename. Never replay a provider call on recovery.
-        await using (var gate = guard || switching && op.Key == ClientSecretKeys.PartnerCenter
-            ? await Checks.GuardDevicesAsync(token) : null)
+        await using (var gate = guard ? await Checks.GuardDevicesAsync(token) : null)
         {
             if (switching) apps.Apps[op.Key] = apps.Apps[op.Key] with { ActivatedAt = DateTimeOffset.UtcNow };
             store.PublishApps(snapshot);
@@ -189,7 +218,17 @@ public sealed partial class ClientSecretRotationService
 
     private async Task ReconcileAppsAsync(CancellationToken token)
     {
-        var pending = store.ReadAppPending();
+        PendingAppChange? pending;
+        try { pending = store.ReadAppPending(); }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
+        {
+            var current = store.ReadApps();
+            if (current.Revision == Guid.Empty) throw;
+            await WriteAuditAsync(AppOperation(current, "apps", null, "system", "Discard unreadable app change journal", null),
+                "recovery_from_unreadable_store", token);
+            store.ClearAppPending();
+            return;
+        }
         if (pending == null) return;
         await ReconcileJournalAsync(pending.Operation, () => store.ReadApps().Revision, store.ClearAppPending, token);
     }

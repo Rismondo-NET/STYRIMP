@@ -155,6 +155,19 @@ class ClientSecretRecoveryTests(unittest.TestCase):
         self.assertIn("prepare", call["args"])
         self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
 
+    def test_clear_app_forwards_only_a_replaceable_key_without_prompting(self):
+        for key in (KEY, "all", "apps", "INVALID"):
+            code, _, calls = self.run_script(["clear-app", key, "--reason", "Recovery"])
+            self.assertNotEqual(code, 0)
+            self.assertEqual(calls, [])
+        key = "CUSTOMER_PORTAL_CLIENT_SECRET"
+        code, output, calls = self.run_script(["clear-app", key, "--reason", "Recovery"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("New client secret:", output)
+        call, = self.container_calls(calls)
+        self.assertEqual(call["args"][-5:], ["--client-secrets", "clear-app", key, "--reason", "Recovery"])
+        self.assertEqual(call["stdin"], "")
+
     def test_clear_all_forwards_recovery_reason_without_prompting(self):
         code, output, calls = self.run_script(["clear", "all", "--reason", "Recover corrupted encrypted store"])
         self.assertEqual(code, 0, output)

@@ -112,7 +112,8 @@ public static class IntegrationRoutes
                         r.PartnerCenterSubscriptionId, r.TargetAzureSubscriptionName, r.CreatedAt, r.UpdatedAt
                     })).ToListAsync(token));
             case IntegrationActions.Activity:
-                return page.Result(await page.Rows(db.AuditEvents.Where(e => e.CustomerId == id && (page.Since == null || e.CreatedAt >= page.Since)))
+                return page.Result(await page.Rows(ActivityRoutes.WithoutAdministratorActions(
+                    db.AuditEvents.Where(e => e.CustomerId == id && (page.Since == null || e.CreatedAt >= page.Since))))
                     .Select(e => new Entry(e.Id, Activity(e.Id, e.CreatedAt, e.Action, e.Result))).ToListAsync(token));
             case IntegrationActions.Billing:
                 try

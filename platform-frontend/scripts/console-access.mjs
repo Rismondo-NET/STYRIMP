@@ -492,6 +492,7 @@ for (const host of ["console.example.test", "external.example.test"]) test(`muta
     ["POST", "/api/v1/admin/notifications/preview"], ["POST", "/api/v1/admin/general"],
     ["PUT", "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET"], ["PUT", "/api/v1/attention/silenced"],
     ["DELETE", "/api/v1/attention/silenced"], ["POST", `/api/v1/customers/${customer}/licenses/actions`],
+    ["PUT", `/api/v1/customers/${customer}/licenses/favourites`], ["DELETE", `/api/v1/customers/${customer}/licenses/favourites`],
     ["POST", `/api/v1/admin/customers/${customer}/devices/autopilot/uploads`],
   ]) {
     calls.length = 0

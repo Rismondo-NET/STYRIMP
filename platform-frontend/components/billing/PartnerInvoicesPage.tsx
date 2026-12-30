@@ -1,12 +1,14 @@
 import { FileX } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { BillingTabs } from "./AzureUsage"
+import BilledCostHistory from "./BilledCostHistory"
 import PartnerInvoiceComparison from "./PartnerInvoiceComparison"
 import PartnerInvoiceLines from "./PartnerInvoiceLines"
 import PartnerInvoiceList, { ResultBadge } from "./PartnerInvoiceList"
 import PartnerInvoiceSetup from "./PartnerInvoiceSetup"
 import UnusualCosts from "./UnusualCosts"
 import { count, date, money } from "@/lib/billing"
+import type { BilledHistory } from "@/lib/billed-history"
 import {
   apiFilters, changeRows, checkRows, comparisonCounts, csvPath, invoiceHref, invoiceState, monthLabel, nameIndex, tabHref,
   type Invoice, type InvoiceLine, type InvoicePage, type InvoiceSync, type LineFilters, type Reconciliation, type UnusualReport,
@@ -23,7 +25,8 @@ export type PartnerInvoiceView = {
   preview?: boolean
   /** Fixture comparisons by invoice number. Only the preview has them. */
   comparisons?: Record<string, Reconciliation>
-} & ({ view: "invoices" } | { view: "unusual"; months: string[]; month: string | null; unusual: Loaded<UnusualReport> }
+} & ({ view: "invoices" } | { view: "history"; customer: { id: string; name: string } | null; invalid: boolean; history: Loaded<BilledHistory> }
+  | { view: "unusual"; months: string[]; month: string | null; unusual: Loaded<UnusualReport> }
   | { view: "invoice"; number: string; part: "lines" | "comparison"; filters: LineFilters; page: Loaded<InvoicePage>; comparison: Loaded<Reconciliation> | null; fixture?: { lines: InvoiceLine[]; retry?: boolean; replaced?: boolean } }
 )
 export type { InvoiceLine }
@@ -114,8 +117,10 @@ export default function PartnerInvoicesPage(props: PartnerInvoiceView) {
       <nav className="autopilot-workspace-tabs link-tabs" aria-label="Microsoft invoices">
         {tab("Invoices", tabHref(kept), view === "invoices")}
         {tab("Unusual costs", tabHref(kept, { view: "unusual" }), view === "unusual")}
+        {tab("Billed cost", tabHref(kept, { view: "history" }), view === "history")}
       </nav>
-      {view === "unusual" ? <Unusual props={props} kept={kept} /> : invoices.error && !list ? failed("Invoices")
+      {props.view === "history" ? <BilledCostHistory customer={props.customer} history={props.history} invalid={props.invalid} kept={kept} />
+        : view === "unusual" ? <Unusual props={props} kept={kept} /> : invoices.error && !list ? failed("Invoices")
         : list?.length ? <PartnerInvoiceList rows={list} kept={kept} comparisons={props.comparisons} />
         : <FirstRun sync={sync} />}
     </>}

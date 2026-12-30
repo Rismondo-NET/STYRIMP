@@ -73,6 +73,54 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.AccountingConnection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasColumnType("text")
+                        .HasColumnName("address");
+
+                    b.Property<bool>("AllowPrivateAddress")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allow_private_address");
+
+                    b.Property<bool>("Enabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("enabled");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("accounting_connection", t =>
+                        {
+                            t.HasCheckConstraint("ck_accounting_connection", "id = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AllowPrivateAddress = false,
+                            Enabled = false,
+                            Revision = 0
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.AuditEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -878,6 +926,10 @@ namespace Platform.Core.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("access_hold");
 
+                    b.Property<string>("AccountingNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("accounting_number");
+
                     b.PrimitiveCollection<string[]>("AllowedModules")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -974,6 +1026,13 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text")
                         .HasColumnName("status");
 
+                    b.PrimitiveCollection<string[]>("Tags")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValue(new string[0])
+                        .HasColumnName("tags");
+
                     b.Property<string>("TenantId")
                         .IsRequired()
                         .HasColumnType("text")
@@ -984,6 +1043,9 @@ namespace Platform.Core.Migrations
                         .HasColumnName("updated_at");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccountingNumber")
+                        .IsUnique();
 
                     b.HasIndex("TenantId")
                         .IsUnique()
@@ -1294,6 +1356,37 @@ namespace Platform.Core.Migrations
 
                             t.HasCheckConstraint("ck_license_renewal", "(renewal_date IS NULL AND renewal_seats IS NULL AND renewal_commitment_start IS NULL\n AND renewal_review_at IS NULL AND renewal_review_reason IS NULL\n AND status NOT IN ('renewal_pending','renewal_approved'))\nOR (renewal_date IS NOT NULL AND renewal_seats IS NOT NULL AND renewal_seats > 0\n AND renewal_commitment_start IS NOT NULL AND partner_center_subscription_id IS NOT NULL\n AND (renewal_review_at IS NULL) = (renewal_review_reason IS NULL)\n AND action_type IN ('change_quantity','cancel')\n AND status IN ('renewal_pending','renewal_approved','executed','rejected','cancelled'))");
                         });
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.LicenseFavourite", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("ProductId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("SkuId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sku_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.HasKey("UserId", "CustomerId", "ProductId", "SkuId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.ToTable("license_favourites");
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
@@ -2052,6 +2145,109 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.Quotation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AnswerNote")
+                        .HasColumnType("text")
+                        .HasColumnName("answer_note");
+
+                    b.Property<DateTimeOffset?>("AnsweredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("answered_at");
+
+                    b.Property<Guid?>("AnsweredBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("answered_by");
+
+                    b.Property<DateTimeOffset?>("ConvertedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("converted_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("currency");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("Items")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("items");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer")
+                        .HasColumnName("number");
+
+                    b.Property<DateOnly>("PriceListMonth")
+                        .HasColumnType("date")
+                        .HasColumnName("price_list_month");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at");
+
+                    b.Property<Guid?>("SentBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sent_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<DateOnly>("ValidUntil")
+                        .HasColumnType("date")
+                        .HasColumnName("valid_until");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Number", "Status")
+                        .IsUnique()
+                        .HasFilter("status IN ('draft','sent')");
+
+                    b.HasIndex("Number", "Version")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId", "Number", "Version");
+
+                    b.ToTable("quotations", t =>
+                        {
+                            t.HasCheckConstraint("ck_quotations_conversion", "converted_at IS NULL OR status = 'accepted'");
+
+                            t.HasCheckConstraint("ck_quotations_items", "jsonb_typeof(items) = 'array' AND jsonb_array_length(items) BETWEEN 1 AND 50");
+
+                            t.HasCheckConstraint("ck_quotations_status", "status IN ('draft','sent','accepted','declined','withdrawn','superseded')");
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.SilencedAlert", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -2390,6 +2586,21 @@ namespace Platform.Core.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.LicenseFavourite", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.LicenseSeatObservation", b =>
                 {
                     b.HasOne("Platform.Core.Entities.Customer", null)
@@ -2445,6 +2656,15 @@ namespace Platform.Core.Migrations
                         .WithMany()
                         .HasForeignKey("UploadedBy")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.Quotation", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.SilencedAlert", b =>

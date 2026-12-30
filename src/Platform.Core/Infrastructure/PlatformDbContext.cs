@@ -42,6 +42,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
+    public DbSet<LicenseFavourite> LicenseFavourites => Set<LicenseFavourite>();
     public DbSet<User> Users => Set<User>();
     // Legacy records include people returned to guest sign-in before the upgrade.
     public IQueryable<User> GuestUsers() => Users.Where(u => u.CustomerId != null &&
@@ -65,6 +66,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
 
     public DbSet<AzureCostSnapshot> AzureCostSnapshots => Set<AzureCostSnapshot>();
     public DbSet<AzureCost> AzureCosts => Set<AzureCost>();
+    public DbSet<Quotation> Quotations => Set<Quotation>();
     public DbSet<BillingSettings> BillingSettings => Set<BillingSettings>();
     public DbSet<PriceListUpload> PriceListUploads => Set<PriceListUpload>();
     public DbSet<PriceListItem> PriceListItems => Set<PriceListItem>();
@@ -75,6 +77,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        Quotation.Configure(modelBuilder.Entity<Quotation>());
 
         modelBuilder.Entity<Webhook>(entity =>
         {
@@ -205,6 +208,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             entity.Property(e => e.PortalSignInEnabled).HasDefaultValue(false);
             entity.Property(e => e.AllowedModules).HasDefaultValue(new[] { "autopilot" });
             entity.Property(e => e.DisabledModules).HasDefaultValue(Array.Empty<string>());
+            entity.Property(e => e.Tags).HasDefaultValue(Array.Empty<string>());
             entity.Property(e => e.AutopilotPartnerCenterSyncEnabled).HasDefaultValue(true);
             entity.Property(e => e.LicensesSyncEnabled).HasDefaultValue(true);
             entity.Property(e => e.LicensesCommerceMode).HasDefaultValue("self_service");
@@ -259,6 +263,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             });
         });
 
+        modelBuilder.Entity<Customer>().HasIndex(c => c.AccountingNumber).IsUnique();
+        modelBuilder.Entity<AccountingConnection>(entity =>
+        {
+            entity.ToTable(t => t.HasCheckConstraint("ck_accounting_connection", "id = 1"));
+            entity.Property(c => c.Enabled).HasDefaultValue(false);
+            entity.HasData(new AccountingConnection());
+        });
         modelBuilder.Entity<PartnerInvoiceSync>().HasData(new PartnerInvoiceSync());
         modelBuilder.Entity<PartnerInvoice>().HasIndex(x => x.InvoiceDate);
         modelBuilder.Entity<PartnerInvoiceLine>().HasOne<PartnerInvoice>().WithMany().HasForeignKey(x => x.InvoiceNumber);
@@ -301,6 +312,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         {
             entity.HasKey(e => new { e.UserId, e.AlertId });
             entity.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<LicenseFavourite>(entity =>
+        {
+            entity.HasKey(e => new { e.UserId, e.CustomerId, e.ProductId, e.SkuId });
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<User>(entity =>

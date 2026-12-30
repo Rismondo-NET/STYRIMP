@@ -10,7 +10,7 @@ flowchart LR
   B --> C[Install<br>check, then guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
-  E --> F[Optional STYRIMP - Customer Portal<br>turn on sign-in, then send consent link]
+  E --> F[STYRIMP - Customer Portal for customer access<br>turn on sign-in, then send consent link]
   F --> G[Review each request<br>assign a role in STYRIMP]
 ```
 
@@ -42,7 +42,7 @@ Press Enter for every other question to keep its default. STYRIMP then creates t
 
 ## 2. Register two apps
 
-Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Assign `Partner.Admin` to a member of your partner directory. Staff sign in at `/msp`. Customer access requires a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
+Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Add `acct` to the MSP app’s access tokens. Assign `Partner.Admin` to a member of your partner directory. Staff sign in at `/msp`. Customer access requires a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
@@ -69,7 +69,7 @@ Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.
 
    It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
 4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
-5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For the optional STYRIMP - Customer Portal app, open **Settings > App registrations**.
+5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For STYRIMP - Customer Portal, open **Settings > App registrations**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
 
@@ -136,6 +136,12 @@ Open **Customers** and choose **Add customer**. STYRIMP lists your customers fro
 
 If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 
+### Label customers with tags
+
+Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Open a customer and choose **Edit tags**, type a tag and press Enter, or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
+
+**Add filter > Tag** shows customers with any of the chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
+
 ### Find a customer's tenant ID
 
 In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.
@@ -178,6 +184,11 @@ A new customer starts with **Devices** and the billing reports you chose. The st
   <source media="(prefers-color-scheme: dark)" srcset="images/price-lists-dark.png">
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">
 </picture>
+
+To share a [non-binding quotation](PRICE-LISTS.md#quotations), enable prices
+for the customer and save an estimate in **Billing → Licenses**. Review and
+send it from **Billing → Quotations**. Customers answer in the portal.
+An accepted quotation needs a separate staff action to create local requests.
 
 For optional [Azure costs](AZURE-COSTS.md), arrange consent for STYRIMP - Partner Center, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
 

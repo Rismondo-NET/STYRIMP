@@ -51,6 +51,13 @@ const partnerKey = "PARTNER_CENTER_CLIENT_SECRET"
 const guid = value => typeof value === "string" && value !== BOOTSTRAP_REVISION &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 
+function installationCustomerId(env) {
+  const id = env.CUSTOMER_PORTAL_CLIENT_ID?.trim().toLowerCase()
+  if (!guid(id) || !env[customerKey]?.trim() ||
+      [env.AZURE_AD_CLIENT_ID, env.PARTNER_CENTER_CLIENT_ID].some(other => other?.trim().toLowerCase() === id)) return undefined
+  return id
+}
+
 function validateApps(snapshot, env) {
   if (!isRecord(snapshot) || !guid(snapshot.revision) || !isRecord(snapshot.apps)) throw new Error(STORAGE_ERROR)
   const ids = new Set([env.AZURE_AD_CLIENT_ID?.trim().toLowerCase()])
@@ -61,7 +68,7 @@ function validateApps(snapshot, env) {
         (app.preparedAt != null && !validTimestamp(app.preparedAt)) ||
         (app.activatedAt != null ? !validTimestamp(app.activatedAt) || !guid(app.generation) : app.generation !== BOOTSTRAP_REVISION))
       throw new Error(STORAGE_ERROR)
-    const other = name === customerKey ? env.PARTNER_CENTER_CLIENT_ID : env.CUSTOMER_PORTAL_CLIENT_ID
+    const other = name === customerKey ? env.PARTNER_CENTER_CLIENT_ID : installationCustomerId(env)
     for (const pair of [app.current, app.prepared, app.previous]) {
       if (pair == null) continue
       if (!isRecord(pair) || !guid(pair.clientId) || ids.has(pair.clientId.toLowerCase()) ||
@@ -82,13 +89,13 @@ async function resolve(name, env) {
   const customer = name === customerKey
   const original = entry?.current ? null : await readStore(env, customer)
   const saved = entry?.current ?? original?.credentials[name]
-  const clientId = entry?.current?.clientId ?? (customer ? saved?.clientId ?? env.CUSTOMER_PORTAL_CLIENT_ID
-    : name === partnerKey ? env.PARTNER_CENTER_CLIENT_ID : env.AZURE_AD_CLIENT_ID)
-  if (customer && saved && !guid(clientId)) throw new Error(STORAGE_ERROR)
+  if (customer && saved && !guid(saved.clientId)) throw new Error(STORAGE_ERROR)
+  const clientId = customer ? (saved ? saved.clientId.toLowerCase() : installationCustomerId(env))
+    : entry?.current?.clientId ?? (name === partnerKey ? env.PARTNER_CENTER_CLIENT_ID : env.AZURE_AD_CLIENT_ID)
   if (customer && clientId && [env.AZURE_AD_CLIENT_ID, env.PARTNER_CENTER_CLIENT_ID,
     ...["current", "prepared", "previous"].map(field => snapshot?.apps[partnerKey]?.[field]?.clientId)]
     .some(id => id && id.trim().toLowerCase() === clientId.trim().toLowerCase())) throw new Error(STORAGE_ERROR)
-  return { clientId, value: saved?.value ?? (customer ? env[name]?.trim() : env[name]), generation,
+  return { clientId, value: saved?.value ?? (customer ? clientId && env[name].trim() : env[name]), generation,
     revision: entry?.current ? generation : original?.revision ?? BOOTSTRAP_REVISION }
 }
 

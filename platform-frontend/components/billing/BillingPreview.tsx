@@ -1,3 +1,6 @@
+import Quotations from "./Quotations"
+import { sampleQuotations } from "../preview/quotations"
+import AccountingInvoices, { type Account } from "./AccountingInvoices"
 import AzureCosts from "../azure/AzureCosts"
 import AzureUsage, { BillingTabs } from "./AzureUsage"
 import PartnerInvoicesPage from "./PartnerInvoicesPage"
@@ -36,9 +39,11 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
     totals: noInventory ? [] : [{ currency: "EUR", billingCycle: "MONTHLY", amount: 270 }, { currency: "EUR", billingCycle: "ANNUAL", amount: 810 }] }
   const me = { displayName: "Robin Example", customer: { name: "Fictional Signals" }, roles: [area === "customer" ? "Customer.BillingReader" : "Partner.Admin"] }
   const usage = usageDemo(query.month ?? null, area === "admin", empty, query.state === "stale", query.subscriptionId, query.customerId === autopilotCustomers[1].id ? 0 : 10)
+  const access = { licenseBilling: true, azureBilling: true, invoices: query.state !== "module-off" }
   if (area === "customer") return <PortalShell preview variant="customer" active="billing" me={me} billingEnabled>
-    {query.tab === "azure" ? <AzureCosts data={usage} admin={false} preview both /> :
-      <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs admin={false} /><EstimateView estimate={estimate} /></section>}
+    {query.tab === "customer-invoices" && access.invoices ? <AccountingInvoices access={access} customerId="demo" preview={sampleAccount(query.state)} /> :
+      query.tab === "azure" ? <AzureCosts data={usage} admin={false} preview access={access} /> :
+      <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs admin={false} access={access} /><EstimateView estimate={estimate} /></section>}
   </PortalShell>
   if (area === "region") return <PortalShell preview variant="admin" active="settings" me={me} {...previewScope(query.customerId)}>
     <RegionSettings settings={settings} preview={{ customers: empty ? 0 : 1, products: empty ? 0 : 437 }} />
@@ -74,8 +79,26 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    {query.tab === "invoices" ? <PartnerInvoicesPage {...previewView(query)} /> :
+    {query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Fictional Signals"} preview={sampleQuotations(true)} /> :
+      query.tab === "customer-invoices" ? <AccountingInvoices admin customerId={customer?.id ?? "demo"} preview={sampleAccount(query.state)} /> :
+      query.tab === "invoices" ? <PartnerInvoicesPage {...previewView(query)} /> :
       query.tab === "azure" ? <AzureCosts admin preview customerId={customer?.id} data={{ ...usage, portalVisible: customer?.azureEnabled }} /> :
       query.tab === "usage" ? <AzureUsage preview initial={syncDemo(query.state)} /> : <AdminBilling preview lists={lists} hasCustomers={customers.length > 0} customer={customer} unavailableId={customer ? undefined : query.customerId} estimate={customer?.id === autopilotCustomers[1].id ? { ...adminEstimate, totals: [], subscriptions: [] } : adminEstimate} />}
   </PortalShell>
+}
+
+function sampleAccount(state?: string): Account {
+  const lastGoodRead = "2026-12-27T09:00:00Z"
+  if (state === "unreadable") return { state, lastGoodRead, message: "Invoices cannot be read at the moment. Try again later." }
+  if (state === "disabled") return { state, lastGoodRead: null, message: "Accounting is turned off. Contact your administrator." }
+  if (state === "unlinked") return { state, lastGoodRead: null, message: "No accounting number is linked. Contact your administrator." }
+  const common = { version: "2", kind: "Invoice" as const, date: "2026-12-01", due: "2026-12-15", currency: "EUR", disputed: false,
+    hasDocument: true, timing: "NotApplicable", total: "110.00", open: "0.00" }
+  if (state === "empty") return { state: "ready", revision: 1, lastGoodRead, invoices: [], balances: { EUR: "0.00" } }
+  return { state: "ready", revision: 1, lastGoodRead, balances: { EUR: "35.25", USD: "-12.50" }, invoices: [
+    { ...common, id: "one", number: "INV-120", payment: "PartPaid", disputed: true, timing: "Overdue", open: "35.25" },
+    { ...common, id: "two", number: "CN-048", payment: "CreditNote", kind: "CreditNote", currency: "USD", total: "-12.50", open: "-12.50" },
+    { ...common, id: "three", number: "INV-118", payment: "Paid" },
+    { ...common, id: "four", number: "INV-117", payment: "Cancelled", hasDocument: false },
+  ] }
 }

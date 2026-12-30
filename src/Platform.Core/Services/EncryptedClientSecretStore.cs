@@ -9,6 +9,7 @@ namespace Platform.Core.Services;
 /// <summary>The API and recovery CLI are the only writers. Readers reload the atomic encrypted snapshot.</summary>
 public sealed partial class EncryptedClientSecretStore : IRuntimeClientSecrets
 {
+    internal AccountingTokenStore Accounting => new(this, _configuration);
     public const string FileName = "client-secrets.json";
     public const string CustomerFile = "customer-app.json";
     private static string Journal(bool customer) => customer ? "customer-app.pending.json" : "client-secrets.pending.json";

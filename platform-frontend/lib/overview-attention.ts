@@ -147,7 +147,7 @@ export function accessAttention(customer: { id: string; name: string; oldestPend
     href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
 }
 
-export function storedAttention(data: { readAt: string; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean; formerGuestsOnly?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
+export function storedAttention(data: { readAt: string; staffCheckRequired?: boolean; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean; formerGuestsOnly?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
@@ -161,6 +161,8 @@ export function storedAttention(data: { readAt: string; accessPaused?: boolean |
     const items = buildAttention(customer, links, scope.variant === "admin" && scope.roles.includes("Partner.Admin"), data.readAt).map((item) => ({ ...item, id: `${customer.id}:${item.id}`, customer: customer.name }))
     return [...items, ...accessAttention(customer, scope, data.readAt)]
   })
+  if (data.staffCheckRequired && scope.variant === "admin" && scope.roles.includes("Partner.Admin"))
+    items.push({ id: "staff-check", state: "attention", transient: true, text: "Sign in again to confirm staff membership.", href: buildLinks(scope).clientSecrets, action: "Open app registrations" })
   if (data.accessPaused !== undefined && data.accessPaused !== false && scope.variant === "admin" && scope.roles.includes("Partner.Admin")) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
   if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }

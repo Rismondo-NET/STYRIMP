@@ -165,7 +165,7 @@ public sealed class ClientSecretRotationTests
     [InlineData("console")]
     [InlineData("single")]
     [InlineData("all")]
-    public async Task Restoring_another_customer_app_starts_a_new_access_window(string method)
+    public async Task Only_ssh_can_restore_another_customer_app_and_start_a_new_access_window(string method)
     {
         using var f = new RotationFixture();
         var token = TestContext.Current.CancellationToken;
@@ -179,8 +179,15 @@ public sealed class ClientSecretRotationTests
         var saved = await f.Service.GetMetadataAsync(token);
         var before = DateTimeOffset.UtcNow;
         if (method == "console")
-            await f.Service.ChangeOverrideAsync(key, saved.Credentials[2].Revision!.Value, Guid.NewGuid(), null, token);
-        else await f.Service.ClearAsync(method == "all" ? "all" : key, "Recovery", token);
+        {
+            var error = await Assert.ThrowsAsync<ClientSecretException>(() =>
+                f.Service.ChangeOverrideAsync(key, saved.Credentials[2].Revision!.Value, Guid.NewGuid(), null, token));
+            Assert.Equal(("APP_REPLACEMENT_REQUIRED", 409), (error.Code, error.StatusCode));
+            Assert.Equal(saved.Credentials[2].ClientId, f.Store.CustomerId());
+            Assert.Equal(1, f.Validator.Calls);
+            return;
+        }
+        await f.Service.ClearAsync(method == "all" ? "all" : key, "Recovery", token);
         var after = DateTimeOffset.UtcNow;
         var restarted = new EncryptedClientSecretStore(f.Configuration);
         var restored = restarted.Metadata(restarted.Read(true), after, true).Credentials.Single();
@@ -607,6 +614,62 @@ public sealed class ClientSecretRotationTests
             ["CLIENT_SECRETS_ROOT"] = Path.GetTempPath()
         }).Build();
         Assert.Throws<ClientSecretException>(() => new EncryptedClientSecretStore(config));
+    }
+
+    public sealed record CustomerCase(string Name, string? Id, string? Secret, Dictionary<string, object?>? Saved,
+        string? PreparedPartnerId, string Expected, string? Value);
+
+    public static IEnumerable<object[]> CustomerCases()
+    {
+        var path = Path.Combine(FindProjectRoot(), "tests", "Platform.Tests", "customer-credential-cases.json");
+        foreach (var item in JsonSerializer.Deserialize<CustomerCase[]>(File.ReadAllText(path), JsonSerializerOptions.Web)!)
+            yield return [item];
+    }
+
+    [Theory]
+    [MemberData(nameof(CustomerCases))]
+    public void Shared_customer_credential_cases(CustomerCase item)
+    {
+        using var f = new RotationFixture();
+        f.Configuration["AZURE_AD_CLIENT_ID"] = "00000000-0000-0000-0000-000000000001";
+        f.Configuration["PARTNER_CENTER_CLIENT_ID"] = "00000000-0000-0000-0000-000000000002";
+        f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = item.Id;
+        f.Configuration[ClientSecretKeys.Customer] = item.Secret;
+        var now = DateTimeOffset.UtcNow;
+        if (item.Saved != null)
+        {
+            item.Saved["changedAt"] = item.Saved["expiresAt"] = now;
+            var credentials = new Dictionary<string, object> { [ClientSecretKeys.Customer] = item.Saved };
+            Write(EncryptedClientSecretStore.CustomerFile, "styrimp-customer-app:v1"u8,
+                new { revision = Guid.NewGuid(), updatedAt = now, credentials });
+        }
+        if (item.PreparedPartnerId != null)
+        {
+            var prepared = new { clientId = item.PreparedPartnerId, value = "synthetic-partner", expiresAt = now };
+            var apps = new { PARTNER_CENTER_CLIENT_SECRET = new { prepared, preparedAt = now, generation = Guid.Empty } };
+            Write(EncryptedClientSecretStore.AppFile, "styrimp-app-replacements:v1"u8, new { revision = Guid.NewGuid(), apps });
+        }
+        if (item.Expected is "unreadable" or "disabled")
+        {
+            var error = Assert.Throws<ClientSecretException>(() => f.Store.GetCurrent(ClientSecretKeys.Customer));
+            Assert.Equal(item.Expected == "disabled" ? "CREDENTIAL_NOT_CONFIGURED" : "CREDENTIAL_STORE_UNREADABLE", error.Code);
+            return;
+        }
+        var result = f.Store.GetCurrent(ClientSecretKeys.Customer);
+        Assert.Equal((item.Expected, item.Value), (result.ClientId, result.Value));
+
+        // Encrypt raw JSON so malformed fields reach the reader without model conversion.
+        void Write(string file, ReadOnlySpan<byte> purpose, object data)
+        {
+            Directory.CreateDirectory(f.Root);
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var tag = new byte[16];
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(data);
+            var ciphertext = new byte[bytes.Length];
+            using var aes = new AesGcm(Convert.FromBase64String(f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]!), tag.Length);
+            aes.Encrypt(nonce, bytes, ciphertext, tag, purpose);
+            File.WriteAllText(Path.Combine(f.Root, file), JsonSerializer.Serialize(new { version = 1, nonce, tag, ciphertext }));
+        }
     }
 
     [Fact]

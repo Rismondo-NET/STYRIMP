@@ -2,27 +2,39 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { Textarea } from "@/components/ui/textarea"
+import { useBusy } from "@/lib/busy"
+import { viennaDayNumber } from "@/lib/datetime"
 import { money, request, validQuantity, type Customer } from "@/lib/billing"
+import { postQuotation, quotationInput, quotationPath, type Quotation } from "@/lib/quotations"
 import { estimatePdf, previewOptions, type Catalogue, type Option } from "@/lib/estimate-pdf"
 
-type Props = { customer: Customer; preview?: boolean }
+type Props = { customer: Pick<Customer, "id" | "name" | "effectiveCurrency">; preview?: boolean }
 
 function label({ name, item, unitPrice }: Option, currency: string) {
   const term = item.termDuration === "P1M" ? "1 month" : item.termDuration === "P1Y" ? "1 year" : "3 years"
   return name + " · " + term + " · " + item.billingPlan + " · " + money(unitPrice, currency) + " each"
 }
 
-function EstimateDialog({ customer, preview, close }: Props & { close: () => void }) {
-  const [lines, setLines] = useState<Option[]>([])
+export function EstimateDialog({ customer, preview, close, draft, saved }: Props & {
+  close: () => void; draft?: Quotation; saved?: (q: Quotation) => void
+}) {
+  const router = useRouter()
+  const [lines, setLines] = useState<Option[]>(() => draft?.items.map(l => ({ name: l.name, item: l.item, unitPrice: Number(l.unitPrice) })) ?? [])
   const [search, setSearch] = useState("")
   const [quantity, setQuantity] = useState("1")
-  const [days, setDays] = useState("14")
-  const [note, setNote] = useState("")
+  const [days, setDays] = useState(() => {
+    if (!draft || draft.expired) return "14"
+    const days = viennaDayNumber(Date.parse(draft.validUntil)) - viennaDayNumber(Date.parse(draft.updatedAt))
+    return String(Math.min(30, Math.max(1, days)))
+  })
+  const [note, setNote] = useState(draft?.note ?? "")
   const [busy, setBusy] = useState(false)
+  useBusy(busy)
   const [error, setError] = useState("")
   const alert = useRef<HTMLDivElement>(null)
   useEffect(() => { if (error) alert.current?.focus() }, [error])
@@ -41,6 +53,23 @@ function EstimateDialog({ customer, preview, close }: Props & { close: () => voi
   })
   const currencyChanged = !!data && data.currency !== customer.effectiveCurrency
   const choice = selected && data?.options[Number(selected)]
+  async function save() {
+    if (busy || !lines.length || currencyChanged) return
+    if (preview) return setError("Saving quotations is off in preview.")
+    setBusy(true)
+    setError("")
+    try {
+      const path = quotationPath(customer.id, true)
+      const estimate = quotationInput(lines, Number(days), note, customer.effectiveCurrency)
+      const result = await (draft ? postQuotation(path + "/" + draft.id + "/edit", { estimate, updatedAt: draft.updatedAt })
+        : postQuotation(path, estimate))
+      if (saved) saved(result)
+      else router.push("?customerId=" + encodeURIComponent(customer.id) + "&tab=quotations")
+    } catch (reason) {
+      setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : "Reload Quotations to check whether the draft was saved.")
+      setBusy(false)
+    }
+  }
   async function download() {
     if (busy || !lines.length || currencyChanged) return
     if (preview) return setError("PDF downloads are unavailable in preview. Open Billing in the partner console.")
@@ -58,10 +87,14 @@ function EstimateDialog({ customer, preview, close }: Props & { close: () => voi
       setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : "The download failed. Check your connection and try again.")
     } finally { setBusy(false) }
   }
-  return <Modal title="Create estimate" description={customer.name + " · Non-binding prices excluding VAT. No order will be placed."}
+  return <Modal title={draft ? "Edit " + draft.label : "Create estimate"} description={customer.name + (draft
+    ? " · Saving updates all prices and starts a new validity period today." : " · Non-binding prices excluding VAT. No order will be placed.")}
     onClose={close} isBusy={busy} footer={<>
       <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
-      <Button form="estimate-download" type="submit" disabled={busy || !lines.length || currencyChanged}>{busy ? "Creating PDF…" : "Download PDF"}</Button>
+      {!draft && <Button variant="outline" form="estimate-download" type="submit" disabled={busy || !lines.length || currencyChanged}>Download PDF</Button>}
+      <Button form="estimate-download" type="submit" value="save" disabled={busy || !lines.length || currencyChanged}>
+        {busy ? "Working…" : draft ? "Save draft" : "Save as quotation"}
+      </Button>
     </>}>
     <fieldset className="estimate-fields" disabled={busy}>
       <div className="estimate-search">
@@ -87,13 +120,15 @@ function EstimateDialog({ customer, preview, close }: Props & { close: () => voi
           }}>Add product</Button></div>
         </> : <p role="status">No priced products found. Change the search or quantity.</p>}
       <strong aria-live="polite">Estimate lines ({lines.length}/50)</strong>
-      {!lines.length && <small>Add a product to download the estimate.</small>}
+      {!lines.length && <small>Add a product to continue.</small>}
       {lines.map((line, i) => <div className="estimate-line" key={i}>
         <span>{line.item.quantity} × {label(line, customer.effectiveCurrency)}</span>
         <Button size="sm" variant="ghost" aria-label={"Remove " + line.name + ", line " + (i + 1)}
           onClick={() => { setLines(lines.filter((_, n) => n !== i)); setError("") }}>Remove</Button>
       </div>)}
-      <form className="estimate-fields" id="estimate-download" onSubmit={event => { event.preventDefault(); void download() }}>
+      <form className="estimate-fields" id="estimate-download" onSubmit={event => { event.preventDefault()
+        if (draft || ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement)?.value === "save") void save()
+        else void download() }}>
         <label>Valid for (1–30 days)<Input type="number" min={1} max={30} required value={days} onChange={event => setDays(event.target.value)} /></label>
         <label>Note for the customer (optional)<Textarea maxLength={500} rows={3} value={note} onChange={event => setNote(event.target.value)} />
           <small>{note.length}/500 characters</small></label>

@@ -1,3 +1,5 @@
+import Quotations from "@/components/billing/Quotations"
+import AccountingInvoices from "@/components/billing/AccountingInvoices"
 import AzureReport from "@/components/billing/AzureReport"
 import PartnerInvoicesPage from "@/components/billing/PartnerInvoicesPage"
 import { loadInvoiceView, type InvoiceQuery } from "@/lib/partner-invoices-loader"
@@ -23,11 +25,13 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   // Links from before the move to Settings.
   const moved = query.tab === "customers" ? "pricing" : query.tab === "lists" ? "price-lists" : null
   if (moved) redirect(`${ADMIN_PREFIX}/settings/${moved}${query.customerId ? `?customerId=${encodeURIComponent(query.customerId)}` : ""}`)
-  if (query.tab === "azure") {
+  if (query.tab === "quotations" || query.tab === "azure" || query.tab === "customer-invoices") {
     const { me, customers, hasCustomers, customer, problem, unavailableId } = await loadPartnerScope(query.customerId)
     return <PortalShell variant="admin" active="billing" me={me} hasCustomers={hasCustomers} customers={customers} customerId={customer?.id} unavailableId={unavailableId}>
-      {customer ? <AzureReport admin customerId={customer.id} query={query} /> :
-        <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab="azure" />
+      {customer ? query.tab === "quotations" ? <Quotations key={customer.id} staff customerId={customer.id} name={customer.name} userId={me.userId} />
+        : query.tab === "customer-invoices" ? <AccountingInvoices key={customer.id} admin customerId={customer.id} />
+        : <AzureReport admin customerId={customer.id} query={query} /> :
+        <section className="billing-page"><h1 className="page-heading">Billing</h1><BillingTabs tab={query.tab} />
           <CustomerUnavailable problem={problem} canAdd /></section>}
     </PortalShell>
   }
@@ -38,7 +42,9 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     </PortalShell>
   }
   if (query.tab === "invoices") {
-    const [scope, view] = await Promise.all([loadPartnerScope(query.customerId), loadInvoiceView(query)])
+    const loading = loadPartnerScope(query.customerId)
+    // Only the billed cost view needs the customer before it reads its data. The other views load at the same time.
+    const [scope, view] = await Promise.all([loading, loadInvoiceView(query, query.view === "history" ? (await loading).customer?.id : undefined)])
     return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
       <PartnerInvoicesPage {...view} />
     </PortalShell>

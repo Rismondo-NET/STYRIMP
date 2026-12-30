@@ -48,8 +48,8 @@ old_version="$(env_value STYRIMP_VERSION)"
 for version in "$new_version" "$old_version"; do
   [[ "$version" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-dev\.[0-9a-f]{7,40})?$ ]] || die "Invalid release version."
 done
-# Also installed with the preparation release. Check only updates crossing this boundary.
-STAFF_CUTOVER_VERSION=0.4.20
+# Also installed with the preparation release. Check only updates crossing this boundary, including development builds.
+STAFF_CUTOVER_VERSION=0.4.20-dev
 # As in updater.newer, a stable release follows development builds of the same version.
 cutover="$(python3 -I - "$new_version" "$old_version" "$STAFF_CUTOVER_VERSION" <<'PYTHON'
 import sys

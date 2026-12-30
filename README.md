@@ -59,7 +59,7 @@ Customer access requires the separate customer portal app. People sign in with t
 ## Documentation
 
 - [Getting started](docs/GETTING-STARTED.md): installation and first use, with pictures
-- [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and the optional [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md).
+- [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md) for customer access.
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
 - [Retire guest accounts](docs/GUEST-ISOLATION.md)
 - [Price lists and estimates](docs/PRICE-LISTS.md)

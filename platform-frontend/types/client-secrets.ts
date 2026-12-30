@@ -12,6 +12,7 @@ export type AppImpact = {
 export type ClientSecretStatus = {
   replacement?: {
     state: "none" | "prepared" | "active" | "finished" | "unreadable"
+    originalUnreadable?: boolean
     preparedId?: string | null
     previousId?: string | null
     preparedExpiry?: string | null
@@ -34,7 +35,7 @@ export type ClientSecretStatus = {
 
 export type ClientSecretsResponse = {
   revision: string
-  access?: { inventory: string | null; costs: string | null; customer: string | null } | null
+  access?: { inventory: string | null; costs: string | null; customer: string | null; staffConfirmedAt?: string | null; staffConfirmationCurrent?: boolean; staffMembership?: "Member" | "Guest" | "Unknown" } | null
   rotationEnabled: boolean
   credentials: ClientSecretStatus[]
 }

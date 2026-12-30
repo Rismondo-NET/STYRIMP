@@ -89,7 +89,8 @@ internal sealed class EstimatePdf
         Text(36, 46, "STYRIMP", 14, true);
         Page.Append("0.10 0.15 0.21 rg\n");
         Text(559, 46, $"Page {pages.Count}", 9, rightWidth: 100);
-        Text(36, 86, "Price estimate", 24, true);
+        if (doc.Quotation == null) Text(36, 86, "Price estimate", 24, true);
+        else Text(36, 86, "Quotation " + doc.Quotation, 17, true);
         Text(559, 72, FormattableString.Invariant($"Created  {doc.Created:dd.MM.yyyy}"), rightWidth: 170);
         Text(559, 89, FormattableString.Invariant($"Valid until  {doc.ValidUntil:dd.MM.yyyy}"), rightWidth: 170);
         y = 110;
@@ -103,8 +104,13 @@ internal sealed class EstimatePdf
         }
         Text(36, y + 6, Encode(FormattableString.Invariant($"Price list  {doc.Month:MM.yyyy}    /    {doc.Currency} excluding VAT")), 10);
         Rule(764);
-        Text(36, 783, "This price estimate is non-binding. Microsoft's prices at the time of the order apply.", 9);
-        Text(36, 797, "This is not an offer or an invoice.", 9);
+        if (doc.Quotation != null)
+            Text(36, 783, "Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.", 9);
+        else
+        {
+            Text(36, 783, "This price estimate is non-binding. Microsoft's prices at the time of the order apply.", 9);
+            Text(36, 797, "This is not an offer or an invoice.", 9);
+        }
         y += 34;
         if (!table) return;
         Page.Append($"0.94 0.96 0.98 rg 36 {842 - y - 9} 523 26 re f 0.10 0.15 0.21 rg\n");

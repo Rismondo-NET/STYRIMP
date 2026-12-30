@@ -1,0 +1,178 @@
+import assert from "node:assert/strict"
+import { writeFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { setTimeout as delay } from "node:timers/promises"
+import { withPreview } from "./console-browser.mjs"
+
+// Runs in a tab of the console check. Run on its own: node scripts/check-favourites.mjs
+// Set FAVOURITE_PICTURES to a folder to keep a picture of every width and theme.
+export async function checkFavourites({ visit, resize, evaluate, wait, send, scheme }) {
+  await send("Emulation.setScrollbarsHidden", { hidden: true })
+  const stars = '[...document.querySelectorAll("button.license-favourite")]'
+  const star = title => `${stars}.find(b => b.getAttribute("aria-label") === ${JSON.stringify(`Add ${title} to favourites`)})`
+  const pressed = async title => await evaluate(`${star(title)}?.getAttribute("aria-pressed")`)
+  const titles = () => evaluate('[...document.querySelectorAll(".license-catalog-table tbody tr strong")].map(e => e.textContent)')
+  const filter = '[...document.querySelectorAll(".license-catalog-filters label")].find(l => l.innerText.startsWith("Favourites"))'
+  const count = () => evaluate(`${filter}?.innerText`)
+  const key = async (name, code) => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, windowsVirtualKeyCode: code, text: name === "Enter" && type === "keyDown" ? "\r" : "" })
+  }
+  const open = async (audience, state = "") => {
+    await visit(`${audience}-licenses?tab=shop${state && "&state=" + state}`)
+    await wait('document.querySelector(".license-catalog-table tbody tr")')
+  }
+  const E3 = "Microsoft 365 E3", PREMIUM = "Microsoft 365 Business Premium", E5 = "Microsoft 365 E5"
+
+  for (const audience of ["customer", "admin"]) {
+    await resize(1280)
+    await open(audience)
+    await wait(star(E3))
+    // The list saved on the server shows as pressed stars and in the count, whatever the person may request.
+    assert.equal(await pressed(E3), "true")
+    assert.equal(await pressed(PREMIUM), "true")
+    assert.equal(await pressed(E5), "false")
+    assert.equal(await count(), "Favourites (2)")
+    assert.equal(await evaluate(`${filter}.querySelector("input").getAttribute("role")`), "switch")
+    // The order of the list does not change when something is marked.
+    const order = await titles()
+    await evaluate(`${star(E5)}.click()`)
+    assert.equal(await pressed(E5), "true", "the star changes at once")
+    assert.equal(await count(), "Favourites (3)", "the count changes at once")
+    assert.deepEqual(await titles(), order)
+
+    // The Favourites filter shows the marked licenses in the normal order and keeps an unmarked one in place until the filters change.
+    await evaluate(`${filter}.querySelector("input").click()`)
+    await wait('document.querySelectorAll(".license-catalog-table tbody tr").length === 3')
+    assert.deepEqual(await titles(), order.filter(title => [E3, PREMIUM, E5].includes(title)))
+    await evaluate(`${star(E5)}.click()`)
+    assert.equal(await pressed(E5), "false")
+    assert.equal(await count(), "Favourites (2)")
+    assert.equal(await evaluate('document.querySelectorAll(".license-catalog-table tbody tr").length'), 3)
+    await evaluate(`${star(E5)}.click()`)
+    assert.equal(await pressed(E5), "true")
+    await evaluate(`${star(E5)}.click()`)
+    await evaluate(`${filter}.querySelector("input").click()`)
+    await evaluate(`${filter}.querySelector("input").click()`)
+    await wait('document.querySelectorAll(".license-catalog-table tbody tr").length === 2')
+    assert.ok(await evaluate('document.querySelector(".license-catalog-count button")?.innerText === "Clear filters"'))
+    await evaluate('[...document.querySelectorAll(".license-catalog-count button")].find(b => b.innerText === "Clear filters").click()')
+    await wait('document.querySelectorAll(".license-catalog-table tbody tr").length === 50')
+
+    // Keyboard: the star is a button in the tab order and Enter changes it.
+    await evaluate(`${star(E5)}.focus()`)
+    await key("Enter", 13)
+    assert.equal(await pressed(E5), "true")
+    assert.equal(await evaluate(`document.activeElement === ${star(E5)}`), true)
+    await key("Enter", 13)
+    assert.equal(await pressed(E5), "false")
+    const outline = await evaluate(`(() => { const s = getComputedStyle(${star(E5)}); return s.outlineStyle === "solid" && parseFloat(s.outlineWidth) >= 2 })()`)
+    assert.ok(outline, "visible keyboard focus")
+    console.log("Checked favourites", audience)
+  }
+
+  // A person who can see the catalogue but not request keeps favourites too: stars and filter, no request column.
+  await visit("customer-licenses?tab=shop&mode=view_only")
+  await wait(star(E3))
+  assert.equal(await evaluate('[...document.querySelectorAll("button")].some(b => b.innerText === "Add to request")'), false)
+  assert.equal(await pressed(E3), "true")
+  assert.equal(await count(), "Favourites (2)")
+  await evaluate(`${star(E5)}.click()`)
+  assert.equal(await pressed(E5), "true")
+  assert.equal(await count(), "Favourites (3)")
+
+  // A quick double click ends in the state on screen, also when the first save is still on its way.
+  await open("customer", "favourites-slow")
+  await wait(star(E5))
+  for (const gap of [0, 40]) {
+    await evaluate(`${star(E5)}.click()`)
+    if (gap) await delay(gap)
+    await evaluate(`${star(E5)}.click()`)
+    assert.equal(await pressed(E5), "false")
+    await delay(1700)
+    assert.equal(await pressed(E5), "false", "the double click stays undone")
+    assert.equal(await count(), "Favourites (2)")
+  }
+  await evaluate(`${star(E5)}.click()`)
+  await delay(1000)
+  assert.equal(await pressed(E5), "true", "one click stays")
+
+  // A save that fails is undone with a plain message, and it says what to do.
+  await open("customer", "favourites-save-error")
+  await wait(star(E5))
+  await evaluate(`${star(E5)}.click()`)
+  assert.equal(await pressed(E5), "true")
+  await wait('document.querySelector(".license-favourite-notice[role=alert]")')
+  assert.equal(await pressed(E5), "false", "undone")
+  assert.equal(await count(), "Favourites (2)")
+  assert.equal(await evaluate('document.querySelector(".license-favourite-notice").innerText.replace(" Dismiss", "")'),
+    "Could not add Microsoft 365 E5 to favourites. Your list is unchanged. Try again.")
+  await evaluate(`${star(E3)}.click()`)
+  assert.equal(await evaluate('document.querySelector(".license-favourite-notice[role=alert]")'), null, "a new change clears the message")
+  await wait('document.querySelector(".license-favourite-notice[role=alert]")')
+  assert.equal(await pressed(E3), "true", "undone to the saved state")
+  await evaluate('[...document.querySelectorAll(".license-favourite-notice button")].find(b => b.innerText === "Dismiss").click()')
+  assert.equal(await evaluate('document.querySelector(".license-favourite-notice")'), null)
+
+  // A list that cannot be read never blocks the catalogue: no stars, no filter, one message.
+  await open("customer", "favourites-error")
+  await wait('document.querySelector(".license-favourite-notice")')
+  assert.equal(await evaluate('document.querySelectorAll("button.license-favourite").length'), 0)
+  assert.equal(await evaluate(`${filter} === undefined`), true)
+  assert.equal(await evaluate('document.querySelectorAll(".license-favourite-notice").length'), 1)
+  assert.equal(await evaluate('document.querySelector(".license-favourite-notice").innerText.replace(" Retry favourites", "")'),
+    "Could not load your favourites, so the stars are hidden. The catalogue still works.")
+  assert.ok(await evaluate('document.querySelectorAll(".license-catalog-table tbody tr").length >= 50'))
+  assert.ok(await evaluate('[...document.querySelectorAll("button")].some(b => b.innerText === "Add to request" && !b.disabled)'))
+  await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Retry favourites").click()')
+  await delay(500)
+  assert.equal(await evaluate('document.querySelectorAll(".license-favourite-notice").length'), 1)
+
+  // Nothing saved yet: the filter says how to add one.
+  await open("customer", "favourites-empty")
+  await wait(star(E3))
+  assert.equal(await count(), "Favourites (0)")
+  await evaluate(`${filter}.querySelector("input").click()`)
+  await wait('document.querySelector(".empty-panel-title")?.innerText === "No favourites yet"')
+  assert.equal(await evaluate('document.querySelector(".empty-panel-copy").innerText'),
+    "Select the star next to a license to keep it here. Your favourites are saved for this customer and follow you to every device.")
+  assert.equal(await evaluate('document.querySelector(".license-catalog-count button")?.innerText'), "Clear filters")
+
+  // Layout and colour at phone, foldable and desktop widths.
+  for (const state of ["", "favourites-empty"]) {
+    await open("customer", state)
+    await wait(star(E3))
+    for (const width of [390, 690, 1440]) {
+      await resize(width)
+      for (const theme of ["light", "dark"]) {
+        await scheme(theme)
+        await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+        const layout = await evaluate(`(() => {
+          const rect = ${star(E3)}.getBoundingClientRect()
+          const filters = document.querySelector(".license-catalog-filters").getBoundingClientRect()
+          const toggle = ${filter}.getBoundingClientRect()
+          return { overflow: document.documentElement.scrollWidth - innerWidth, left: rect.left, right: rect.right, size: [rect.width, rect.height],
+            toggle: [toggle.left >= filters.left - 1, toggle.right <= filters.right + 1], on: getComputedStyle(${star(E3)}.firstChild).fill + getComputedStyle(${star(E3)}).color,
+            off: getComputedStyle(${star(E5)}.firstChild).fill + getComputedStyle(${star(E5)}).color, background: getComputedStyle(document.body).backgroundColor }
+        })()`)
+        const label = `${state || "saved"} ${width}px ${theme}`
+        assert.equal(layout.overflow, 0, label + " overflow")
+        assert.ok(layout.left >= 0 && layout.right <= width, label + " star inside the screen")
+        assert.ok(layout.size[0] >= (width <= 900 ? 44 : 32) && layout.size[1] >= (width <= 900 ? 44 : 32), label + " size " + layout.size)
+        assert.deepEqual(layout.toggle, [true, true], label + " filter inside its row")
+        assert.equal(layout.on === layout.off, Boolean(state), label + " a marked star differs in colour from an unmarked one")
+        assert.ok(!layout.on.endsWith(layout.background), label + " star is visible")
+        if (process.env.FAVOURITE_PICTURES) {
+          const { data } = await send("Page.captureScreenshot", { format: "png" })
+          await writeFile(`${process.env.FAVOURITE_PICTURES}/${[state || "saved", width, theme].join("-")}.png`, Buffer.from(data, "base64"))
+        }
+      }
+    }
+  }
+  await send("Emulation.setScrollbarsHidden", { hidden: false })
+  await scheme("light")
+  await resize(1440, 900)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async open => { await checkFavourites(await open()) })
+}

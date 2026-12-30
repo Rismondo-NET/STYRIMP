@@ -62,7 +62,7 @@ for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
 Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
 [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0420-or-later).
 
-### Optional customer organisation sign-in
+### Set up customer organisation sign-in
 
 For customer organisation sign-in, follow [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
 As a partner administrator, open **Settings > Customer sign-in** and choose **Set up customer app**.
@@ -226,8 +226,8 @@ generated the encryption key, this file holds its only copy.
    ```
 
 3. In Entra **Enterprise applications > STYRIMP - MSP > Users and groups**,
-   assign your administrator the role **Partner Admin** (`Partner.Admin`). Confirm consent and open the
-   printed console URL. For a redirect mismatch, compare the scheme, DNS name,
+   assign **Partner Admin** (`Partner.Admin`) to a directory member. Add `acct` to the MSP app’s
+   access tokens. Confirm consent and open `/msp` at the printed console URL. For a redirect mismatch, compare the scheme, DNS name,
    port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
    For a role-required screen, check the assignment in the partner directory
    and sign out and back in to refresh the token.
@@ -889,7 +889,7 @@ timers stay disabled on upgrade. Manual checks remain available.
    Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
-   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tgz` (previously `.tar.gz`) and its matching `.sha256` file.
+   stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` or `styrimp-X.Y.Z.tgz` and its `.sha256` file.
    The stable `0.2.0` follows `0.2.0-dev.abc1234`. Older versions are never offered.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
@@ -920,6 +920,8 @@ sha256sum -c styrimp-X.Y.Z.tgz.sha256
 tar -xzf styrimp-X.Y.Z.tgz && cd styrimp-X.Y.Z
 sudo ./deploy/update.sh
 ```
+
+If the release file ends in `.tgz`, use that name instead. The steps stay the same.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -1176,7 +1178,7 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
 
-Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. Staff sign-in remains available if its own credentials are readable.
+Secret checks, replacements and expiry corrections target the current app, including after finishing. Use the app recovery actions below instead of the installation secret for a different client ID. An unreadable replacement file disables both replaceable apps. If only its pending journal is damaged, STYRIMP audits and discards the journal when it can read the saved file. An active replacement and its saved way back remain usable if the original file is damaged. Restore the original file before clearing a replacement. Staff sign-in remains available if its own credentials are readable.
 
 ### Recover over SSH when sign-in is unavailable
 
@@ -1202,11 +1204,17 @@ REVISION='<revision from review>'
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" back "$KEY" --revision "$REVISION" --reason "Restore previous app"
 ```
 
-If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation. Running device operations still block a Partner Center switch. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
+If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation and, if the Customer Portal file is damaged, the comparison of app IDs. Running device operations block Partner Center `switch` and `back`. Unknown results do not block them. Keep the previous app until you have checked those devices in Partner Center. The recovery commands `force-back`, `clear-app` and `clear` report device counts and proceed even when work is running or counts are unavailable. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
 
 For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 
-A single-key `clear` first removes a prepared, active or finished replacement for that app, returning to its original credential including any saved secret. **Without a replacement**, it clears the saved secret as shown below. If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
+Use `clear-app "$KEY"` to remove only that app's prepared, active or finished replacement. This restores the original app including any saved override. Repeating the command preserves that override. If the original app is missing or its file cannot be read, the command keeps the replacement and tells you to restore the original first. A single-key `clear` removes only the original override and refuses to run while the key has a replacement.
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app "$KEY" --reason "Restore one original registration"
+```
+
+If the replacement file cannot be read, check the encryption key and restore the backup first. To discard **both** replacements and retain all original credentials, run the following command after verifying those credentials.
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear apps --reason "Restore both original registrations"
@@ -1219,7 +1227,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
+If the original staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This discards both whole-app replacements too. This also removes the saved customer app. It removes the accounting token only if the current key cannot read it and reports that removal. A readable accounting token stays in place. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
@@ -1254,6 +1262,18 @@ The script leaves installation IDs, encryption and session signing keys unchange
 `backup.sh` produces `styrimp-client-secrets-<stamp>.tar.gz` alongside database,
 uploads and the matching `styrimp-env-<stamp>.env`. Keep the archive and its key
 together in restricted backups; both are required.
+
+The optional [accounting connection](ACCOUNTING.md) stores its write-only token
+in `accounting-token.json` in the same encrypted archive. The address, switches
+and customer links are in the database. Pause accounting edits while backing up.
+Restore the matching database, credential archive and key together. Restore
+checks the encrypted accounting token if present. A token encrypted with another
+key prevents the credential restore. Use the matching key and archive. After
+key recovery, replace a removed token before making a new backup.
+An archive without it removes the token.
+A missing, unreadable or mismatched token prevents invoice reads. Verify the
+address and links before resuming access. Replace or remove the token in
+**Settings > Accounting**.
 
 When restoring credentials or moving hosts, securely restore the matching
 `CLIENT_SECRETS_ENCRYPTION_KEY` from the environment backup into the root-readable

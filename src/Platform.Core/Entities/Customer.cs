@@ -28,11 +28,18 @@ public class Customer
     [System.Text.Json.Serialization.JsonIgnore, Column("portal_sign_in_enabled")]
     public bool PortalSignInEnabled { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore, Column("accounting_number")]
+    public string? AccountingNumber { get; set; }
+
     [Column("allowed_modules")]
     public string[] AllowedModules { get; set; } = ["autopilot"];
 
     [System.Text.Json.Serialization.JsonIgnore, Column("disabled_modules")]
     public string[] DisabledModules { get; set; } = [];
+
+    /// <summary>Labels that staff use to organise customers. Never part of an answer to a customer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore, Column("tags")]
+    public string[] Tags { get; set; } = [];
 
     [Column("autopilot_partner_center_sync_enabled")]
     public bool AutopilotPartnerCenterSyncEnabled { get; set; } = true;

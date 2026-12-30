@@ -1,10 +1,7 @@
 import type { ClientSecretStatus } from "../../types/client-secrets"
 
 export const manifestLimit = 1024 * 1024
-export const roles = [
-  "Partner.Admin", "Partner.DeviceOperator", "Customer.Viewer", "Customer.DeviceOperator",
-  "Customer.LicenseManager", "Customer.BillingReader", "Customer.Admin",
-]
+export const roles = ["Partner.Admin", "Partner.DeviceOperator"]
 export const graphScopes = {
   openid: "37f7f235-527c-4136-accd-4a02d197296e",
   profile: "14dad69e-099b-42c9-810b-d002981feec1",
@@ -130,14 +127,16 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     rule("access_as_user", scopes.length === 1 && !!guid(scope.id) && scope.isEnabled === true && scope.type === "Admin",
       (!scope ? "Missing" : scopes.length > 1 ? "Duplicate" : scope.isEnabled !== true ? "Disabled" : scope.type !== "Admin" ? "Wrong consent type" : "Invalid scope ID") +
       ". Use one enabled access_as_user scope with Admins only.", "Expose an API")
+    const claims = objects(object(m.optionalClaims) && m.optionalClaims.accessToken).map(item => item.name)
     if (customer) {
-      const claims = objects(object(m.optionalClaims) && m.optionalClaims.accessToken).map(item => item.name)
       for (const claim of ["acct", "amr", "email", "idtyp"]) {
         if (claim === "email" && !claims.includes(claim)) note("email", "Optional address missing. Add email in Manifest > optionalClaims.accessToken for updates.", "Hint")
         else rule(claim === "idtyp" ? "No idtyp claim" : claim, claims.includes(claim) === (claim !== "idtyp"),
           claim === "idtyp" ? "Present. Remove idtyp from user tokens." : "Missing. Add " + claim + ".", "Manifest > optionalClaims.accessToken")
       }
     } else {
+      rule("acct", claims.filter(name => name === "acct").length === 1,
+        "Add acct exactly once to the access token for the staff check.", "Token configuration > Add optional claim > Access")
       const entries = objects(m.appRoles)
       for (const name of roles) {
         const matches = entries.filter(role => role.value === name)

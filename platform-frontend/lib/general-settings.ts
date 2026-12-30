@@ -16,7 +16,7 @@ export function customerRedirects(status: GeneralStatus | null, staff = false) {
   if (!status?.consoleAddress || !status.values) return []
   const { externalHostname, customerHostname } = status.values
   const addresses = [status.consoleAddress.replace(/\/$/, "")]
-  for (const host of [externalHostname, customerHostname])
+  for (const host of staff ? [externalHostname] : [externalHostname, customerHostname])
     if (host) addresses.push("https://" + host)
   return addresses.map(origin => origin + (staff ? "/api/auth/callback/azure-ad" : "/api/customer-auth/callback/customer"))
 }

@@ -31,7 +31,7 @@ export default async function CustomerAutopilotDevicesPage() {
       active="devices"
       me={me}
       licensesEnabled={access.licensesEnabled}
-      azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} changesEnabled={access.changesEnabled}
+      azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} pricesEnabled={access.pricesEnabled} changesEnabled={access.changesEnabled}
       autopilotEnabled={access.autopilotEnabled}
       title={open ? undefined : "Autopilot devices"}
     >
