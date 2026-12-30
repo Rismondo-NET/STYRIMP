@@ -9,7 +9,7 @@ STYRIMP reads Partner Center with this app, on its own, without a signed-in pers
 - Checks a customer's tenant ID before STYRIMP creates the customer.
 - Reads customers, products, availability, subscriptions, Azure entitlements, device batches, devices and their jobs. The license and device syncs run every hour.
 - Changes devices only when device changes are turned on in **Settings > General**. Orders and subscription changes stay blocked in every case.
-- With the optional Microsoft Graph permission `PartnerBilling.Read.All`, reads Azure costs. See [Azure costs](AZURE-COSTS.md).
+- With the optional Microsoft Graph permission `PartnerBilling.Read.All`, reads Azure usage and the Microsoft invoice import. See [Azure costs](AZURE-COSTS.md).
 
 When it fails, new customers cannot be checked, syncs stop and data grows old. Sign-in keeps working, so you fix it in the console: see [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
@@ -19,7 +19,7 @@ When it fails, new customers cannot be checked, syncs stop and data grows old. S
 | --- | --- |
 | Create the app in Partner Center **App management** | A global admin of the partner tenant, signed in to Partner Center. Microsoft documents this in [Set up API access](https://learn.microsoft.com/partner-center/developer/set-up-api-access-in-partner-center) |
 | Account type | A CSP tenant that is a direct-bill partner or an indirect provider. An indirect reseller has no API access (same page) |
-| Grant `PartnerBilling.Read.All`, only for Azure costs | Privileged Role Administrator or Global Administrator. A Cloud Application Administrator cannot grant Microsoft Graph application permissions ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
+| Grant `PartnerBilling.Read.All`, only for Azure usage or the invoice import | Privileged Role Administrator or Global Administrator. A Cloud Application Administrator cannot grant Microsoft Graph application permissions ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)) |
 
 Check the account type first. Without it nothing below works.
 
@@ -63,7 +63,7 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
    - Microsoft's Partner Center pages give no fixed lifetime for the key.
    - The code implies: the key is a client secret of this Entra app, because STYRIMP sends it to Entra's token endpoint like any client secret. Its expiry shows in Entra. Not confirmed by Microsoft for keys from **App management**.
 
-5. **Optional: Azure costs.** Decide this first: `PartnerBilling.Read.All` lets the app read billing data of the **whole partner account**, including customers that are not in STYRIMP. Every integration that uses this app gets the same access. With a shared app, its owners must agree.
+5. **Optional: Azure usage and invoices.** Decide this first: `PartnerBilling.Read.All` lets the app read billing data of the **whole partner account**, including customers that are not in STYRIMP. Every integration that uses this app gets the same access. With a shared app, its owners must agree.
 
    In the same app open **API permissions > Add a permission > Microsoft Graph > Application permissions**. Select `PartnerBilling.Read.All` and choose **Add permissions**. Then a Privileged Role Administrator or Global Administrator chooses **Grant admin consent for \<directory name>** and confirms with **Yes**.
 
@@ -74,12 +74,13 @@ Microsoft documents one way to enable Partner Center API access: an app in Partn
 | API | Permission | Type | Who consents | Why |
 | --- | --- | --- | --- | --- |
 | Partner Center | None in Entra | Application (app-only) | Nobody in Entra. **App management** registers the app with Partner Center | Customers, products, subscriptions, Azure entitlements, devices |
-| Microsoft Graph | `PartnerBilling.Read.All` | Application | Privileged Role Administrator or Global Administrator, in the partner directory | Optional. Azure usage export for Azure costs |
+| Microsoft Graph | `PartnerBilling.Read.All` | Application | Privileged Role Administrator or Global Administrator, in the partner directory | Optional. Azure usage export and Microsoft invoice import |
 
 Where each part belongs:
 
 - **Partner Center:** STYRIMP asks Entra for a token for `https://api.partnercenter.microsoft.com/.default` with the app's key and no person. Microsoft documents that the delegated permission **Access Partner Center API** of the "Microsoft Partner Center" app is optional in the global instance, and that CSP partners can skip it through **App management** ([Partner Center authentication](https://learn.microsoft.com/partner-center/developer/partner-center-authentication)). STYRIMP uses no person, so it needs no delegated permission.
-- **Microsoft Graph:** only `PartnerBilling.Read.All`, only for Azure costs. Microsoft documents it as the least privileged permission for the [partner billing export](https://learn.microsoft.com/graph/api/resources/partners-billing-api-overview). STYRIMP asks Graph for its own token, separate from the Partner Center token.
+- **Microsoft Graph:** only `PartnerBilling.Read.All`, only for Azure usage and the Microsoft invoice import. Microsoft documents it as the least privileged permission for the [partner billing export](https://learn.microsoft.com/graph/api/resources/partners-billing-api-overview). STYRIMP asks Graph for its own token, separate from the Partner Center token.
+- **Entries from App management:** the web app may also list delegated `user_impersonation` for the Partner Center APIs and entries for the legacy Azure AD Graph. They come from App management. STYRIMP signs in with its key and uses none of them. **Check manifest** shows them under **Check separately**, not as a finding. Leave them to the app’s owner and do not replace them with Microsoft Graph permissions.
 - **Check secret** requests an app token for Partner Center with the key and reads no data. It confirms that Microsoft accepts the key, not that any Partner Center call or the Graph permission works.
 
 **Microsoft documents** that not every Partner Center operation supports app-only access. Each Partner Center API page lists app only, app + user or both. [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id) and [Get a list of products (by customer)](https://learn.microsoft.com/partner-center/developer/get-a-list-of-products-by-customer) support app-only access. [Uploading devices to a new batch](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) lists app + user. STYRIMP uses app-only access for every call. Device changes in particular are not confirmed this way. Leave them off until you have checked them.

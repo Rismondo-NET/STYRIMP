@@ -8,7 +8,7 @@
 .body section + section { border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .group { border-left: 3px solid var(--border); padding-left: var(--space-3); }
 .group[data-level="blocks"] { border-left-color: var(--destructive); }
-.group[data-level="staff"] { border-left-color: var(--console-warning-border); }
+.group:is([data-level="staff"], [data-level="review"]) { border-left-color: var(--console-warning-border); }
 .blocks { color: var(--destructive); }
 .intro { color: var(--muted-foreground); }
 .finding { display: grid; gap: var(--space-1); }

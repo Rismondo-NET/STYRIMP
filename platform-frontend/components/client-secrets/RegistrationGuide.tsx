@@ -37,7 +37,7 @@ function Steps({ app, redirects, missingHosts, general, customerSignIn }: Props)
     {partner ? <>
       <section><h4>2 · Check app-only access</h4>
         <p>App management registers the web app. Keep its generated settings. STYRIMP needs no redirect, exposed scope, app roles, delegated permissions or Entra consent for Partner Center.</p>
-        <p>Only for Azure costs, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator grants consent in the partner directory.</p>
+        <p>Only for Azure usage or the Microsoft invoice import, open API permissions &gt; Add a permission &gt; Microsoft Graph &gt; Application permissions. A Privileged Role Administrator or Global Administrator grants consent in the partner directory.</p>
         <Value label="Optional application permission" value="PartnerBilling.Read.All" />
       </section>
       <section><h4>3 · Enter the key in STYRIMP</h4>
@@ -119,7 +119,7 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
         <h4 className={group.level === "blocks" ? styles.blocks : undefined}>{group.title} · {group.rows.length}</h4>
         <p className={styles.intro}>{group.intro}</p>
         {group.rows.map(row => <div key={row.name + row.detail} className={styles.finding}>
-          <h5>{row.first ? "Review first · " : ""}{row.name}</h5>
+          <h5>{row.name}</h5>
           <p>{row.detail}</p>
         </div>)}
       </section>)}

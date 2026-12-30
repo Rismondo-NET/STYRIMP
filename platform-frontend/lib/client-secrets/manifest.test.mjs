@@ -58,15 +58,15 @@ for (const [app, name, mutate] of [
   [msp, "access_as_user", m => m.api.oauth2PermissionScopes[0].id = "invalid"],
   [msp, "access_as_user", m => m.api.oauth2PermissionScopes = []],
   [msp, "access_as_user", m => m.api.oauth2PermissionScopes.push({ ...m.api.oauth2PermissionScopes[0], id: clientId })],
-  [msp, "My APIs · access_as_user", m => m.requiredResourceAccess[1].resourceAccess[0].id = clientId],
-  [msp, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
+  [msp, "Account type", m => m.signInAudience = "AzureADandPersonalMicrosoftAccount"],
+  [msp, "Groups as roles", m => { m.groupMembershipClaims = "ApplicationGroup"; m.optionalClaims.accessToken.push({ name: "groups", additionalProperties: ["emit_as_roles"] }) }],
+  [msp, "Audience format", m => { m.api.requestedAccessTokenVersion = null; m.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] }) }],
+  [msp, "Audience format", m => { m.api.requestedAccessTokenVersion = 1; m.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] }) }],
   [msp, "Access token version", m => m.api.requestedAccessTokenVersion = 3],
   [msp, uri, m => m.web.redirectUris = []],
   [msp, uri, m => { m.web.redirectUris = []; m.spa = { redirectUris: [uri] } }],
   [msp, uri, m => m.web.redirectUris = [uri + "/"]],
   [msp, "Partner.Admin", m => m.appRoles[0].value = "partner.Admin"],
-  [msp, "Partner.Admin", m => m.appRoles[0].isEnabled = false],
-  [msp, "Partner.Admin", m => m.appRoles[0].allowedMemberTypes = ["Application"]],
   [msp, "Partner.Admin", m => m.appRoles.push({ ...m.appRoles[0] })],
   [portal, "Application ID", m => m.appId = scope],
   [portal, "Account type", m => m.signInAudience = "AzureADMyOrg"],
@@ -78,9 +78,9 @@ for (const [app, name, mutate] of [
   [portal, "acct", m => m.optionalClaims.accessToken = m.optionalClaims.accessToken.filter(c => c.name !== "acct")],
   [portal, "amr", m => m.optionalClaims.accessToken = m.optionalClaims.accessToken.filter(c => c.name !== "amr")],
   [portal, "acct", m => m.optionalClaims = { idToken: [{ name: "acct" }, { name: "amr" }] }],
-  [portal, "No idtyp claim", m => m.optionalClaims.accessToken.push({ name: "idtyp" })],
+  [portal, "No idtyp in user tokens", m => m.optionalClaims.accessToken.push({ name: "idtyp", additionalProperties: ["include_user_token"] })],
+  [portal, "Account type", m => m.signInAudience = "AzureADandPersonalMicrosoftAccount"],
   [portal, uri, m => m.web.redirectUris = [uri.replace("https", "http")]],
-  [portal, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
   [partner, "Application ID", m => m.appId = scope],
 ]) test("blocks sign-in: " + name + " (" + (app === portal ? "Customer Portal" : app === msp ? "MSP" : "Partner Center") + ")", () => {
   const m = app === partner ? { appId: clientId } : good(app)
@@ -94,17 +94,25 @@ for (const [app, name, mutate] of [
   assert.ok(row(result, "blocks", name).detail.length > 20)
 })
 
-test("blocks: Partner Center billing entry of the wrong type", () => {
+test("the Partner Center billing entry of the wrong type affects Azure usage and invoice import only", () => {
   const item = { id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Scope" }
   const m = { appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess: [item] }] }
-  assert.deepEqual(blocks(run(m, partner)), ["PartnerBilling.Read.All"])
-  assert.match(headline(run(m, partner), partner), /^1 setting blocks access/)
+  const result = run(m, partner)
+  assert.deepEqual(blocks(result), [])
+  assert.deepEqual(names(result, "recommended"), ["PartnerBilling.Read.All"])
+  assert.match(row(result, "recommended", "PartnerBilling.Read.All").detail, /Only Azure usage and the Microsoft invoice import are affected.*licenses and devices keep working/)
+  assert.equal(headline(result, partner), "Nothing blocks access · 1 recommendation")
   item.type = "Role"
-  assert.deepEqual(blocks(run(m, partner)), [])
+  assert.deepEqual(names(run(m, partner), "recommended"), [])
 })
 
 // Works today: each of these stays out of group 1, whatever else is set.
 for (const [app, name, mutate] of [
+  [msp, "My APIs · access_as_user", m => m.requiredResourceAccess[1].resourceAccess[0].id = clientId],
+  [msp, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
+  [portal, "My APIs · access_as_user", m => m.requiredResourceAccess.pop()],
+  [msp, "Partner.Admin", m => m.appRoles[0].isEnabled = false],
+  [msp, "Partner.Admin", m => m.appRoles[0].allowedMemberTypes = ["Application"]],
   [msp, "Implicit grant", m => m.web.implicitGrantSettings.enableIdTokenIssuance = true],
   [msp, "Implicit grant", m => m.web.implicitGrantSettings.enableAccessTokenIssuance = true],
   [msp, "Public client flows", m => m.isFallbackPublicClient = true],
@@ -126,13 +134,10 @@ for (const [app, name, mutate] of [
   [msp, "Extra permissions", m => m.requiredResourceAccess[0].resourceAccess.push({ id: clientId, type: "Role" })],
   [portal, "OpenID Connect permissions", m => m.requiredResourceAccess[0].resourceAccess = []],
   [portal, "email", m => m.optionalClaims.accessToken = m.optionalClaims.accessToken.filter(c => c.name !== "email")],
-  [portal, "Account type", m => m.signInAudience = "AzureADandPersonalMicrosoftAccount"],
   [portal, "Implicit grant", m => m.web.implicitGrantSettings.enableIdTokenIssuance = true],
   [portal, "Public client flows", m => m.isFallbackPublicClient = true],
   [portal, "SPA and mobile addresses", m => m.publicClient = { redirectUris: ["https://other.example.test"] }],
   [portal, "Who can consent to access_as_user", m => m.api.oauth2PermissionScopes[0].type = "User"],
-  [portal, "Extra permissions", m => m.requiredResourceAccess[0].resourceAccess.push({ id: clientId, type: "Scope" })],
-  [portal, "Extra permissions", m => m.requiredResourceAccess[0].resourceAccess.push({ id: clientId, type: "Role" })],
   [portal, "Additional address", m => m.web.redirectUris.push("https://other.example.test/app")],
   [partner, "Extra permissions", m => m.requiredResourceAccess = [{ resourceAppId: graph, resourceAccess: [{ id: clientId, type: "Role" }] }]],
 ]) test("recommended only: " + name + " (" + (app === portal ? "Customer Portal" : app === msp ? "MSP" : "Partner Center") + ")", () => {
@@ -157,7 +162,7 @@ test("real MSP installation where every sign-in works: nothing blocks, five reco
   assert.deepEqual(names(result, "recommended").sort(), ["Additional address", "Customer app roles", "Implicit grant",
     "OpenID Connect permissions", "Who can consent to access_as_user"])
   assert.equal(headline(result), "Nothing blocks sign-in · 5 recommendations")
-  assert.match(row(result, "recommended", "OpenID Connect permissions").detail, /openid, profile, email, offline_access.*no fault.*consent once/)
+  assert.match(row(result, "recommended", "OpenID Connect permissions").detail, /openid, profile, email, offline_access.*no fault.*needs openid, profile and offline_access\. email is optional.*predictable.*once/)
   assert.match(row(result, "recommended", "Customer app roles").detail, /no longer used/)
   assert.doesNotMatch(row(result, "recommended", "Customer app roles").detail, /\bAdd\b/)
 })
@@ -179,12 +184,13 @@ test("the staff check stands alone and says what happens without acct", () => {
     m.optionalClaims = { idToken: [{ name: "acct" }], accessToken }
     const result = run(m)
     assert.deepEqual(blocks(result), [])
-    assert.deepEqual(names(result, "staff"), ["acct"])
-    assert.equal(headline(result), "Staff check: acct claim missing · No recommendations")
+    const twice = Array.isArray(accessToken) && accessToken.length === 2
+    assert.deepEqual(names(result, "staff"), [twice ? "acct claim listed twice" : "acct claim missing"])
+    assert.equal(headline(result), "Staff check: " + names(result, "staff")[0] + " · No recommendations")
     const [group] = summarize(result, msp.key).groups
     assert.equal(group.title, "Staff check")
     assert.match(group.intro, /refused without it/)
-    assert.match(group.rows[0].detail, /Token configuration > Add optional claim, select Access, choose acct and select Add\. Then sign out of STYRIMP and sign in again/)
+    assert.match(group.rows[0].detail, twice ? /exactly one acct.*Remove the duplicate/ : /Staff sign-in is refused without it\. Open Token configuration > Add optional claim, select Access, choose acct and select Add\. Then sign out of STYRIMP and sign in again/)
   }
   const both = good()
   both.optionalClaims = { accessToken: [] }
@@ -227,18 +233,32 @@ test("a missing callback is never softened, an additional address never looks li
   }
 })
 
-test("the customer app keeps extra permissions strict and first", () => {
-  const m = good(portal)
-  m.requiredResourceAccess[0].resourceAccess.push({ id: clientId, type: "Role" })
-  m.requiredResourceAccess[0].resourceAccess.splice(0, 1)
-  m.web.implicitGrantSettings.enableIdTokenIssuance = true
-  const summary = summarize(run(m, portal), portal.key)
-  const [group] = summary.groups
-  assert.equal(group.level, "recommended")
-  assert.equal(group.rows[0].name, "Extra permissions")
-  assert.ok(group.rows[0].first)
-  assert.match(group.rows[0].detail, /^1 not used by STYRIMP, 1 of them not delegated\. Review these first.*every customer directory/)
-  assert.ok(!group.rows[0].detail.includes(clientId))
+test("extra permissions of the customer app have a level of their own, in the headline", () => {
+  for (const type of ["Role", "Scope"]) {
+    const m = good(portal)
+    m.requiredResourceAccess[0].resourceAccess.push({ id: clientId, type })
+    m.web.implicitGrantSettings.enableIdTokenIssuance = true
+    const result = run(m, portal)
+    assert.deepEqual(blocks(result), [])
+    assert.deepEqual(names(result, "review"), ["Extra permissions"])
+    assert.ok(!names(result, "recommended").includes("Extra permissions"))
+    const summary = summarize(result, portal.key)
+    assert.deepEqual(summary.groups.map(group => group.level), ["review", "recommended"])
+    assert.equal(summary.headline, "Nothing blocks sign-in · 1 item to review first · 1 recommendation")
+    const detail = summary.groups[0].rows[0].detail
+    assert.match(detail, /^1 not used by STYRIMP/)
+    assert.match(detail, /every customer administrator who consents grants everything this app lists/i)
+    assert.match(detail, /does not revoke a grant already given.*each customer directory/)
+    assert.ok(!detail.includes(clientId))
+  }
+  // Only this app's own access_as_user scope is expected. Another scope of the same app, or a wrong scope ID, is extra.
+  const own = good(portal)
+  own.requiredResourceAccess[1].resourceAccess.push({ id: clientId, type: "Scope" })
+  assert.match(row(run(own, portal), "review", "Extra permissions").detail, /^1 not used/)
+  const wrong = good(portal)
+  wrong.requiredResourceAccess[1].resourceAccess[0].id = clientId
+  assert.deepEqual(names(run(wrong, portal), "review"), ["Extra permissions"])
+  assert.deepEqual(names(run(good(portal), portal), "review"), [])
 })
 
 test("retired roles are never asked for", () => {
@@ -286,18 +306,113 @@ test("credentials, arbitrary names and URL data never enter results", () => {
   assert.ok(run({ appId: clientId, keyCredentials: [{ key: "hidden" }] }).warning)
 })
 
-test("credentials, arbitrary names and URL data never enter results", () => {
-  const m = good()
-  m.displayName = "<img onerror=alert(1)>"
-  m.appRoles[0].value = m.displayName
-  m.passwordCredentials = [{ secretText: null, hint: "hidden" }]
-  m.keyCredentials = [{ key: null }]
-  assert.equal(run(m).warning, undefined)
-  m.passwordCredentials[0].secretText = "hidden"
-  m.web.redirectUris.push(uri + "?secret=hidden")
-  assert.ok(run(m).warning)
-  assert.doesNotMatch(JSON.stringify(run(m)), /hidden|img|onerror|Credentials/)
-  assert.ok(run({ appId: clientId, passwordCredentials: [{ value: "hidden" }] }).warning)
-  assert.ok(run({ appId: clientId, keyCredentials: [{ key: "hidden" }] }).warning)
+test("role spelling, nested secrets and lookalike secrets in lists", () => {
+  const roleCase = good()
+  roleCase.appRoles.push({ value: "partner.admin", allowedMemberTypes: ["User"], isEnabled: true })
+  assert.ok(names(run(roleCase), "recommended").includes("App role spelling"))
+  assert.deepEqual(blocks(run(roleCase)), [])
+  assert.match(run({ ...good(), tags: ["eyJhbGciOi.example"] }).warning, /Possible secret/)
 })
 
+test("claims that look similar but do not change tokens stay quiet", () => {
+  const plain = good(portal)
+  plain.optionalClaims.accessToken.push({ name: "idtyp", additionalProperties: [] })
+  assert.deepEqual(blocks(run(plain, portal)), [])
+  assert.ok(names(run(plain, portal), "matches").includes("No idtyp in user tokens"))
+  const v2 = good()
+  v2.optionalClaims.accessToken.push({ name: "aud", additionalProperties: ["use_guid"] })
+  assert.deepEqual(blocks(run(v2)), [])
+  const noGroups = good()
+  noGroups.optionalClaims.accessToken.push({ name: "groups", additionalProperties: ["emit_as_roles"] })
+  assert.deepEqual(blocks(run(noGroups)), [])
+  noGroups.groupMembershipClaims = "None"
+  assert.deepEqual(blocks(run(noGroups)), [])
+})
+
+test("without the expected callback addresses no address finding appears and the result is incomplete", () => {
+  const m = good()
+  m.web.redirectUris = [uri, uri + "/", "https://other.example.test/app"]
+  m.spa = { redirectUris: ["https://other.example.test"] }
+  for (const addresses of [[], undefined]) {
+    const result = checkManifest(JSON.stringify(m), msp, addresses ?? [])
+    assert.equal(result.incomplete, true)
+    assert.deepEqual(blocks(result), [])
+    assert.ok(!names(result, "recommended").includes("Additional address"))
+    assert.ok(!JSON.stringify(result.rows).includes("not use"))
+    assert.match(row(result, "separate", "Web redirects").detail, /were not checked/)
+    assert.equal(headline(result), "Incomplete check · callback addresses not checked · 1 recommendation")
+  }
+  const broken = good()
+  broken.api.oauth2PermissionScopes[0].isEnabled = false
+  const result = checkManifest(JSON.stringify(broken), msp, [])
+  assert.equal(headline(result), "1 setting blocks sign-in · callback addresses not checked · No recommendations")
+  assert.equal(run(good()).incomplete, undefined)
+  assert.equal(checkManifest(JSON.stringify({ appId: clientId }), partner, []).incomplete, undefined)
+})
+
+const azureAdGraph = "00000002-0000-0000-c000-000000000000"
+const invite = "63dd7cd9-b489-4adf-a28c-ac38b9a0f962"
+const unusedWording = /Review them with the app’s owner instead of removing them at once\. Removing an entry does not revoke consent already granted/
+
+test("MSP: unused delegated permissions are reviewed with the owner, never plainly removed", () => {
+  const m = good()
+  m.requiredResourceAccess[0].resourceAccess.push({ id: "e1fe6dd8-ba31-4d61-89e7-88639da4683d", type: "Scope" }, { id: invite, type: "Scope" })
+  m.requiredResourceAccess.push({ resourceAppId: azureAdGraph, resourceAccess: [{ id: scope, type: "Scope" }] },
+    { resourceAppId: "44444444-4444-4444-4444-444444444444", resourceAccess: [{ id: scope, type: "Scope" }] })
+  const result = run(m)
+  assert.deepEqual(blocks(result), [])
+  assert.deepEqual(names(result, "recommended").sort(), ["Extra permissions", "User.Read"])
+  const extra = row(result, "recommended", "Extra permissions").detail
+  assert.match(extra, /^3 not used by STYRIMP\. They include User\.Invite\.All\. Entries for other APIs, such as the Partner Center user_impersonation permissions, are not used by sign-in either\./)
+  assert.match(extra, unusedWording)
+  assert.match(row(result, "recommended", "User.Read").detail, /Review it with the app’s owner instead of removing it at once\. Removing the entry does not revoke consent already granted/)
+  assert.equal(headline(result), "Nothing blocks sign-in · 2 recommendations")
+  assert.ok(!JSON.stringify(result.rows).includes("44444444"))
+})
+
+test("Customer Portal: User.Invite.All is a permission to review before consent, User.Read only a recommendation", () => {
+  const m = good(portal)
+  m.requiredResourceAccess[0].resourceAccess.push({ id: invite, type: "Scope" })
+  const result = run(m, portal)
+  assert.deepEqual(names(result, "review"), ["Extra permissions"])
+  assert.match(row(result, "review", "Extra permissions").detail, /They include User\.Invite\.All\..*does not revoke a grant already given/)
+  const read = good(portal)
+  read.requiredResourceAccess[0].resourceAccess.push({ id: "e1fe6dd8-ba31-4d61-89e7-88639da4683d", type: "Scope" })
+  assert.deepEqual(names(run(read, portal), "review"), [])
+  assert.deepEqual(names(run(read, portal), "recommended"), ["User.Read"])
+})
+
+test("Partner Center: entries from App management are no finding, in no colour, and are not turned into Graph advice", () => {
+  const m = { appId: clientId, requiredResourceAccess: [
+    { resourceAppId: azureAdGraph, resourceAccess: [{ id: scope, type: "Scope" }, { id: clientId, type: "Role" }] },
+    { resourceAppId: "44444444-4444-4444-4444-444444444444", resourceAccess: [{ id: scope, type: "Scope" }] },
+    { resourceAppId: graph, resourceAccess: [{ id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Role" }] },
+  ] }
+  const result = run(m, partner)
+  for (const level of ["blocks", "staff", "review", "recommended"]) assert.deepEqual(names(result, level), [], level)
+  assert.equal(headline(result, partner), "Nothing blocks access · No recommendations")
+  const note = row(result, "separate", "Entries from App management").detail
+  assert.match(note, /legacy Azure AD Graph.*Partner Center APIs.*do not replace them with Microsoft Graph permissions/)
+  assert.doesNotMatch(JSON.stringify(result.rows), /Directory\.|Add .* Microsoft Graph > Delegated/)
+  // A Graph entry that nothing uses stays an ordinary recommendation.
+  m.requiredResourceAccess[2].resourceAccess.push({ id: clientId, type: "Role" })
+  assert.deepEqual(names(run(m, partner), "recommended"), ["Extra permissions"])
+})
+
+test("billing wording covers Azure usage and the invoice import, never Azure costs alone", () => {
+  const absent = run({ appId: clientId }, partner)
+  assert.match(row(absent, "separate", "Azure usage and invoices").detail, /Azure usage or the Microsoft invoice import/)
+  for (const result of [absent, run({ appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess: [{ id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Scope" }] }] }, partner)])
+    assert.doesNotMatch(JSON.stringify(result.rows), /Azure costs/)
+})
+
+test("customer sign-in needs acct too, and no text claims a permission for a guest reader", () => {
+  const m = good(portal)
+  m.optionalClaims.accessToken = []
+  assert.match(row(run(m, portal), "blocks", "acct").detail, /^Missing\. Customer sign-in needs acct too/)
+  for (const app of [msp, portal, partner]) {
+    const bare = run(app === partner ? { appId: clientId } : { appId: clientId, signInAudience: "AzureADandPersonalMicrosoftAccount" }, app)
+    const text = JSON.stringify(bare.rows) + JSON.stringify(summarize(bare, app.key))
+    assert.doesNotMatch(text, /guest[^."]*permission|permission[^."]*guest|User\.Read\.All|Add (a )?guest/i)
+  }
+})
