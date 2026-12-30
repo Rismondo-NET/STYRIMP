@@ -1096,7 +1096,7 @@ customers and those with licenses or license sync off are skipped, including for
 reminders. Immediate changes use the synced seat count or status. Immediate cancellation
 requires `deleted` in the current sync. A missing subscription, including a deletion
 retained from an older sync, stays pending until a sync at least 26 hours after
-completion, then gives `uncheckable`.
+completion, then gives `uncheckable` with `checksAgain: true`.
 
 Before renewal, the job reads the subscription by ID. A match stays `pending` with
 optional `matchesAtLastCheck: true` and `readAt`. Staff see the observation. The job
@@ -1113,14 +1113,20 @@ the UTC day. Midnight and the last second of that day count as the same date.
   UTC day as the commitment end. With that end date, `disabled` and `expired` stay
   `pending` until a later sync shows the outcome. An active subscription from the
   day after renewal gives `differs` even if commitment dates are missing or unclear.
+  A deletion after the subscription was still active more than two days after renewal
+  gives `uncheckable`.
 - For fewer seats, the new active commitment must start on the renewal date with
   the requested seats and the original product, SKU, term and billing cycle.
-  Conflicting product IDs cannot establish a match.
+  Conflicting or unreadable product and SKU IDs cannot establish a match. From the
+  day after renewal, an active subscription with another seat count gives `differs`.
 
 A later term cannot confirm either request. Missing evidence stays pending on
-renewal day, then gives `uncheckable`. A difference stays in Overview until a
-matching read. The job keeps checking differences even after a later request is
-completed. That completion makes other unresolved checks `uncheckable`.
+renewal day, then gives `uncheckable` with optional `checksAgain: true`, and newer
+license syncs can still settle it. A difference stays in Overview until a matching
+read, or until a cancelled subscription has ended and only waits for deletion. The
+job keeps checking differences even after a later request is completed. That
+completion makes other unresolved checks `uncheckable`. A change made now does not
+replace an earlier request for the renewal, unless it changed seats after the renewal.
 Conflicting totals, invalid confirmation dates and stored confirmations without
 a matching outcome also give `uncheckable`. Duplicate subscription IDs across
 any pages fail the sync and leave the last inventory in place.

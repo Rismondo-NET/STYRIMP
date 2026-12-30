@@ -119,6 +119,7 @@ export type LicenseCommerceActionSummary = {
     reason?: string | null
     waitingForSync?: boolean
     matchesAtLastCheck?: boolean
+    checksAgain?: boolean
   }
   offerChecked?: boolean | null
   id: string

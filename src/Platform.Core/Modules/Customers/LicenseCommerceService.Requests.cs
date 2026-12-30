@@ -64,7 +64,7 @@ public sealed partial class LicenseCommerceService
     {
         var data = RequestMetadata.ForDisplay(action.Metadata);
         var check = VerificationData(action, now, data).Check;
-        return (check?.State, data.AttemptedAt ?? check?.ReadAt);
+        return (check is { State: "uncheckable", ChecksAgain: true } ? "pending" : check?.State, data.AttemptedAt ?? check?.ReadAt);
     }
 
     public static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
