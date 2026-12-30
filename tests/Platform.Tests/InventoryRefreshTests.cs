@@ -116,6 +116,27 @@ public sealed class InventoryRefreshTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal("current", (await joined).Outcome);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_manual_sync_waits_for_a_running_read_only_as_long_as_its_request_allows(bool devices)
+    {
+        var id = Guid.NewGuid();
+        using var running = await Refresh.LockAsync(id, devices, false, Token);
+        using (InteractiveWait.Begin(overall: TimeSpan.FromMilliseconds(200)))
+        {
+            var error = await Assert.ThrowsAsync<PartnerCenterApiException>(() =>
+                Refresh.LockAsync(id, devices, !devices, Token).WaitAsync(TimeSpan.FromSeconds(30), Token));
+            Assert.Equal("Partner Center did not answer in time.", error.Message);
+        }
+        // Without a request behind it, as in a job, the read keeps waiting and gets its turn.
+        var job = Refresh.LockAsync(id, devices, false, Token);
+        await Task.Delay(400, Token);
+        Assert.False(job.IsCompleted);
+        running.Dispose();
+        using var turn = await job.WaitAsync(TimeSpan.FromSeconds(30), Token);
+    }
+
     [Fact]
     public async Task An_automatic_device_read_waits_for_the_manual_one_and_uses_its_result()
     {

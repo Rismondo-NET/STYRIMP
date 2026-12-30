@@ -325,7 +325,8 @@ Partner Center throttling for a request from a person (any route that reads Part
 sign-in and adding a customer):
 - All pauses of one request together, retries and further pages included, take at most 10 seconds. The reads end after
   four minutes at the latest, and a request that waits for the shared customer list read counts that wait. The request
-  also ends when the client closes the connection.
+  also ends when the client closes the connection. A shared read continues, because others may wait for it. A manual
+  sync that waits for another read of the same customer counts that wait as well.
 - Partner Center answering `503` with a usable `Retry-After` counts as throttling, also at the sign-in endpoint. A `503`
   without one stays a provider failure (`502`).
 - A pause that does not fit into what is left is not waited for. The request answers at once with `429`, a `Retry-After` of

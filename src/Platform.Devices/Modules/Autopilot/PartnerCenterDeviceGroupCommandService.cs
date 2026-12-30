@@ -1130,7 +1130,8 @@ public sealed class PartnerCenterDeviceGroupOperationException : Exception
     {
         StatusCode = statusCode;
         ErrorCode = errorCode;
-        RetryAfter = retryAfter;
+        // Every throttled answer names a time, also when Partner Center did not. The message already does.
+        RetryAfter = statusCode == StatusCodes.Status429TooManyRequests ? RetryAdvice.Seconds(retryAfter) : retryAfter;
         Details = details ?? Array.Empty<PartnerCenterOperationDetail>();
     }
 

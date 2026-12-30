@@ -17,6 +17,11 @@ export function busyUntil(response: { status: number; headers: { get(name: strin
   return response.status === 429 ? now + retryDelay(response.headers.get("retry-after"), now) : null
 }
 
+/** Of two answers that arrive side by side, the longer wait counts, whichever came first. */
+export function laterWait(current: { until: number; since: number }, until: number, now: number) {
+  return until > current.until ? { until, since: now } : current
+}
+
 /** The wait of a page that a server rendered, in whole seconds, with the time it ends. */
 export function retryWindow(header: string | null | undefined, now = Date.now()) {
   const seconds = Math.ceil(retryDelay(header, now) / 1000)

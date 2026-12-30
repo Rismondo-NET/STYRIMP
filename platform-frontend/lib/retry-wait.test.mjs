@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { Busy, busyError, busyUntil, retryDelay, retryLabel, retryWindow } from "./retry-wait.ts"
+import { Busy, busyError, busyUntil, retryDelay, retryLabel, retryWindow, laterWait } from "./retry-wait.ts"
 import { registerTenant } from "./partner-center-page.ts"
 
 const now = Date.parse("2026-12-30T12:00:00Z")
@@ -52,4 +52,10 @@ test("adding a customer during a throttle keeps the message and the time", async
     error instanceof Busy && error.retryAt >= before + 90_000 && error.message.startsWith("Partner Center is busy."))
   const broken = async () => ({ ok: false, status: 502, headers: { get: () => null }, json: async () => ({ message: "Could not verify." }) })
   await assert.rejects(registerTenant(broken, { tenantId: "t", name: "n" }), error => !(error instanceof Busy) && error.message === "Could not verify.")
+})
+
+test("of two answers that arrive side by side the longer wait counts in either order", () => {
+  const none = { until: 0, since: 0 }, long = now + 3_600_000, short = now + 30_000
+  assert.deepEqual(laterWait(laterWait(none, long, now), short, now + 5), { until: long, since: now })
+  assert.deepEqual(laterWait(laterWait(none, short, now), long, now + 5), { until: long, since: now + 5 })
 })

@@ -59,18 +59,21 @@ public sealed class InteractiveWait
     /// <summary>
     /// Waits for a place in a queue that serves one visitor at a time. A person waits only for the time left to the request.
     /// </summary>
-    public static async Task EnterAsync(SemaphoreSlim queue, CancellationToken token)
+    public static Task EnterAsync(SemaphoreSlim queue, CancellationToken token) => EnterAsync(queue.WaitAsync, token);
+
+    /// <inheritdoc cref="EnterAsync(SemaphoreSlim, CancellationToken)"/>
+    internal static async Task EnterAsync(Func<CancellationToken, Task> queue, CancellationToken token)
     {
         if (Current is not { } person)
         {
-            await queue.WaitAsync(token);
+            await queue(token);
             return;
         }
 
         if (person.Expired) throw TimedOut();
         using var limit = new CancellationTokenSource(person.Remaining, person.Clock);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(token, limit.Token);
-        try { await queue.WaitAsync(either.Token); }
+        try { await queue(either.Token); }
         catch (OperationCanceledException) when (limit.IsCancellationRequested && !token.IsCancellationRequested) { throw TimedOut(); }
     }
 

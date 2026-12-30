@@ -331,6 +331,8 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
     if (!selectedCustomerId) {
       return
     }
+    // The stored list stays on the page until Partner Center may be asked again.
+    if (wait.isWaiting()) return
 
     return loadData(selectedCustomerId, true)
   }
@@ -445,7 +447,11 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         details: [`Removed: ${removed.size}`, ...notes, ...failures],
       })
       if (uncertain) setRefreshRequired(true)
-      else if (removed.size) await refreshCurrentCustomer()
+      else if (removed.size) {
+        // Without a new list the removed devices would still look available.
+        if (wait.isWaiting()) setRefreshRequired(true)
+        else await refreshCurrentCustomer()
+      }
     } finally {
       setIsSubmittingRemove(false)
       setIsRemoveModalOpen(false)
@@ -515,7 +521,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         </div>
         <div className="autopilot-page-actions">
           {workspaceView === "devices" && <DeviceExport inventory={inventory} />}
-          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : "Refresh devices"}</Button>}
+          {workspaceView === "operations" ? <Button variant="outline" onClick={() => setOperationRefresh(value => value + 1)}><RefreshCw aria-hidden="true" />Refresh results</Button> : <Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={isRefreshing || !selectedCustomerId || wait.waiting}><RefreshCw aria-hidden="true" />{isRefreshing ? "Refreshing devices..." : wait.waiting ? wait.label : "Refresh devices"}</Button>}
           {workspaceView !== "operations" && canUseOperations && (draft || capabilities?.canUploadToExistingDeviceGroup || capabilities?.canCreateDeviceGroup) ?
             <Button onClick={() => registration.current?.open()} disabled={!draft && !canStartUpload}>
               <PlusCircle aria-hidden="true" />{draft ? "Resume draft · " + draft : "Register devices"}
