@@ -14,6 +14,7 @@ export function InventoryBody<T extends { id: string }>({ rows, height, span, bo
   const jump = useRef<{ index: number; y: number; edge: "bottom" | "top" } | null>(null)
   const heights = useRef(new Map<string, number>())
   const [focus, setFocus] = useState<string>()
+  const pinned = focus === undefined ? -1 : rows.findIndex(row => row.id === focus)
   const [printing, setPrinting] = useState(false)
   const [ranges, setRanges] = useState<Range[]>([])
 
@@ -33,7 +34,6 @@ export function InventoryBody<T extends { id: string }>({ rows, height, span, bo
     if (!bounded || printing) return
     const node = body.current!
     const sizes = heights.current
-    const pinned = rows.findIndex(row => row.id === focus)
     // When jumping into a spacer there is no visible row for native scroll
     // anchoring. Keep the target in place as wrapped rows replace estimates.
     const anchor = jump.current
@@ -92,18 +92,22 @@ export function InventoryBody<T extends { id: string }>({ rows, height, span, bo
       window.removeEventListener("scroll", update)
       window.removeEventListener("resize", update)
     }
-  }, [bounded, printing, rows, height, focus, ranges])
+  }, [bounded, printing, rows, height, pinned, ranges])
 
   const blocks = !bounded || printing ? [{ start: 0, end: rows.length, before: 0, after: 0 }]
     : ranges.length ? ranges : [{ start: 0, end: pageSize, before: 0, after: 0 }]
   const gap = (size: number, key: string) => size > 0 && <tr key={key} aria-hidden="true">
     <td colSpan={span} style={{ height: size, border: 0, padding: 0 }} />
   </tr>
-  return <tbody ref={body} onFocusCapture={event => {
-    if (bounded) setFocus(rows[Number(event.target.closest("tr")?.getAttribute("aria-rowindex")) - 2]?.id)
-  }}>{blocks.flatMap(({ start, end, before, after }, i) => [
+  const mounted = blocks.flatMap(({ start, end, before, after }, i) => [
     gap(before, "before-" + i),
     ...rows.slice(start, end).map((row, index) => children(row, start + index)),
     gap(after, "after"),
-  ])}</tbody>
+  ])
+  // A sort can move focus outside the old ranges before the layout effect recalculates them.
+  if (pinned >= 0 && !blocks.some(range => pinned >= range.start && pinned < range.end))
+    mounted.push(children(rows[pinned], pinned))
+  return <tbody ref={body} onFocusCapture={event => {
+    setFocus(rows[Number(event.target.closest("tr")?.getAttribute("aria-rowindex")) - 2]?.id)
+  }}>{mounted}</tbody>
 }

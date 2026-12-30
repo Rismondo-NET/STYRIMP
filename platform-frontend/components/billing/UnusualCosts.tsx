@@ -1,13 +1,39 @@
 "use client"
 
+import { useRef, useState, type ReactNode } from "react"
+import { Button } from "@/components/ui/button"
 import { TrendingUp } from "lucide-react"
 import { SettingsInventory } from "@/components/inventory/SettingsInventory"
 import { count } from "@/lib/billing"
 import { amount, chargeLabel, chargeWord, invoiceHref, monthLabel, noSubscription, quantity, signed, type ChangeRow } from "@/lib/partner-invoices"
 import styles from "./PartnerInvoices.module.css"
 
-const shownLines = 25
-const shownChanges = 25
+const batchSize = 25
+
+function CostList<T>({ items, noun, children }: {
+  items: T[]; noun: "changes" | "lines"; children: (item: T) => ReactNode
+}) {
+  const [shown, setShown] = useState(batchSize)
+  const focus = useRef<number | null>(null)
+  return <>
+    <ul className={styles.changes}>{items.slice(0, shown).map((item, index) =>
+      <li key={index} tabIndex={-1} ref={node => {
+        if (node && focus.current === index) {
+          focus.current = null
+          const target = node.querySelector("a") ?? node
+          target.focus()
+        }
+      }}>{children(item)}</li>)}</ul>
+    {items.length > batchSize && <div className={styles.retry}>
+      <span className={styles.muted} role="status">{count(Math.min(shown, items.length))} of {count(items.length)} {noun} shown</span>
+      {shown < items.length && <Button variant="outline" onClick={() => {
+        focus.current = shown
+        setShown(shown + batchSize)
+      }}>Show more {noun}</Button>}
+    </div>}
+  </>
+}
+
 const direction = (value: number) => value > 0 ? "higher" : "lower"
 
 function Alert({ title, alert, unit }: { title: string; alert: NonNullable<ChangeRow["cost"]>; unit: (value: number) => string }) {
@@ -41,20 +67,18 @@ export default function UnusualCosts({ rows, month, kept }: { rows: ChangeRow[];
       <h3>What changed</h3>
       {row.baseline ? <>
         <p className={styles.muted}>Compared with the invoices of {monthLabel(row.baseline)}, the latest month at the usual cost. Before tax.</p>
-        {row.contributions.length ? <ul className={styles.changes}>{row.contributions.slice(0, shownChanges).map((c, i) => <li key={i}>
+        {row.contributions.length ? <CostList key={row.id} items={row.contributions} noun="changes">{c => <>
           <strong>{signed(c.delta, row.currency)}</strong>
           <span>{chargeLabel(c.chargeType)} · {c.productId} / {c.skuId}</span>
           <small>{chargeWord(c.chargeType) && `${chargeWord(c.chargeType)} · `}{c.subscriptionId || noSubscription}</small>
-        </li>)}</ul> : <p>No charge differs from that month.</p>}
-        {row.contributions.length > shownChanges && <p className={styles.muted}>{count(row.contributions.length - shownChanges)} smaller changes are not shown.</p>}
+        </>}</CostList> : <p>No charge differs from that month.</p>}
       </> : <p>No earlier month had exactly the usual cost, so the charges are not compared one by one. The lines below are the charges of this month.</p>}
       <h3>Lines behind it</h3>
-      <ul className={styles.changes}>{row.lines.slice(0, shownLines).map(line => <li key={line.invoiceNumber + line.lineNumber}>
+      <CostList key={row.id} items={row.lines} noun="lines">{line => <>
         <strong>{amount(line.subtotal, row.currency)}</strong>
         <span>{chargeLabel(line.chargeType)} · {line.productId} / {line.skuId}</span>
         <small><a className="summary-link" href={invoiceHref(line.invoiceNumber, "lines", { customer: row.customerId, subscription: line.subscriptionId || undefined, chargeType: line.chargeType }, kept)}>
           Invoice {line.invoiceNumber}, line {count(line.lineNumber)}</a> · {chargeWord(line.chargeType) && `${chargeWord(line.chargeType)} · `}{line.subscriptionId || noSubscription}</small>
-      </li>)}</ul>
-      {row.lines.length > shownLines && <p className={styles.muted}>The {count(shownLines)} largest of {count(row.lines.length)} lines are shown. Open an invoice for the rest.</p>}
+      </>}</CostList>
     </>} />
 }

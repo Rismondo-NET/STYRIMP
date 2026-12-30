@@ -1,0 +1,12 @@
+.day {
+  height: auto;
+  padding: var(--space-2);
+  background: var(--muted-surface);
+  color: var(--foreground);
+  font-size: var(--font-size-label);
+  font-weight: var(--weight-semibold);
+}
+
+@media (max-width: 940px) {
+  .day { display: block; }
+}

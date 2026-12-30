@@ -626,7 +626,7 @@ Paging rules:
 - `limit` is clamped to `1..200`
 - Device order is stable: `uploadedDate DESC`, then `deviceGroupId`, then `id`
 - `cursor` is an opaque base64 token derived from that stable order
-- Partner Center only returns complete Device Groups. The first page reads them once, and following pages with its `cursor` use the same read for up to two minutes. A later `cursor` still works and reads again
+- Partner Center only returns complete Device Groups. The first page reads them once, and following pages with its `cursor` use the same read for up to two minutes. If the read has expired, belongs to another customer or was released after the last page, the route returns `409 DEVICE_LIST_EXPIRED`. Start again without a `cursor`.
 
 ### Upload devices to an existing Device Group
 
