@@ -281,15 +281,20 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 
 In the partner console, open **Licenses > Subscriptions > Add filter > Term end** and choose
 30, 60 or 90 days. **Columns** lets you arrange the planner. **End of term** shows the
-scheduled action and check time for visible rows. Each filtered view checks up to 50
-subscriptions. Narrow the search for more. Check **Unknown** in Partner Center.
-**Seats last month** shows paid seats from the last complete sync in the previous calendar
-month. It does not measure usage. **Not recorded** means no reliable count was saved.
+scheduled action and check time for visible rows. Each check covers up to 50 subscriptions.
+Narrow the search for more. **Not checked** means a reading expired or the check was
+skipped. Choose **Check again** to refresh the visible rows. If Microsoft asks you to
+wait, the button becomes available when the wait ends. Check **Unknown** in Partner Center.
+
+**Seats last month** shows active seats, including trials, from the last complete sync
+in the previous calendar month. It does not measure usage. **Not recorded** means no
+reliable count was saved.
 
 Follow **View open request** to Orders, or choose **Record renewal request** to review
 the renewal date and current seats. Enter a lower total or choose **Cancellation**.
 Only submitting records a request. Closing the dialog leaves the cart untouched.
-If the data is over 48 hours old, sync licenses first.
+Sync licenses first if the subscription was missing from the last successful sync or
+that sync is over 48 hours old. Suspended customers show the open request status only.
 
 ### Reduce seats or end a subscription at renewal
 
@@ -308,7 +313,9 @@ auto-renew setting. **Unknown** means you need to check in Partner Center.
 For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
 Switching off auto-renew alone can move an eligible subscription to a paid
 [extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
-Only an explicit cancellation appears as **Cancels at term end**.
+Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
+there is no monthly plan. The drawer may show **Cancels at term end** for up to
+24 hours before Microsoft switches to the paid term.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.

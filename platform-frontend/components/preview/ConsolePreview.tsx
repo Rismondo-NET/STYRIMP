@@ -196,7 +196,12 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   }
   const isLicenses = page.endsWith("licenses")
   const subscriptions = isPlanner(admin, searchParams.get("renewal") ?? "")
-    ? refreshed.map(item => previewPlan(item, actions)) : refreshed
+    ? refreshed.map(item => {
+      const row = previewPlan(item, actions, customer.status === "active")
+      if (state === "changed-offer") return { ...row, offerId: "REPLACEMENT:001:AT" }
+      if (state === "changed-sku") return { ...row, skuPartNumber: "REPLACEMENT" }
+      return row
+    }) : refreshed
   return <PortalShell preview attention={attention} pricesEnabled={!admin && state !== "no-prices"} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
     {isLicenses ?
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}

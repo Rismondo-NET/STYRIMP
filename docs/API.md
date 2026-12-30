@@ -1052,8 +1052,9 @@ and nullable `reason` explaining an unavailable choice. The renewal date is the 
 inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
 seat subscription with a known auto-renew setting, a product, SKU and availability in
 the offer ID, license billing, a known commitment start and end, a future renewal date
-and a successful license sync within 48 hours. The last stored end alone cannot confirm
-a term. With auto-renew off, only cancellation is available. In that case
+and a successful license sync within 48 hours that included the subscription. The row's
+`lastSeenAt` must match that sync. The last stored end alone cannot confirm a term.
+With auto-renew off, only cancellation is available. In that case
 `renewalRequest` has `possible: false`, the date and optional `cancellationPossible: true`.
 Seat reductions require `possible: true`.
 
@@ -1061,7 +1062,10 @@ For license `change_quantity` (reduce the total to at least one) or `cancel`, su
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
 an immediate request. An open request on that subscription prevents a renewal request.
 An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
-increases at renewal and unsupported actions return 400.
+increases at renewal and unsupported actions return 400. Under the subscription lock the
+server rechecks freshness and consistency of the subscription, customer, offer, product
+and SKU identifiers. Supplied target offer, SKU, term and billing cycle must match the
+current subscription. A mismatch returns 400.
 
 The stored statuses `renewal_pending` and `renewal_approved` count under waiting and approved
 in Orders. Approval moves the former to the latter. Self-service starts approved.
@@ -1314,14 +1318,19 @@ All three apply the same Azure visibility as the full subscription list.
   with the same customer, audience, access, filters and order. A null cursor ends the list.
   Restart from the first page after a 400 for an expired or mismatched cursor.
   Only the admin page with `renewal=30`, `60` or `90` adds optional `renewalPlan` to each item.
-  `seatsLastMonth` is the paid quantity for that subscription in the previous Vienna calendar
-  month's last complete inventory observation. A missing, unreadable or departed row gives null.
-  `openRequestId` is the newest open license request for that customer and subscription, or null.
-  `stale` flags a missing or outdated sync or row (over 48 hours), and `unavailableReason` explains
-  additional customer, date or identifier problems. Check these fields alongside `renewalRequest`.
-  The list makes no provider calls. Visible planner rows use the cached admin `reducible-seats`
-  read below, up to 50 per filtered view, two at a time. A 429 stops the run and its
-  `Retry-After` also applies to the next view.
+  Partner administrators keep the planner when the customer's Licenses module is off.
+  `seatsLastMonth` counts active seats including trials in the previous Vienna calendar month's
+  last complete inventory observation. It does not measure usage. Missing, unreadable or
+  departed rows give null. `openRequestId` is the newest open license request for that
+  customer and subscription, or null. Suspended customers have no link and show the open
+  request status in `unavailableReason`. Optional `syncedAt` is the latest successful sync
+  (UTC). `stale` flags a missing sync, one over 48 hours old or a row with a different
+  `lastSeenAt`. Check `unavailableReason` for customer, date or identifier problems alongside
+  `renewalRequest`. The list makes no provider calls. Visible planner rows use the cached
+  admin `reducible-seats` read below, up to 50 attempts per run, two at a time. Readings
+  expire two minutes after `readAt`. A new sync or **Check again** starts a fresh run.
+  A 429 stops the run. Its `Retry-After` applies across planner views, the drawer and the
+  cart. Skipped and expired readings show **Not checked**. Failed checks show **Unknown**.
 - `/lookup?id=…&id=…` accepts 1–50 Partner Center subscription IDs and returns an array of
   visible matching summaries, independent of the current list filters. A failed read leaves
   the saved requests unchecked.

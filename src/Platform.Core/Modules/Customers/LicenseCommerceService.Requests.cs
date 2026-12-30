@@ -185,10 +185,13 @@ public sealed partial class LicenseCommerceService
                     a.ExecutedAt >= subscription.LastSeenAt, cancellationToken)) change = null;
             if (input.AtRenewal)
             {
-                var sync = customer.LicensesLastSyncSuccessAt;
+                var check = CheckRenewal(subscription, customer.LicensesLastSyncSuccessAt, now, customer.PartnerCenterId, customer.TenantId);
+                if (check.Issue != null) throw new LicenseRequestRejectedException(check.Issue);
+                if (!RequestedChange.Consistent(subscription, input.TargetOfferId, input.TargetSkuId, input.TermDuration, input.BillingPlan))
+                    throw new LicenseRequestRejectedException("The subscription changed. Refresh the list and check the offer and SKU.");
                 if (input.ActionType == "change_quantity") renewalOffer = RenewalOffer.From(subscription);
                 confirmCancellation = input.ActionType == "cancel" && subscription.AutoRenewEnabled == false;
-                renewal = RenewalWorkflow.Fresh(sync, now) ? RenewalSnapshot.Read(subscription, input.ActionType == "cancel") : null;
+                renewal = RenewalSnapshot.Read(subscription, input.ActionType == "cancel");
                 RenewalRequestPolicy.Validate(input.ActionType, input.RequestedQuantity, input.RequestedSeatDelta,
                     subscription.Quantity ?? 0, input.RenewalDate, renewal, now, false);
             }

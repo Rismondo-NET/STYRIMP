@@ -62,7 +62,83 @@ public sealed class RenewalPlannerTests(DatabaseFactory host) : IClassFixture<Da
             Assert.Contains("IDs", plan.GetProperty("unavailableReason").GetString());
             Assert.Equal(JsonValueKind.Null, plan.GetProperty("seatsLastMonth").ValueKind);
             Assert.False(plan.GetProperty("stale").GetBoolean());
+            Assert.False(row.GetProperty("renewalRequest").GetProperty("possible").GetBoolean());
+            var response = await admin.PostAsJsonAsync($"/api/v1/admin/customers/{id}/licenses/actions", new
+            {
+                actionType = "cancel", partnerCenterSubscriptionId = row.GetProperty("partnerCenterSubscriptionId").GetString(),
+                atRenewal = true, renewalDate = end.AddDays(1)
+            }, Token);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseCommerceActions.AnyAsync(a => a.CustomerId == id, Token)));
+    }
+
+    [Fact]
+    public async Task Submit_checks_the_current_sync_and_offer_without_an_open_request()
+    {
+        var sync = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var end = SubscriptionDates.LocalDate(sync).AddDays(10);
+        var customer = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = sync);
+        var admin = await host.AddPartnerAsync();
+        var id = customer.Customer.Id;
+        var path = Page(id) + "?renewal=30";
+        var provider = Guid.NewGuid().ToString();
+        const string offer = "PRODUCT:0001:A";
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new()
+            {
+                Id = Guid.NewGuid(), CustomerId = id, PartnerCenterSubscriptionId = provider, Status = "active",
+                Quantity = 10, AutoRenewEnabled = true, OfferId = offer, SkuId = "1", SkuPartNumber = "PRODUCT_STANDARD",
+                TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = sync.AddSeconds(-1),
+                CommitmentEndAt = new DateTimeOffset(end.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+                RawPayload = JsonSerializer.Serialize(new
+                {
+                    id = provider, productId = (string?)null, skuId = (string?)null, sku = new { id = 1 },
+                    offerId = new { value = (string?)null, sku = new { id = "001" } },
+                    billingType = "license", commitmentStartDate = end.AddMonths(-12), commitmentEndDate = end
+                })
+            });
+            return db.SaveChangesAsync(Token);
+        });
+        Task<HttpResponseMessage> Submit(string targetOfferId = offer, string targetSkuId = "PRODUCT_STANDARD") =>
+            admin.PostAsJsonAsync($"/api/v1/admin/customers/{id}/licenses/actions", new
+            {
+                actionType = "change_quantity", requestedQuantity = 8, partnerCenterSubscriptionId = provider,
+                atRenewal = true, renewalDate = end.AddDays(1), targetOfferId, targetSkuId
+            }, Token);
+
+        async Task RecordSync(DateTimeOffset seen, DateTimeOffset successful) =>
+            await host.UseDatabaseAsync(async db =>
+            {
+                await db.Customers.Where(c => c.Id == id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(c => c.LicensesLastSyncSuccessAt, successful), Token);
+                return await db.LicenseSubscriptions.Where(s => s.CustomerId == id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(s => s.LastSeenAt, seen), Token);
+            });
+
+        foreach (var (seen, successful) in new[]
+                 { (sync.AddSeconds(-1), sync), (sync.AddSeconds(1), sync), (sync.AddHours(-49), sync.AddHours(-49)) })
+        {
+            await RecordSync(seen, successful);
+            var stale = await Row(admin, path);
+            Assert.True(stale.GetProperty("renewalPlan").GetProperty("stale").GetBoolean());
+            Assert.False(stale.GetProperty("renewalRequest").GetProperty("possible").GetBoolean());
+            Assert.Equal(HttpStatusCode.BadRequest, (await Submit()).StatusCode);
+        }
+        await RecordSync(sync, sync);
+        var current = await Row(admin, path);
+        Assert.Equal(current.GetProperty("lastSeenAt").GetDateTimeOffset(), current.GetProperty("renewalPlan").GetProperty("syncedAt").GetDateTimeOffset());
+        Assert.True(current.GetProperty("renewalRequest").GetProperty("possible").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await Submit("PRODUCT:0001:B")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Submit(targetSkuId: "OLD_PART")).StatusCode);
+        Assert.False(await host.UseDatabaseAsync(db => db.LicenseCommerceActions.AnyAsync(a => a.CustomerId == id, Token)));
+        (await Submit()).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, "suspended"), Token));
+        var suspended = (await Row(admin, path)).GetProperty("renewalPlan");
+        Assert.Equal(JsonValueKind.Null, suspended.GetProperty("openRequestId").ValueKind);
+        Assert.Contains("Open request", suspended.GetProperty("unavailableReason").GetString());
     }
 
     [Fact]

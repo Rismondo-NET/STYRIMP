@@ -119,7 +119,7 @@ public sealed record RenewalSummary(DateOnly Date, int Seats, string State, stri
     public bool ConfirmCancellation { get; init; }
 }
 
-public sealed record RenewalPlan(int? SeatsLastMonth, Guid? OpenRequestId, bool Stale, string? UnavailableReason);
+public sealed record RenewalPlan(int? SeatsLastMonth, Guid? OpenRequestId, bool Stale, string? UnavailableReason, DateTimeOffset? SyncedAt);
 
 public class LicenseSubscriptionSummaryItem
 {

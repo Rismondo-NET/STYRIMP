@@ -38,7 +38,7 @@ public sealed partial class LicenseCommerceService(
         IEnumerable<LicenseSubscription> items, CancellationToken token, bool planner = false)
     {
         var customer = await dbContext.Customers.Where(c => c.Id == customerId)
-            .Select(c => new { c.Status, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
+            .Select(c => new { c.Status, c.PartnerCenterId, c.TenantId, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
         var open = (await OpenLicenseRequests(customerId).Select(a => new { a.PartnerCenterSubscriptionId, a.Id, a.CreatedAt })
             .ToListAsync(token)).ToLookup(a => a.PartnerCenterSubscriptionId!, StringComparer.OrdinalIgnoreCase);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
@@ -47,10 +47,18 @@ public sealed partial class LicenseCommerceService(
         {
             var requests = open[item.PartnerCenterSubscriptionId];
             var option = RenewalWorkflow.Option(item, customer.LicensesLastSyncSuccessAt, now, requests.Any(), customer.LicensesCommerceMode);
-            var plan = planner ? new RenewalPlan(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
-                requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id,
-                !RenewalWorkflow.Fresh(customer.LicensesLastSyncSuccessAt, now) || !RenewalWorkflow.Fresh(item.LastSeenAt, now),
-                PlanningIssue(item, customer.Status)) : null;
+            RenewalPlan? plan = null;
+            if (planner || option.Possible || option.CancellationPossible)
+            {
+                var (stale, issue) = CheckRenewal(item, customer.LicensesLastSyncSuccessAt, now, customer.PartnerCenterId, customer.TenantId);
+                var active = customer.Status == "active";
+                if (!active) issue = requests.Any() ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer.";
+                if (issue != null && (option.Possible || option.CancellationPossible))
+                    option = new(false, option.Date, issue);
+                if (planner)
+                    plan = new(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
+                        active ? requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id : null, stale, issue, customer.LicensesLastSyncSuccessAt);
+            }
             return SubscriptionSummary(item, option, plan);
         }).ToArray();
     }

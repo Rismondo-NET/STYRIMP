@@ -1,7 +1,7 @@
-import { endOfTermLabel, type SeatReport } from "@/lib/reducible-seats"
+import { cacheTime, currentSeats, endOfTermLabel, pauseUntil, subscribePause, type SeatReport } from "@/lib/reducible-seats"
 import { readSeats, useReducibleSeats } from "./useReducibleSeats"
 import type { useSubscriptionPages } from "./useSubscriptionPages"
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { RenewalReader, isPlanner, planningIssue, stalePlan } from "@/lib/renewal-planner"
 import { Button } from "@/components/ui/button"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
@@ -46,21 +46,43 @@ type Props = {
 function TermDetails({ item, base, preview }: { item: Item; base: string | null; preview?: Props["previewSeats"] }) {
   const read = useReducibleSeats(base, [item])
   const report = base ? read(item) : preview?.(item) ?? null
-  return <TermResult report={report} details />
+  return <TermResult report={report} details preview={!base} />
 }
 
-function TermResult({ report, details }: { report?: SeatReport | null; details?: boolean }) {
-  const term = endOfTermLabel(report?.endOfTerm)
-  const value = <span role="status" aria-label="End of term">
+function TermResult({ report: source, details, preview }: { report?: SeatReport | null; details?: boolean; preview: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (preview || !source?.readAt) return
+    const expires = Date.parse(source.readAt) + cacheTime
+    if (!Number.isFinite(expires) || expires <= now) return
+    const next = source.windows.reduce((at, window) => {
+      const until = Date.parse(window.until)
+      return until > now ? Math.min(at, until) : at
+    }, expires)
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
+    return () => clearTimeout(timer)
+  }, [source, now, preview])
+  const report = !preview && source ? currentSeats(source, now) : source
+  const term = report?.notChecked ? "Not checked" : endOfTermLabel(report?.endOfTerm)
+  const value = <span role={details ? "status" : undefined} aria-label={details ? "End of term" : undefined}>
     {report === undefined ? "Checking end of term…" : term}
-    {details && report !== undefined && term === "Unknown" && <small>{report?.renewalInProgress ? "Renewal is in progress. Check again tomorrow." : "Check the end of term in Partner Center."}</small>}
+    {report?.renewalInProgress ? <small>Renewal is in progress. Check again tomorrow.</small>
+      : details && report !== undefined && term === "Unknown" && <small>Check the end of term in Partner Center.</small>}
     {report?.endOfTerm?.state === "extended" && <small>Paid monthly</small>}
     {report?.readAt && <small>Checked {formatDateTime(report.readAt)}</small>}
   </span>
   return details ? <>
     <div><span>End of term</span>{value}</div>
-    <div><span>Returnable seats</span>{report === undefined ? "Checking seats…" : report?.reported ? report.total : "Unknown"}</div>
+    <div><span>Returnable seats</span>{report === undefined ? "Checking seats…" : report?.notChecked ? "Not checked" : report?.reported ? report.total : "Unknown"}</div>
   </> : value
+}
+
+function CheckAgain({ retry }: { retry: () => void }) {
+  const until = useSyncExternalStore(subscribePause, pauseUntil, () => 0)
+  return <>
+    <Button type="button" size="sm" variant="outline" disabled={!!until} onClick={retry}>Check again</Button>
+    {until > 0 && <> Checks paused until {formatDateTime(new Date(until).toISOString())}.</>}
+  </>
 }
 
 function PlannerTerm({ reader, item, preview, details }: {
@@ -90,7 +112,7 @@ function PlannerTerm({ reader, item, preview, details }: {
       stop?.()
     }
   }, [reader, key, item.id, details])
-  const result = <TermResult details={details} report={reader ? report : preview?.(item) ?? null} />
+  const result = <TermResult preview={!reader} details={details} report={reader ? report : preview?.(item) ?? null} />
   return details ? result : <span ref={cell}>{result}</span>
 }
 
@@ -98,7 +120,9 @@ const plannerLayout = { keys: ["name", "renewal", "endOfTerm", "quantity", "prev
 
 export function SubscriptionInventory({ staff, seatBase, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
   const planner = isPlanner(staff, renewal)
-  const scope = JSON.stringify([seatBase, status, renewal, search, pages?.order.sort])
+  const [attempt, setAttempt] = useState(0)
+  const sync = rows[0]?.renewalPlan?.syncedAt ?? rows[0]?.lastSeenAt
+  const scope = JSON.stringify([seatBase, status, renewal, search, pages?.order.sort, sync, attempt])
   const view = useMemo(() => ({ scope, reader: planner && seatBase ? new RenewalReader((id, signal) =>
     readSeats(`${seatBase}/${encodeURIComponent(id)}/reducible-seats`, id, signal)) : null }), [planner, seatBase, scope])
   const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} preview={previewSeats} details={details} />
@@ -137,7 +161,8 @@ export function SubscriptionInventory({ staff, seatBase, previewSeats, pages, us
   )
   const layout = planner ? plannerLayout : canRequest ? defaults : { ...defaults, keys: defaults.keys.filter(key => key !== "request") }
   return <>
-    {planner && <p className="license-console-muted-copy">Seat counts show paid seats, not seats in use. Without an explicit cancellation, Microsoft moves eligible subscriptions with auto-renew off to a paid extended term.</p>}
+    {planner && <p className="license-console-muted-copy">Active seats include trials and do not measure usage. Without an explicit cancellation, Microsoft moves eligible subscriptions with auto-renew off to a paid extended term.{" "}
+      <CheckAgain retry={() => setAttempt(n => n + 1)} /></p>}
     <InventoryTable key={planner ? "planner" : "list"} selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${planner ? "-planner" : canRequest ? "" : "-view"}:${userId}`}
       server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages && !pages.server.denied}
       rows={rows} columns={!planner && canRequest ? columns : columns.filter(c => c.key !== "request")}
@@ -153,7 +178,7 @@ export function SubscriptionInventory({ staff, seatBase, previewSeats, pages, us
           copy,
           secondary: <>
             {planner && stalePlan(item, now) && <small>Out of date · Last seen {formatDateTime(item.lastSeenAt)}</small>}
-            <Match text={copy} query={search} />
+            <span id={planner ? `planner-${item.id}` : undefined}><Match text={copy} query={search} /></span>
             {search.trim() && item.skuPartNumber && item.offerId?.toLowerCase().includes(search.trim().toLowerCase()) &&
               <small><Match text={item.offerId} query={search} /></small>}
             {isAzurePlanSubscription(item) && <small>One Azure Plan per customer</small>}

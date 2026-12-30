@@ -505,7 +505,7 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
   }
 }
 
-export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: LicenseCommerceActionSummary[]) {
+export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: LicenseCommerceActionSummary[], active: boolean) {
   const request = actions.find(action => action.partnerCenterSubscriptionId === item.partnerCenterSubscriptionId &&
     !["executed", "rejected", "cancelled", "failed"].includes(action.status))
   const seats = item.id === "sub-business-premium" ? 63 : item.id === "sub-e3" ? 204 : null
@@ -513,14 +513,15 @@ export function previewPlan(item: LicenseSubscriptionSummaryItem, actions: Licen
   const termEnd = date ? new Date(Date.parse(date + "T00:00:00Z") - 86_400_000).toISOString() : item.termEnd
   const stale = item.id === "sub-studio"
   return { ...item, termEnd, lastSeenAt: stale ? iso(-60) : item.lastSeenAt,
-    renewalPlan: { seatsLastMonth: seats, openRequestId: request?.id ?? null, stale, unavailableReason: null } }
+    renewalPlan: { seatsLastMonth: seats, openRequestId: active ? request?.id ?? null : null, stale,
+      unavailableReason: active ? null : request ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer." } }
 }
 
 export function previewSeats(item: LicenseSubscriptionSummaryItem) {
   if (item.id === "sub-e3") return {
-    readAt: iso(-1), endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
+    readAt: iso(0), endOfTerm: { state: "extended" }, reported: true, total: 5, windows: [{ quantity: 2, until: iso(24) }, { quantity: 3, until: iso(72) }],
   }
-  if (item.id === "sub-business-premium") return { readAt: iso(-1), endOfTerm: { state: "change", quantity: 64 }, reported: true, total: 0, windows: [] }
-  if (item.id === "sub-notes") return { readAt: iso(-1), endOfTerm: { state: "renew" }, reported: true, total: 0, windows: [] }
+  if (item.id === "sub-business-premium") return { readAt: iso(0), endOfTerm: { state: "change", quantity: 64 }, reported: true, total: 0, windows: [] }
+  if (item.id === "sub-notes") return { readAt: iso(0), endOfTerm: { state: "renew" }, reported: true, total: 0, windows: [] }
   return { reported: true, total: 0, windows: [] }
 }

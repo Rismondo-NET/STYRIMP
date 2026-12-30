@@ -102,7 +102,7 @@ export type LicenseSubscriptionSummaryItem = {
   isAzurePlan: boolean
   isUsageBased?: boolean
   /** Whether a request can be placed for the next renewal. The reason is a plain sentence for when it cannot. */
-  renewalPlan?: { seatsLastMonth: number | null; openRequestId: string | null; stale: boolean; unavailableReason: string | null }
+  renewalPlan?: { syncedAt?: string | null; seatsLastMonth: number | null; openRequestId: string | null; stale: boolean; unavailableReason: string | null }
   renewalRequest?: { possible: boolean; cancellationPossible?: boolean; date: string | null; reason: string | null }
   lastSeenAt: string
 }

@@ -416,6 +416,7 @@ export default function LicenseWorkbench({
   const [isReviewOpen, setIsReviewOpen] = useState(false)
   const [plan, setPlan] = useState<LicenseBasketDraft>()
   const planner = activeTab === "subscriptions" && isPlanner(audience === "admin", renewal)
+  if (plan && !planner) setPlan(undefined)
   const [localNotice, setLocalNotice] = useState<{ tone: NoticeTone; message: string; isSubmission?: boolean } | null>(null)
 
   useEffect(() => {
@@ -666,6 +667,7 @@ export default function LicenseWorkbench({
   function reviewPlan(draft: LicenseBasketDraft) {
     const item = rows.find(row => row.partnerCenterSubscriptionId === draft.partnerCenterSubscriptionId)
     const issue = !item || item.renewalRequest?.date !== draft.renewalDate || item.quantity !== draft.seen?.seats ||
+      (item.offerId ?? "") !== draft.targetOfferId || (item.skuPartNumber ?? "") !== draft.targetSkuId ||
       `subscription-${item.id}` !== draft.id || draft.actionType === "change_quantity" && !item.renewalRequest?.possible ? "The subscription changed. Close this request and check the list again."
       : planningIssue(item, effectiveCanManageActions, now)
     const choice = renewalChoice(draft.actionType, draft.requestedQuantity, item, "renewal")
@@ -677,6 +679,8 @@ export default function LicenseWorkbench({
       if (base) void pages.server.refresh()
       if (!result.submittedDraftIds.includes(draft.id)) return
       close()
+      // The open request replaces the button that opened the dialog.
+      requestAnimationFrame(() => document.getElementById(`planner-${item?.id}`)?.closest("button")?.focus({ preventScroll: true }))
       setLocalNotice({ tone: "success", message: "Renewal request submitted.", isSubmission: true })
       window.dispatchEvent(new Event("requests-changed"))
     }

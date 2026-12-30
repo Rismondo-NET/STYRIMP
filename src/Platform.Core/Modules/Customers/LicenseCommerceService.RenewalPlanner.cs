@@ -25,29 +25,27 @@ public sealed partial class LicenseCommerceService
             .ToDictionary(r => r.SubscriptionId, r => r.Quantity, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static string? PlanningIssue(LicenseSubscription item, string customerStatus)
+    // Use the same evidence in the list and after the request handler has locked the subscription.
+    private static (bool Stale, string? Issue) CheckRenewal(LicenseSubscription item, DateTimeOffset? sync,
+        DateTimeOffset now, string partnerId, string tenantId)
     {
-        if (customerStatus != "active") return "Requests are unavailable for a suspended customer.";
+        var stale = !RenewalWorkflow.Fresh(sync, now) || item.LastSeenAt != sync;
         if (!SubscriptionDates.TryCommitment(item, out var start, out var end) || start == null || end == null)
-            return "Sync licenses to confirm the term dates.";
-        const string mismatch = "Check the subscription and offer IDs in Partner Center, then sync licenses.";
-        if (item.RawPayload == null || item.OfferId?.Split(':', StringSplitOptions.TrimEntries) is not [var product, var sku, ..] ||
-            string.IsNullOrEmpty(product) || string.IsNullOrEmpty(sku) ||
-            item.SkuId != null && !string.Equals(item.SkuId.Trim(), sku, StringComparison.OrdinalIgnoreCase)) return mismatch;
+            return (stale, "Sync licenses to confirm the term dates.");
 
-        // TryCommitment has already validated the JSON. Check all ID shapes accepted by the list
-        // adapter, including a second SKU field that lost precedence during import.
-        using var document = JsonDocument.Parse(item.RawPayload);
+        const string mismatch = "Check the subscription and offer IDs in Partner Center, then sync licenses.";
+        if (item.OfferId == null || SeatKey(item) == null) return (stale, mismatch);
+        // TryCommitment validated the object. SeatKey covers product and every SKU ID shape.
+        using var document = JsonDocument.Parse(item.RawPayload!);
         var root = document.RootElement;
-        static bool Matches(JsonElement source, string name, string expected) =>
-            !source.TryGetProperty(name, out var field) || field.ValueKind == JsonValueKind.String &&
-                string.Equals(field.GetString()?.Trim(), expected, StringComparison.OrdinalIgnoreCase);
-        bool SkuMatches(JsonElement source) => !source.TryGetProperty("sku", out var nested) ||
-            nested.ValueKind == JsonValueKind.Object && Matches(nested, "id", sku);
-        if (!Matches(root, "id", item.PartnerCenterSubscriptionId) || !Matches(root, "productId", product) ||
-            !Matches(root, "skuId", sku) || !SkuMatches(root)) return mismatch;
-        if (root.TryGetProperty("offerId", out var offer) && !(offer.ValueKind == JsonValueKind.Object
-            ? Matches(offer, "value", item.OfferId) && SkuMatches(offer) : Matches(root, "offerId", item.OfferId))) return mismatch;
-        return null;
+        static bool Matches(JsonElement source, string name, string? expected) =>
+            !source.TryGetProperty(name, out var field) || field.ValueKind == JsonValueKind.Null ||
+            field.ValueKind == JsonValueKind.String && string.Equals(field.GetString()?.Trim(), expected, StringComparison.OrdinalIgnoreCase);
+        if (!Matches(root, "id", item.PartnerCenterSubscriptionId) || !Matches(root, "customerId", partnerId) ||
+            !Matches(root, "tenantId", tenantId) || !Matches(root, "skuPartNumber", item.SkuPartNumber) ||
+            (root.TryGetProperty("offerId", out var offer) && offer.ValueKind == JsonValueKind.Object
+                ? !Matches(offer, "value", item.OfferId) : !Matches(root, "offerId", item.OfferId)))
+            return (stale, mismatch);
+        return (stale, stale ? "Sync licenses before planning a renewal." : null);
     }
 }

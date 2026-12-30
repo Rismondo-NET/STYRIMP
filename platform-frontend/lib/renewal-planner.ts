@@ -1,4 +1,4 @@
-import { retryAfterMs, type SeatAnswer, type SeatReport } from "./reducible-seats.ts"
+import { cacheTime, currentSeats, holdSeats, notChecked, seatPause, type SeatAnswer, type SeatReport } from "./reducible-seats.ts"
 import { viennaDayNumber } from "./datetime.ts"
 import type { LicenseSubscriptionSummaryItem as Item } from "../types/customers"
 
@@ -12,9 +12,9 @@ export function stalePlan(item: Item, now: number) {
 export function planningIssue(item: Item, canRequest: boolean, now: number) {
   const plan = item.renewalPlan, option = item.renewalRequest
   if (plan?.openRequestId) return "Check the open request in Orders."
+  if (plan?.unavailableReason) return plan.unavailableReason
   if (!canRequest) return "Requests are unavailable with the current access or settings."
   if (!plan || stalePlan(item, now)) return "Sync licenses before planning a renewal."
-  if (plan.unavailableReason) return plan.unavailableReason
   const date = option?.date
   const instant = Date.parse(date + "T00:00:00Z")
   if (!date || !Number.isFinite(instant) || new Date(instant).toISOString().slice(0, 10) !== date ||
@@ -26,28 +26,29 @@ export function planningIssue(item: Item, canRequest: boolean, now: number) {
 
 type Listener = (report: SeatReport | null) => void
 type Load = (id: string, signal: AbortSignal) => Promise<SeatAnswer>
-// Changing the filter or the selected customer cannot shorten a provider pause.
-const provider = { until: 0 }
 
 /** One run per filtered view, shared by visible cells and the drawer. No automatic retries. */
 export class RenewalReader {
   private waiting = new Map<string, { id: string; listeners: Set<Listener> }>()
-  private answers = new Map<string, SeatReport | null>()
+  private answers = new Map<string, { report: SeatReport | null; expires: number }>()
+  private attempts = 0
   private running = new Map<string, AbortController>()
   private timer?: ReturnType<typeof setTimeout>
   private next = 0
   private stopped = false
   private load: Load
-  private pause: typeof provider
+  private pause: typeof seatPause
 
-  constructor(load: Load, pause = provider) {
+  constructor(load: Load, pause = seatPause) {
     this.load = load
     this.pause = pause
   }
 
   watch(key: string, id: string, listener: Listener) {
-    if (this.answers.has(key)) {
-      listener(this.answers.get(key)!)
+    const cached = this.answers.get(key)
+    const now = Date.now()
+    if (cached && cached.expires > now) {
+      listener(cached.report && currentSeats(cached.report, now))
       return () => {}
     }
     const row = this.waiting.get(key) ?? { id, listeners: new Set<Listener>() }
@@ -56,7 +57,7 @@ export class RenewalReader {
     this.advance()
     return () => {
       row.listeners.delete(listener)
-      if (!row.listeners.size) {
+      if (!row.listeners.size && this.waiting.get(key) === row) {
         this.waiting.delete(key)
         this.running.get(key)?.abort()
       }
@@ -68,9 +69,9 @@ export class RenewalReader {
     if (this.running.size >= 2) return
     for (const [key, { id, listeners }] of this.waiting) {
       if (this.running.has(key)) continue
-      if (this.stopped || Date.now() < this.pause.until || this.answers.size + this.running.size >= 50) {
+      if (this.stopped || Date.now() < this.pause.until || this.attempts >= 50) {
         this.waiting.delete(key)
-        for (const listener of listeners) listener(null)
+        for (const listener of listeners) listener(notChecked)
         continue
       }
       const delay = this.next - Date.now()
@@ -78,22 +79,28 @@ export class RenewalReader {
         this.timer = setTimeout(() => this.advance(), delay)
         return
       }
+      this.attempts++
       this.next = Date.now() + 200
       const controller = new AbortController()
       this.running.set(key, controller)
       void this.load(id, controller.signal).catch((): SeatAnswer => ({ report: null })).then(answer => {
         if (answer.throttled) {
           this.stopped = true
-          const now = Date.now()
-          this.pause.until = Math.max(this.pause.until, now + (retryAfterMs(answer.retryAfter, now) || 60_000))
+          holdSeats(answer.retryAfter, this.pause)
         }
-        const report = !controller.signal.aborted && !answer.throttled && Number.isFinite(Date.parse(answer.report?.readAt ?? ""))
-          ? answer.report : null
-        this.answers.set(key, report)
         this.running.delete(key)
-        const current = this.waiting.get(key)
-        this.waiting.delete(key)
-        current?.listeners.forEach(listener => listener(report))
+        // The row may already have returned with new listeners. Leave them queued
+        // for their own attempt, even if the old transport ignored cancellation.
+        if (!controller.signal.aborted) {
+          const now = Date.now()
+          const readAt = Date.parse(answer.report?.readAt ?? "")
+          const expires = (Number.isFinite(readAt) ? readAt : now) + cacheTime
+          const report = answer.throttled || expires <= now ? notChecked :
+            answer.report && (Number.isFinite(readAt) || answer.report.renewalInProgress) ? currentSeats(answer.report, now) : null
+          if (!report?.notChecked) this.answers.set(key, { report, expires })
+          this.waiting.delete(key)
+          listeners.forEach(listener => listener(report))
+        }
         this.advance()
       })
       if (this.running.size >= 2) return
