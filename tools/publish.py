@@ -9,6 +9,10 @@ import sys
 import time
 
 
+PREPARATION = "v0.4.19"
+CUTOVER = "v0.4.20"
+
+
 def include_images(event):
     # Public redistribution awaits review of corresponding source and operating-system notices.
     return event["repository"]["private"] is True
@@ -16,6 +20,13 @@ def include_images(event):
 
 def number(tag):
     return tuple(map(int, tag[1:].split(".")))
+
+
+def source_name(version):
+    # Older console helpers select the highest .tar.gz pair across release pages.
+    # Leave 0.4.19 as their last match, even after later versions are published.
+    suffix = "tgz" if number("v" + version) >= number(CUTOVER) else "tar.gz"
+    return f"styrimp-{version}.{suffix}"
 
 
 def gh(*args):
@@ -57,12 +68,12 @@ def verify_tag(tag, commit, required):
 def inspect(expected, commit):
     # List includes drafts. A failed API call must never be treated as an absent release.
     pages = json.loads(gh("api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"))
-    found, stable = {}, []
+    found, stable = {}, {}
     for page in pages:
         for release in page:
             tag = release["tag_name"]
             if not release["draft"] and not release["prerelease"] and re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-                stable.append(tag)
+                stable[tag] = release
             if tag not in expected:
                 continue
             files = {path.name: digest for path, digest in expected[tag].items()}
@@ -73,6 +84,13 @@ def inspect(expected, commit):
                 raise SystemExit(f"{tag} conflicts with the expected commit, release type, files or checksums")
             found[tag] = release
     own = next(tag for tag in expected if not tag.startswith("images-"))
+    # A faster cutover build must never publish before the preparation release.
+    # Check again for later tags on repositories serving pre-cutover installations.
+    if own == CUTOVER or (number(own) > number(CUTOVER) and any(number(t) < number(CUTOVER) for t in stable)):
+        name = source_name(PREPARATION[1:])
+        files = stable.get(PREPARATION, {}).get("assets", [])
+        if len(files) != 2 or {a["name"] for a in files if a["state"] == "uploaded"} != {name, name + ".sha256"}:
+            raise SystemExit(f"Publish {PREPARATION} with its archive and checksum first")
     # A late repeat of an old draft must not become the latest release.
     if own not in stable and any(number(tag) > number(own) for tag in stable):
         raise SystemExit(f"A newer version than {own} is already released")
@@ -95,7 +113,7 @@ def publish(tag, commit, images, root=Path(".")):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag) or not re.fullmatch("[0-9a-f]{40}", commit):
         raise SystemExit("Expected a stable tag and commit SHA")
     version = tag[1:]
-    expected = {tag: assets(root / "dist", f"styrimp-{version}.tar.gz")}
+    expected = {tag: assets(root / "dist", source_name(version))}
     if images:
         expected["images-" + tag] = assets(root / "images", f"styrimp-images-{version}-amd64.tar.gz",
                                            f"styrimp-sources-{version}-amd64.tar")
