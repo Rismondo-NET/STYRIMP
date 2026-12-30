@@ -3,7 +3,8 @@ import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAtten
 import { findCatalogOfferByAction, isAzurePlanSubscription } from "../components/licenses/catalog.ts"
 import type { OverviewDevices } from "../types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
-import { activeSubscriptions, awaitsApproval, isOpenLicenseRequest, registrationHealth } from "./dashboard-data.ts"
+import { activeSubscriptions, awaitsApproval, isApprovedRequest, isOpenLicenseRequest, registrationHealth } from "./dashboard-data.ts"
+import { renewalDay, renewalFacts } from "./renewal-requests.ts"
 
 export type Result<T> = { data: T | null; error: string | null }
 /** ok is only used for data that was loaded completely and needs nobody. */
@@ -61,11 +62,12 @@ const isAzureUsage = (item: LicenseSubscriptionSummaryItem) => /^(microsoft azur
 
 function describeRequest(item: LicenseCommerceActionSummary, subscriptions: LicenseSubscriptionSummaryItem[]) {
   const subscription = subscriptions.find((entry) => entry.partnerCenterSubscriptionId === item.partnerCenterSubscriptionId)
+  const at = item.renewal ? ` at renewal on ${renewalDay(item.renewal.date)}` : ""
   const name = (item.azureSubscription && item.targetAzureSubscriptionName) || subscription?.friendlyName || item.productTitle || findCatalogOfferByAction(item)?.title || item.targetSkuId || item.targetOfferId || "a subscription"
   switch (item.actionType) {
     case "buy": return item.requestedQuantity ? `Order for ${count(item.requestedQuantity, "seat")} of ${name}` : `Order for ${name}`
-    case "change_quantity": return item.requestedQuantity ? `Change of ${name} to ${count(item.requestedQuantity, "seat")}` : `Seat change of ${name}`
-    case "cancel": return `Cancellation of ${name}`
+    case "change_quantity": return (item.requestedQuantity ? `Change of ${name} to ${count(item.requestedQuantity, "seat")}` : `Seat change of ${name}`) + at
+    case "cancel": return `Cancellation of ${name}${at}`
     case "suspend": return `Suspension of ${name}`
     case "reactivate": return `Reactivation of ${name}`
     case "azure_subscription_create": return item.targetAzureSubscriptionName ? `Azure subscription ${item.targetAzureSubscriptionName}` : "New Azure subscription"
@@ -77,7 +79,7 @@ function describeRequest(item: LicenseCommerceActionSummary, subscriptions: Lice
 function requestOutcome(item: LicenseCommerceActionSummary): { words: string; state: State } {
   const value = status(item.status)
   if (awaitsApproval(item)) return { words: "is waiting for approval", state: "attention" }
-  if (value === "approved") return { words: "was approved", state: "neutral" }
+  if (value === "approved" || value === "renewal_approved") return { words: "was approved", state: "neutral" }
   if (value === "failed" || value === "error") return { words: "failed", state: "error" }
   if (value === "rejected") return { words: "was rejected", state: "neutral" }
   if (value === "cancelled" || value === "canceled") return { words: "was withdrawn", state: "neutral" }
@@ -153,11 +155,14 @@ export function buildOverview(input: OverviewInput): Overview {
   const orders = links.orders
   const open = (requestsEnabled ? requests ?? [] : []).filter(isOpenLicenseRequest)
   const waiting = open.filter(awaitsApproval).length
-  const approved = partner ? open.filter(item => status(item.status) === "approved").length : 0
+  const approved = partner ? open.filter(isApprovedRequest).length : 0
+  // An approved request at renewal waits for its date. The renewal alerts speak for it, so it is not "to order".
+  const toOrder = partnerAdmin ? open.filter(item => status(item.status) === "approved").length : 0
   const requestCounts = { waiting: inactive ? 0 : input.requests.data && !input.requests.error ? waiting : null,
-    toOrder: partnerAdmin ? approved : 0, approved,
+    toOrder, approved,
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
-    newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)) }
+    newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)),
+    ...(partnerAdmin && !inactive && { renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()) }) }
 
   const off = (module: string, ...keys: string[]) => {
     const local = keys.some(key => input.disabledModules?.includes(key))
@@ -191,7 +196,7 @@ export function buildOverview(input: OverviewInput): Overview {
     }) },
     { topic: "Orders", ...(inactive ? { headline: "Unavailable", proof: "This customer is not active", state: "neutral" as const } : !requestsEnabled ? input.moduleError ? unavailable : off("Orders", "licenses", "azure") : !input.requests.data ? { ...unavailable, href: orders } : {
       headline: open.length ? `${open.length} open` : "None open", href: orders,
-      proof: [waiting && `${waiting} waiting for approval`, approved && `${approved} ${partnerAdmin ? "to order" : "approved"}`].filter(Boolean).join(", ") ||
+      proof: [waiting && `${waiting} waiting for approval`, approved && `${approved} approved`].filter(Boolean).join(", ") ||
         (open.length ? "Recorded locally" : "No request is waiting"),
       state: waiting || approved ? "attention" as const : open.length ? "neutral" as const : "ok" as const,
     }) },

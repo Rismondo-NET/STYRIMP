@@ -95,8 +95,13 @@ export type LicenseSubscriptionSummaryItem = {
   cancellationAllowedUntilDate?: string | null
   isAzurePlan: boolean
   isUsageBased?: boolean
+  /** Whether a request can be placed for the next renewal. The reason is a plain sentence for when it cannot. */
+  renewalRequest?: { possible: boolean; date: string | null; reason: string | null }
   lastSeenAt: string
 }
+
+export type RenewalState = "waiting" | "approved" | "due_soon" | "due" | "needs_review" | "unconfirmed" | "completed" | "closed"
+export type RenewalRequestSummary = { date: string; seats: number; state: RenewalState; reviewReason: string | null }
 
 export type LicenseCommerceActionSummary = {
   offerChecked?: boolean | null
@@ -123,6 +128,8 @@ export type LicenseCommerceActionSummary = {
   canDecide?: boolean
   canComplete?: boolean
   canDelete?: boolean
+  /** Set when the request is for the next renewal of the subscription. The status is renewal_pending or renewal_approved while it is open. */
+  renewal?: RenewalRequestSummary | null
   providerWriteAttempted: boolean
   createdByDisplayName?: string | null
   createdByEmail?: string | null

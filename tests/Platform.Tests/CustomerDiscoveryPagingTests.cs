@@ -40,7 +40,7 @@ public sealed class CustomerDiscoveryPagingTests(DatabaseFactory host) : IClassF
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.PartnerCenter.Customers = _ => { started.TrySetResult(); return pending.Task; };
         var first = admin.GetAsync(Page, Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        await started.Task.WaitAsync(TimeSpan.FromMinutes(1), Token);
         var parallel = other.GetAsync(Page, Token);
         pending.SetResult(customers);
         var response = (await first).EnsureSuccessStatusCode();

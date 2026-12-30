@@ -315,6 +315,7 @@ public sealed class ClientSecretRoutesTests
             });
             builder.ConfigureServices(services =>
             {
+                services.Remove(services.Single(x => x.ServiceType == typeof(Platform.API.Services.DatabaseVersionCheck)));
                 services.Remove(services.Single(x => x.ImplementationType == typeof(Platform.API.Services.AccessStartup)));
                 services.AddAuthentication(options =>
                 {
