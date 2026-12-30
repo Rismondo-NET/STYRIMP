@@ -30,7 +30,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     "jobs-off": { jobsEnabled: false, modulesChosen: false, pendingRequests: 0, backupEnabled: false, sync: { state: "none", customerId: null, startedAt: null, waitUntil: null } },
     late: { jobsEnabled: true, modulesChosen: true, pendingRequests: 0, backupEnabled: true, sync: sync("done") },
     approve: { jobsEnabled: true, modulesChosen: true, pendingRequests: 2, backupEnabled: true, sync: sync("done") },
-    suspended: { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, backupEnabled: true, sync: sync("done") },
+    suspended: { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, activeCustomers: 0, backupEnabled: true, sync: sync("done") },
   }
   const setup = { connected: state !== "empty", customer: !first, synced: stage ? synced : !first, prices: false,
     backup: state === "partial" ? null : stage ? false : !first, configured: state !== "empty", signIn: synced, approved: false,

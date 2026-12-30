@@ -241,7 +241,7 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
     }
 
     [Fact]
-    public async Task A_failed_enqueue_is_shown_as_not_queued_and_the_next_add_repeats_it_safely()
+    public async Task A_failed_enqueue_is_recorded_as_not_queued_at_once_and_is_never_repeated()
     {
         await Reset();
         var jobs = new Recorder { Failures = 1 };
@@ -252,25 +252,113 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         Assert.Equal(1, await host.UseDatabaseAsync(d => d.Customers.CountAsync(Token)));
         Assert.Equal(1, await Markers());
         Assert.Equal(0, await Events(FirstCustomerSync.Queued));
+        Assert.Equal(1, await Events(FirstCustomerSync.NotQueued));
         Assert.Empty(jobs.Jobs);
-        // Young enough that another request may still be queueing it.
-        Assert.Equal("queued", State(await Setup(client)));
-        // Older than that, nothing was ever queued, and the page must not say it was.
-        await Age(2);
+        // The page does not wait a minute and never says "queued" for a refused job. Its text is true without any waiting.
         var failed = await Setup(client);
         Assert.Equal(["failed", "not-queued"], [State(failed), Reason(failed)]);
+        // The outcome event says that it failed and carries no exception text.
+        var outcome = await host.UseDatabaseAsync(d => d.AuditEvents.SingleAsync(e => e.Action == FirstCustomerSync.NotQueued, Token));
+        Assert.Equal("failure", outcome.Result);
+        Assert.DoesNotContain("unavailable", outcome.Detail ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Exception", outcome.Detail ?? "");
+
+        // Not repeated, however old the marker gets and however it is asked.
+        await Age(10);
         await using (var scope = app.Services.CreateAsyncScope())
-        {
-            // A request inside the grace period leaves it alone, so only one repeat can happen.
-            Assert.Equal(FirstSyncStart.Started, await scope.ServiceProvider.GetRequiredService<FirstCustomerSync>().StartAsync(Guid.NewGuid(), Guid.NewGuid(), Token));
-        }
-        Assert.Equal(["SyncScheduledAutopilotPartnerCenterDevicesJob"], jobs.Jobs);
+            Assert.Equal(FirstSyncStart.AlreadyStarted, await scope.ServiceProvider.GetRequiredService<FirstCustomerSync>().StartAsync(Guid.NewGuid(), Guid.NewGuid(), Token));
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "Second", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        Assert.Empty(jobs.Jobs);
         Assert.Equal(1, await Markers());
-        Assert.Equal(1, await Events(FirstCustomerSync.Queued));
+        Assert.Equal(1, await Events(FirstCustomerSync.NotQueued));
+        Assert.Equal(["failed", "not-queued"], [State(await Setup(client)), Reason(await Setup(client))]);
+    }
+
+    [Fact]
+    public async Task Two_administrators_adding_customers_after_a_failed_enqueue_queue_and_record_nothing_twice()
+    {
+        await Reset();
+        var jobs = new Recorder { Failures = 1 };
+        using var app = App(jobs);
+        using var one = await Admin(app);
+        using var two = await Admin(app);
+        (await one.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        Assert.Empty(jobs.Jobs);
+        // Long after the old grace minute, two adds at once. Neither may start a read again.
+        for (var round = 0; round < 5; round++)
+        {
+            await Age(10);
+            var responses = await Task.WhenAll(
+                one.PostAsJsonAsync("/api/admin/customers", new { name = "A" + round, tenantId = Tenant() }, Token),
+                two.PostAsJsonAsync("/api/admin/customers", new { name = "B" + round, tenantId = Tenant() }, Token));
+            Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        }
+        Assert.Empty(jobs.Jobs);
+        Assert.Equal(1, await Markers());
+        Assert.Equal(1, await Events(FirstCustomerSync.NotQueued));
+        Assert.Equal(0, await Events(FirstCustomerSync.Queued));
+        Assert.Equal(["failed", "not-queued"], [State(await Setup(one)), Reason(await Setup(one))]);
+    }
+
+    [Fact]
+    public async Task Two_administrators_adding_the_first_customers_at_once_record_one_failure_when_the_enqueue_fails()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var one = await Admin(app);
+        using var two = await Admin(app);
+        for (var round = 0; round < 5; round++)
+        {
+            await Reset();
+            jobs.Failures = 1;
+            var responses = await Task.WhenAll(
+                one.PostAsJsonAsync("/api/admin/customers", new { name = "A", tenantId = Tenant() }, Token),
+                two.PostAsJsonAsync("/api/admin/customers", new { name = "B", tenantId = Tenant() }, Token));
+            Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+            Assert.Empty(jobs.Jobs);
+            Assert.Equal(1, await Markers());
+            Assert.Equal(1, await Events(FirstCustomerSync.NotQueued));
+            Assert.Equal(0, await Events(FirstCustomerSync.Queued));
+        }
+    }
+
+    [Fact]
+    public async Task A_marker_without_an_outcome_is_queued_for_a_minute_and_then_unconfirmed()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        // The process stopped between the marker and the outcome event: only the marker is left.
+        await host.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.Action == FirstCustomerSync.Queued).ExecuteDeleteAsync(Token));
         Assert.Equal("queued", State(await Setup(client)));
-        // Once recorded as queued, a later add queues nothing more.
+        await Age(2);
+        var unconfirmed = await Setup(client);
+        Assert.Equal(["stalled", "unconfirmed"], [State(unconfirmed), Reason(unconfirmed)]);
+        // Not repeated either.
         (await client.PostAsJsonAsync("/api/admin/customers", new { name = "Second", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
         Assert.Single(jobs.Jobs);
+    }
+
+    [Fact]
+    public async Task The_late_limit_counts_from_the_queued_event_and_not_from_the_marker()
+    {
+        await Reset();
+        var jobs = new Recorder();
+        using var app = App(jobs);
+        using var client = await Admin(app);
+        (await client.PostAsJsonAsync("/api/admin/customers", new { name = "First", tenantId = Tenant() }, Token)).EnsureSuccessStatusCode();
+        // The marker is old, the jobs were queued just now.
+        await host.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync(
+            $"UPDATE audit_events SET created_at = created_at - interval '40 minutes' WHERE action = '{FirstCustomerSync.Marker}'", Token));
+        Assert.Equal("queued", State(await Setup(client)));
+        // Thirty-one minutes after the queued event it is late.
+        await host.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync(
+            $"UPDATE audit_events SET created_at = created_at - interval '31 minutes' WHERE action = '{FirstCustomerSync.Queued}'", Token));
+        var late = await Setup(client);
+        Assert.Equal(["stalled", "late"], [State(late), Reason(late)]);
     }
 
     [Fact]
@@ -332,6 +420,11 @@ public sealed class FirstCustomerSyncTests(DatabaseFactory host) : IClassFixture
         // ... but the first read is judged by its own customer.
         Assert.Equal("failed", State(all.GetProperty("first")));
         Assert.Equal(first.Id, all.GetProperty("first").GetProperty("sync").GetProperty("customerId").GetGuid());
+        // The answer names that customer, and counts the active ones of the whole installation, so a page that shows another one can still say both.
+        Assert.Equal("First", all.GetProperty("first").GetProperty("sync").GetProperty("customerName").GetString());
+        Assert.Equal(2, all.GetProperty("first").GetProperty("activeCustomers").GetInt32());
+        await host.UseDatabaseAsync(d => d.Customers.Where(c => c.Id == other.Id).ExecuteUpdateAsync(u => u.SetProperty(c => c.Status, "suspended"), Token));
+        Assert.Equal(1, (await Setup(client)).GetProperty("activeCustomers").GetInt32());
         await host.UseDatabaseAsync(async d =>
         {
             d.AuditEvents.Add(new AuditEvent { CustomerId = first.Id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = DateTimeOffset.UtcNow.AddSeconds(3) });

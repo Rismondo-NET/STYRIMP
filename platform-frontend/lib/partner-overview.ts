@@ -4,14 +4,16 @@ import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem,
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
-/** `stalled` is a read that cannot happen or has no result after 30 minutes. `reason` then says why, or why a failure has no error. */
-export type SyncProgress = { state: "none" | "queued" | "waiting" | "failed" | "stalled" | "done"; reason?: "jobs-off" | "nothing-on" | "late" | "not-queued" | null
-  customerId?: string | null; startedAt: string | null; waitUntil: string | null }
+/** `stalled` is a read that cannot happen, whose queueing was never confirmed, or that has no result 30 minutes after it was queued. `reason` then says why, or why a failure has no error. */
+export type SyncProgress = { state: "none" | "queued" | "waiting" | "failed" | "stalled" | "done"; reason?: "jobs-off" | "nothing-on" | "late" | "not-queued" | "unconfirmed" | null
+  customerId?: string | null; customerName?: string | null; startedAt: string | null; waitUntil: string | null }
 /** Optional detail of the setup read. An answer of an older API has none, and a null value means that it could not be read. */
 export type SetupDetail = {
   jobsEnabled?: boolean | null
   modulesChosen?: boolean | null
   pendingRequests?: number | null
+  /** Active customers of the whole installation, whichever customer a page shows. */
+  activeCustomers?: number | null
   backupEnabled?: boolean | null
   sync?: SyncProgress | null
 }
@@ -43,6 +45,8 @@ export type OptionalStep = {
   href: string
   /** A second place to go for the same step. */
   also?: { label: string; href: string }
+  /** The customer the link of the step opens, when the step is about one customer. */
+  customer?: string
   /** Why the step cannot be started yet. */
   blocked?: string
 }
@@ -83,10 +87,11 @@ export function addedNotice(setup: Setup | null | undefined, customerId: string)
   if (sync.state !== "none" && sync.customerId === customerId) {
     if (sync.state === "queued") return `${lead} STYRIMP queued the first read of devices. It reads only and changes nothing at Microsoft. Reload this page in a minute.`
     if (sync.state === "waiting") return `${lead} Partner Center asked STYRIMP to wait${sync.waitUntil ? ` until ${formatDateTime(sync.waitUntil)} Vienna time` : ""}. The sync continues by itself.`
-    if (sync.state === "failed") return sync.reason === "not-queued" ? `${lead} The first read could not be queued. Choose Sync now under Sync with Partner Center.`
+    if (sync.state === "failed") return sync.reason === "not-queued" ? `${lead} The first read could not be queued. The hourly sync reads this customer by itself, or choose Sync now under Sync with Partner Center.`
       : `${lead} The first read did not finish. Check the last sync under Sync with Partner Center and sync again.`
     if (sync.state === "stalled") return sync.reason === "jobs-off" ? `${lead} Background jobs are off, so the queued read waits. Turn them on in Settings > General, or choose Sync now under Sync with Partner Center.`
       : sync.reason === "nothing-on" ? `${lead} No sync is on for this customer now. Turn one on below, or choose Sync now under Sync with Partner Center.`
+      : sync.reason === "unconfirmed" ? `${lead} STYRIMP could not confirm that the first read was queued. The hourly sync reads this customer by itself, or choose Sync now under Sync with Partner Center.`
       : `${lead} No result 30 minutes after the read was queued. Check the job server, or choose Sync now under Sync with Partner Center.`
     return `${lead} The first read finished. Review permissions below.`
   }
@@ -104,6 +109,8 @@ export type SetupStep = {
   action: string
   href: string
   also?: { label: string; href: string }
+  /** The customer the link of the step opens, when the step is about one customer. */
+  customer?: string
   /** Why the step cannot be started yet. */
   blocked?: string
   /** Counts toward closing the checklist. */
@@ -119,6 +126,8 @@ type SetupContext = {
   customerLink?: (id: string) => string
   hasCustomers: boolean
   hasActive: boolean
+  /** The customer the first read was queued for, when the list holds it. Its state is shown with this customer only. */
+  syncCustomer?: { id: string; name: string }
 }
 
 /** The whole checklist from the first sign-in to a customer in service, built only from what the server read. */
@@ -134,9 +143,15 @@ export function setupSteps(setup: Setup, ctx: SetupContext): SetupStep[] {
 
   const suspended = ctx.hasCustomers && !ctx.hasActive && setup.customer !== false
   const reactivate = suspended ? { label: "Open customers", href: fromOverview(links.customers) } : undefined
+  // The first read belongs to one customer. Its state is shown with that customer and its link, never with another selected one.
+  // When the list does not hold it, the state is not combined with anything.
+  const read = first?.sync && first.sync.state !== "none" ? first.sync : null
+  const readCustomer = read && ctx.syncCustomer && ctx.syncCustomer.id === read.customerId ? ctx.syncCustomer : undefined
+  const progress = readCustomer ? read : null
+  const syncCustomer = readCustomer ?? target
+  const syncLink = syncCustomer && ctx.customerLink ? ctx.customerLink(syncCustomer.id) + "#sync" : undefined
   const sync = ((): Pick<SetupStep, "state" | "who" | "note" | "action" | "also"> => {
-    const progress = first?.sync
-    const open = customerHere("#sync") ? "Open sync" : "Choose customer"
+    const open = syncLink ? "Open sync" : "Choose customer"
     if (setup.synced === true) return { state: "done", action: open }
     if (setup.synced === null && progress?.state !== "queued" && progress?.state !== "waiting")
       return { state: "unknown", action: open, note: "Open the customer to see the time of the last sync." }
@@ -145,12 +160,14 @@ export function setupSteps(setup: Setup, ctx: SetupContext): SetupStep[] {
     if (progress?.state === "waiting") return { state: "waiting", who: "Partner Center", action: open,
       note: `Partner Center asked STYRIMP to wait${progress.waitUntil ? ` until ${formatDateTime(progress.waitUntil)} Vienna time` : ""}. STYRIMP tries again by itself.` }
     if (progress?.state === "failed") return { state: "next", action: open, note: progress.reason === "not-queued"
-      ? "The first read could not be queued. Open the customer and choose Sync now."
+      ? "The first read could not be queued. The hourly sync reads this customer by itself, or open the customer and choose Sync now."
       : "The first read did not finish. Open the customer to see why, then sync again." }
     if (progress?.state === "stalled") {
       if (progress.reason === "jobs-off") return { state: "next", action: open, also: { label: "Open general settings", href: fromOverview(links.general) },
         note: "Background jobs are off, so the queued read waits. Turn them on in Settings > General, or choose Sync now." }
       if (progress.reason === "nothing-on") return { state: "next", action: open, note: "No sync is on for this customer now. Turn one on, or choose Sync now." }
+      if (progress.reason === "unconfirmed") return { state: "next", action: open,
+        note: "STYRIMP could not confirm that the first read was queued. The hourly sync reads this customer by itself, or open the customer and choose Sync now." }
       return { state: "next", action: open, note: "No result 30 minutes after the read was queued. Check the job server, or choose Sync now." }
     }
     if (first?.jobsEnabled === false) return { state: "next", action: open, also: { label: "Open general settings", href: fromOverview(links.general) },
@@ -169,8 +186,8 @@ export function setupSteps(setup: Setup, ctx: SetupContext): SetupStep[] {
     { id: "customer", label: "Add your first customer", required: true, state: stateOf(setup.customer), href: fromOverview(add), action: "Add customer",
       note: setup.customer === null ? "Open Customers to see the list." : "Adding a customer gives nobody portal access." },
     services,
-    { id: "sync", label: "Sync permitted services", required: true, ...sync, blocked: noCustomer, also: noCustomer ? reactivate : sync.also, href: fromOverview(customerHere("#sync") ?? links.customers),
-      note: noCustomer ? undefined : sync.note },
+    { id: "sync", label: "Sync permitted services", required: true, ...sync, blocked: noCustomer, also: noCustomer ? reactivate : sync.also, href: fromOverview(syncLink ?? links.customers),
+      note: noCustomer ? undefined : sync.note, customer: syncCustomer?.name },
     ...(setup.missingExpiry ? [{ id: "expiry", label: "Record the expiry date", required: true, state: "next" as const, href: fromOverview(links.clientSecrets), action: "Open app registrations",
       note: "Add missing dates to get reminders 30 days before expiry." }] : []),
     { id: "sign-in", label: signIn.label, required: false, state: signIn.state, href: signIn.href, action: signIn.action, note: signIn.state === "unknown" ? "Open the page to see whether sign-in is on." : signIn.note },

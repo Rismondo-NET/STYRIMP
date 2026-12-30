@@ -41,14 +41,20 @@ internal static class SetupRoutes
         var pending = await Read(() => db.CustomerIdentities.TagWith("Partner setup").CountAsync(i => i.Status == IdentityState.Pending &&
             db.Customers.Any(c => c.Id == i.CustomerId && c.Status == "active"), token));
 
+        // Installation-wide, so a page that shows one customer never calls the others suspended.
+        var activeCustomers = await Read(() => db.Customers.AsNoTracking().TagWith("Partner setup").CountAsync(c => c.Status == "active", token));
+
         object? sync = null;
         if (open) sync = await SyncStateAsync(db, refresh, jobs, token);
 
         bool? backupEnabled;
         try { backupEnabled = exchange.ReadBackups()?.Values.Enabled; }
         catch (Exception) when (!token.IsCancellationRequested) { backupEnabled = null; }
-        return new { jobsEnabled = jobs, modulesChosen, pendingRequests = pending, sync, backupEnabled };
+        return new { jobsEnabled = jobs, modulesChosen, pendingRequests = pending, activeCustomers, sync, backupEnabled };
     }
+
+    /// <summary>How long a marker without an outcome event counts as still being queued.</summary>
+    private static readonly TimeSpan OutcomeWait = TimeSpan.FromMinutes(1);
 
     /// <summary>Judges only the evidence of the customer the first read was queued for. Another customer's success proves nothing here.</summary>
     internal static async Task<object?> SyncStateAsync(PlatformDbContext db, InventoryRefresh refresh, bool jobsEnabled, CancellationToken token)
@@ -58,16 +64,18 @@ internal static class SetupRoutes
             var marker = await db.AuditEvents.AsNoTracking().TagWith("Partner setup").Where(e => e.Action == FirstCustomerSync.Marker)
                 .OrderBy(e => e.CreatedAt).Select(e => new { e.CustomerId, e.CreatedAt }).FirstOrDefaultAsync(token);
             if (marker?.CustomerId is not { } id)
-                return new { state = "none", reason = (string?)null, customerId = (Guid?)null, startedAt = (DateTimeOffset?)null, waitUntil = (DateTimeOffset?)null };
+                return new { state = "none", reason = (string?)null, customerId = (Guid?)null, customerName = (string?)null, startedAt = (DateTimeOffset?)null, waitUntil = (DateTimeOffset?)null };
 
             var own = db.AuditEvents.TagWith("Partner setup").Where(e => e.CustomerId == id);
             var customer = await db.Customers.AsNoTracking().TagWith("Partner setup").Where(c => c.Id == id).Select(c => new
             {
-                c.Status, c.AllowedModules, c.AutopilotPartnerCenterSyncEnabled, c.LicensesSyncEnabled,
+                c.Name, c.Status, c.AllowedModules, c.AutopilotPartnerCenterSyncEnabled, c.LicensesSyncEnabled,
                 c.LicensesLastSyncStatus, c.LicensesLastSyncAttemptAt, c.LicensesLastSyncSuccessAt
             }).SingleOrDefaultAsync(token);
             if (customer == null) return null;
-            var queued = await own.AnyAsync(e => e.Action == FirstCustomerSync.Queued && e.CreatedAt >= marker.CreatedAt, token);
+            // The attempt records its outcome after the marker: queued or not queued. Without either it is still going or was cut off.
+            var queuedAt = await own.Where(e => e.Action == FirstCustomerSync.Queued && e.CreatedAt >= marker.CreatedAt).MinAsync(e => (DateTimeOffset?)e.CreatedAt, token);
+            var notQueued = await own.AnyAsync(e => e.Action == FirstCustomerSync.NotQueued && e.CreatedAt >= marker.CreatedAt, token);
             var failedAt = await own.Where(e => e.CreatedAt >= marker.CreatedAt && e.Action == "autopilot.partner_center_sync.failed").MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
             var doneAt = await own.Where(e => e.Action == "autopilot.partner_center_sync.completed" && e.Result == "success").MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
 
@@ -78,20 +86,22 @@ internal static class SetupRoutes
                 ((wantsDevices && customer.AutopilotPartnerCenterSyncEnabled) || (customer.AllowedModules.Contains("licenses") && customer.LicensesSyncEnabled));
             var failed = (failedAt != null && (doneAt == null || failedAt > doneAt)) ||
                 (customer is { LicensesLastSyncStatus: "failed" } && customer.LicensesLastSyncAttemptAt >= marker.CreatedAt);
-            var age = DateTimeOffset.UtcNow - marker.CreatedAt;
+            var now = DateTimeOffset.UtcNow;
             var wait = refresh.WaitingUntil;
 
-            // Evidence of this customer comes first. Then what stops the read from ever happening, then the wait, then a failure,
-            // and "queued" only for a short time, so it never stays on screen without a result.
+            // Evidence of this customer comes first. Then what stops the read from ever happening, the wait, a failure,
+            // a recorded refusal to queue it, and "queued" only for a short time, so it never stays on screen without a result.
+            // The wait for an outcome counts from the marker. The late limit counts from the moment the jobs were queued.
             var (state, reason) = done ? ("done", null)
                 : !jobsEnabled ? ("stalled", "jobs-off")
                 : !eligible ? ("stalled", "nothing-on")
                 : wait != null ? ("waiting", null)
                 : failed ? ("failed", null)
-                : !queued && age > FirstCustomerSync.Grace ? ("failed", "not-queued")
-                : age > TimeSpan.FromMinutes(30) ? ("stalled", "late")
+                : notQueued ? ("failed", "not-queued")
+                : queuedAt == null && now - marker.CreatedAt > OutcomeWait ? ("stalled", "unconfirmed")
+                : queuedAt != null && now - queuedAt > TimeSpan.FromMinutes(30) ? ("stalled", "late")
                 : ("queued", null);
-            return new { state, reason, customerId = (Guid?)id, startedAt = (DateTimeOffset?)marker.CreatedAt, waitUntil = state == "waiting" ? wait : null };
+            return new { state, reason, customerId = (Guid?)id, customerName = customer.Name, startedAt = (DateTimeOffset?)marker.CreatedAt, waitUntil = state == "waiting" ? wait : null };
         }
         catch (Exception) when (!token.IsCancellationRequested) { return null; }
     }

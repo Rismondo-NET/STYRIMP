@@ -98,7 +98,7 @@ const fresh = { connected: false, customer: false, synced: false, prices: false,
 const one = [{ id: "c1", name: "Example Customer", status: "active" }]
 const view = (setup, options = {}) => renderToStaticMarkup(createElement(finishSetup.default, { setup, scope: admin, customers: one, hasCustomers: true, ...options }))
 const stepsOf = (setup, options = {}) => overview.setupSteps(setup, { links: links.buildLinks(admin), accessRequests: links.buildLinks({ ...admin, customerId: null }).accessRequests,
-  target: one[0], customerLink: id => links.buildLinks({ ...admin, customerId: id }).customer, hasCustomers: true, hasActive: true, ...options })
+  target: one[0], customerLink: id => links.buildLinks({ ...admin, customerId: id }).customer, hasCustomers: true, hasActive: true, syncCustomer: one[0], ...options })
 
 test("one checklist runs from Partner Center to the first backup, in that order", () => {
   const steps = stepsOf(fresh)
@@ -121,7 +121,7 @@ test("each step is done, waiting for somebody, next or unknown, only from what t
   assert.match(state({ ...fresh, connected: null }, "partner-center").note, /^Choose Find customers/)
   assert.equal(state(ready, "customer").state, "done")
   // The sync is queued, waits for Partner Center, failed, or never started because jobs are off.
-  const sync = (progress, jobsEnabled = true, synced = false) => state({ ...ready, synced, first: { jobsEnabled, sync: progress } }, "sync")
+  const sync = (progress, jobsEnabled = true, synced = false) => state({ ...ready, synced, first: { jobsEnabled, sync: progress && { customerId: "c1", ...progress } } }, "sync")
   const queued = sync({ state: "queued", startedAt: "2026-04-20T18:00:00Z", waitUntil: null })
   assert.deepEqual([queued.state, queued.who], ["waiting", "STYRIMP"])
   const waiting = sync({ state: "waiting", startedAt: "2026-04-20T18:00:00Z", waitUntil: "2026-04-20T18:30:00Z" })
@@ -134,7 +134,7 @@ test("each step is done, waiting for somebody, next or unknown, only from what t
   assert.equal(sync({ state: "done", startedAt: "2026-04-20T18:00:00Z", waitUntil: null }, true, true).state, "done")
   assert.equal(sync(null, true, null).state, "unknown")
   // A click never turns a step green: a step is done only when the server says so.
-  assert.equal(state({ ...ready, synced: false, first: { sync: { state: "done", startedAt: null, waitUntil: null } } }, "sync").state, "next")
+  assert.equal(state({ ...ready, synced: false, first: { sync: { state: "done", customerId: "c1", startedAt: null, waitUntil: null } } }, "sync").state, "next")
 })
 
 test("the services step asks for a recorded choice and the approval step names who it waits for", () => {
@@ -168,7 +168,7 @@ test("the panel says what is next, who is waited for and offers the backup butto
   assert.doesNotMatch(view({ ...done, missingExpiry: true }), /data-backup-now/)
   assert.match(view({ ...done, backup: null }), /Could not check/)
   assert.match(text(view({ ...done, backup: null })), /Open Backups to see what the host lists/)
-  const waiting = view({ ...fresh, connected: true, customer: true, first: { sync: { state: "queued", startedAt: null, waitUntil: null } } })
+  const waiting = view({ ...fresh, connected: true, customer: true, first: { sync: { state: "queued", customerId: "c1", startedAt: null, waitUntil: null } } })
   assert.match(text(waiting), /Waiting for STYRIMP/)
   assert.match(text(waiting), /Example Customer/)
   assert.match(text(waiting), /changes nothing at Microsoft/)
@@ -300,20 +300,70 @@ test("several active customers are never called suspended, even when the list of
 
 test("a read that cannot happen or has no result is not shown as queued, and says what to do", () => {
   const ready = { ...fresh, connected: true, customer: true }
-  const sync = progress => stepsOf({ ...ready, first: { jobsEnabled: progress.reason !== "jobs-off", sync: { startedAt: "2026-04-20T18:00:00Z", waitUntil: null, ...progress } } }).find(step => step.id === "sync")
+  const sync = progress => stepsOf({ ...ready, first: { jobsEnabled: progress.reason !== "jobs-off", sync: { customerId: "c1", startedAt: "2026-04-20T18:00:00Z", waitUntil: null, ...progress } } }).find(step => step.id === "sync")
   const off = sync({ state: "stalled", reason: "jobs-off" })
   assert.deepEqual([off.state, off.also.label], ["next", "Open general settings"])
   assert.match(off.note, /Background jobs are off, so the queued read waits/)
   assert.match(sync({ state: "stalled", reason: "nothing-on" }).note, /No sync is on for this customer now/)
   assert.match(sync({ state: "stalled", reason: "late" }).note, /No result 30 minutes after/)
-  assert.match(sync({ state: "failed", reason: "not-queued" }).note, /could not be queued\. Open the customer and choose Sync now/)
-  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }]) assert.equal(sync(progress).who, undefined)
+  assert.match(sync({ state: "failed", reason: "not-queued" }).note, /could not be queued\. The hourly sync reads this customer by itself, or open the customer and choose Sync now/)
+  assert.match(sync({ state: "stalled", reason: "unconfirmed" }).note, /could not confirm that the first read was queued\. The hourly sync reads this customer by itself/)
+  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }, { state: "stalled", reason: "unconfirmed" }]) assert.equal(sync(progress).who, undefined)
   const notice = progress => overview.addedNotice({ ...done, synced: false, first: { jobsEnabled: true, sync: { customerId: "c1", startedAt: null, waitUntil: null, ...progress } } }, "c1")
   assert.match(notice({ state: "stalled", reason: "jobs-off" }), /Background jobs are off, so the queued read waits/)
   assert.match(notice({ state: "stalled", reason: "nothing-on" }), /No sync is on/)
   assert.match(notice({ state: "stalled", reason: "late" }), /No result 30 minutes after/)
-  assert.match(notice({ state: "failed", reason: "not-queued" }), /could not be queued/)
-  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }]) assert.doesNotMatch(notice(progress), /queued the first read/)
+  assert.match(notice({ state: "failed", reason: "not-queued" }), /could not be queued\. The hourly sync reads this customer by itself/)
+  assert.match(notice({ state: "stalled", reason: "unconfirmed" }), /could not confirm that the first read was queued\. The hourly sync reads this customer by itself/)
+  for (const progress of [{ state: "stalled", reason: "late" }, { state: "failed", reason: "not-queued" }, { state: "stalled", reason: "unconfirmed" }]) assert.doesNotMatch(notice(progress), /queued the first read/)
+})
+
+// The first read belongs to one customer. The checklist shows its state with that customer's name and link, and never with another one.
+const two = [...one, { id: "c2", name: "Second Customer", status: "active" }]
+const read = (state, extra = {}) => ({ ...fresh, connected: true, customer: true, first: { jobsEnabled: true, sync: { state, customerId: "c1", customerName: "Example Customer", startedAt: "2026-04-20T18:00:00Z", waitUntil: null, ...extra } } })
+const syncRow = html => /<li class="step">(?:(?!<\/li>).)*Sync permitted services.*?<\/li>/s.exec(html)[0]
+
+test("the first read is shown only with its own customer, even when another one is selected", () => {
+  const html = view(read("queued"), { scope: { ...admin, customerId: "c2" }, customers: two })
+  const row = syncRow(html)
+  assert.match(text(row), /Waiting for STYRIMP/)
+  assert.match(text(row), /Example Customer/)
+  assert.doesNotMatch(text(row), /Second Customer/)
+  assert.match(row, /href="\/msp\/customer\?customerId=c1[^"]*#sync/)
+  assert.doesNotMatch(row, /customerId=c2/)
+  // Its name comes from the answer when the page lists only the selected customer.
+  const only = syncRow(view(read("queued"), { scope: { ...admin, customerId: "c2" }, customers: [two[1]], hasCustomers: true, activeCount: 2 }))
+  assert.match(text(only), /Waiting for STYRIMP/)
+  assert.match(text(only), /Example Customer/)
+  assert.match(only, /customerId=c1/)
+})
+
+test("a first read of a customer that cannot be resolved is not combined with the selected one", () => {
+  const unknown = read("queued", { customerId: "gone", customerName: null })
+  for (const options of [{ customers: two, scope: { ...admin, customerId: "c2" } }, { customers: one }]) {
+    const row = syncRow(view(unknown, options))
+    assert.doesNotMatch(text(row), /Waiting for STYRIMP|queued on the background job server/)
+    assert.doesNotMatch(row, /customerId=gone/)
+  }
+  const steps = stepsOf(unknown, { syncCustomer: undefined, target: two[1] })
+  assert.equal(steps.find(step => step.id === "sync").state, "next")
+  assert.doesNotMatch(steps.find(step => step.id === "sync").note, /queued|failed|finished/)
+  // The same holds for a failure: it is never attributed to the selected customer.
+  const failed = stepsOf(read("failed", { customerId: "gone", customerName: null }), { syncCustomer: undefined, target: two[1] }).find(step => step.id === "sync")
+  assert.doesNotMatch(failed.note, /did not finish|could not be queued/)
+})
+
+test("selecting a suspended customer never says that every customer is suspended unless it is true", () => {
+  const suspended = [{ id: "c3", name: "Paused Customer", status: "suspended" }]
+  const page = (activeCustomers, complete = false) => text(view({ ...fresh, connected: true, customer: true, first: { jobsEnabled: true, activeCustomers } },
+    { customers: suspended, scope: { ...admin, customerId: "c3" }, complete }))
+  // Another customer is active: the page lists only the selected one, the server counted the rest.
+  assert.doesNotMatch(page(2), /suspended/)
+  // Nothing is known about the others: nothing is claimed.
+  assert.doesNotMatch(page(undefined), /suspended/)
+  assert.doesNotMatch(page(null), /suspended/)
+  // Truly none is active.
+  assert.match(page(0), /Every customer is suspended/)
 })
 
 test("a preview never sends a backup request", async () => {

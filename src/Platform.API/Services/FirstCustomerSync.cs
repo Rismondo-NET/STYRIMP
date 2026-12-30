@@ -9,19 +9,18 @@ namespace Platform.API.Services;
 public enum FirstSyncStart { Started, AlreadyStarted, NotFirstCustomer, NothingToSync, JobsOff, Unavailable }
 
 /// <summary>
-/// After the first customer is added, queues the existing read-only syncs for the modules that are on.
-/// The database and Hangfire are two stores, so this is at most once per attempt with a safe repeat: the marker is committed
-/// first, the jobs are queued after it, and a second event records that they were. A marker without that event is shown as
-/// not queued and is tried again by the next add. A repeated read is harmless, because the jobs skip inventories
-/// refreshed within 30 minutes. An advisory lock makes two administrators adding customers at once decide once.
+/// After the first customer is added, queues the existing read-only syncs for the modules that are on, once per installation.
+/// The database and Hangfire are two stores, so there is no exactly-once promise and no repeat either: the marker is committed
+/// first under an advisory lock (two administrators adding at once decide once), the jobs are queued after it, and an outcome
+/// event records the result, `queued` or `not_queued`. A marker always means the attempt was made. If it did not work, the
+/// regular hourly sync reads the customer anyway and the checklist offers "Sync now".
 /// </summary>
 internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audit, IBackgroundJobClient jobs,
     IConfiguration config, ILogger<FirstCustomerSync> logger)
 {
     internal const string Marker = "setup.first_sync.started";
     internal const string Queued = "setup.first_sync.queued";
-    /// <summary>A marker younger than this may still be queueing, so another request leaves it alone.</summary>
-    internal static readonly TimeSpan Grace = TimeSpan.FromMinutes(1);
+    internal const string NotQueued = "setup.first_sync.not_queued";
 
     internal static bool JobsEnabled(IConfiguration config) => config.GetValue("Hangfire:ServerEnabled", true);
 
@@ -30,33 +29,24 @@ internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audi
     {
         // Nothing is recorded while no worker could run the jobs, so a later first customer can still start them.
         if (!JobsEnabled(config)) return FirstSyncStart.JobsOff;
-        Guid target;
+        Guid target = customerId;
         bool devices, licenses;
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(token);
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(751403893)", token);
-            var marker = await db.AuditEvents.AsNoTracking().Where(e => e.Action == Marker).OrderBy(e => e.CreatedAt)
-                .Select(e => new { e.CustomerId, e.CreatedAt }).FirstOrDefaultAsync(token);
-            if (marker is { CustomerId: { } earlier })
-            {
-                // Tried before. Repeat only when the jobs were never recorded as queued and nobody is still queueing them.
-                if (await db.AuditEvents.AnyAsync(e => e.Action == Queued && e.CreatedAt >= marker.CreatedAt, token) ||
-                    marker.CreatedAt > DateTimeOffset.UtcNow - Grace) return FirstSyncStart.AlreadyStarted;
-                target = earlier;
-            }
-            else target = customerId;
+            // Tried before, whatever the outcome: it is not repeated.
+            if (await db.AuditEvents.AnyAsync(e => e.Action == Marker, token)) return FirstSyncStart.AlreadyStarted;
 
             var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == target, token);
             if (customer is not { Status: "active" }) return FirstSyncStart.NotFirstCustomer;
             // An installation that already had customers needs no first sync: the hourly jobs read them.
-            if (marker == null && await db.Customers.AnyAsync(c => c.Id != target && c.CreatedAt < customer.CreatedAt, token))
+            if (await db.Customers.AnyAsync(c => c.Id != target && c.CreatedAt < customer.CreatedAt, token))
                 return FirstSyncStart.NotFirstCustomer;
             devices = customer.AutopilotPartnerCenterSyncEnabled && customer.AllowedModules.Contains("autopilot");
             licenses = customer.LicensesSyncEnabled && customer.AllowedModules.Contains("licenses");
             if (!devices && !licenses) return FirstSyncStart.NothingToSync;
-            if (marker == null)
-                await audit.WriteAsync(target, actor, Marker, "customer", target, "success", new { devices, licenses }, token);
+            await audit.WriteAsync(target, actor, Marker, "customer", target, "success", new { devices, licenses }, token);
             await tx.CommitAsync(token);
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
@@ -69,14 +59,22 @@ internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audi
         {
             if (devices) jobs.Enqueue<SyncScheduledAutopilotPartnerCenterDevicesJob>(job => job.RunAsync(CancellationToken.None));
             if (licenses) jobs.Enqueue<LicenseSyncJob>(job => job.RunAsync(CancellationToken.None));
-            await audit.WriteAsync(target, actor, Queued, "customer", target, "success", new { devices, licenses }, CancellationToken.None);
-            return FirstSyncStart.Started;
         }
         catch (Exception ex)
         {
-            // The marker stays, so setup shows that nothing was queued and the next add repeats it.
+            // The marker stays and is not repeated. Setup shows that nothing was queued; the hourly sync reads the customer anyway.
             logger.LogWarning("The first sync could not be queued ({Type}).", ex.GetType().Name);
+            await RecordAsync(NotQueued, target, actor, "failure", devices, licenses);
             return FirstSyncStart.Unavailable;
         }
+        await RecordAsync(Queued, target, actor, "success", devices, licenses);
+        return FirstSyncStart.Started;
+    }
+
+    /// <summary>The outcome event carries no exception text. If it cannot be written, setup shows that the outcome is unconfirmed.</summary>
+    private async Task RecordAsync(string action, Guid target, Guid actor, string result, bool devices, bool licenses)
+    {
+        try { await audit.WriteAsync(target, actor, action, "customer", target, result, new { devices, licenses }, CancellationToken.None); }
+        catch (Exception ex) { logger.LogWarning("The first sync outcome could not be recorded ({Type}).", ex.GetType().Name); }
     }
 }
