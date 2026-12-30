@@ -2385,6 +2385,7 @@ arithmetic. A trailing question mark below means the value can be null.
 | GET | `/{number}/csv` | Audited UTF-8 CSV attachment of all matching rows |
 | GET | `/{number}/reconciliation` | Reconciliation object |
 | GET | `/unusual?month=YYYY-MM-01` | Change report for a closed month |
+| GET | `/customers/{customerId}/history` | Billed cost of one customer in two months. Optional `from` and `to` as YYYY-MM. |
 
 Both line and CSV reads accept optional query filters `customerId`,
 `tenantId`, `subscriptionId` and `chargeType` together. Charge types ignore case. Other filters are exact. CSV includes pricing currency and exchange rate. The number starts with
@@ -2424,3 +2425,54 @@ after changes. A queued request runs on the next available five-minute tick.
   show nonzero subtotal changes against it by
   `{subscriptionId, productId, skuId, chargeType, delta}`, including charges
   that disappeared. With no cost baseline the array is empty.
+
+### Billed cost history
+
+`GET /customers/{customerId}/history?from=YYYY-MM&to=YYYY-MM` shows what Microsoft
+billed the partner for one customer in two months. It reads only stored invoice
+lines of verified invoices (`complete` is true). It never uses seats, price lists or
+markup, estimates nothing and has no customer route or export. Give both `from` and
+`to` or neither. They must be two different months of the 24 kept, `from` first, and
+not later than the current UTC month. Otherwise the answer is 400. An unknown
+customer returns 404. Without months, the two latest months that have verified
+invoices are used.
+
+A month is the month in which the invoice was issued (`invoiceDate`), as in the
+change report. The charge period of a line plays no part. Amounts are line subtotals
+before tax in the currency of the invoice. Currencies are never added or compared.
+
+- `{customerId, from?, to?, months, rows, totals, truncated, omitted, unassigned}`.
+  `from` and `to` are null when fewer than two months have verified invoices, and
+  then `rows`, `totals` and `unassigned` are empty.
+- `months` always lists the 24 kept months, oldest first, as `{month, state, invoices,
+  unverified, currencies, soFar}`. State is `data` (at least one verified invoice),
+  `unverified` (invoices exist but none is verified) or `none`. `currencies` are those
+  of the verified invoices. Unverified invoices are left out of every figure.
+- `rows` are empty unless both chosen months have state `data`. A row is one
+  `{currency, frequency, productId, skuId, productName, skuName, from, to, difference}`.
+  `frequency` is `monthly`, `once` (annual, annually, yearly, triennial or triennially,
+  billed in full up front) or `other` (anything else, including none). Rows of different
+  frequencies are never merged. Lines without a product or SKU ID are grouped by their names
+  as well. `from` and `to` are null when that month has no verified
+  invoice in the row's currency: that is no data, not zero. `difference` is `to` minus
+  `from`, or null if either is null. A month with invoices in the currency but no line
+  for the product has `lines` 0 and amount 0.
+- A side is `{amount, lines, credit, creditLines, change, changeLines, quantity}`.
+  `amount` is the sum of all lines, so credits and other charges are part of it.
+  A credit is a line with a negative subtotal or a credit reason. `change` covers every
+  other line whose charge type is not `new`, `renew` or `cycleCharge`, for example added
+  seats or a type STYRIMP does not know. `credit` and `change` are the parts of `amount` that these lines
+  contribute. `quantity` sums the billable quantity (else the quantity) of regular
+  non-credit lines only, and is null when there is none.
+- `totals` has one `{currency, frequency, from, to, fromLines, toLines, difference}` per
+  currency and frequency, over all lines, also those beyond the rows returned.
+- Rows with a difference come first, then the others, each by the absolute change, largest
+  first, and limited to 500.
+  `truncated` is true and `omitted` counts the products left out of the rows.
+- `unassigned` lists, for each chosen month that has some,
+  `{month, lines, invoices, numbers}`: lines of verified invoices that matched no customer
+  in STYRIMP when they were imported, with up to five invoice numbers, most lines first. They are never
+  assigned to the requested customer. Open the invoice lines to see them.
+
+Both reads happen in one repeatable-read transaction and the answer is marked `no-store`.
+

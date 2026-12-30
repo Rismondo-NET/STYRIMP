@@ -1,4 +1,6 @@
 import type { PartnerInvoiceView } from "@/components/billing/PartnerInvoicesPage"
+import { chosenMonths } from "@/lib/billed-history"
+import { historyFixture, today } from "./billed-history"
 import {
   closedMonths, lineFilters, validMonth,
   type Invoice, type InvoiceQuery, type InvoiceLine, type InvoicePage, type InvoiceSync, type Reconciliation, type SubscriptionCheck, type UnusualChange, type UnusualReport,
@@ -143,6 +145,11 @@ export function previewView(query: InvoiceQuery & { state?: string }): PartnerIn
       : { data: { ...sampleComparison, invoiceNumber: query.invoice, result: "cannotCheck", customers: [] }, error: null },
     sync: null, invoices: { data: null, error: null }, fixture: { lines: matching(query.invoice, lineFilters(query)), retry: query.state === "retry", replaced: query.state === "replaced" }, ...common }
   const base = { sync: syncFixture(query.state), invoices: query.state === "listError" ? { data: null, error: "Unavailable" } : { data: list, error: null }, ...common }
+  if (query.view === "history") {
+    const customer = query.state === "nocustomer" ? null : customers[0]
+    return { view: "history", customer: customer && { id: customer.id, name: customer.name }, invalid: chosenMonths(query, today).invalid,
+      history: !customer ? { data: null, error: null } : query.state === "error" ? { data: null, error: "Unavailable" } : { data: historyFixture(query), error: null }, ...base }
+  }
   if (query.view !== "unusual") return { view: "invoices", ...base }
   const monthsClosed = closedMonths(list, new Date("2026-12-30T09:00:00Z"))
   const month = validMonth(query.month) && monthsClosed.includes(query.month) ? query.month : monthsClosed[0] ?? null
