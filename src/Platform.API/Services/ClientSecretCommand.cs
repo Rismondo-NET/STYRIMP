@@ -90,7 +90,8 @@ public static class ClientSecretCommand
                     throw new ClientSecretException("CREDENTIAL_VALUE_INVALID", "The replacement is too long. Use a client secret of at most 8,192 characters.", 400);
                 }
                 // Service performs a second revision check under the inter-process lock.
-                var revision = store.Read(key == ClientSecretKeys.Customer).Revision;
+                var customer = key == ClientSecretKeys.Customer;
+                var revision = store.EditRevision(store.Read(customer), customer);
                 await service.ReplaceAsync(key, value, expiry, revision, null, "break-glass", reason.Trim(), cancellation.Token, clientId);
             }
             Console.WriteLine("Client secret recovery completed and audited.");

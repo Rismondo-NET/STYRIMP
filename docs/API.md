@@ -1195,8 +1195,14 @@ Use `?access=true` to include the optional `access` object. Its nullable UTC tim
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
 STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
-The console hides access timestamps older than the saved credential’s `changedAt`,
-including when the Customer Portal client ID changes.
+The API returns stored access times even if they predate a change. The console hides
+times older than `changedAt` after replacement, a Customer Portal app switch or a
+return to installation values. Removing an override in the console or via SSH
+(including clear-all) records the return time in the encrypted file. Correcting a
+date preserves this time. An installation credential without a recorded return
+has null `changedAt`. Manual environment edits do not record a switch time, and
+an older writer or damaged activation entry can lose it. In these cases the last
+access shown may belong to a previous credential.
 
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
@@ -1209,7 +1215,10 @@ does not change them. The example IDs above are synthetic.
 The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
 home tenant and the current customer client ID (null when absent). Every entry includes
 `revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-The top-level revision still applies to the two original keys. STYRIMP - Customer Portal uses a
+With encrypted storage enabled, the opaque UUID covers both the file and its
+installation credentials. After an installation credential changes, reload before
+checking, replacing, editing expiry or removing an override. A stale request returns
+409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
 separate encrypted file and revision. If a file is unreadable, its entries are unavailable
 until recovery. The other file remains usable.
 
@@ -1289,7 +1298,7 @@ true for recorded evidence, false for an open step and null when its source coul
 | `prices` | An active price list with rows |
 | `backup` | The host lists at least one verified backup, whatever its age |
 | `configured` | STYRIMP - Customer Portal is configured |
-| `missingExpiry` | At least one configured app has no recorded expiry date. Null if unavailable. |
+| `missingExpiry` | True if any known configured app lacks an expiry date. Otherwise null if any store is unreadable or the check fails, false if all dates are accounted for. |
 | `signIn` | STYRIMP - Customer Portal is configured and sign-in is enabled for an active customer |
 | `approved` | At least one approved customer identity |
 

@@ -165,9 +165,33 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
         return TimeZoneInfo.ConvertTimeToUtc(end, TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
     }
 
+    // The journal and audit keep their random file revision. Only the opaque edit token
+    // also covers the installation values that could become active on this write.
+    public Guid EditRevision(ClientSecretPayload payload, bool customer, bool unreadable = false)
+    {
+        if (!Enabled) return payload.Revision;
+        using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, _bindingKey!);
+        mac.AppendData("styrimp:edit-revision:v1"u8);
+        mac.AppendData(payload.Revision.ToByteArray());
+        mac.AppendData([unreadable ? (byte)1 : (byte)0]);
+        foreach (var key in customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff)
+        {
+            var id = key switch
+            {
+                ClientSecretKeys.Customer => InstallationId?.ToString(),
+                ClientSecretKeys.AzureAd => _configuration["AzureAd:ClientId"] ?? _configuration["AZURE_AD_CLIENT_ID"],
+                _ => _configuration["PartnerCenter:ClientId"] ?? _configuration["PARTNER_CENTER_CLIENT_ID"]
+            };
+            mac.AppendData(Binding("edit-id", key, id ?? "", null));
+            mac.AppendData(Binding("edit-secret", key, EnvironmentValue(key) ?? "", null));
+        }
+        return new Guid(mac.GetHashAndReset().AsSpan(0, 16));
+    }
+
     public ClientSecretsMetadata Metadata(ClientSecretPayload payload, DateTimeOffset now, bool customer = false, bool unreadable = false)
     {
-        return new ClientSecretsMetadata(payload.Revision, Enabled, (customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff).Select(key =>
+        var revision = EditRevision(payload, customer, unreadable);
+        return new ClientSecretsMetadata(revision, Enabled, (customer ? new[] { ClientSecretKeys.Customer } : ClientSecretKeys.Staff).Select(key =>
         {
             payload.Credentials.TryGetValue(key, out var replacement);
             var installation = EnvironmentValue(key);
@@ -180,11 +204,11 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
             return new ClientSecretMetadata(key,
                 !unreadable && (replacement is not null || installed),
                 replacement is null ? "environment" : "override",
-                expiry, replacement?.ChangedAt,
+                expiry, replacement?.ChangedAt ?? (installed ? payload.ActivationTime(key) : null),
                 expiry is not null && expiry <= now.AddDays(30),
                 expiry is not null && expiry <= now,
                 customer && !unreadable ? replacement?.ClientId ?? InstallationId : null,
-                payload.Revision, installed, unreadable, checkedAt);
+                revision, installed, unreadable, checkedAt);
         }).ToArray());
     }
 

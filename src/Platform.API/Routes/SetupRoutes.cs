@@ -8,6 +8,12 @@ namespace Platform.API.Routes;
 
 internal static class SetupRoutes
 {
+    internal static bool? MissingExpiry(IReadOnlyList<ClientSecretMetadata> apps)
+    {
+        if (apps.Any(c => c.Configured && !c.Unreadable && c.ExpiresAt == null)) return true;
+        return apps.Any(c => c.Unreadable) ? null : false;
+    }
+
     internal static void MapSetupRoutes(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/admin/setup", async (HttpContext http, PlatformDbContext db,
@@ -47,8 +53,9 @@ internal static class SetupRoutes
                 backup = exchange.ReadBackups()?.Backups.Any(b => b.Verified && b.At <= now);
             }
             catch (Exception) when (!token.IsCancellationRequested) { backup = null; }
-            var missingExpiry = await Check(async () => (await secrets.GetMetadataAsync(token)).Credentials
-                .Any(c => c.Configured && !c.Unreadable && c.ExpiresAt == null));
+            bool? missingExpiry;
+            try { missingExpiry = MissingExpiry((await secrets.GetMetadataAsync(token)).Credentials); }
+            catch (Exception) when (!token.IsCancellationRequested) { missingExpiry = null; }
             return Results.Ok(new { missingExpiry, connected, customer, synced, prices, backup, configured, signIn, approved });
         }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
     }

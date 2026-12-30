@@ -47,7 +47,7 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
             var result = await staff.PutAsJsonAsync(Secret, new
             {
                 clientId = portal, value = "synthetic", expiresAt = DateTimeOffset.UtcNow.AddDays(40),
-                expectedRevision = storage.Store.Read(true).Revision
+                expectedRevision = storage.Revision(true)
             }, Token);
             result.EnsureSuccessStatusCode();
             Assert.Equal(Guid.Parse(portal), storage.Store.CustomerId());
@@ -128,7 +128,7 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal("new@contoso.test", await Contact());
         await Profile("Customer.Viewer");
 
-        (await staff.PostAsJsonAsync(Secret + "/installation", new { expectedRevision = storage.Store.Read(true).Revision }, Token)).EnsureSuccessStatusCode();
+        (await staff.PostAsJsonAsync(Secret + "/installation", new { expectedRevision = storage.Revision(true) }, Token)).EnsureSuccessStatusCode();
         await Audit("client_secret.success", 2);
         Assert.Null(storage.Store.CustomerId());
         Assert.Equal(NotFound, (await client.GetAsync(SignIn, Token)).StatusCode);
