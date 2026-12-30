@@ -133,11 +133,15 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("startup")]
-    [InlineData("pause")]
-    [InlineData("stage")]
-    [InlineData("use-record")]
-    public async Task A_paused_backup_older_than_the_record_loses_grants_that_both_copies_hold(string action)
+    [InlineData("startup", false)]
+    [InlineData("pause", false)]
+    [InlineData("stage", false)]
+    [InlineData("use-record", false)]
+    [InlineData("startup", true)]
+    [InlineData("pause", true)]
+    [InlineData("stage", true)]
+    [InlineData("use-record", true)]
+    public async Task A_paused_backup_older_than_the_record_loses_grants_that_both_copies_hold(string action, bool staffFirst)
     {
         var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
@@ -154,6 +158,8 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token));
         var copy = await File.ReadAllBytesAsync(FileName, Token);
         Assert.Contains("MayRequestChanges", System.Text.Encoding.UTF8.GetString(copy));
+        // A staff edit brings both counters level again.
+        if (staffFirst) await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
         if (action == "use-record")
         {
             File.Delete(FileName);
