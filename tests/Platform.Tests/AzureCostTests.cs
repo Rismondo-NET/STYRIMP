@@ -641,6 +641,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("format", "invalid", "manifest", "manifest-format")]
     [InlineData("count", "invalid", "manifest", "manifest-files")]
     [InlineData("storage", "invalid", "manifest", "manifest-storage")]
+    [InlineData("no address", "invalid", "manifest", "manifest-address")]
     public async Task Refused_answers_name_the_stage_before_any_download(string shape, string problem, string stage, string? reason)
     {
         var admin = await Start();
@@ -659,6 +660,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             "tenant" => Done("resourceLocation", Files(tenant: Guid.NewGuid())),
             "format" => Done("resourceLocation", Files("marker")),
             "count" => Done("resourceLocation", Files(count: 2)),
+            "no address" => Done("resourceLocation", new { dataFormat = "compressedJSON", partnerTenantId = partner, sasToken = "sig=marker",
+                blobCount = 1, blobs = new[] { new { name = "marker.gz" } } }),
             _ => Done("resourceLocation", Files(root: "https://marker.example.org/usage"))
         });
         Assert.All(requests, x => Assert.EndsWith("/operations/test", x));
@@ -929,6 +932,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://a.store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://store.privatelink.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://store.file.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
+    [InlineData("https://store.z0.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://store.z123.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://store.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://marker.microsoft.com/usage", "sig=marker", "manifest-storage-microsoft")]
@@ -972,6 +976,13 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             var problem = await Assert.ThrowsAsync<SyncProblem>(() => work);
             Assert.Equal(("invalid", reason), (problem.Code, problem.Reason));
             Assert.Empty(targets);
+            // A value that is missing altogether has the same reason as an empty one.
+            if (root == null || sas == null)
+            {
+                var shorter = JsonSerializer.SerializeToElement(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(manifest)!
+                    .Where(x => x.Value.ValueKind != JsonValueKind.Null).ToDictionary());
+                Assert.Equal(reason, (await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache).Download(shorter, parts, Token))).Reason);
+            }
             var line = AzureSyncReason.Diagnostic("0.4.19", "last", "invalid:" + reason, null, 1);
             Assert.Contains("stage=manifest; code=invalid:" + reason + ";", line);
             Assert.DoesNotContain("marker", problem.ToString() + line);
