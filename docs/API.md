@@ -139,7 +139,7 @@ change there expects Approved. Returning to guest sign-in restores the previous 
 | `Customer.BillingReader` | Billing | Nothing |
 | `Customer.Admin` | All of the above and Portal modules | All of the above and portal module choices |
 
-- The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
+- The request middleware checks this against the module of the route (`CustomerRoles.CanView`): 403 when the role does not include it or the module is off. The role is checked first, so a role never learns whether another area is on. The change requests area separately requires the database grant described below. `/api/v1/modules` reports a module as enabled only when both allow it. Overview, alerts and Activity answer every role but contain only its areas. `/api/v1/me` keeps every field, with neutral values for license sync and commerce mode (`false`, `null`, `view_only`) outside the caller's areas
 - Staff and guests can hold several Entra roles and get the areas of all of them. Their sign-in is refused if a role is unknown. A customer signing in with their own organisation has one role assigned in STYRIMP.
 - The backend resolves the authenticated request context once per request
 - User identity is keyed by `(entra_oid, home_tenant_id)`, never `oid` alone
@@ -154,6 +154,102 @@ Request context carries:
 
 ---
 
+## Change requests
+
+The module key is `change-requests`. Partner administrators must enable it per customer.
+The customer can disable the module through the existing module preferences. Only a
+customer-tenant sign-in with an approved customer role and the additional
+`Customer.ChangeRequester` permission can open the customer routes. Guests, staff and
+role claims cannot supply that permission. The role list is unchanged. GET `/api/v1/me`
+adds `mayRequestChanges` (boolean grant) and GET `/api/v1/modules` reports effective access
+in the module's `enabled` field. Customer state, suspension and access recovery take precedence.
+
+Both identity lists return `mayRequestChanges` and `revision`. Only exact `Partner.Admin`
+can set the flag via the existing `approve` or `change-role` action. Send
+`{"expectedState":"Approved","expectedRevision":"<revision>","role":"Customer.Viewer","mayRequestChanges":true}`
+to `change-role`, copying the current revision and role. Use `false` to remove it.
+For approval use `Pending` and copy the revision (normally `initial`). An explicit flag requires
+a revision. Omission preserves a grant on role change and defaults to false on approval.
+Suspension prevents use, revocation and return to guest clear the flag. Changes apply on the next request.
+
+### Submit and review
+
+All paths below start with `/api/v1`. Let `C` mean `/customers/{customerId}/change-requests`
+and `A` mean `/admin/customers/{customerId}/change-requests/{id}`. All identifiers except
+product IDs are UUIDs. Timestamps are ISO 8601 UTC. No operation contacts Microsoft or sends mail.
+
+- GET `C/products` returns an array of `{productId,productTitle,ownedSeats,syncedAt}` from this
+  customer's active, non-metered seat subscriptions. The ID is the product-qualified SKU string.
+  Supply it unchanged. Owned seats are summed across terms using the oldest contributing sync
+  timestamp. Unidentified products and unknown or zero totals are omitted. Free seats are unknown.
+- POST `C` requires `clientKey` (a new nonzero UUID), `kind` and `subjectAddress`. Optional
+  `note` is plain text up to 500 characters. Never send passwords. The table specifies every
+  other required field. Omit unused fields or send null. No extra properties are accepted.
+  Success returns 200 with `{"id":"<uuid>","status":"pending"}`. An identical retry by the same
+  person returns that ID and its current status, even after closure. Changed inputs, another author,
+  a deleted key or an open request for the same target and action pair return 409.
+- POST `C/{id}/withdraw` has no body. Only the author can withdraw a pending request.
+- POST `A/decision` takes `{"action":"approve"}` or `{"action":"reject","reason":"..."}`
+  for pending requests. Rejection requires a nonblank reason up to 500 characters.
+- POST `A/complete` takes `{"confirmed":["tenant","...", "verified"]}` for approved requests.
+  Supply exactly the distinct codes from that item's checklist, in any order. The audit event
+  stores the confirmed codes. Staff must verify the facts manually.
+- DELETE `A` has no body and accepts only pending, rejected or cancelled requests.
+  Withdraw, decision, completion and deletion return 204. All admin routes require exact
+  `Partner.Admin` and an active customer for the target request. They remain available to staff
+  when the portal module is off. Invalid fields or incomplete checks return 400, denied access
+  403, missing requests 404 and state conflicts 409. Application errors carry `{message}`.
+
+| Kind | Subject address | Additional required fields |
+| --- | --- | --- |
+| `assign_license`, `remove_license` | User | `productId` from products |
+| `create_user`, `create_shared_mailbox` | New address | `subjectName` |
+| `disable_user`, `enable_user` | User | None |
+| `add_mailbox_member`, `remove_mailbox_member` | Delegate | `containerAddress` of shared mailbox |
+| `create_distribution_group` | Initial owner | New `containerAddress` and `containerName` |
+| `add_group_member`, `remove_group_member`, `add_group_owner`, `remove_group_owner` | Member or owner | `containerAddress` of distribution group |
+
+Names are nonblank and at most 120 characters. Addresses are trimmed and stored in lowercase.
+The local part permits ASCII letters, digits, dot, hyphen and underscore up to 64 characters.
+No leading, trailing or consecutive dots. Use a dotted domain up to 48 characters. New addresses
+cannot use admin, administrator, postmaster, abuse, hostmaster, webmaster or root. The subject
+and container must differ. All creation kinds compete for the same new address.
+
+### List responses
+
+GET `C` lists the customer's requests across authors. GET `/admin/change-requests` lists active
+customers and accepts optional `customerId`. Both accept optional `search` (up to 256 characters
+across customer name, addresses, names and product title), exact `kind`, exact `status` and
+opaque `cursor`. Valid statuses are `pending`, `approved`, `completed`, `rejected` and
+`cancelled` (withdrawn). Results are newest first by creation time then ID descending.
+Return shape is `{items,nextCursor}`, up to 50 items. A null cursor ends the list.
+Keep the filters and scope unchanged for the next page. Restart on an invalid cursor (400).
+
+Each item contains the following fields. A question mark denotes a nullable value.
+
+```text
+id, customerId, customerName, createdByUserId, kind, status,
+subjectAddress, subjectName?, containerAddress?, containerName?, productId?, productTitle?,
+note?, decidedBy?, decidedAt?, reason?, completedBy?, completedAt?, confirmed,
+createdAt, updatedAt, checklist
+```
+
+`decidedBy` and `completedBy` are staff user IDs. `confirmed` is a string array, empty until
+completion. `checklist` is an array of `{code,label}` strings for the kind. Display each label
+and submit its code. The product title is copied from inventory at submission.
+
+### Storage and rollback
+
+`change_requests` belongs to the customer and cascades on customer deletion. A customer/key
+unique index guards retries. A partial unique index on the customer and computed target covers
+pending and approved requests. The grant is a default-false flag on `customer_identities`.
+Recovery reviews include the flag. The access record omits false, so old records still verify.
+An older server rejects a record containing a true grant as unreadable and pauses customer access.
+A staged restore or detected mismatch clears grants for explicit review. Reconciliation never adds
+a grant from the record alone. Remove all grants and close open requests before downgrading.
+The down migration refuses otherwise and drops closed request history if allowed to proceed.
+Version 0.4.14 does not read the new table.
+
 ## Customer portal modules
 
 `GET` and `PUT /api/v1/customers/{customerId}/modules` require authentication, an active customer,
@@ -165,7 +261,7 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 - PUT requires the original GET result and the complete new selection, for example
   `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
   An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
-  `costs`, `azure-costs`, `prices`). Unknown or unpermitted keys return 400 without changes.
+  `costs`, `azure-costs`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
   Under a row lock the API checks active status again (403 for suspension), then compares the
   original keys and switches with current settings. A difference returns 409 and changes nothing.
   Reload the page before editing again. Success returns the updated GET representation.
@@ -179,7 +275,7 @@ Partner administrators change `allowedModules` through
 `PATCH /api/admin/customers/{customerId}/modules`. Optional `originalAllowedModules` guards
 against stale edits. A different set under the row lock returns 409 without changing access. Portal choices leave
 partner access, integration reads, device jobs, automatic syncs and subscriptions unchanged.
-People still receive decision emails for requests they submitted.
+People still receive decision emails for commerce requests they submitted. Microsoft 365 change requests send no mail.
 
 ## Provider error handling
 

@@ -226,7 +226,7 @@ internal static class CustomerSignInAdminRoutes
                 .Take(51).Select(r => new
                 {
                     r.i.Id, r.i.CustomerId, customer = r.Name, r.i.TenantId, r.i.UserId, r.i.ObjectId,
-                    r.i.DisplayName, r.i.Email, status = r.i.Status.ToString(), r.i.Role, r.i.RequestedAt,
+                    r.i.DisplayName, r.i.Email, status = r.i.Status.ToString(), r.i.Role, r.i.MayRequestChanges, r.i.RequestedAt,
                     r.i.LastSignInAt, r.i.DecidedAt, revision = CustomerIdentityService.DecisionRevision(r.i.DecidedAt),
                     r.i.GuestBlocked, wasGuest = r.i.GuestKey != null
                 }).ToListAsync(token);

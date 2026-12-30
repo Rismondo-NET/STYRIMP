@@ -8,7 +8,7 @@ namespace Platform.Core.Modules.CustomerIdentity;
 
 public sealed record RecoveryConfirmation(string Revision, string[] Fingerprints);
 public sealed record RecoveryPerson(Guid Id, Guid CustomerId, Guid? UserId, Guid TenantId, Guid ObjectId,
-    string? Email, string? DisplayName, string Status, string? Role, string? GuestKey, string? GuestHomeTenant, bool GuestBlocked);
+    string? Email, string? DisplayName, string Status, string? Role, string? GuestKey, string? GuestHomeTenant, bool GuestBlocked, bool MayRequestChanges);
 public sealed record RecoveryGuest(Guid Id, Guid CustomerId, string DisplayName, string Email, string EntraOid, string HomeTenantId, DateTimeOffset? SuspendedAt);
 public sealed record RecoveryCustomer(Guid Id, string TenantId, string Name, string Status, bool PortalSignInEnabled,
     string[] AllowedModules, string[] DisabledModules, RecoveryPerson[] People, RecoveryGuest[] Guests, string Fingerprint);
@@ -63,7 +63,7 @@ public sealed partial class AccessRecovery
         var ids = customers.Select(c => c.Id).ToArray();
         var people = (await db.CustomerIdentities.AsNoTracking().Where(i => ids.Contains(i.CustomerId)).OrderBy(i => i.Id)
             .Select(i => new RecoveryPerson(i.Id, i.CustomerId, i.UserId, i.TenantId, i.ObjectId, i.Email, i.DisplayName,
-                i.Status.ToString(), i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked))
+                i.Status.ToString(), i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked, i.MayRequestChanges))
             .ToArrayAsync(token)).ToLookup(i => i.CustomerId);
         var users = (await db.Users.AsNoTracking().Where(u => u.CustomerId != null && ids.Contains(u.CustomerId.Value))
             .OrderBy(u => u.Id).Select(u => new RecoveryGuest(u.Id, u.CustomerId!.Value, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId, u.GuestSuspendedAt))

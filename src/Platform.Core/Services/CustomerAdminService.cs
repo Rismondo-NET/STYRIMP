@@ -9,7 +9,7 @@ namespace Platform.Core.Services;
 // Changes are left pending here: IAuditService.WriteAsync saves them together with their audit event.
 public class CustomerAdminService(PlatformDbContext dbContext, IAuditService auditService, IPartnerCenterAdapter partnerCenterAdapter) : ICustomerAdminService
 {
-    private static readonly string[] AllowedModuleKeys = ["autopilot", "licenses", "azure", "costs", "azure-costs", "prices"];
+    private static readonly string[] AllowedModuleKeys = ["autopilot", "licenses", "azure", "costs", "azure-costs", "prices", "change-requests"];
     public static string[] PermittedModules(Customer customer) =>
         AllowedModuleKeys.Intersect(customer.AllowedModules, StringComparer.OrdinalIgnoreCase).ToArray();
 

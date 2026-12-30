@@ -79,6 +79,59 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reconciliation_intersects_grants_and_treats_an_absent_flag_as_denial()
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            return true;
+        });
+        var copy = await File.ReadAllBytesAsync(FileName, Token);
+        Assert.True(await Run("pause"));
+        Assert.True(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), Token));
+        Assert.True(await Run("use-record", copy: new MemoryStream(copy)));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        Assert.True(await Run("open"));
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
+        Assert.True(await Run("pause"));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
+    [Fact]
+    public async Task An_old_backup_cannot_restore_a_removed_extra_grant()
+    {
+        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var tenant = Guid.Parse(customer.TenantId);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == customer.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(tenant, Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(customer.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Admin", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            Assert.Contains("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
+            await db.Entry(person).ReloadAsync(Token);
+            Assert.True(await service.ChangeAsync(customer.Id, person.Id, actor, IdentityState.Approved, IdentityChange.ChangeRole,
+                "Customer.Admin", token: Token, expectedRevision: CustomerIdentityService.DecisionRevision(person.DecidedAt), mayRequestChanges: false));
+            Assert.DoesNotContain("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
+            // Simulate restoring the older database while keeping the current external record.
+            await db.CustomerIdentities.Where(i => i.Id == person.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token);
+            return await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token);
+        });
+        Assert.True(await Held());
+        Assert.True(await Run("open"));
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == customer.Id && i.MayRequestChanges, Token)));
+    }
+
+    [Fact]
     public async Task A_role_reduction_wins_and_unrelated_roles_require_an_individual_decision()
     {
         var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;

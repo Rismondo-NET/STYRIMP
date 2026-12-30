@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Services;
 
 namespace Platform.Tests;
 
@@ -36,6 +37,20 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
         Assert.NotNull(route.Metadata.GetMetadata<IAuthorizeData>());
         Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
         Assert.Null(route.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
+    }
+
+    [Fact]
+    public void Change_requests_require_the_dedicated_module_and_separate_staff_routes()
+    {
+        var routes = _endpoints.Where(e => RoutePattern(e).Contains("/change-requests")).ToArray();
+        Assert.Equal(8, routes.Length);
+        foreach (var route in routes)
+        {
+            Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+            if (RoutePattern(route).StartsWith(CustomerRoutePrefix, StringComparison.Ordinal))
+                Assert.Equal("change-requests", route.Metadata.GetMetadata<RequireModuleMetadata>()?.ModuleId);
+            else Assert.Null(route.Metadata.GetMetadata<OpenToCustomersMetadata>());
+        }
     }
 
     private const string CustomerRoutePrefix = "/api/v1/customers/";

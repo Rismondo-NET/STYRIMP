@@ -240,6 +240,26 @@ A customer adds a product or a change to the cart and submits it. It appears in 
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
 </picture>
 
+### Request Microsoft 365 changes
+
+A partner administrator can enable **Change requests** for one customer and explicitly grant
+**May request changes** to a person with an approved customer sign-in and a customer role.
+Both switches start off. Guest sign-in cannot use this permission. Anyone with access can read
+all requests for that customer. Use the [change requests API](API.md#change-requests) for this workflow.
+
+Enter the address and the requested change. Never include a password or other secret in a name,
+note or decision. A new request waits for partner review. Its author can withdraw it while pending.
+A rejection includes a reason. Approval alone changes nothing at Microsoft.
+
+Partner administrators should verify the tenant and addresses in Microsoft 365, check every
+safeguard for the requested change, make the change manually and verify the result before
+marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.
+The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
+For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
+blocked and check licensing for storage, archive and hold. Leave at least one group owner.
+After restoring a backup, review grants before reopening access and explicitly re-grant any
+that were cleared.
+
 ## Keep it running
 
 | Task | Where |

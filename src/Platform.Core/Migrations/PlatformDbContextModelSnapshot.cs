@@ -744,6 +744,127 @@ namespace Platform.Core.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Platform.Core.Entities.ChangeRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ClientKey")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_key");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<Guid?>("CompletedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("completed_by");
+
+                    b.PrimitiveCollection<string[]>("Confirmed")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("confirmed");
+
+                    b.Property<string>("ContainerAddress")
+                        .HasColumnType("text")
+                        .HasColumnName("container_address");
+
+                    b.Property<string>("ContainerName")
+                        .HasColumnType("text")
+                        .HasColumnName("container_name");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("customer_id");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid?>("DecidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<string>("ProductId")
+                        .HasColumnType("text")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("ProductTitle")
+                        .HasColumnType("text")
+                        .HasColumnName("product_title");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<string>("SubjectAddress")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("subject_address");
+
+                    b.Property<string>("SubjectName")
+                        .HasColumnType("text")
+                        .HasColumnName("subject_name");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("target")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("text")
+                        .HasComputedColumnSql("CASE\n  WHEN kind IN ('create_user','create_shared_mailbox') THEN 'create:' || lower(subject_address)\n  WHEN kind = 'create_distribution_group' THEN 'create:' || lower(container_address)\n  WHEN kind IN ('disable_user','enable_user') THEN 'login:' || lower(subject_address)\n  WHEN kind IN ('assign_license','remove_license') THEN 'license:' || lower(subject_address) || ':' || lower(product_id)\n  ELSE split_part(kind,'_',2) || ':' || split_part(kind,'_',3) || ':' || lower(container_address) || ':' || lower(subject_address)\nEND", true);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("CreatedAt", "Id");
+
+                    b.HasIndex("CustomerId", "ClientKey")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId", "target")
+                        .IsUnique()
+                        .HasFilter("status IN ('pending','approved')");
+
+                    b.HasIndex("CustomerId", "CreatedAt", "Id");
+
+                    b.ToTable("change_requests", t =>
+                        {
+                            t.HasCheckConstraint("ck_change_fields", "length(btrim(subject_address)) BETWEEN 1 AND 113 AND length(note) <= 500\nAND (kind IN ('create_user','create_shared_mailbox')) = (subject_name IS NOT NULL)\nAND length(btrim(subject_name)) BETWEEN 1 AND 120\nAND (kind IN ('add_mailbox_member','remove_mailbox_member','create_distribution_group',\n    'add_group_member','remove_group_member','add_group_owner','remove_group_owner')) = (container_address IS NOT NULL)\nAND length(btrim(container_address)) BETWEEN 1 AND 113 AND lower(container_address) <> lower(subject_address)\nAND (kind = 'create_distribution_group') = (container_name IS NOT NULL)\nAND length(btrim(container_name)) BETWEEN 1 AND 120\nAND (kind IN ('assign_license','remove_license')) = (product_id IS NOT NULL)\nAND (product_id IS NULL) = (product_title IS NULL)\nAND length(btrim(product_id)) BETWEEN 1 AND 256 AND length(btrim(product_title)) > 0");
+
+                            t.HasCheckConstraint("ck_change_kind", "kind IN ('assign_license','remove_license','create_user','disable_user','enable_user',\n'create_shared_mailbox','add_mailbox_member','remove_mailbox_member','create_distribution_group',\n'add_group_member','remove_group_member','add_group_owner','remove_group_owner')");
+
+                            t.HasCheckConstraint("ck_change_status", "status IN ('pending','approved','completed','rejected','cancelled')\nAND (status IN ('approved','completed','rejected')) = (decided_at IS NOT NULL)\nAND (decided_by IS NULL) = (decided_at IS NULL)\nAND (status = 'completed') = (completed_at IS NOT NULL)\nAND (completed_by IS NULL) = (completed_at IS NULL)\nAND (status = 'completed') = (cardinality(confirmed) > 0)\nAND (status = 'rejected') = (reason IS NOT NULL) AND (reason IS NULL OR length(btrim(reason)) BETWEEN 1 AND 500)");
+                        });
+                });
+
             modelBuilder.Entity("Platform.Core.Entities.Customer", b =>
                 {
                     b.Property<Guid>("Id")
@@ -923,6 +1044,12 @@ namespace Platform.Core.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_sign_in_at");
 
+                    b.Property<bool>("MayRequestChanges")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("may_request_changes");
+
                     b.Property<Guid>("ObjectId")
                         .HasColumnType("uuid")
                         .HasColumnName("object_id");
@@ -969,6 +1096,8 @@ namespace Platform.Core.Migrations
 
                     b.ToTable("customer_identities", t =>
                         {
+                            t.HasCheckConstraint("ck_change_grant", "NOT may_request_changes OR status IN ('approved','suspended')");
+
                             t.HasCheckConstraint("ck_identity_guest", "(guest_key IS NULL AND guest_home_tenant IS NULL AND NOT guest_blocked) OR (guest_key IS NOT NULL AND guest_home_tenant IS NOT NULL AND user_id IS NOT NULL AND (guest_blocked OR status NOT IN ('approved','suspended')))");
 
                             t.HasCheckConstraint("ck_identity_role", "(role IS NOT NULL) = (status IN ('approved','suspended')) AND role IN ('Customer.Viewer','Customer.DeviceOperator','Customer.LicenseManager','Customer.BillingReader','Customer.Admin')");
@@ -1880,6 +2009,21 @@ namespace Platform.Core.Migrations
                         .WithMany()
                         .HasForeignKey("CredentialId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Platform.Core.Entities.ChangeRequest", b =>
+                {
+                    b.HasOne("Platform.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Platform.Core.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Platform.Core.Entities.CustomerIdentity", b =>

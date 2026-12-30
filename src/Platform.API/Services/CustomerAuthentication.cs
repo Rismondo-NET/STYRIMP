@@ -149,6 +149,7 @@ internal static class CustomerAuthentication
         return new()
         {
             UserId = user, CustomerId = facts.CustomerId, Roles = [role], AllowedModules = facts.Modules,
+            MayRequestChanges = facts.MayRequestChanges,
             EntraOid = person.ObjectId.ToString(), HomeTenantId = person.TenantId.ToString(),
             DisplayName = facts.DisplayName, Email = facts.Email, IsPartnerUser = false
         };

@@ -76,7 +76,7 @@ public static class CustomerListRoutes
                 || status is not ("" or "active" or "suspended")
                 || ordering is not ("" or "approval_required" or "view_only" or "self_service")
                 || sync is not ("" or "failed" or "off")
-                || module is not ("" or "autopilot" or "licenses" or "azure" or "costs" or "azure-costs" or "prices")
+                || module is not ("" or "autopilot" or "licenses" or "azure" or "costs" or "azure-costs" or "prices" or "change-requests")
                 || sort is not ("customer" or "tenant" or "status" or "access" or "ordering" or "devices" or "markup" or "azureMarkup" or "deviceSync" or "licenseSync")
                 || direction is not ("asc" or "desc")) return Invalid();
             var scope = new { actor.UserId, search, status, ordering, sync, module, sort, direction };
@@ -156,7 +156,8 @@ public static class CustomerListRoutes
                         CASE WHEN 'azure' = ANY(modules) THEN 'azure' END,
                         CASE WHEN 'costs' = ANY(modules) THEN 'license billing' END,
                         CASE WHEN 'azure-costs' = ANY(modules) THEN 'azure billing' END,
-                        CASE WHEN 'prices' = ANY(modules) THEN 'store prices' END), ''), 'none')
+                        CASE WHEN 'prices' = ANY(modules) THEN 'store prices' END,
+                        CASE WHEN 'change-requests' = ANY(modules) THEN 'change requests' END), ''), 'none')
                     WHEN 'devices' THEN lpad(devices::text, 10, '0')
                     WHEN 'markup' THEN lpad(((markup * 100)::int + 1000000)::text, 7, '0')
                     WHEN 'azureMarkup' THEN lpad(((azure_markup * 100)::int + 1000000)::text, 7, '0')
