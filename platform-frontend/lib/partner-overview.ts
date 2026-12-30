@@ -4,11 +4,11 @@ import { recoveryAttention, storedAttention, type AttentionItem, type AttentionS
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
-export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean }
+export type Setup = Record<"connected" | "customer" | "synced" | "prices" | "backup" | "signIn" | "approved", boolean | null> & { configured: boolean; missingExpiry?: boolean | null }
 export type StoredOverview = Parameters<typeof storedAttention>[0]
 
 export function needsSetup(setup: Setup) {
-  return ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
+  return setup.missingExpiry === true || ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
 }
 
 export function prioritize(items: AttentionItem[], readAt?: string) {
@@ -19,7 +19,7 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
     item.text += ` Next date ${formatDate(item.due)} (${remaining}).`
   }
   const rank = (item: AttentionItem) => item.state === "error" ? 0
-    : /:(access|requests|to-order):/.test(item.id) ? 1 : item.due ? 3 : 2
+    : /:(access|requests|to-order|renewal-review|renewal-due):/.test(item.id) ? 1 : item.due ? 3 : 2
   return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""))
 }
 

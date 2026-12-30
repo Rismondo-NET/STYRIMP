@@ -1,3 +1,4 @@
+import { customerRedirects, generalPath, type GeneralStatus } from "@/lib/general-settings"
 import { redirect } from "next/navigation"
 import SettingsNav from "@/components/SettingsNav"
 import PortalShell from "@/components/PortalShell"
@@ -9,25 +10,28 @@ import { loadPartnerShell, type PartnerPageProps } from "@/lib/partner-scope"
 import type { ClientSecretsResponse } from "@/types/client-secrets"
 
 export const dynamic = "force-dynamic"
-export const metadata = { title: "Client secrets" }
+export const metadata = { title: "App registrations" }
 
 export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
   const session = await requirePageSession("admin")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
 
   const shell = await loadPartnerShell(props)
-  const status = await fetchInternalJson<ClientSecretsResponse>("/api/v1/admin/client-secrets")
+  const [status, general] = await Promise.all([
+    fetchInternalJson<ClientSecretsResponse>("/api/v1/admin/client-secrets?access=true"),
+    fetchInternalJson<GeneralStatus>(generalPath).catch(() => null),
+  ])
 
   return (
     <PortalShell
       variant="admin"
       active="settings"
-      title="Client secrets"
-      subtitle="Partner admins can replace client secrets. Every change is audited."
+      title="App registrations"
+      subtitle="These are suggested Entra names. Existing apps keep their names, IDs and assignments."
       {...shell}
     >
       <SettingsNav active="clientSecrets" />
-      <ClientSecretsPage initialStatus={status} />
+      <ClientSecretsPage initialStatus={status} signedInAt={session.user.signedInAt} staffRedirects={customerRedirects(general, true)} portalRedirects={customerRedirects(general)} />
     </PortalShell>
   )
 }

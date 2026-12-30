@@ -71,7 +71,7 @@ public static class NotificationRoutes
         var rows = await db.NotificationOutbox.Where(x => x.Decision == null &&
             (requests.Contains(x.BatchId) || tests.Contains(x.BatchId)))
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.BatchId).ThenByDescending(x => x.UpdatedAt)
-            .Select(x => new { x.BatchId, x.Status, x.UpdatedAt, x.UserErrorReason, Test = tests.Contains(x.BatchId) }).ToListAsync(token);
+            .Select(x => new { x.BatchId, Status = x.Kind == null ? x.Status : x.Status.Substring(6), x.UpdatedAt, x.UserErrorReason, Test = tests.Contains(x.BatchId) }).ToListAsync(token);
         var deliveries = rows.GroupBy(x => x.BatchId).Select(batch =>
         {
             var sent = batch.Count(x => x.Status == "sent");
@@ -83,7 +83,7 @@ public static class NotificationRoutes
         }).ToArray();
         var customerDeliveries = await db.NotificationOutbox.Where(x => x.Decision != null)
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).Take(5)
-            .Select(x => new { status = x.Status == "sending" ? "waiting" : x.Status, at = x.UpdatedAt })
+            .Select(x => new { status = x.Status == "sending" || x.Status == "typed_sending" ? "waiting" : x.Kind == null ? x.Status : x.Status.Substring(6), at = x.UpdatedAt })
             .ToListAsync(token);
         var setupMessage = mail.SetupMessage(settings);
         return Results.Ok(new

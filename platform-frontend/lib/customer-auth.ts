@@ -25,7 +25,7 @@ export async function customerApp() {
     if (guid(clientId) && clientSecret && clientId !== process.env.AZURE_AD_CLIENT_ID?.trim().toLowerCase() &&
         clientId !== process.env.PARTNER_CENTER_CLIENT_ID?.trim().toLowerCase()) return { clientId, clientSecret }
   } catch { /* Never fall back to installation values after a storage error. */ }
-  if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check the customer app in Settings and its encrypted storage.")
+  if (!runtime.customerConfigWarned) console.warn("Customer sign-in disabled. Check STYRIMP - Customer Portal in Settings and its encrypted storage.")
   runtime.customerConfigWarned = true
   return null
 }

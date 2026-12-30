@@ -14,7 +14,7 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
     await wait('document.querySelector(".modal-close") === document.activeElement')
     await key("Tab", 9)
     await wait('document.activeElement.innerText === "Open the full guide"')
-    assert.ok(await evaluate('document.activeElement.href.endsWith("/docs/APP-REGISTRATION.md#part-3-customer-portal-app-optional")'))
+    assert.ok(await evaluate('document.activeElement.href.endsWith("/docs/APP-CUSTOMER-PORTAL.md")'))
     assert.deepEqual(await evaluate('[...document.querySelectorAll(".modal-content button")].map(b => b.getAttribute("aria-label"))'),
       ["console", "access", "customers"].map(name => "Copy https://" + name + ".example.test/api/customer-auth/callback/customer"))
     await fits()
@@ -58,7 +58,7 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
     }
   }
   await visit("customer-sign-in?mode=unreadable")
-  await wait('document.body.innerText.includes("encrypted customer app cannot be read")')
+  await wait('document.body.innerText.includes("STYRIMP - Customer Portal settings cannot be read")')
   assert.equal(await evaluate("Boolean(" + setup + ")"), false)
   // Without a working app, an enabled customer can still be turned off, and none can be turned on.
   assert.deepEqual(await evaluate('[...document.querySelectorAll("tbody input[role=switch]")].map(e => [e.checked, e.disabled])'), [[true, false], [false, true]])

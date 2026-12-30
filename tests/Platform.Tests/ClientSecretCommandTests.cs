@@ -50,7 +50,7 @@ public sealed class ClientSecretCommandTests
         File.Delete(path);
         Assert.Equal(0, await Check());
         await fixture.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic-customer", DateTimeOffset.UtcNow.AddDays(10),
-            Guid.Empty, null, "break-glass", "Test", TestContext.Current.CancellationToken, Guid.NewGuid());
+            fixture.Revision(true), null, "break-glass", "Test", TestContext.Current.CancellationToken, Guid.NewGuid());
         Assert.Equal(0, await Check());
         Assert.Equal(1, await Check(Convert.ToBase64String(Enumerable.Repeat((byte)9, 32).ToArray())));
         File.WriteAllText(Path.Combine(fixture.Root, EncryptedClientSecretStore.CustomerFile), "tampered");

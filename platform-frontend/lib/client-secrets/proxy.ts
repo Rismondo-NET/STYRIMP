@@ -46,7 +46,8 @@ export async function proxyClientSecrets(request: NextRequest, key?: string) {
     response.headers.set("Cache-Control", "no-store")
     return response
   }
-  const response = await proxyToPlatformApi(request, "/api/v1/admin/client-secrets")
+  const access = request.nextUrl.searchParams.get("access") === "true" ? "?access=true" : ""
+  const response = await proxyToPlatformApi(request, "/api/v1/admin/client-secrets" + access)
   response.headers.set("Cache-Control", "no-store")
   return response
 }

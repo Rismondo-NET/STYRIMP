@@ -62,6 +62,8 @@ public static class ActivityActions
         ["autopilot.partner_center.device_group.rename_rollback"] = new("devices", ActivityAudience.Customer, "Tried to restore a Device Group name.", "devices"),
 
         ["licenses.commerce_mode.updated"] = new("licenses", ActivityAudience.Partner, "Changed license request or sync settings.", "subscriptions"),
+        ["licenses.commerce_action.review"] = new("licenses", ActivityAudience.Customer, "Flagged a renewal request for review.", "orders"),
+        ["notifications.renewal_reminder"] = new("settings", ActivityAudience.Administrator, "Queued a renewal reminder.", "notifications"),
         ["licenses.commerce_action.created"] = new("licenses", ActivityAudience.Customer, "Recorded a request.", "orders"),
         ["licenses.commerce_action.approved"] = new("licenses", ActivityAudience.Customer, "Approved a request.", "orders"),
         ["licenses.commerce_action.rejected"] = new("licenses", ActivityAudience.Customer, "Rejected a request.", "orders"),
@@ -92,11 +94,12 @@ public static class ActivityActions
         ["billing.price_list.restored"] = new("billing", ActivityAudience.Partner, "Restored a previous price list.", "priceLists"),
         ["billing.price_list.failed"] = new("billing", ActivityAudience.Partner, "Could not import a price list.", "priceLists"),
 
+        ["client_secret.checked"] = new("settings", ActivityAudience.Administrator, "Checked an app secret with Microsoft.", "settings"),
         ["client_secret.prepare"] = new("settings", ActivityAudience.Administrator, "Prepared a credential change.", "settings"),
         ["client_secret.success"] = new("settings", ActivityAudience.Administrator, "Applied a credential change.", "settings"),
         ["client_secret.failure"] = new("settings", ActivityAudience.Administrator, "Could not save a credential change.", "settings"),
         ["client_secret.interrupted"] = new("settings", ActivityAudience.Administrator, "A credential change was interrupted.", "settings"),
-        ["client_secret.validation_failed"] = new("settings", ActivityAudience.Administrator, "Could not validate a replacement credential.", "settings"),
+        ["client_secret.validation_failed"] = new("settings", ActivityAudience.Administrator, "Could not validate an app secret.", "settings"),
         ["client_secret.recovery_from_unreadable_store"] = new("settings", ActivityAudience.Administrator, "Started recovery after the credential store could not be read.", "settings"),
         ["webhook.cleanup"] = new("settings", ActivityAudience.Administrator, "Removed old webhook delivery records.", "notifications"),
         ["webhook.changed"] = new("settings", ActivityAudience.Administrator, "Changed a webhook receiver.", "notifications"),

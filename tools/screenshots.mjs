@@ -11,6 +11,7 @@ const folder = fileURLToPath(new URL("../docs/images/", import.meta.url))
 const pages = {
   "sign-in": "login", overview: "admin-overview", customers: "customers", subscriptions: "customer-licenses?tab=subscriptions",
   "price-lists": "price-lists", orders: "admin-orders", backups: "backups",
+  "app-registrations": "client-secrets?state=configured",
 }
 const browser = await chromium.launch({ channel: "chrome" })
 await Promise.all(["light", "dark"].map(async colorScheme => {

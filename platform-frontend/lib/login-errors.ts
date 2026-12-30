@@ -5,7 +5,7 @@ const messages: Record<string, string> = {
 }
 
 const fallback =
-  "Sign-in did not finish. Please try again. If Microsoft showed a consent or redirect address error, ask your administrator to check the sign-in app registration. An administrator can also run status.sh on the server."
+  "Sign-in did not finish. Please try again. If Microsoft showed a consent or redirect address error, ask your administrator to check the STYRIMP - MSP registration. An administrator can also run status.sh on the server."
 
 /** Returns the text for an Auth.js error code, or null when the page was opened without one. */
 export function loginErrorMessage(code: string | undefined): string | null {

@@ -64,7 +64,7 @@ the Partner Center integration. Check the [target resources](https://learn.micro
 
 Alternatively, adapt these [Microsoft Graph policy bodies](https://learn.microsoft.com/en-us/graph/api/conditionalaccessroot-post-policies).
 Replace the group placeholder with its object ID and the [application placeholder](https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessapplications)
-with the sign-in app's client ID. Keep the [state](https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy) as shown.
+with the client ID of STYRIMP - MSP. Keep the [state](https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy) as shown.
 Use one creation method only.
 
 ### STYRIMP guests - block other resources

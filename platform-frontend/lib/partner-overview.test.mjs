@@ -15,6 +15,7 @@ const rows = customers.map(({ id, name, status }) => ({
 
 test("only required checks keep setup visible, including unreadable ones", () => {
   const done = { connected: true, customer: true, synced: true, backup: true }
+  assert.equal(needsSetup({ ...done, missingExpiry: true }), true)
   assert.equal(needsSetup({ ...done, prices: null, approved: false, signIn: false }), false)
   for (const step of Object.keys(done)) for (const value of [false, null]) assert.equal(needsSetup({ ...done, [step]: value }), true)
 })

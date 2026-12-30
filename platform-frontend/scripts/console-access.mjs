@@ -449,6 +449,7 @@ for (const host of ["console.example.test", "external.example.test"]) test(`muta
     ["POST", "/api/v1/admin/certificate/credentials"], ["POST", "/api/v1/admin/customers/verify"],
     ["DELETE", "/api/v1/admin/certificate/credentials/" + customer],
     ["POST", `/api/v1/admin/customers/${customer}/reactivate`], ["POST", `/api/admin/customers/${customer}/suspend`],
+    ["POST", "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/check"],
     ["POST", "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/expiry"],
     ["POST", "/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET/installation"],
     ["POST", "/api/v1/admin/notifications/preview"], ["POST", "/api/v1/admin/general"],

@@ -1006,6 +1006,9 @@ button, input, select, textarea { font-family: inherit; }
 .license-cart-product .license-console-muted-copy { display: block; font-size: var(--font-size-label); }
 .license-console-editor-summary { min-width: 0; overflow-wrap: anywhere; }
 :where(.license-cart-product) .ui-button { flex-shrink: 0; padding: 4px 8px; font-size: var(--font-size-dialog); }
+@media (max-width: 1150px) {
+  :where(.license-cart-line, .license-review-dialog) .quick-upload-radio { min-height: 44px; align-items: center; }
+}
 .license-cart-quantity { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .license-draft-amount { font-size: var(--font-size-label); font-variant-numeric: tabular-nums; }
 .license-cart-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-size: var(--font-size-label); color: var(--muted-foreground); }
@@ -1075,10 +1078,6 @@ button, input, select, textarea { font-family: inherit; }
   :where(.license-draft-list) .license-console-form-grid { grid-template-columns: minmax(0, 1fr); }
   :where(.license-console-editor-header) { flex-wrap: wrap; }
 }
-.client-secrets-expiry { display: grid; justify-items: start; gap: var(--space-2); }
-.client-secrets-table { position: relative; }
-.client-secrets-table td { vertical-align: middle; }
-.client-secrets-table td:last-child { text-align: right; }
 .client-secrets-identity { margin-top: var(--space-2); }
 .client-secrets-identity > .table-secondary-text { display: block; }
 .client-secrets-identity > .field-helper-text:empty { display: none; }
@@ -1478,33 +1477,31 @@ mark { font-weight: var(--weight-semibold); text-decoration: underline; text-und
 
 /* At compact widths each row keeps its original column headers and its actions. */
 @media (max-width: 1150px) {
-  :is(.customers-page,.license-console-page,.billing-page) .table-wrap, .table-wrap:has(.client-secrets-table) { max-height: none; overflow: clip; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table { display: block; min-width: 0; width: 100%; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table :is(tbody,thead) { display: block; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table thead tr { display: flex; flex-wrap: wrap; background: var(--table-header-background); }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table thead th {
+  :is(.customers-page,.license-console-page,.billing-page) .table-wrap { max-height: none; overflow: clip; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table { display: block; min-width: 0; width: 100%; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table :is(tbody,thead) { display: block; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table thead tr { display: flex; flex-wrap: wrap; background: var(--table-header-background); }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table thead th {
     position: static; width: auto; flex: 1; height: auto; padding: 0 12px; font-size: var(--font-size-label);
   }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table thead th:not(:has(button)) {
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table thead th:not(:has(button)) {
     position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody tr {
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody tr {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); align-items: start; padding: 10px 8px; border-bottom: 1px solid var(--border);
   }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody tr:last-child { border-bottom: 0; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody td {
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody tr:last-child { border-bottom: 0; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody td {
     min-width: 0; min-height: 0; height: auto; padding: 4px 8px; border: 0; white-space: normal; overflow-wrap: anywhere; text-align: left;
   }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody td[data-label] { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; justify-items: start; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody td:not([data-label]) { grid-column: 1 / -1; }
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody td[data-label]::before { content: attr(data-label) / ""; color: var(--muted-foreground); font-size: var(--font-size-label); }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody td[data-label] { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; justify-items: start; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody td:not([data-label]) { grid-column: 1 / -1; }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody td[data-label]::before { content: attr(data-label) / ""; color: var(--muted-foreground); font-size: var(--font-size-label); }
   .ui-table .license-console-table-product { min-width: 0; }
   .ui-table .license-console-table-product strong { font-weight: var(--weight-semibold); }
-  .ui-table .client-secrets-id .detail-mono { white-space: normal; }
-  .ui-table .client-secrets-id button { flex: none; }
 }
 @media (min-width: 701px) and (max-width: 1150px) {
-  :is(.customers-page,.license-console-page,.billing-page,.table-wrap:has(.client-secrets-table)) .ui-table tbody tr { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+  :is(.customers-page,.license-console-page,.billing-page) .ui-table tbody tr { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
   :is(.customers-page, .billing-page) .ui-table tbody tr { grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr)); }
   .customers-page .ui-table[aria-label="Customer users"] tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .customers-page .ui-table[aria-label="Customer users"] tbody td:first-child { grid-column: auto; align-self: center; }
@@ -1795,4 +1792,31 @@ table input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .5; }
 @media (forced-colors: active) {
   table input[type="checkbox"]:not([role="switch"], .customers-switch) { appearance: auto; }
   table input[type="checkbox"]:not([role="switch"], .customers-switch):is(:checked, :indeterminate)::before { content: none; }
+}
+
+.registration {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+.registration :is(header, footer) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.registration h2 { font-size: var(--font-size-heading-card); font-weight: var(--weight-semibold); margin: 0; }
+.registration :is(p, dl, dd) { margin: 0; }
+.registration header a:first-of-type { margin-inline-start: auto; }
+.registration-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); gap: var(--space-4); }
+.registration-details dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--space-2); align-content: start; }
+.registration-details dt { color: var(--muted-foreground); }
+.registration-details .client-secrets-identity:first-child { margin: 0; }
+.registration .client-secrets-id .detail-mono { white-space: normal; overflow-wrap: anywhere; }
+.registration .client-secrets-id button { flex: none; }
+.registration footer:not(:empty) { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.registration footer:empty { display: none; }
+@media (max-width: 600px) {
+  .registration header a:first-of-type { margin-inline-start: 0; }
+  .registration-details dl { grid-template-columns: 1fr; gap: var(--space-1); }
+  .registration-details dd + dt { margin-top: var(--space-2); }
 }
