@@ -231,6 +231,14 @@ public class LicenseCommerceActionSummary
     public DateTimeOffset? DecidedAt { get; init; }
     public string? DecidedByDisplayName { get; init; }
     public string? DecisionNote { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanReopen { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanReportIncomplete { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CouldNotComplete { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Reopened { get; init; }
     public bool CanCancel { get; init; }
     public bool CanDecide { get; init; }
     public bool CanComplete { get; init; }

@@ -12,8 +12,8 @@ public sealed class LicenseRequestRejectedException(string message, bool isForbi
     public bool IsForbidden { get; } = isForbidden;
 }
 
-public sealed class RequestConflictException(string status)
-    : InvalidOperationException("This request has changed. Check its current status before trying again.")
+public sealed class RequestConflictException(string status, string message = "This request has changed. Check its current status before trying again.")
+    : InvalidOperationException(message)
 {
     public string Status { get; } = status;
 }
@@ -68,7 +68,25 @@ public static class LicenseRequestPolicy
         IsAdmin(actor) || (!actor.IsPartnerUser && actor.Customer?.Id == request.CustomerId && CustomerRoles.CanRequestLicenses(actor.Roles) &&
             (request.CreatedByUserId == actor.UserId || actor.Roles.Contains(CustomerRoles.Admin, StringComparer.Ordinal)));
 
-    public static bool CanChange(LicenseCommerceAction request, AuthenticatedUserContext actor, string decision)
+    private static bool IsLicense(LicenseCommerceAction request, bool azureSubscription) =>
+        !azureSubscription && (request.ActionType == "buy" || TargetsExistingSubscription(request.ActionType));
+
+    public static readonly TimeSpan ReopenWindow = TimeSpan.FromDays(30);
+
+    public static string? ReopenBlock(LicenseCommerceAction request, DateTimeOffset now, bool azureSubscription, bool confirmed)
+    {
+        if (request.Status != "executed" || !IsLicense(request, azureSubscription))
+            return "Only completed license requests can be reopened. Check the current status in Orders.";
+        if (request.ExecutedAt is not { } completed || completed > now || now - completed > ReopenWindow)
+            return "You can reopen a request only within 30 days of completion. Check the completion date in Orders.";
+        if (confirmed)
+            return "Partner Center already confirmed this change. Check the subscription before recording a new request.";
+        if (request.RenewalDate <= SubscriptionDates.LocalDate(now))
+            return "The renewal date has arrived. Check the current term and record a new request if needed.";
+        return null;
+    }
+
+    public static bool CanChange(LicenseCommerceAction request, AuthenticatedUserContext actor, string decision, bool azureSubscription = false)
     {
         var waiting = WaitingStates.Contains(request.Status);
         var approved = request.Status is "approved" or "renewal_approved";
@@ -77,7 +95,8 @@ public static class LicenseRequestPolicy
         return decision switch
         {
             "approve" => waiting && !review && IsAdmin(actor),
-            "reject" => (waiting || review) && IsAdmin(actor),
+            "reject" => (waiting || approved && IsLicense(request, azureSubscription)) && IsAdmin(actor),
+            "reopen" => request.Status == "executed" && IsLicense(request, azureSubscription) && IsAdmin(actor),
             "complete" => (approved || review) && IsAdmin(actor),
             "cancel" => (waiting && CanWithdraw(request, actor)) || (approved && IsAdmin(actor)),
             "delete" => (waiting || request.Status is "rejected" or "cancelled") && IsAdmin(actor),
@@ -86,7 +105,7 @@ public static class LicenseRequestPolicy
     }
 
     /// <summary>A null target denotes physical deletion. This policy never initiates provider work.</summary>
-    public static string? NextStatus(LicenseCommerceAction request, AuthenticatedUserContext actor, string decision, string? note)
+    public static string? NextStatus(LicenseCommerceAction request, AuthenticatedUserContext actor, string decision, string? note, bool azureSubscription = false)
     {
         if (!IsAdmin(actor) && (decision != "cancel" || !CanWithdraw(request, actor)))
             throw new LicenseRequestRejectedException("You do not have permission to change this request.", isForbidden: true);
@@ -95,14 +114,19 @@ public static class LicenseRequestPolicy
         {
             "approve" => request.Status == "renewal_pending" ? "renewal_approved" : "approved",
             "reject" => "rejected",
+            "reopen" => request.RenewalDate == null ? "approved" : "renewal_approved",
             "complete" => "executed",
             "cancel" => "cancelled",
             "delete" => null,
             _ => throw new LicenseRequestRejectedException("Choose a valid request decision.")
         };
-        if (!CanChange(request, actor, decision)) throw new RequestConflictException(request.Status);
+        if (!CanChange(request, actor, decision, azureSubscription)) throw new RequestConflictException(request.Status);
         if (decision == "complete" && request.RenewalReviewAt != null && string.IsNullOrWhiteSpace(note))
             throw new LicenseRequestRejectedException("Enter a note confirming what you scheduled in Partner Center.");
+        if (decision == "reopen" && string.IsNullOrWhiteSpace(note))
+            throw new LicenseRequestRejectedException("Enter a note explaining why you are reopening this request.");
+        if (decision == "reject" && request.Status is "approved" or "renewal_approved" && string.IsNullOrWhiteSpace(note))
+            throw new LicenseRequestRejectedException("Explain why the request could not be completed.");
         if (decision == "reject" && string.IsNullOrWhiteSpace(note))
             throw new LicenseRequestRejectedException("Enter a reason for rejecting this request.");
         if (note?.Length > 500)

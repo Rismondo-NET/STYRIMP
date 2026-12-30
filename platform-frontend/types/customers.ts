@@ -144,6 +144,10 @@ export type LicenseCommerceActionSummary = {
   decidedByDisplayName?: string | null
   decisionNote?: string | null
   canCancel?: boolean
+  canReopen?: boolean
+  canReportIncomplete?: boolean
+  couldNotComplete?: boolean
+  reopened?: boolean
   canDecide?: boolean
   canComplete?: boolean
   canDelete?: boolean

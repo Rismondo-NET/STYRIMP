@@ -76,6 +76,17 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 }
                 if (row.Decision != null)
                 {
+                    if (row.Decision == "completed")
+                    {
+                        // A reopen can overtake a queued completion. Skip a busy parent
+                        // and never send a previous completion after a second one.
+                        var parent = await db.LicenseCommerceActions.FromSql($"""
+                            SELECT * FROM license_commerce_actions WHERE id = {row.RequestId} FOR SHARE SKIP LOCKED
+                            """).AsNoTracking().SingleOrDefaultAsync(token);
+                        if (parent == null) { skipped.Add(row.Id); continue; }
+                        if (parent.Status != "executed" || parent.ExecutedAt != row.CreatedAt)
+                            problem = "This completion is no longer current. Check Orders for the latest decision.";
+                    }
                     // Serialize the claim with suspension. Read the committed state after both locks.
                     var request = await db.LicenseCommerceActions.Where(a => a.Id == row.RequestId)
                         .Select(a => new { a.CustomerId, a.CreatedByUserId }).SingleAsync(token);
@@ -200,7 +211,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         var time = TimeZoneInfo.ConvertTime(request.CreatedAt, TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
         if (delivery.Decision is string decision)
         {
-            var details = LicenseCommerceService.DecisionMailDetails(request.Metadata, decision);
+            var details = LicenseCommerceService.DecisionMailDetails(request.Metadata, decision, delivery.CreatedAt);
             var title = $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
             var intro = decision switch
             {

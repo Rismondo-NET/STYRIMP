@@ -272,6 +272,15 @@ The guest sees only their own tenant, only the services you switched on, and onl
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
+If you marked a license request completed by mistake, open **Orders > Completed** and
+choose **Reopen request** within 30 days. Explain why. The customer sees the note
+in Orders and receives no email. Check the current offer and subscription before
+continuing. A confirmed change, a renewal date that has arrived or another open
+or newer completed request on the subscription can prevent reopening.
+
+If you cannot fulfil an approved license request, choose **Could not complete**.
+Give the customer a reason and a next step. Find the closed request under **Rejected**.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">

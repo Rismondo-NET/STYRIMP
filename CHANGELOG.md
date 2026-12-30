@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.20 · unreleased
+
+### New
+
+- **License requests in Orders.** Partner administrators can reopen an unconfirmed completion within 30 days with a note, or choose **Could not complete** on an approved request and explain why to the customer. Orders keeps the previous completion and check. Only one request can be open per license subscription.
+
 ## 0.4.19 · unreleased
 
 ### New

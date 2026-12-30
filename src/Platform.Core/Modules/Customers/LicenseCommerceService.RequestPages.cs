@@ -64,7 +64,8 @@ public sealed partial class LicenseCommerceService
                 WHERE ({filter.Scope == null} OR a.customer_id = {filter.Scope?.CustomerId ?? Guid.Empty})
                     AND ({filter.Type} = '' OR a.action_type = {filter.Type})
             ) r
-            WHERE {filter.Search} = '' OR strpos(lower(concat_ws(' ', customer, title, kind, creator, partner_center_subscription_id,
+            WHERE {filter.Search} = '' OR ({actor.IsPartnerUser} AND id::text = lower({filter.Search}))
+                OR strpos(lower(concat_ws(' ', customer, title, kind, creator, partner_center_subscription_id,
                 target_offer_id, target_sku_id, confirmation_note, metadata->'decisions'->-1->>'note')), lower({filter.Search})) > 0
             """);
         if (filter.Scope is not { } target) return index;
@@ -105,7 +106,7 @@ public sealed partial class LicenseCommerceService
                           where customer.Status == "active" && ids.Contains(action.Id)
                           select new
                           {
-                              action, customer.Name, customer.LicensesLastSyncSuccessAt,
+                              action, customer.Name, customer.LicensesLastSyncSuccessAt, Enabled = customer.AllowedModules.Contains("licenses"),
                               title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == action.CustomerId &&
                                   s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
@@ -116,7 +117,7 @@ public sealed partial class LicenseCommerceService
         {
             var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title,
                 !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id),
-                checks.Visible.GetValueOrDefault(r.action.Id));
+                checks.Visible.GetValueOrDefault(r.action.Id), r.Enabled);
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });
@@ -149,6 +150,20 @@ public sealed partial class LicenseCommerceService
         var keys = await Ordered(index, filter, after).Take(PageSize + 1).ToListAsync(token);
         var ids = keys.Take(PageSize).Select(k => k.Id).ToArray();
         var rows = await ReadRequestsAsync(actor, filter.Scope, requestId is Guid id ? [.. ids, id] : ids, token);
+        // The frontend keeps the first page's column selection while appending rows.
+        if (!hasActions && filter.Scope is { AzureOnly: false } && LicenseRequestPolicy.IsAdmin(actor) &&
+            filter.Status is "all" or "executed" && counts["executed"] > 0)
+        {
+            var now = (clock ?? TimeProvider.System).GetUtcNow();
+            var oldest = now - LicenseRequestPolicy.ReopenWindow;
+            var today = SubscriptionDates.LocalDate(now);
+            var matches = index.Where(r => r.Category == "executed").Select(r => r.Id);
+            hasActions = await LicenseRequestPolicy.AzureRequests(visible, false).AnyAsync(a =>
+                matches.Contains(a.Id) && a.ExecutedAt >= oldest && a.ExecutedAt <= now &&
+                (a.RenewalDate == null || a.RenewalDate > today) &&
+                (a.Metadata == null || !EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"confirmed"}}""")) &&
+                dbContext.Customers.Any(c => c.Id == a.CustomerId && c.AllowedModules.Contains("licenses")), token);
+        }
         await tx.CommitAsync(token);
         var next = keys.Count > PageSize ? new RequestPosition(ids[^1], keys[PageSize - 1].SortKey) : null;
         return new(ids.Select(id => rows[id]).ToArray(), counts, next, requestId.HasValue ? rows.GetValueOrDefault(requestId.Value) : null, types, hasActions, standing);
@@ -192,8 +207,10 @@ public sealed partial class LicenseCommerceService
         "status" => LicenseRequestPolicy.WaitingStates.Contains(row.Status) ? "pending_approval" : row.Status,
         "created" => row.CreatedAt.ToString("O"),
         "updated" => row.UpdatedAt.ToString("O"),
+        "actions" when row.CanReopen => "Reopen request",
         "actions" when row.AlreadyVisible != null && row.CanComplete => "Mark completed",
         "actions" when row.Renewal != null && row.CanComplete => "Check schedule in Partner Center",
+        "actions" when row.CanReportIncomplete => row.CanComplete ? "Order or report why it could not be completed" : "Could not complete",
         "actions" => row.CanDecide ? row.Renewal?.State is "needs_review" or "unconfirmed" ? "Reject" : "Approve or reject" : row.CanComplete ? "Order" : row.CanCancel ? "Withdraw" : "",
         _ => throw new ArgumentException("Unknown column.")
     };

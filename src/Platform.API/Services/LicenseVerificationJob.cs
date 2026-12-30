@@ -70,7 +70,11 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                 Guid.TryParse(key.PartnerCenterSubscriptionId, out var id) && id != Guid.Empty)
             {
                 if (reads >= 50) continue;
-                if (reads++ > 0) await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                if (reads > 0) await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                // The queue can outlive a completion. Skip a reopened request before
+                // reading the schedule, then still check under lock after the read.
+                if (!await completedLicenses.AnyAsync(a => a.Id == key.Id && a.ExecutedAt == key.ExecutedAt, token)) continue;
+                reads++;
                 try
                 {
                     readAt = Now;

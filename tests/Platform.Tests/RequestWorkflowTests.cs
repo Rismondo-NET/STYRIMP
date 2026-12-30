@@ -31,7 +31,7 @@ public sealed class RequestWorkflowTests(DatabaseFactory host) : IClassFixture<D
     [InlineData("pending_confirmation", "approve reject cancel delete")]
     [InlineData("blocked_provider_writes_disabled", "approve reject cancel delete")]
     [InlineData("pending_approval", "approve reject cancel delete")]
-    [InlineData("approved", "complete cancel")]
+    [InlineData("approved", "complete reject cancel")]
     [InlineData("rejected", "delete")]
     [InlineData("cancelled", "delete")]
     [InlineData("executing", "")]
@@ -118,7 +118,7 @@ public sealed class RequestWorkflowTests(DatabaseFactory host) : IClassFixture<D
         var path = $"{Path(owner, true)}/{id}";
         foreach (var client in new[] { owner.Client, op, await host.AddPartnerAsync("partner.admin") })
         {
-            foreach (var decision in new[] { "approve", "reject", "complete", "cancel" })
+            foreach (var decision in new[] { "approve", "reject", "complete", "cancel", "reopen" })
                 Assert.Equal(HttpStatusCode.Forbidden, (await Decide(client, path, decision, "Reason")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(path, Token)).StatusCode);
         }
@@ -213,7 +213,9 @@ public sealed class RequestWorkflowTests(DatabaseFactory host) : IClassFixture<D
         var request = await ReadAsync(await customer.Client.PostAsJsonAsync(Path(customer), Buy, Token));
         var id = request.GetProperty("id").GetGuid();
         var path = $"{Path(customer, true)}/{id}";
-        var answers = await Task.WhenAll(Decide(admin, path, "approve"), Decide(admin, path, "reject", "Duplicate"));
+        var expectedUpdatedAt = request.GetProperty("updatedAt").GetDateTimeOffset();
+        var answers = await Task.WhenAll(Decide(admin, path, "approve"),
+            admin.PostAsJsonAsync(path + "/decision", new { decision = "reject", note = "Duplicate", expectedUpdatedAt }, Token));
         var winner = await ReadAsync(Assert.Single(answers, r => r.IsSuccessStatusCode));
         var loser = Assert.Single(answers, r => r.StatusCode == HttpStatusCode.Conflict);
         var conflict = await loser.Content.ReadFromJsonAsync<JsonElement>(Token);

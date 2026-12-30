@@ -101,12 +101,12 @@ public static class RequestRoutes
                 if (!CanRead(actor, partner) || (partner && !LicenseRequestPolicy.IsAdmin(actor))) return Forbidden();
                 var deleting = HttpMethods.IsDelete(context.Request.Method);
                 if (!deleting && (string.IsNullOrEmpty(input?.Decision) || input.Decision == "delete"))
-                    return jsonMessage(400, "Choose approval, rejection, completion or withdrawal.");
+                    return jsonMessage(400, "Choose a valid request decision.");
 
                 return await HandleAsync(context, customerId, async (service, token) =>
                 {
                     var decision = deleting ? "delete" : input!.Decision;
-                    var updated = await service.ChangeActionAsync(customerId, actionId, actor, azure, decision, input?.Note, token, input?.HintReadAt);
+                    var updated = await service.ChangeActionAsync(customerId, actionId, actor, azure, decision, input?.Note, token, input?.HintReadAt, input?.ExpectedUpdatedAt);
                     // The combined Orders inbox also sends Azure decisions through the licenses route.
                     if (partner && !azure && decision == "complete" && updated is
                         { Renewal: null, AzureSubscription: false, ActionType: not ("azure_plan_create" or "azure_subscription_create") })

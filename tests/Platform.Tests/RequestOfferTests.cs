@@ -28,10 +28,10 @@ public sealed class RequestOfferTests(DatabaseFactory host) : IClassFixture<Data
         return await response.Content.ReadFromJsonAsync<JsonElement>(Token);
     }
 
-    private async Task Publish(string market, string product = "FICT-1", int offset = 0)
+    private async Task Publish(string market, string product = "FICT-1", int offset = 0, string price = "120.06")
     {
         var header = BillingTests.Header.Replace("Extra", "SkuTitle,Tags");
-        var row = BillingTests.Row.Replace(",AT,", $",{market},").Replace("FICT-1", product)
+        var row = BillingTests.Row.Replace("120.06", price).Replace(",AT,", $",{market},").Replace("FICT-1", product)
             .Replace("Fictional product", "Fictional suite,");
         var csv = header + row
             + row.Replace(",1,P", ",2,P").Replace("2021-01-01,,", "2021-01-01,2021-02-01,")
@@ -42,6 +42,28 @@ public sealed class RequestOfferTests(DatabaseFactory host) : IClassFixture<Data
             Regions.Month.AddMonths(offset), "fiction.csv", null, Token);
         await importer.RunAsync(list.Id, Token);
         Assert.True(await host.UseDatabaseAsync(db => db.PriceListUploads.AnyAsync(x => x.Id == list.Id && x.Active, Token)));
+    }
+
+    [Fact]
+    public async Task Reopen_keeps_the_request_when_the_list_changes_but_refuses_a_replaced_offer()
+    {
+        await Publish("ES", offset: -2);
+        var owner = await host.AddCustomerAsync(configure: c => { c.BillingMarket = "ES"; c.LicensesCommerceMode = "self_service"; });
+        var admin = await host.AddPartnerAsync();
+        var request = await Read(await owner.Client.PostAsJsonAsync(Path(owner), Buy(), Token));
+        var url = $"{Path(owner, true)}/{request.GetProperty("id")}/decision";
+        await Read(await admin.PostAsJsonAsync(url, new { decision = "complete" }, Token));
+        await Publish("ES", offset: -1, price: "139.90");
+        var reopen = new { decision = "reopen", note = "Check the offer again." };
+        var updated = await Read(await admin.PostAsJsonAsync(url, reopen, Token));
+        Assert.Equal("Fictional suite", updated.GetProperty("productTitle").GetString());
+        Assert.DoesNotContain("120.06", updated.GetRawText());
+        Assert.DoesNotContain("139.90", updated.GetRawText());
+        await Read(await admin.PostAsJsonAsync(url, new { decision = "complete" }, Token));
+        await Publish("ES", "REPLACEMENT");
+        var refused = await admin.PostAsJsonAsync(url, reopen, Token);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("offer or term", await refused.Content.ReadAsStringAsync(Token));
     }
 
     [Fact]

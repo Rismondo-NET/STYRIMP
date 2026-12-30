@@ -134,7 +134,15 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
     {
         var test = await Start();
         var key = await test.Request();
-        var other = await test.Request();
+        // Earlier versions allowed two immediate requests. Keep testing that inventory.
+        var other = await host.UseDatabaseAsync(async db =>
+        {
+            var copy = await db.LicenseCommerceActions.AsNoTracking().SingleAsync(a => a.Id == key, Token);
+            copy.Id = Guid.NewGuid();
+            db.LicenseCommerceActions.Add(copy);
+            await db.SaveChangesAsync(Token);
+            return copy.Id;
+        });
         await Sync(test, Item(4));
         Assert.False(await test.Visible(key));
         Assert.False(await test.Visible(other));

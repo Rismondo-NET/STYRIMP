@@ -943,7 +943,8 @@ No decision initiates a checkout, purchase, subscription change or Azure write.
 The two route families use `{module}` equal to `licenses` or `azure`.
 Customer routes require authentication, an active customer, customer scope and
 the named module. Partner users can work on active customers independently of
-portal module settings. Orders includes Azure requests only for users who can open Azure.
+portal module settings. Reopening or reporting an incomplete approved license request
+requires the partner to allow Licenses for the customer. Orders includes Azure requests only for users who can open Azure.
 Without Azure, the licenses route omits Azure requests, returns 404 for attempts to withdraw them
 and refuses new Azure requests with 403. The license subscription list, billing estimate, Overview
 and alerts omit Azure plans. An Azure plan also returns 404 for a seat lookup. Alert counts and
@@ -984,7 +985,7 @@ summaries with `customerName`. `standing` counts all `waiting` and `approved` re
 - `type` selects one action type listed below. An empty value includes every type.
 - `search` takes up to 256 characters without control characters and matches a literal substring
   ignoring case in the customer, request title, action label, requester, subscription, offer or SKU ID,
-  request note or most recent decision note.
+  request note or most recent decision note. Staff can also search by request ID.
 - `sort` accepts `updated` (default), `created`, `request`, `customer`, `status`, `quantity` or
   `creator`. `direction` accepts `desc` (default) or `asc`. Ties always use ascending request ID.
 
@@ -1060,8 +1061,9 @@ Seat reductions require `possible: true`.
 
 For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
-an immediate request. An open request on that subscription prevents a renewal request.
-An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
+an immediate request. Only one license request may be open for a subscription, including
+immediate changes and changes at renewal. Creation and reopening lock the same
+subscription, including older spellings of its ID, before checking for open requests. Conflicts, mismatched dates,
 increases at renewal and unsupported actions return 400. Under the subscription lock the
 server rechecks freshness and consistency of the subscription, customer, offer, product
 and SKU identifiers. Supplied target offer, SKU, term and billing cycle must match the
@@ -1172,14 +1174,43 @@ and stops on 429, respecting `Retry-After`. It records state transitions in
 Refreshing the read time alone creates no audit event.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
-Notes are customer-visible and limited to 500 characters.
+Notes are customer-visible and limited to 500 characters. Orders also sends
+optional `expectedUpdatedAt` from the summary. A different UTC timestamp under
+lock gives 409, including after a reopen and a second completion.
 
 | Decision | From | Result |
 |---|---|---|
 | `approve` | Waiting | `approved` (to order) |
 | `reject` | Waiting | `rejected`, requires a nonblank reason |
+| `reject` | Approved license request | `rejected`, requires a nonblank reason. Staff see **Could not complete** and the customer sees the reason |
+| `reopen` | Completed license request | `approved`, or `renewal_approved` for a renewal. Requires a nonblank note |
 | `complete` | Approved | `executed` (completed), sets `executedAt`. Order reference or note is optional |
 | `cancel` | Waiting or approved | `cancelled` (withdrawn) |
+
+Only exact `Partner.Admin` can reopen or report an incomplete approved request.
+Use the licenses decision route. Neither action applies to Azure, including in
+the combined inbox. Rejection uses the usual decision email settings.
+
+Reopening is available through 30 elapsed days after `executedAt`. It clears
+`executedAt`, verification and the previous approval hint. The history retains
+the original completion and check, who reopened it, when and why. The event is
+`licenses.commerce_action.reopened`. No email is queued. A waiting email for
+the old completion stops before delivery. Mail already in transit may arrive.
+Verification waits for another manual completion and a subsequent sync.
+
+Reopening returns 409 and leaves the completion intact in these cases.
+
+- A different open request or a completion at the same time or later on this
+  customer's subscription blocks reopening. The message identifies that request.
+- Partner Center already confirmed the result. Check the subscription before
+  requesting another change to avoid repeating an order.
+- The renewal day has arrived in Europe/Vienna, or the current subscription can
+  no longer confirm the original term and seats. A previous term cannot be scheduled again.
+- The subscription is missing from the last successful sync, deleted, or its
+  recorded offer or term no longer matches. Sync licenses and check the current subscription.
+- A readable active price list no longer offers the requested purchase and terms.
+  Reopening preserves the original product and never fixes a price. As at creation,
+  with no readable list staff check the offer and price manually.
 
 DELETE permanently removes only waiting, rejected or withdrawn requests.
 Withdraw an approved request first. The audit event keeps the local request
@@ -1196,6 +1227,10 @@ Summaries add `decidedAt`, `decidedByDisplayName`, `decisionNote` for the latest
 decision, `productTitle`, `termDuration`, `billingPlan`, `azureSubscription` and
 the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
 `canDecide` means that rejecting is possible. A renewal in state `needs_review` or `unconfirmed` cannot be approved.
+Optional staff flags `canReopen` and `canReportIncomplete` offer the corresponding
+actions. Reopening rechecks inventory and conflicts on submission. A rejection
+after approval adds `couldNotComplete: true` for staff. Both audiences see
+`reopened: true` when reopening is the latest decision.
 Customer users see partner staff as “Your partner” with no employee email.
 Rejection reasons are separate from `failureReason`.
 

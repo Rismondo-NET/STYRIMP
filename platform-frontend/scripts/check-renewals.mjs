@@ -166,7 +166,7 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   for (const part of ["Check needed", "At renewal, 15.05.2026", "Automatic renewal was turned off after the request was made.", "Check the subscription in Partner Center"])
     assert.ok(drawer.includes(part), part)
   assert.equal(await evaluate(`!!${button("Approve", dialog)}`), false)
-  assert.equal(await evaluate(`!!${button("Reject...", dialog)}`), true, "a request in review can be rejected")
+  assert.equal(await evaluate(`!!${button("Could not complete...", dialog)}`), true, "an approved renewal in review can be closed")
   await evaluate(`${button("Mark as scheduled...", dialog)}.click()`)
   await wait('document.querySelector("dialog[open] textarea")')
   const submit = 'document.querySelector("dialog[open] .modal-footer [type=submit]")'
@@ -413,5 +413,60 @@ export async function checkRenewalPlanner({ visit, resize, scheme, evaluate, wai
   await wait(row("Business Premium"))
   assert.doesNotMatch(await evaluate('document.querySelector("main").innerText'), /End of term|Seats last month|Record renewal request|View open request/)
   await resize(1440)
+  await scheme("light")
+}
+
+export async function checkReopen({ visit, resize, scheme, evaluate, wait, send }) {
+  const drawer = 'document.querySelector("dialog[open]")'
+  const field = 'document.querySelector("dialog[open] textarea")'
+  const submit = 'document.querySelector("dialog[open] [type=submit]")'
+  const row = `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("Fictional Sketch"))`
+  const choose = label => evaluate(`[...document.querySelectorAll('[aria-label="Request status"] button')].find(b => b.innerText.startsWith("${label}")).click()`)
+  const enter = async () => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : "" })
+  }
+  async function decide(label, reason) {
+    await wait(field)
+    assert.ok(await evaluate(`${field}.required && ${field}.labels[0].innerText.includes("${label}") && ${submit}.disabled`))
+    assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth && document.documentElement.scrollWidth <= innerWidth`))
+    await evaluate(field + ".focus()")
+    await send("Input.insertText", { text: "   " })
+    assert.ok(await evaluate(submit + ".disabled"))
+    await send("Input.insertText", { text: reason })
+    await wait("!" + submit + ".disabled")
+    await evaluate(submit + ".focus()")
+    await enter()
+    await wait("!" + drawer)
+  }
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    for (const width of [690, 1440]) {
+      await resize(width)
+      await visit("admin-orders?state=renewals&customerId=cust-1")
+      await wait(row)
+      await evaluate(`[...${row}.querySelectorAll('button')].find(b => b.innerText === "Mark completed...").click()`)
+      await wait(field)
+      await evaluate(submit + ".click()")
+      await wait('document.body.innerText.includes("Request marked as completed.")')
+      await choose("Completed")
+      const reopen = `${row}?.querySelector('[aria-label="Reopen request for Fictional Sketch"]')`
+      await wait(reopen)
+      await evaluate(reopen + ".focus()")
+      await enter()
+      await decide("Reason for reopening", "Check the total again.")
+      await wait('document.body.innerText.includes("Request reopened.")')
+      await choose("Open")
+      await wait(`${row}?.innerText.includes("Reopened")`)
+      await evaluate(`${row}.querySelector('[aria-haspopup=dialog]').click()`)
+      await wait(`${drawer}?.innerText.includes("Check the total again.")`)
+      assert.doesNotMatch(await evaluate(drawer + ".innerText"), /Already visible|Confirmed by Partner Center/)
+      assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth`))
+      await evaluate(`${drawer}.querySelector('[aria-label="Could not complete request for Fictional Sketch"]').click()`)
+      await decide("Reason the request could not be completed", "Choose another offer.")
+      await wait('document.body.innerText.includes("Request closed.")')
+      await choose("Rejected")
+      await wait(`${row}?.innerText.includes("Could not complete")`)
+    }
+  }
   await scheme("light")
 }

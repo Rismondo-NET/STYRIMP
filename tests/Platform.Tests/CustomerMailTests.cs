@@ -66,6 +66,26 @@ public sealed class CustomerMailTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reopen_sends_no_mail_and_only_the_current_completion_can_be_delivered()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        var path = $"{Actions(customer, true)}/{id}/decision";
+        await Post(admin, path, new { decision = "approve" });
+        await Post(admin, path, new { decision = "complete", note = "Wrong reference" });
+        await Post(admin, path, new { decision = "reopen", note = "Correcting the order" });
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.NotificationOutbox.CountAsync(n => n.RequestId == id, Token)));
+        await Post(admin, path, new { decision = "complete", note = "Correct reference" });
+        var sender = new Sender();
+        await Run(sender);
+        Assert.Equal(2, sender.Messages.Count);
+        var mail = Assert.Single(sender.Messages, m => m.Message.Subject.Contains("completed")).Message.Body;
+        Assert.Contains("Correct reference", mail);
+        Assert.DoesNotContain("Wrong reference", mail);
+        Assert.DoesNotContain("Correcting the order", mail);
+    }
+
+    [Fact]
     public async Task Suspension_stops_waiting_mail_and_new_decision_mail_without_closing_requests()
     {
         var (admin, customer) = await Configure();
