@@ -4,9 +4,11 @@ import hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, un
 from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 from pathlib import Path
+import xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 import release_check as r
+import backend_tests
 import ci
 import publish
 import image_sources as sources
@@ -38,7 +40,7 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual("- New.", r.changelog(self.tree, "1.2.3"))
 
     def test_packaged_archive_and_checksum_match_the_publisher(self):
-        for version, suffix in (("0.4.19", "tar.gz"), ("0.4.20", "tgz")):
+        for version, suffix in (("0.4.19", "tar.gz"), ("0.4.20", "tar.gz"), ("0.4.21", "tgz")):
             with self.subTest(version=version):
                 directory = self.tree / version
                 name = f"styrimp-{version}.{suffix}"
@@ -225,6 +227,25 @@ class ReleaseCheck(unittest.TestCase):
         # The group must not contain the tag, or two releases could publish at the same time.
         self.assertIn("    concurrency:\n      group: publish-release\n      queue: max\n", release.split("\n  publish:\n")[1])
         self.assertIn("needs: [repository, backend, frontend, installer, images]", (folder / "repository.yml").read_text())
+
+    def test_backend_parts_cover_each_method_once(self):
+        listing = "A.Z\nA.C\nA.B\nA.Z\n\nA.D\nA.A\n"
+        parts = [backend_tests.select_methods(listing, part, 3) for part in (1, 2, 3)]
+        self.assertEqual(parts, [["A.A", "A.D"], ["A.B", "A.Z"], ["A.C"]])
+        for empty in ("", "  \n", "A.A"):
+            with self.assertRaises(SystemExit):
+                backend_tests.select_methods(empty, 2, 3)
+
+    def test_backend_results_require_every_selected_method(self):
+        case = '<test type="A" method="B" result="Pass"/>'
+        report = ET.fromstring(f"<tests>{case}{case}</tests>")
+        backend_tests.verify(["A.B"], report)
+        for methods in (["A.B", "A.C"], ["A.C"]):
+            with self.assertRaisesRegex(SystemExit, "Missing methods"):
+                backend_tests.verify(methods, report)
+        report[0].set("result", "Skip")
+        with self.assertRaisesRegex(SystemExit, "Skip"):
+            backend_tests.verify(["A.B"], report)
 
     def test_diagnostic_tools_fail_closed(self):
         lint = json.dumps([{"filePath": str(ci.WEB / "one.ts"), "messages": []}])
@@ -414,7 +435,9 @@ class Publication(unittest.TestCase):
 
     def reset(self):
         self.refs = {self.tag: self.commit}
-        self.releases = {}
+        self.releases = {"v0.4.20": dict(id=45, tag_name="v0.4.20", draft=False, prerelease=False,
+                                          assets=[dict(name="styrimp-0.4.20.tar.gz" + suffix, state="uploaded")
+                                                  for suffix in ("", ".sha256")])}
         self.writes = []
         self.stop = None
 
@@ -448,8 +471,8 @@ class Publication(unittest.TestCase):
         publish.publish(self.tag, self.commit, images, self.root)
 
     def test_source_archive_transition(self):
-        for version, suffix in (("0.4.5", "tar.gz"), ("0.4.19", "tar.gz"), ("0.4.20", "tgz"),
-                                ("0.4.21", "tgz"), ("0.10.0", "tgz"), ("1.0.0", "tgz")):
+        for version, suffix in (("0.4.5", "tar.gz"), ("0.4.19", "tar.gz"), ("0.4.20", "tar.gz"),
+                                ("0.4.21", "tgz"), ("0.4.22", "tgz"), ("0.10.0", "tgz"), ("1.0.0", "tgz")):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
                 self.tag = "v" + version
                 self.reset()
@@ -466,18 +489,16 @@ class Publication(unittest.TestCase):
                     self.run_release(False)
                 self.assertEqual(self.writes, [])
                 checksum.write_text(f"{digest}  {name}\n")
-                if version == "0.4.21":
-                    self.releases["v0.4.18"] = dict(id=44, tag_name="v0.4.18", draft=False, prerelease=False, assets=[])
-                if version in ("0.4.20", "0.4.21"):
-                    previous = dict(id=45, tag_name="v0.4.19", draft=False, prerelease=False, assets=[])
-                    with self.assertRaisesRegex(SystemExit, "Publish v0.4.19"):
-                        self.run_release(False)
-                    self.releases["v0.4.19"] = previous
-                    previous["assets"].append(dict(name="styrimp-0.4.19.tar.gz", state="uploaded"))
-                    with self.assertRaisesRegex(SystemExit, "Publish v0.4.19"):
-                        self.run_release(False)
-                    self.assertEqual(self.writes, [])
-                    previous["assets"].append(dict(name="styrimp-0.4.19.tar.gz.sha256", state="uploaded"))
+                preparation = self.releases.pop("v0.4.20")
+                if suffix == "tgz":
+                    for previous in (None, dict(preparation, draft=True), dict(preparation, prerelease=True),
+                                     dict(preparation, assets=preparation["assets"][:1])):
+                        if previous:
+                            self.releases["v0.4.20"] = previous
+                        with self.assertRaisesRegex(SystemExit, "Publish v0.4.20"):
+                            self.run_release(False)
+                        self.assertEqual(self.writes, [])
+                    self.releases["v0.4.20"] = preparation
                 self.run_release(False)
                 self.assertEqual([a["name"] for a in self.releases[self.tag]["assets"]], [name, name + ".sha256"])
 

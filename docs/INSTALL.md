@@ -896,6 +896,23 @@ The host checks at boot when enabled and daily at 03:00 UTC, subject to
 provider delays. It never installs releases on a timer. Existing disabled
 timers stay disabled on upgrade. Manual checks remain available.
 
+### From 0.4.19 to 0.4.20
+
+The console of 0.4.19 asks for the staff check before it installs 0.4.20. If the
+check is missing, the update stops and the installed version keeps running.
+Choose one of these:
+
+- **Confirm staff, then update in the console.** In the **STYRIMP - MSP** app
+  registration, choose **Token configuration > Add optional claim > Access**,
+  select `acct` and choose **Add**. Sign out and sign in again as a
+  **Partner.Admin** who is a member of the partner directory. **Settings > App
+  registrations** then shows the date under **Staff check**. Update within seven
+  days. The version after 0.4.20 needs this claim too.
+- **[Update manually](#update-manually).** The script in 0.4.20 does not ask for the check.
+
+From 0.4.18 or earlier, the console installs 0.4.20 without the check. Guest
+sign-in keeps working in 0.4.20.
+
 ### Update from the console
 
 1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
