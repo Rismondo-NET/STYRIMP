@@ -185,8 +185,11 @@ alone cannot establish that the file is complete.
 
 After a failure the worker normally continues in 15 minutes. A wait requested by
 Microsoft takes precedence. A temporary failure with an active export can resume it.
-Other failed invoices are skipped for the rest of the UTC day during automatic checks.
-The next attempt can therefore be for another invoice. Earlier failures are recorded in **Activity**.
+Automatic checks skip other failed invoices for the rest of the UTC day. After fixing
+the problem, choose **Check now** to include those invoices again. STYRIMP reads the
+list and retries eligible invoices one at a time, keeping the usual pauses and any
+wait Microsoft requested. **Import one invoice** leaves the other skipped invoices
+alone. Earlier failures are recorded in **Activity**.
 
 | Status or symptom | What to do |
 | --- | --- |

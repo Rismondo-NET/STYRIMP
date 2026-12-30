@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Platform.API.Routes;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
@@ -138,6 +140,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     {
         using var original = await host.AddPartnerAsync();
         (await original.PutAsJsonAsync(Sync, new { enabled = false }, Token)).EnsureSuccessStatusCode();
+        await Due();
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.LastAttemptAt, (DateTimeOffset?)null)));
         var queue = new Queue(() =>
         {
             using var scope = host.Factory.Services.CreateScope();
@@ -159,8 +163,29 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Equal("waiting", status.GetProperty("state").GetString());
         Assert.Equal(JsonValueKind.Null, status.GetProperty("earliestCheckAt").ValueKind);
         Assert.All(status.GetProperty("periods").EnumerateArray(), period => Assert.Equal("waiting", period.GetProperty("state").GetString()));
-        (await admin.PutAsJsonAsync(Sync, new { enabled = false }, Token)).EnsureSuccessStatusCode();
+        var posts = 0;
+        using var fake = new Fake(_ =>
+        {
+            posts++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        await Run(fake);
+        for (var i = 0; i < 3; i++)
+        {
+            (await admin.PutAsJsonAsync(Sync, new { enabled = false }, Token)).EnsureSuccessStatusCode();
+            (await admin.PutAsJsonAsync(Sync, enabled, Token)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync(Sync + "/run", null, Token)).StatusCode);
+            await Run(fake);
+        }
+        var scheduled = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal(scheduled.GetProperty("lastAttemptAt").GetDateTimeOffset().AddMinutes(1),
+            scheduled.GetProperty("earliestCheckAt").GetDateTimeOffset());
         Assert.Equal(1, queue.Calls);
+        Assert.Equal(2, posts);
+        await Due();
+        await Run(fake);
+        Assert.Equal(4, posts);
+        (await admin.PutAsJsonAsync(Sync, new { enabled = false }, Token)).EnsureSuccessStatusCode();
     }
 
     [Fact]
@@ -202,7 +227,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         await Run(fake);
         await host.UseDatabaseAsync(async db =>
         {
-            await new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db)).RunAsync(Token);
+            await new PartnerInvoiceJob(db, null!, null!, null!, new AuditService(db), NullLogger<PartnerInvoiceJob>.Instance).RunAsync(Token);
             return true;
         });
         Assert.Equal(logs, host.Logs.Count);
@@ -528,6 +553,76 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Null(op.RetryAt);
         Assert.Null(op.Problem);
         Assert.Equal(hours > 0, op.PollAt > DateTimeOffset.UtcNow.AddHours(4));
+    }
+
+    [Fact]
+    public async Task Accepted_retry_shows_preparing_and_a_later_failure_uses_the_second_backoff()
+    {
+        using var admin = await Start();
+        var posts = 0;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return new(HttpStatusCode.ServiceUnavailable);
+            var period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString();
+            if (period == "last") return new(HttpStatusCode.NotFound);
+            return ++posts == 1 ? new(HttpStatusCode.ServiceUnavailable) : Accepted("retry");
+        });
+        async Task<AzureCostOperation> Current() => await host.UseDatabaseAsync(db =>
+            db.Set<AzureCostOperation>().SingleAsync(x => x.Period == "current", Token));
+        await Run(fake);
+        Assert.Equal(1, (await Current()).FailureCount);
+        var past = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.Set<AzureCostOperation>().Where(x => x.Period == "current")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.RetryAt, past), Token);
+            return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, past), Token);
+        });
+        await Run(fake, TimeSpan.FromMinutes(3));
+        var retry = await Current();
+        Assert.Null(retry.RetryAt);
+        Assert.Equal(1, retry.FailureCount);
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal("running", status.GetProperty("state").GetString());
+        Assert.Equal("preparing", status.GetProperty("periods")[0].GetProperty("state").GetString());
+        Assert.Equal(1, Assert.Single(status.GetProperty("failedPeriods").EnumerateArray()).GetProperty("failureCount").GetInt32());
+        await Due();
+        var before = DateTimeOffset.UtcNow;
+        await Run(fake);
+        var failed = await Current();
+        Assert.Equal(2, failed.FailureCount);
+        Assert.InRange(failed.RetryAt!.Value, before.AddMinutes(10).AddSeconds(-1), DateTimeOffset.UtcNow.AddMinutes(10));
+    }
+
+    [Fact]
+    public void Periods_use_UTC_and_wait_for_the_first_reset_after_a_month_change()
+    {
+        var before = new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero);
+        var after = before.AddHours(1);
+        var december = new DateOnly(2026, 12, 1);
+        // The same instant is already January in Vienna.
+        Assert.Equal(december, AzureCostImport.PeriodMonth("current", before.ToOffset(TimeSpan.FromHours(1))));
+        Assert.Equal(december.AddMonths(-1), AzureCostImport.PeriodMonth("last", before));
+        Assert.Equal(december.AddMonths(1), AzureCostImport.PeriodMonth("current", after));
+        Assert.Equal(december, AzureCostImport.PeriodMonth("last", after));
+        var status = new AzureCostSync { LastAttemptAt = before };
+        var current = new AzureCostOperation { Period = "current", Completed = true };
+        var last = new AzureCostOperation { Period = "last", Completed = true };
+        var stored = new AzureCostSnapshot { Month = december, Currency = "EUR", SyncedAt = before };
+        Assert.Equal("available", AzureCostRoutes.PeriodState(status, current, stored, before));
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, current, null, after));
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, last, stored, after));
+        status.LastAttemptAt = after;
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, last, stored, after));
+        // A final retry can also reset both flags and advance LastSuccessAt before 03:00.
+        status.LastSuccessAt = after;
+        last.Completed = false;
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, last, stored, after));
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, current, null, after));
+        stored.SyncedAt = after;
+        Assert.Equal("available", AzureCostRoutes.PeriodState(status, last, stored, after));
+        status.LastAttemptAt = after.AddHours(3);
+        Assert.Equal("empty", AzureCostRoutes.PeriodState(status, current, null, after.AddHours(3)));
     }
 
     [Fact]
@@ -1265,6 +1360,9 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             .SetProperty(x => x.Problem, "permission:@2026-12-26T03:08Z@0.4.19").SetProperty(x => x.PollAt, DateTimeOffset.UtcNow.AddHours(5))));
         foreach (var enabled in new[] { false, true })
             (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        // Move only the switch cooldown past due. Microsoft's longer wait on the other period remains.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s =>
+            s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
         await Run(fake);
         Assert.Equal(3, calls);
         var last = (await Failed()).Single(x => x.GetProperty("period").GetString() == "last");

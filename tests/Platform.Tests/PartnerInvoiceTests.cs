@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Platform.API.Services.Billing;
@@ -102,8 +103,9 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
     }
     private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
 
-    private Task Run(Fake fake, IPartnerCenterAdapter adapter) => host.UseDatabaseAsync(async db =>
+    private Task Run(Fake fake, IPartnerCenterAdapter adapter, bool rejectWrites = false) => host.UseDatabaseAsync(async db =>
     {
+        if (rejectWrites) db.SavingChanges += (_, _) => throw new DbUpdateException("Write refused");
         using var http = new HttpClient(fake, false);
         using var cache = new PartnerCenterTokenCache();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -116,6 +118,111 @@ public sealed partial class PartnerInvoiceTests(DatabaseFactory host) : IClassFi
 
     private Task Due() => host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s =>
         s.SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-1)).SetProperty(x => x.PollAt, (DateTimeOffset?)null)));
+
+    [Fact]
+    public async Task Invoice_recovery_deadline_is_committed_before_export_and_a_write_failure_stops_the_request()
+    {
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = true;
+            sync.LastMaintenance = DateOnly.FromDateTime(DateTime.UtcNow);
+            sync.InvoiceNumber = "RECOVERY";
+            sync.InvoiceDate = Regions.Month;
+            return await db.SaveChangesAsync(Token);
+        });
+        await Due();
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(_ => throw new InvalidOperationException());
+        PartnerInvoiceSync? observed = null;
+        var posts = 0;
+        using var fake = new Fake(async _ =>
+        {
+            posts++;
+            observed = await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().SingleAsync(Token));
+            return new(HttpStatusCode.Accepted) { Headers = { Location = new Uri("https://graph.microsoft.com/v1.0/reports/partners/billing/operations/op") } };
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => Run(fake, adapter, rejectWrites: true));
+        Assert.Equal(0, posts);
+        await Run(fake, adapter);
+        Assert.Equal(1, posts);
+        Assert.NotNull(observed?.LastAttemptAt);
+        Assert.Equal(observed.LastAttemptAt.Value.AddMinutes(5), observed.NextAttemptAt);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal(sync.PollAt, sync.NextAttemptAt);
+            Assert.True(sync.NextAttemptAt < observed.NextAttemptAt);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = false;
+            sync.PollAt = null;
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
+    [Fact]
+    public async Task Check_now_retries_skipped_invoices_in_order_after_the_provider_wait()
+    {
+        using var original = await host.AddPartnerAsync();
+        await using var api = host.Factory.WithWebHostBuilder(_ => { });
+        api.Services.GetRequiredService<IConfiguration>()["Hangfire:ServerEnabled"] = "true";
+        using var admin = api.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = original.DefaultRequestHeaders.Authorization;
+        var numbers = new[] { "RETRY1", "RETRY2" };
+        var body = new { totalCount = 2, items = numbers.Select(id => new { id, invoiceDate = Regions.Month.AddMonths(-1),
+            totalCharges = 1m, currencyCode = "EUR", documentType = "invoice", invoiceType = "OneTime" }) };
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+            ? Json(new { access_token = "fake", expires_in = 3600 }) : Json(body));
+        var posts = new List<string>();
+        using var fake = new Fake(async request =>
+        {
+            posts.Add((await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("invoiceId").GetString()!);
+            return new(HttpStatusCode.Forbidden);
+        });
+        var revision = await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = true;
+            sync.FailedInvoices = [];
+            await db.SaveChangesAsync(Token);
+            return sync.Revision;
+        });
+        async Task<PartnerInvoiceSync> State() => await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().SingleAsync(Token));
+        for (var i = 0; i < 2; i++)
+        {
+            await Due();
+            await Run(fake, adapter);
+            Assert.Equal("permission", (await State()).Problem);
+        }
+        await Due();
+        await Run(fake, adapter);
+        Assert.Equal(numbers, posts);
+        Assert.Equal("incomplete:permission", (await State()).Problem);
+        await host.UseDatabaseAsync(db => db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.LastAttemptAt, DateTimeOffset.UtcNow.AddMinutes(-2))
+            .SetProperty(x => x.PollAt, DateTimeOffset.UtcNow.AddHours(1)), Token));
+        Task<HttpResponseMessage> Check() => admin.PostAsJsonAsync(Root + "/sync/run", new { revision }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, (await Check()).StatusCode);
+        Assert.Equal(numbers, (await State()).FailedInvoices);
+        await Due();
+        Assert.Equal(HttpStatusCode.Accepted, (await Check()).StatusCode);
+        Assert.Empty((await State()).FailedInvoices);
+        await Run(fake, adapter);
+        await Run(fake, adapter);
+        Assert.Equal(["RETRY1", "RETRY2", "RETRY1"], posts);
+        await Due();
+        await Run(fake, adapter);
+        Assert.Equal(["RETRY1", "RETRY2", "RETRY1", "RETRY2"], posts);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            PartnerInvoiceJob.Reset(sync);
+            sync.Enabled = false;
+            sync.FailedInvoices = [];
+            return await db.SaveChangesAsync(Token);
+        });
+    }
 
     [Theory]
     [InlineData(410, "expired")]

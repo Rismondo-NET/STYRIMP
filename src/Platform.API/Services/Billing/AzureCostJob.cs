@@ -127,7 +127,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         now = DateTimeOffset.UtcNow;
         var pending = await db.Set<AzureCostOperation>().Where(x => !x.Completed).ToListAsync(token);
         // Show what needs an administrator before what passes by itself.
-        var issue = pending.Where(x => x.Problem != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
+        var issue = pending.Where(x => x.Problem != null && x.RetryAt != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
         if (issue != null)
         {
             issue = AzureSyncReason.Read(issue).Problem;
@@ -218,6 +218,8 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 finally { foreach (var part in parts) await part.DisposeAsync(); }
                 return;
             }
+            // Microsoft has accepted the retry. Keep the last explanation and failure count until publication.
+            op.RetryAt = null;
             op.OperationId = result.Id;
             op.StartedAt ??= DateTimeOffset.UtcNow;
             var delay = result.Delay ?? TimeSpan.Zero;

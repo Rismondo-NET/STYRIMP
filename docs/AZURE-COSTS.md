@@ -43,7 +43,8 @@ Use only the permission named above for this feature.
 1. Check the partner currency in **Settings > Region** and enable background jobs in
    **Settings > General**. Allow the [outgoing connections](INSTALL.md) from the API.
 2. Open **Billing > Azure sync** and turn on **Sync Azure costs daily**. This queues the
-   first sync if background jobs are active. Use **Sync now** for a later refresh.
+   first sync if background jobs are active. If you turn sync off and on again, the worker
+   waits at least one minute from its last attempt. Use **Sync now** for a later refresh.
 3. Check the current and previous month separately. When estimates are available, choose
    **Open Azure report** or select a customer and open **Billing > Azure**. A partner report
    opened during a sync refreshes when a new snapshot arrives. Check the dates and unknown

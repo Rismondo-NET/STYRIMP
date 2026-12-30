@@ -58,9 +58,6 @@ public static class AzureCostRoutes
                 var expiry = invoice.StartedAt?.AddHours(6);
                 earliest = check > expiry ? expiry : check;
             }
-            var current = new DateOnly(now.Year, now.Month, 1);
-            var finishedThisMonth = state == "ok" && status.LastSuccessAt is { } success &&
-                DateOnly.FromDateTime(success.UtcDateTime) >= current;
             return Results.Ok(new
             {
                 status.Enabled, status.LastAttemptAt, status.LastSuccessAt, status.NextAttemptAt,
@@ -69,14 +66,9 @@ public static class AzureCostRoutes
                 earliestCheckAt = status.Enabled && backgroundJobs && earliest > now ? earliest : null,
                 periods = operations.Where(_ => status.Enabled).Select(x =>
                 {
-                    var month = x.Period == "current" ? current : current.AddMonths(-1);
+                    var month = AzureCostImport.PeriodMonth(x.Period, now);
                     var snapshot = months.FirstOrDefault(m => m.Month == month);
-                    // Completion flags are reset once both periods have answered. An empty answer
-                    // or a retained older snapshot must never be presented as a fresh estimate.
-                    var answered = status.RequestedAt == null && (x.Completed || finishedThisMonth);
-                    var phase = answered ? snapshot == null ? "empty" : snapshot.KeptEarlierData ? "kept" : "available" :
-                        x.Problem != null && x.RetryAt != null ? "failed" :
-                        x.OperationId != null ? "preparing" : "waiting";
+                    var phase = PeriodState(status, x, snapshot, now);
                     return new { x.Period, month = month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                         state = phase, startedAt = phase == "preparing" ? x.StartedAt : null, hasSnapshot = snapshot != null };
                 }),
@@ -107,7 +99,9 @@ public static class AzureCostRoutes
             {
                 state.Enabled = enabled;
                 state.Generation++;
-                state.NextAttemptAt = enabled ? DateTimeOffset.UtcNow : null;
+                var now = DateTimeOffset.UtcNow;
+                var cooldown = state.LastAttemptAt?.AddMinutes(1);
+                state.NextAttemptAt = !enabled ? null : cooldown > now ? cooldown : now;
                 state.RequestedAt = config.GetValue("Hangfire:ServerEnabled", true) ? state.NextAttemptAt : null;
                 // PollAt stays, so switching off and on cannot skip Microsoft's waiting time.
                 await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Completed, false)
@@ -116,7 +110,7 @@ public static class AzureCostRoutes
                 await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId,
                     enabled ? "billing.azure_sync.enabled" : "billing.azure_sync.disabled", "azure_sync", null, "success", new { }, token);
                 await tx.CommitAsync(token);
-                if (state.RequestedAt != null) Enqueue(http);
+                if (state.RequestedAt <= now) Enqueue(http);
             }
             return Results.Ok(new { enabled });
         });
@@ -147,6 +141,19 @@ public static class AzureCostRoutes
             AzureCostReport.ReadAsync(db, customerId, month, subscriptionId, false, token))
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure-costs")
             .AddEndpointFilter(BillingRoutes.HandleAsync);
+    }
+
+    internal static string PeriodState(AzureCostSync status, AzureCostOperation op, AzureCostSnapshot? snapshot, DateTimeOffset now)
+    {
+        var start = new DateTimeOffset(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        // A retry can carry last month's Completed flag or finish that run after midnight.
+        // Before the first daily reset only a newly published snapshot proves a refresh.
+        var refreshed = status.LastAttemptAt >= start.AddHours(3) || snapshot?.SyncedAt >= start;
+        var finished = status.LastAttemptAt >= start && status.LastSuccessAt >= status.LastAttemptAt;
+        if (status.RequestedAt == null && refreshed && (op.Completed || finished))
+            return snapshot == null ? "empty" : snapshot.KeptEarlierData ? "kept" : "available";
+        if (op.Problem != null && op.RetryAt != null) return "failed";
+        return op.OperationId != null ? "preparing" : "waiting";
     }
 
     private static void Enqueue(HttpContext http) =>

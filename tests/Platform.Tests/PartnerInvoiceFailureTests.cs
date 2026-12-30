@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Platform.API.Services.Billing;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
@@ -13,6 +14,36 @@ namespace Platform.Tests;
 
 public sealed partial class PartnerInvoiceTests
 {
+    [Theory]
+    [InlineData("permission")]
+    [InlineData("signin")]
+    [InlineData("expired")]
+    [InlineData("temporary")]
+    [InlineData("failed")]
+    [InlineData("rejected")]
+    public void Single_invoice_codes_remain_readable_after_a_rollback(string code)
+    {
+        var failure = PartnerInvoiceFailure.From(new SyncProblem(code), false);
+        Assert.Equal(code, failure.Stored);
+        Assert.Equal(failure, PartnerInvoiceFailure.Read(code + ":" + code));
+        Assert.Equal(failure, PartnerInvoiceFailure.Read(failure.Stored));
+    }
+
+    [Fact]
+    public async Task Failed_database_check_during_sign_in_is_a_storage_failure()
+    {
+        using var fake = new Fake(_ => throw new InvalidOperationException());
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["PartnerCenter:TenantId"] = partner.ToString() }).Build();
+        var error = new InvalidOperationException("discard-marker", new Npgsql.PostgresException("discard-marker", "ERROR", "ERROR", "08006"));
+        var client = new AzureBillingClient(http, config, fake, cache) { CheckEnabled = () => throw error };
+        var actual = await Assert.ThrowsAsync<InvalidOperationException>(() => client.Step("", "", null, Token, "TEST1"));
+        Assert.Same(error, actual);
+        Assert.Equal("storage", PartnerInvoiceFailure.From(actual, false).Reason);
+    }
+
     [Theory]
     [InlineData("InvoiceNumber", "\"other\"", "identity.InvoiceNumber")]
     [InlineData("PartnerId", "\"\"", "identity.PartnerId")]
@@ -245,7 +276,11 @@ public sealed partial class PartnerInvoiceTests
         Assert.Equal("invalid", detail.RootElement.GetProperty("Problem").GetString());
         Assert.Equal(stage, detail.RootElement.GetProperty("stage").GetString());
         Assert.Equal(reason, detail.RootElement.GetProperty("reason").GetString());
-        foreach (var secret in new[] { number, tenant, partner.ToString(), "discard-marker", "discardmarker", "8.37", "=1+2", "EUR" })
+        // Fractional seconds can contain the test amount, for example 22:48:38.375.
+        var values = status.EnumerateObject().Select(p => p.Value)
+            .Where(value => value.ValueKind != JsonValueKind.String || !value.TryGetDateTimeOffset(out _));
+        Assert.DoesNotContain("8.37", log + audit + string.Join(" ", values));
+        foreach (var secret in new[] { number, tenant, partner.ToString(), "discard-marker", "discardmarker", "=1+2", "EUR" })
             Assert.DoesNotContain(secret, log + audit + status.GetRawText());
     }
 

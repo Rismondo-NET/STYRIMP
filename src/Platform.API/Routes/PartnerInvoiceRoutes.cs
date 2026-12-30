@@ -73,6 +73,7 @@ public static class PartnerInvoiceRoutes
                 state.Currency = prior?.Currency;
                 state.ExpectedTotal = prior?.Complete == true ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : null;
             }
+            else state.FailedInvoices = [];
             state.RequestedAt = state.NextAttemptAt = now;
             state.Revision++;
             await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "billing.partner_invoice.requested",

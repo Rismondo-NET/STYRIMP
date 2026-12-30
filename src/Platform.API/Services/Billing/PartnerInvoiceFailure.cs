@@ -7,7 +7,7 @@ namespace Platform.API.Services.Billing;
 // single-code rows too. Never use a field name taken from an answer or an exception.
 internal sealed record PartnerInvoiceFailure(string Problem, string Stage, string Reason, string Message, string NextStep)
 {
-    internal string Stored => Problem + ":" + Reason;
+    internal string Stored => Problem == Reason ? Problem : Problem + ":" + Reason;
     internal string Diagnostic => $"STYRIMP partner-invoice stage={Stage} code={Stored}";
 
     private const string Report = "Copy the support line and send it to support.";

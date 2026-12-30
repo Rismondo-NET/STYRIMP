@@ -72,8 +72,17 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
             if (!state.Enabled || state.NextAttemptAt > now || state.PollAt > now ||
                 await db.Set<AzureCostOperation>().AnyAsync(x => x.OperationId != null && x.StartedAt > now.AddHours(-6), token)) return;
+            // Commit a recovery deadline before any provider call. If saving fails, do not start an export.
+            await using (var tx = await db.Database.BeginTransactionAsync(token))
+            {
+                await Lock(db, token);
+                if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Enabled && x.Revision == state.Revision, token)) return;
+                state.LastAttemptAt = now;
+                state.NextAttemptAt = now.AddMinutes(5);
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+            }
             client.CheckEnabled = () => Check(db, state.Revision, token);
-            state.LastAttemptAt = now;
             // Publish resets the tracked state before its audit and commit can still fail.
             var exporting = state.InvoiceNumber != null;
             try
@@ -200,8 +209,9 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             // The follow-up list check skips failed invoices for the day. Keep the last failure
             // visible while the list still lacks a verified import and no newer export has begun.
             var skipped = eligible.Any(h => !Ready(h));
-            state.Problem = skipped && state.Problem?.Contains(':') == true
-                ? "incomplete:" + PartnerInvoiceFailure.Read(state.Problem).Reason
+            var reason = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Reason;
+            state.Problem = skipped && reason is not (null or "list" or "incomplete" or "unknown")
+                ? "incomplete:" + reason
                 : skipped || list.Any(h => h.Kind == InvoiceKind.Unknown) ? "incomplete" : null;
             state.LastSuccessAt = now;
             await Save(state, "checked", token);

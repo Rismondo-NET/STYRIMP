@@ -120,6 +120,9 @@ test("report watch changes at publication and stops once work finishes", () => {
   assert.notEqual(reportWatch(running), null)
   assert.equal(reportWatch(running), reportWatch({ ...running, nextAttemptAt: null }))
   const partial = syncDemo("partial")
+  // The other month can still be failed when Microsoft accepts a retry.
+  const mixed = { ...syncDemo("temporary"), periods: [syncDemo("temporary").periods[0], partial.periods[1]] }
+  assert.notEqual(reportWatch(mixed), null)
   assert.notEqual(reportWatch(running), reportWatch(partial))
   assert.notEqual(reportWatch(partial), reportWatch({ ...partial, months: [{ ...partial.months[0], syncedAt: "later" }] }))
   for (const state of ["off", "ok", "temporary", "empty"]) assert.equal(reportWatch(syncDemo(state)), null)

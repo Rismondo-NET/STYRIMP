@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -45,7 +46,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     private static async Task<T> Read<T>(string reason, Func<Task<T>> read)
     {
         try { return await read(); }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or UriFormatException)
+        catch (Exception ex) when (ex.InnerException is not DbException &&
+            ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or UriFormatException)
         {
             throw Invalid(reason);
         }
