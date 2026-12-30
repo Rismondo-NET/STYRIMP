@@ -2,6 +2,17 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.14 · 30.12.2026
+
+### Fixed
+
+- **The customer search in the top bar is ready at once.** You can type as soon as the menu opens, and what you typed stays while the customers load.
+- **Enter in the search never opens an older result.** With **Ctrl K**, Enter does nothing while the matching customers are still loading.
+- **Price errors appear at the form.** If markup or prices cannot be saved, the reason is shown where you entered them.
+- **A change after your sign-in has ended says so.** STYRIMP asks you to sign in again and never sends the change a second time.
+- **Lists are shorter on narrow screens.** Values sit side by side, so more rows fit.
+- **Dialogs and drawers return to the button you pressed,** in Safari too.
+
 ## 0.4.13 · 30.12.2026
 
 ### New
