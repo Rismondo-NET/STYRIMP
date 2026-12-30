@@ -308,20 +308,17 @@ In **Orders**, choose **Completed** and open the request. Staff see the **Partne
 for changes to existing license subscriptions. STYRIMP checks the next successful sync
 and reads the scheduled action for changes at renewal.
 
-- **Confirmed by Partner Center** means the reported change matched the request.
-  The customer sees **Confirmed by Microsoft**.
-- **Not visible yet** means the change has not been confirmed. If the sync is out of date,
-  refresh licenses. For cancellation at renewal, STYRIMP waits at least 26 hours after
-  completion to confirm **Cancel**. A sync showing deletion from the renewal date also
-  confirms it. A failed read leaves the check pending. Check Partner Center before making another change.
-- **Differs** appears in Overview when a check still disagrees after 26 hours or when
-  auto-renew is off without an explicit cancellation. Compare the observed value with
-  the request in Orders and check the subscription in Partner Center.
-- **Cannot be checked** can mean the original seat total is missing, the request details
-  are unreadable or a later request was completed for the same subscription. For immediate
-  cancellation, a subscription missing from the list for the check after 26 hours also
-  needs a manual check. Only a deleted status confirms cancellation. Check the subscription
-  history in Partner Center.
+- **Matches at last check** shows when the schedule matched. STYRIMP keeps checking
+  until renewal because the schedule can change.
+- **Not visible yet** means STYRIMP is waiting for evidence. Refresh licenses if the
+  sync is out of date.
+- **Differs** stays in Overview until a check matches. Compare the request with
+  Partner Center. A failed check or another order leaves the alert in place.
+- **Confirmed by Partner Center** means the change took effect. For a renewal,
+  STYRIMP checks the new term and seat count or verifies deletion for the requested
+  term. Only then does the customer see **Confirmed by Microsoft**.
+- **Cannot be checked** means the records do not establish what happened.
+  Check the subscription history in Partner Center.
 
 ### Request Microsoft 365 changes
 

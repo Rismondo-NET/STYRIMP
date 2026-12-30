@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Platform.Core.Entities;
 
 namespace Platform.Core.Modules.Customers;
 
@@ -58,6 +59,38 @@ public readonly record struct SubscriptionDates(DateTimeOffset? TermEnd, bool No
                 ReadDate(root, "commitmentEndDateTime"), ReadDate(root, "cancellationAllowedUntilDate"));
         }
         catch (JsonException) { return default; }
+    }
+
+    // A missing date can be optional. Never use a fallback to repair conflicting or malformed evidence.
+    internal static bool TryCommitment(JsonElement root, out DateTimeOffset? start, out DateTimeOffset? end)
+    {
+        bool Read(string name, out DateTimeOffset? value)
+        {
+            var day = ReadDate(root, name, true);
+            var instant = ReadDate(root, name + "Time");
+            value = instant ?? day;
+            if (root.TryGetProperty(name, out var field) && day is not { Year: < 9999 } ||
+                root.TryGetProperty(name + "Time", out _) && instant is not { Year: < 9999 }) return false;
+            return day == null || instant == null || day == instant ||
+                field.GetString()!.Length == 10 && day.Value.UtcDateTime.Date == instant.Value.UtcDateTime.Date;
+        }
+        var valid = Read("commitmentStartDate", out start) & Read("commitmentEndDate", out end);
+        start = start?.AddTicks(-(start.Value.Ticks % 10)); // PostgreSQL microseconds
+        return valid && (start == null || end == null || start <= end);
+    }
+
+    public static bool TryCommitment(LicenseSubscription item, out DateTimeOffset? start, out DateTimeOffset? end)
+    {
+        start = null;
+        end = item.CommitmentEndAt;
+        if (item.RawPayload == null) return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.RawPayload, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            return doc.RootElement.ValueKind == JsonValueKind.Object && TryCommitment(doc.RootElement, out start, out end) &&
+                end?.UtcDateTime.Date == item.CommitmentEndAt?.UtcDateTime.Date;
+        }
+        catch (JsonException) { return false; }
     }
 
     internal static DateTimeOffset? ReadDate(JsonElement root, string name, bool allowDay = false)

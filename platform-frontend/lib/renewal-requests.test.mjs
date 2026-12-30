@@ -15,6 +15,9 @@ test("only staff see verification details and customers see an explicit confirma
     assert.equal(verificationLabel(row, false), null)
     assert.equal(verificationLabel({ ...row, status: "approved" }, true), null)
   }
+  const observed = { status: "executed", verification: { state: "pending", matchesAtLastCheck: true, readAt: "2026-12-30T12:00:00Z" } }
+  assert.equal(verificationLabel(observed, true), "Matches at last check")
+  assert.equal(verificationLabel(observed, false), null)
   assert.equal(verificationLabel({ status: "executed", confirmedByMicrosoft: true }, false), "Confirmed by Microsoft")
 })
 

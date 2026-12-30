@@ -181,7 +181,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             db.LicenseSubscriptions.Add(new LicenseSubscription
             {
                 Id = Guid.NewGuid(), CustomerId = user.Customer.Id, PartnerCenterSubscriptionId = "item", Status = "active",
-                Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY", LastSeenAt = DateTimeOffset.UtcNow,
+                Quantity = 10, AutoRenewEnabled = true, OfferId = "PRODUCT:0001:AVAILABILITY",
+                TermDuration = "P1Y", BillingCycle = "Monthly", LastSeenAt = DateTimeOffset.UtcNow,
                 RawPayload = JsonSerializer.Serialize(new { billingType = "license", commitmentStartDate = date.AddMonths(-12),
                     commitmentEndDate = date.AddDays(-1) })
             });
@@ -247,6 +248,8 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
         Assert.Equal("approved", page.GetProperty("linked").GetProperty("renewal").GetProperty("state").GetString());
         Assert.Contains(date.ToString("yyyy-MM-dd"), await partner.GetStringAsync("/api/v1/admin/requests/export?columns=status", Token));
         Assert.True((await partner.PostAsJsonAsync(url, new { decision = "complete" }, Token)).IsSuccessStatusCode);
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == requestId, Token));
+        Assert.Equal(new RenewalOffer("PRODUCT", "0001", "P1Y", "MONTHLY"), LicenseCommerceService.VerificationData(action, DateTimeOffset.UtcNow).Offer);
         var deliveries = await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.RequestId == requestId).ToArrayAsync(Token));
         Assert.Equal(3, deliveries.Length);
         Assert.All(deliveries, n => Assert.Equal("typed_waiting", n.Status));
@@ -393,10 +396,13 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             return true;
         });
         var result = (await partner.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("linked");
-        Assert.Equal("confirmed", result.GetProperty("verification").GetProperty("state").GetString());
+        var check = result.GetProperty("verification");
+        Assert.Equal("pending", check.GetProperty("state").GetString());
+        Assert.True(check.GetProperty("matchesAtLastCheck").GetBoolean());
+        Assert.True(check.GetProperty("readAt").GetDateTimeOffset() < end);
         Assert.Equal(JsonValueKind.Null, result.GetProperty("renewal").GetProperty("reviewReason").ValueKind);
         var customer = (await user.Client.GetFromJsonAsync<JsonElement>(Path(id), Token))[0];
-        Assert.True(customer.GetProperty("confirmedByMicrosoft").GetBoolean());
+        Assert.False(customer.TryGetProperty("confirmedByMicrosoft", out _));
         Assert.False(customer.TryGetProperty("verification", out _));
     }
 

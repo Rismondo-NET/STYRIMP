@@ -93,13 +93,22 @@ public sealed partial class PartnerCenterAdapter(
             everyItemRequired: true);
     }
 
-    public Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
     {
-        return GetPagedCollectionAsync(
+        var subscriptions = await GetPagedCollectionAsync(
             $"/customers/{Uri.EscapeDataString(customerId)}/subscriptions",
             ParseSubscription,
             cancellationToken,
             everyItemRequired: true, rejectDuplicates: true);
+        SubscriptionIds(subscriptions);
+        return subscriptions;
+    }
+
+    internal static HashSet<string> SubscriptionIds(IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions)
+    {
+        var ids = subscriptions.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (ids.Count != subscriptions.Count) throw new PartnerCenterApiException("Partner Center returned duplicate subscriptions.", null);
+        return ids;
     }
 
     public Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default)
@@ -511,7 +520,7 @@ public sealed partial class PartnerCenterAdapter(
 
     private static PartnerCenterSubscriptionResult? ParseSubscription(JsonElement element)
     {
-        var id = ReadId(element, "id");
+        var id = ReadId(element, "id")?.Trim();
         if (string.IsNullOrWhiteSpace(id))
         {
             return null;

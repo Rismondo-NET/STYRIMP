@@ -6,8 +6,26 @@ namespace Platform.Core.Modules.Customers;
 public sealed record SeatWindow(int Quantity, DateTimeOffset Until);
 public sealed record RefundableQuantity(int Total, IReadOnlyList<SeatWindow> Windows);
 
-public sealed record SubscriptionDetails(RefundableQuantity? Seats, EndOfTerm EndOfTerm, bool AutoRenewOff = false,
+public sealed record SubscriptionDetails(RefundableQuantity? Seats, EndOfTerm EndOfTerm, bool? AutoRenewOff = null,
     DateTimeOffset? CommitmentEnd = null, DateTimeOffset? CommitmentStart = null);
+public sealed record RenewalOffer(string Product, string Sku, string Term, string Cycle)
+{
+    internal static RenewalOffer? From(string? product, string? sku, string? term, string? cycle) =>
+        !string.IsNullOrWhiteSpace(product) && !string.IsNullOrWhiteSpace(sku) &&
+        term?.Trim().ToUpperInvariant() is "P1M" or "P1Y" or "P3Y" &&
+        cycle?.Trim().ToUpperInvariant() is "MONTHLY" or "ANNUAL" or "TRIENNIAL"
+            ? new(product.Trim().ToUpperInvariant(), sku.Trim().ToUpperInvariant(),
+                term.Trim().ToUpperInvariant(), cycle.Trim().ToUpperInvariant()) : null;
+
+    public static RenewalOffer? From(LicenseSubscription item)
+    {
+        var offer = item.OfferId?.Split(':', StringSplitOptions.TrimEntries);
+        return offer is [var product, var sku, ..] &&
+            (item.SkuId == null || string.Equals(sku, item.SkuId.Trim(), StringComparison.OrdinalIgnoreCase))
+            ? From(product, sku, item.TermDuration, item.BillingCycle) : null;
+    }
+}
+
 public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffset? EffectiveDate = null)
 {
     public static readonly EndOfTerm Unknown = new("unknown");
@@ -45,21 +63,8 @@ public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffse
     }
 
     // Keep the planned offer out of the drawer response. It only qualifies a seat comparison.
-    private string? ProductId { get; init; }
-    private string? SkuId { get; init; }
-    private string? AvailabilityId { get; init; }
-    private string? TermDuration { get; init; }
-    private string? BillingCycle { get; init; }
-
-    public bool MatchesSubscription(LicenseSubscription item)
-    {
-        var offer = item.OfferId?.Split(':', StringSplitOptions.TrimEntries);
-        static bool Matches(string? planned, string? current) => planned == null ||
-            string.Equals(planned, current, StringComparison.OrdinalIgnoreCase);
-        return Matches(ProductId, offer?.ElementAtOrDefault(0)) && Matches(SkuId, offer?.ElementAtOrDefault(1) ?? item.SkuId) &&
-            Matches(AvailabilityId, offer?.ElementAtOrDefault(2)) && Matches(TermDuration, item.TermDuration) &&
-            Matches(BillingCycle, item.BillingCycle);
-    }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RenewalOffer? Offer { get; private init; }
 
     private static EndOfTerm Changes(JsonElement instructions, DateTimeOffset? effective)
     {
@@ -69,14 +74,10 @@ public sealed record EndOfTerm(string State, int? Quantity = null, DateTimeOffse
         if (product.ValueKind != JsonValueKind.Object) return Unknown;
         static string? Field(JsonElement source, string name) => !source.TryGetProperty(name, out var field) ? null :
             field.ValueKind == JsonValueKind.String ? field.GetString()!.Trim() : "";
-        var change = new EndOfTerm("change", seats, effective)
-        {
-            ProductId = Field(product, "productId"), SkuId = Field(product, "skuId"),
-            AvailabilityId = Field(product, "availabilityId"), TermDuration = Field(instructions, "termDuration"),
-            BillingCycle = Field(instructions, "billingCycle")
-        };
-        return change.ProductId == "" || change.SkuId == "" || change.AvailabilityId == "" ||
-            change.TermDuration == "" || change.BillingCycle == "" ? Unknown : change;
+        var offer = RenewalOffer.From(Field(product, "productId"), Field(product, "skuId"),
+            Field(product, "termDuration") ?? Field(instructions, "termDuration"),
+            Field(product, "billingCycle") ?? Field(instructions, "billingCycle"));
+        return new("change", seats, effective) { Offer = offer };
     }
 }
 
@@ -93,10 +94,15 @@ public sealed partial class PartnerCenterAdapter
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !Guid.TryParse(ReadId(root, "id"), out var id) || id != subscriptionId)
             return new(null, EndOfTerm.Unknown);
-        var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true) ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
-        var end = SubscriptionDates.ReadDate(root, "commitmentEndDate", true) ?? SubscriptionDates.ReadDate(root, "commitmentEndDateTime");
-        return new(ReadSeats(root), EndOfTerm.Read(root), root.TryGetProperty("autoRenewEnabled", out var flag) && flag.ValueKind == JsonValueKind.False,
-            end, start?.AddTicks(-(start.Value.Ticks % 10)));
+        var seats = ReadSeats(root);
+        if (!SubscriptionDates.TryCommitment(root, out var start, out var end)) return new(seats, EndOfTerm.Unknown);
+        // Only a genuinely absent instruction lets the auto-renew flag speak for itself.
+        var missing = (!root.TryGetProperty("scheduledActions", out var actions) ||
+                actions.ValueKind == JsonValueKind.Array && actions.GetArrayLength() == 0) &&
+            (!root.TryGetProperty("scheduledNextTermInstructions", out var next) || next.ValueKind == JsonValueKind.Null);
+        bool? off = missing && root.TryGetProperty("autoRenewEnabled", out var flag) &&
+            flag.ValueKind is JsonValueKind.True or JsonValueKind.False ? !flag.GetBoolean() : null;
+        return new(seats, EndOfTerm.Read(root), off, end, start);
     }
 
     private static RefundableQuantity? ReadSeats(JsonElement root)

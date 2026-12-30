@@ -37,29 +37,61 @@ public sealed class RefundableQuantityTests
     }
 
     [Theory]
-    [InlineData("PRODUCT", "1", "P1Y", "monthly", "confirmed")]
-    [InlineData("OTHER", "1", "P1Y", "monthly", "differs")]
-    [InlineData("PRODUCT", "2", "P1Y", "monthly", "differs")]
-    [InlineData("PRODUCT", "1", "P1M", "monthly", "differs")]
-    [InlineData("PRODUCT", "1", "P1Y", "annual", "differs")]
-    public async Task Same_quantity_requires_the_same_offer_term_and_billing_cycle(string productId, string skuId,
-        string termDuration, string billingCycle, string state)
+    [InlineData("P1Y", "monthly", "match")]
+    [InlineData("P1M", "monthly", "differs")]
+    [InlineData("P1Y", "annual", "differs")]
+    [InlineData("unknown", "monthly", "pending")]
+    [InlineData("P1Y", "unknown", "pending")]
+    [InlineData(null, null, "match")]
+    public async Task Planned_term_and_cycle_come_from_product_with_outer_fallback(string? term, string? cycle, string state)
+    {
+        object product = term == null ? new { productId = "Product", skuId = "1" } :
+            new { productId = "Product", skuId = "1", termDuration = term, billingCycle = cycle };
+        var instructions = new { quantity = 4, product, termDuration = "P1Y", billingCycle = "monthly" };
+        var details = await Detail(new { commitmentEndDate = "2026-12-31",
+            scheduledActions = new[] { new { actionType = "RenewToNewTerm", instructions } } });
+        var item = new LicenseSubscription { Status = "active", CommitmentEndAt = DateTimeOffset.Parse("2026-12-31T23:59:59Z") };
+        var action = new LicenseCommerceAction { ActionType = "change_quantity", RenewalDate = new(2027, 1, 1) };
+        var check = LicenseVerificationJob.Scheduled(action, 4, new("PRODUCT", "1", "P1Y", "MONTHLY"), item, details, item.CommitmentEndAt.Value);
+        Assert.Equal(state, check.MatchesAtLastCheck ? "match" : check.State);
+        Assert.DoesNotContain("Product", System.Text.Json.JsonSerializer.Serialize(details.EndOfTerm), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<SubscriptionDetails> Detail(object body)
     {
         var id = Guid.NewGuid();
-        var instructions = new { quantity = 4, product = new { productId, skuId, availabilityId = "A" }, termDuration, billingCycle };
+        var data = System.Text.Json.JsonSerializer.SerializeToNode(body)!;
+        data["id"] = id;
         using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
             request.RequestUri!.Host == "login.microsoftonline.com"
                 ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { access_token = "test", expires_in = 3600 }) }
-                : new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id, commitmentStartDate = "2026-01-01",
-                    commitmentEndDate = "2026-12-31", scheduledActions = new[] { new { actionType = "RenewToNewTerm", instructions } } }) });
-        var details = await adapter.GetSubscriptionDetailsAsync(Guid.NewGuid().ToString(), id, TestContext.Current.CancellationToken);
-        var item = new LicenseSubscription { Status = "active", OfferId = "PRODUCT:1:A", TermDuration = "P1Y",
-            BillingCycle = "Monthly", CommitmentEndAt = DateTimeOffset.Parse("2026-12-31T23:59:59Z") };
-        var action = new LicenseCommerceAction { ActionType = "change_quantity", RenewalDate = new(2027, 1, 1),
-            RenewalCommitmentStart = DateTimeOffset.Parse("2026-01-01T00:00:00Z") };
+                : new(HttpStatusCode.OK) { Content = JsonContent.Create(data) });
+        return await adapter.GetSubscriptionDetailsAsync(Guid.NewGuid().ToString(), id, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Auto_renew_on_with_no_instruction_differs_after_26_hours()
+    {
+        var details = await Detail(new { autoRenewEnabled = true, scheduledActions = Array.Empty<object>(), commitmentEndDate = "2026-12-31" });
         var at = DateTimeOffset.Parse("2026-12-15T00:00:00Z");
-        Assert.Equal(state, LicenseVerificationJob.Scheduled(action, 4, item, details, at.AddDays(-2), at).State);
-        Assert.DoesNotContain("productId", System.Text.Json.JsonSerializer.Serialize(details.EndOfTerm), StringComparison.OrdinalIgnoreCase);
+        var action = new LicenseCommerceAction { ActionType = "cancel", RenewalDate = new(2027, 1, 1), ExecutedAt = at };
+        var item = new LicenseSubscription { Status = "active", CommitmentEndAt = details.CommitmentEnd };
+        string Check(int hours) => LicenseVerificationJob.Scheduled(action, null, null, item, details, at.AddHours(hours)).State;
+        Assert.Equal("pending", Check(25));
+        Assert.Equal("differs", Check(26));
+    }
+
+    [Theory]
+    [InlineData("bad", "2026-12-31T23:59:59Z")]
+    [InlineData("2026-12-31", "2027-01-31T23:59:59Z")]
+    [InlineData("2026-12-31", "bad")]
+    [InlineData("2026-12-31T12:00:00Z", "2026-12-31T23:59:59Z")]
+    public async Task Invalid_commitment_dates_cannot_be_repaired_by_another_field(string commitmentEndDate, string commitmentEndDateTime)
+    {
+        var details = await Detail(new { commitmentEndDate, commitmentEndDateTime,
+            scheduledActions = new[] { new { actionType = "Cancel", effectiveDate = "2026-12-31T00:00:00Z" } } });
+        Assert.Equal(EndOfTerm.Unknown, details.EndOfTerm);
+        Assert.Null(details.AutoRenewOff);
     }
 
     [Theory]

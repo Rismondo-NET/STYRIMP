@@ -19,6 +19,10 @@ public sealed partial class LicenseCommerceService
         public long? ExpectedTotal { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public LicenseVerification? Verification { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RenewalOffer? RenewalOffer { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DateTimeOffset? AttemptedAt { get; init; }
         public string? CommerceMode { get; init; }
         public bool ProviderWritesEnabled { get; init; }
         public string? Note { get; init; }
@@ -56,10 +60,31 @@ public sealed partial class LicenseCommerceService
         }
     }
 
-    public static (long? ExpectedTotal, LicenseVerification? Check) VerificationData(string? metadata)
+    public static DateTimeOffset? LastAttempt(string? metadata)
     {
         var data = RequestMetadata.ForDisplay(metadata);
-        return (data.ExpectedTotal, data.Verification);
+        return data.AttemptedAt ?? data.Verification?.ReadAt;
+    }
+
+    public static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
+        LicenseCommerceAction action, DateTimeOffset now) => VerificationData(action, now, RequestMetadata.ForDisplay(action.Metadata));
+
+    private static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
+        LicenseCommerceAction action, DateTimeOffset now, RequestMetadata data)
+    {
+        var check = data.Verification;
+        var total = data.ExpectedTotal ?? action.RequestedQuantity;
+        var deltaTotal = (long?)action.RenewalSeats + action.RequestedSeatDelta;
+        if (action.ExecutedAt is not { } completed ||
+            action.RequestedQuantity != null && total != action.RequestedQuantity || deltaTotal != null && total != deltaTotal ||
+            check?.ExpectedTotal != null && check.ExpectedTotal != total ||
+            action.ActionType == "change_quantity" && total is not (> 0 and <= int.MaxValue) ||
+            check?.State == "confirmed" && (check.ReadAt is not { } read || read <= completed || read > now ||
+                DateOnly.FromDateTime(read.UtcDateTime) < action.RenewalDate || check.MatchesAtLastCheck ||
+                string.IsNullOrWhiteSpace(check.Observed) || check.ExpectedTotal != total ||
+                action.RenewalDate != null && action.ActionType == "change_quantity" && data.RenewalOffer == null))
+            check = new("uncheckable", Reason: "Check the request and subscription history in Partner Center.");
+        return (total, data.RenewalOffer, check);
     }
 
     // Existing requests lock the action first. Suspension only locks the customer
@@ -115,6 +140,7 @@ public sealed partial class LicenseCommerceService
             throw new LicenseRequestRejectedException("Request settings changed. Reload the page and try again.");
 
         long? expectedTotal = null;
+        RenewalOffer? renewalOffer = null;
         RenewalSnapshot? renewal = null;
         var confirmCancellation = false;
         var now = (clock ?? TimeProvider.System).GetUtcNow();
@@ -140,6 +166,7 @@ public sealed partial class LicenseCommerceService
             {
                 var sync = await dbContext.Customers.Where(c => c.Id == customerId)
                     .Select(c => c.LicensesLastSyncSuccessAt).SingleAsync(cancellationToken);
+                if (input.ActionType == "change_quantity") renewalOffer = RenewalOffer.From(subscription);
                 confirmCancellation = input.ActionType == "cancel" && subscription.AutoRenewEnabled == false;
                 renewal = RenewalWorkflow.Fresh(sync, now) ? RenewalSnapshot.Read(subscription, input.ActionType == "cancel") : null;
                 RenewalRequestPolicy.Validate(input.ActionType, input.RequestedQuantity, input.RequestedSeatDelta,
@@ -150,6 +177,7 @@ public sealed partial class LicenseCommerceService
         {
             CommerceMode = mode,
             ExpectedTotal = expectedTotal,
+            RenewalOffer = renewalOffer,
             PartnerCreated = actor.IsPartnerUser,
             ProviderWritesEnabled = false,
             Note = "No Microsoft purchase or change was made.",
@@ -439,9 +467,8 @@ public sealed partial class LicenseCommerceService
         LicenseVerification? check = null;
         if (item.Status == "executed" && !metadata.AzureSubscription && LicenseRequestPolicy.TargetsExistingSubscription(item.ActionType))
         {
-            var expected = metadata.ExpectedTotal ?? item.RequestedQuantity;
-            check = metadata.Verification ?? (item.ExecutedAt == null || item.ActionType == "change_quantity" && expected == null
-                ? new("uncheckable") : new("pending", ExpectedTotal: expected));
+            var (expected, _, stored) = VerificationData(item, now, metadata);
+            check = stored ?? new("pending", ExpectedTotal: expected);
             if (check.State == "pending" && (!RenewalWorkflow.Fresh(sync, now) || sync <= item.ExecutedAt))
                 check = check with { WaitingForSync = true };
         }

@@ -12,7 +12,7 @@ export function verificationLabel(row: LicenseCommerceActionSummary, admin: bool
   if (!admin) return row.confirmedByMicrosoft ? "Confirmed by Microsoft" : null
   switch (row.verification?.state) {
     case "confirmed": return "Confirmed by Partner Center"
-    case "pending": return "Not visible yet"
+    case "pending": return row.verification.matchesAtLastCheck && row.verification.readAt ? "Matches at last check" : "Not visible yet"
     case "differs": return "Differs"
     case "uncheckable": return "Cannot be checked"
     default: return null

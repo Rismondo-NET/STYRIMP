@@ -147,6 +147,20 @@ public sealed class PartnerCenterAdapterTests
     }
 
     [Fact]
+    public async Task Duplicate_subscription_ids_across_pages_reject_the_whole_inventory()
+    {
+        var page = 0;
+        using var adapter = Create(() =>
+        {
+            var response = Json(++page == 1 ? """{"items":[{"id":"one","status":"active"}]}""" : """{"items":[{"id":"ONE","status":"deleted"}]}""");
+            if (page == 1) response.Headers.Add("MS-ContinuationToken", "next");
+            return response;
+        });
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetSubscriptionsAsync("customer", Token));
+        Assert.Equal(2, page);
+    }
+
+    [Fact]
     public async Task An_empty_collection_is_an_empty_inventory()
     {
         using var adapter = Create(() => Json("""{"totalCount":0,"items":[]}"""));

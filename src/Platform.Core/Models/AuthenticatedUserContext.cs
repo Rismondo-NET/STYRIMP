@@ -183,7 +183,9 @@ public class LicenseCatalogTermSummary
 }
 
 public sealed record LicenseVerification(string State, DateTimeOffset? ReadAt = null, string? Observed = null,
-    string? Reason = null, long? ExpectedTotal = null, bool WaitingForSync = false);
+    string? Reason = null, long? ExpectedTotal = null, bool WaitingForSync = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool MatchesAtLastCheck = false);
 
 public class LicenseCommerceActionSummary
 {

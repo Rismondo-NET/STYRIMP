@@ -1097,21 +1097,26 @@ reminders. Immediate changes use the synced seat count or status. Immediate canc
 requires `deleted`. A status of `not_returned` leaves the check pending and becomes
 `uncheckable` on a sync at least 26 hours after completion.
 
-Scheduled changes use the subscription GET by ID. The stored term and any commitment
-dates in the detail must agree with the requested term. The effective date can be the
-last UTC day of that term or the renewal day. An undated instruction requires a matching
-commitment end in the detail and a read before midnight UTC starting the renewal day.
-A reduction requires the scheduled total and a matching offer, term and billing cycle
-where supplied. An explicit Cancel must still be present on a read at least 26 hours
-after completion because Microsoft can switch it to a paid extended term within 24 hours.
-From the renewal date, a synced deletion also confirms cancellation. After that date,
-only the inventory is checked for deletion.
+Before renewal, the job reads the subscription by ID. A match stays `pending` with
+optional `matchesAtLastCheck: true` and `readAt`. Staff see the observation. The job
+keeps checking. An effective date may fall on the last UTC day of the term or the
+renewal day. An undated instruction needs the same commitment end in the detail.
+A conflicting schedule gives `differs`. With auto-renew on and no instruction, the
+job waits 26 hours after completion before reporting a difference.
 
-A mismatch on a read at least 26 hours after completion gives `differs`. Auto-renew off
-without a cancellation instruction flags a requested cancellation immediately. Failed
-detail reads leave the check pending. A later match clears the difference in Overview.
-A later completion for the same subscription makes earlier unresolved checks
-`uncheckable`. Confirmed results are kept. Unreadable request details cannot confirm a change.
+From midnight UTC on the renewal date, only a new sync can confirm the result.
+For cancellation, the status must be `deleted` and the commitment must end on the
+requested last UTC day. Any time on that day counts. For fewer seats, the new active
+commitment must start on the renewal date with the requested seats and the original
+product, SKU, term and billing cycle. A later term cannot confirm either request.
+Missing evidence stays pending on renewal day, then gives `uncheckable`.
+
+A difference stays in Overview until a matching read. A failed read, a missing
+subscription or a later completed request cannot clear it. A later completion makes
+other unresolved checks `uncheckable`. Conflicting totals and invalid confirmation
+dates also give `uncheckable`. Duplicate subscription IDs across any pages fail the
+sync and leave the last inventory in place.
+
 The job checks the oldest outstanding reads first, makes at most 50 detail reads per run
 and stops on 429, respecting `Retry-After`. It records state transitions in
 `licenses.commerce_action.verified` without changing the decision or sending mail.

@@ -109,6 +109,25 @@ public sealed class LicenseOperationsTests(DatabaseFactory host) : IClassFixture
     }
 
     [Fact]
+    public async Task Duplicate_subscription_ids_cannot_overwrite_the_last_good_inventory()
+    {
+        var user = await host.AddCustomerAsync();
+        var id = user.Customer.Id;
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = id, PartnerCenterSubscriptionId = "one", Status = "suspended" });
+            return db.SaveChangesAsync(Token);
+        });
+        host.PartnerCenter.Subscriptions[user.Customer.PartnerCenterId] =
+            [new() { Id = "one", Status = "active" }, new() { Id = "ONE", Status = "deleted" }];
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<ILicenseCommerceService>();
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => service.SyncSubscriptionsAsync(id, null, Token));
+        Assert.Equal("suspended", await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id)
+            .Select(s => s.Status).SingleAsync(Token)));
+    }
+
+    [Fact]
     public async Task Scheduled_sync_continues_after_throttling_and_rechecks_eligibility()
     {
         var first = await host.AddCustomerAsync(configure: c => c.Name = "A");

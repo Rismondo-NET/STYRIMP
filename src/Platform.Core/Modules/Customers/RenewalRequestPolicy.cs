@@ -24,10 +24,8 @@ public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int
             var confirmed = offer is { Length: >= 3 } && offer.All(x => x.Length > 0) &&
                 root.TryGetProperty("billingType", out var billing) && billing.ValueKind == JsonValueKind.String &&
                 string.Equals(billing.GetString(), "license", StringComparison.OrdinalIgnoreCase);
-            var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true)
-                ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
-            // PostgreSQL stores microseconds.
-            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)), cancelling);
+            return SubscriptionDates.TryCommitment(root, out var start, out _)
+                ? Capture(subscription, confirmed, start, cancelling) : null;
         }
         catch (JsonException) { return null; }
     }
