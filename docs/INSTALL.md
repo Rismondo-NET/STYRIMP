@@ -620,6 +620,35 @@ switches the staff cookie names. Sign in again when prompted.
 Restrict access to administration names separately
 if they should be reachable only from a private network.
 
+## Connection status
+
+Open **Settings > Connection status** as a partner administrator. The list covers
+all customers. Open a row for the reason, the next step and a link to the relevant
+settings. For customer syncs, the list shows the latest success across the group.
+The details name up to eight affected customers or webhook scopes. Times are in
+Vienna time. **Refresh status** rereads saved results without contacting providers,
+starting jobs or sending test messages.
+
+**Needs attention** comes first. **Waiting** means work is pending or paused.
+**Off** means the feature is disabled or no active customer uses it. **Not verified**
+means there is no reliable result. If a source could not be read, refresh the list
+and check that source on its own page.
+
+- Background jobs use the job server heartbeat. Inventory syncs go out of date
+  after 6 hours for licenses and 48 hours for devices. The limit is 48 hours for
+  Azure usage, Microsoft invoices and verified backups. FLYTIMP reports need a
+  fresh read once they are a day old.
+- Request mail uses the latest staff request or test batch. Every recipient must
+  have been accepted by the mail server. Check individual deliveries and webhook
+  receivers in **Notifications**.
+- A successful certificate installation cannot confirm what the console serves now.
+  Open **Certificate** to check it. Accounting connection tests are not saved.
+  Run **Check connection** in **Accounting** for a current result.
+- Secret expiry warnings start 30 days before the recorded date. The report uses
+  installation dates or dates recorded by completed changes. A pending change or
+  app switch may leave the date unverified. Confirm the active app and expiry in
+  **App registrations** before replacing a secret.
+
 ## General settings and recovery
 
 Fresh installs and manual upgrades install `styrimp-settings.path` and
