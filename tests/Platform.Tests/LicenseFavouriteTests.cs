@@ -250,7 +250,7 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal(["P1:1"], await List(customer.Client, path));
         Assert.Equal(["P2:3"], await List(customer.Client, path + "?view=unavailable"));
         // Another person never sees it.
-        var colleague = await Colleague(customer.Customer);
+        var colleague = await host.AddPortalUserAsync(customer.Customer, "Customer.Viewer");
         Assert.Empty(await List(colleague, path + "?view=unavailable"));
 
         Assert.Equal(HttpStatusCode.BadRequest, (await customer.Client.GetAsync(path + "?view=everything", Token)).StatusCode);
