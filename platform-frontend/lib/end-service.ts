@@ -24,6 +24,7 @@ export type EndServiceReport = {
   operations: { running: number; unknown: number } | null
   devices: { syncedAt?: string | null; failedAt?: string | null } | null
   subscriptions: { current: boolean; uncertain: number; active: { name: string; commitmentEndAt: string | null }[] } | null
+  azureCostMonths: number | null
   invoices: number | null
   people: { approved: number; pending: number } | null
   webhooks: Connections | null

@@ -152,7 +152,8 @@ export function createCustomerFixtureRequest(
         ] : [] },
         people: { approved: first ? 1 : 0, pending: first ? 2 : 0 },
         webhooks: { dedicated: first ? 1 : 0, shared: 1 }, credentials: { dedicated: 0, shared: 1 },
-        flytimp: software.get(customer.id)?.linked ?? false, invoices: first ? 3 : 0, confirmations: confirmations.get(customer.id) ?? [],
+        flytimp: software.get(customer.id)?.linked ?? false, invoices: first ? 3 : 0,
+        azureCostMonths: first ? 2 : 0, confirmations: confirmations.get(customer.id) ?? [],
       } satisfies EndServiceReport)
     }
     if (suffix.startsWith("/flytimp")) {
@@ -173,6 +174,7 @@ export function createCustomerFixtureRequest(
       return Response.json(customer)
     }
     if ((suffix === "/suspend" || suffix === "/reactivate") && method === "POST") {
+      if (suffix === "/reactivate" && customer.status === "suspended") confirmations.delete(customer.id)
       customer.status = suffix === "/suspend" ? "suspended" : "active"
       return Response.json(customer)
     }

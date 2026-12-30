@@ -38,4 +38,9 @@ test("demo confirmations are reversible, versioned and scoped to the selected cu
   }
   assert.equal((await read("one")).confirmations.filter(row => row.confirmed).length, 0)
   assert.deepEqual((await read("two")).confirmations, [])
+  await send("/api/admin/customers/one/suspend", { method: "POST" })
+  assert.equal((await read("one")).confirmations.length, externalSteps.length)
+  await send("/api/v1/admin/customers/one/reactivate", { method: "POST" })
+  assert.deepEqual((await read("one")).confirmations, [])
+  assert.equal((await change("consent", true, null)).status, 200)
 })

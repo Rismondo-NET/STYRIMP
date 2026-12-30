@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Drawer } from "./inventory/InventoryTable"
 import { Button } from "./ui/button"
@@ -28,8 +28,10 @@ const connections = (value?: EndServiceReport["credentials"]) => value ? `${valu
 
 export function SuspensionEffects() {
   return <>
-    <p>Suspension immediately blocks portal access, including current sessions. You cannot process or export requests or work on quotations. Automatic device and license syncs pause and webhooks skip this customer.</p>
-    <p>Records, approvals and settings stay in place. Reactivation can restore access. Suspension leaves Microsoft subscriptions, billing and app consent unchanged. Cost and invoice imports can still include this customer.</p>
+    <p>Running device moves stop. Remaining devices are skipped. A device already removed may stay unregistered. Check its registration and profile in Partner Center. Reactivation does not resume a stopped move.</p>
+    <p>Suspension immediately blocks portal access, including current sessions. Staff lose access to request processing and exports, quotations, Azure cost reports and customer invoices.</p>
+    <p>The integration API blocks reads of this customer’s data. Automatic device and license syncs pause and webhooks skip this customer.</p>
+    <p>Records, approvals and settings stay in place. Reactivation can restore access. Microsoft subscriptions, billing and app consent stay unchanged. Cost and invoice imports can still include this customer.</p>
   </>
 }
 
@@ -38,7 +40,7 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
   const query = useQuery({
     queryKey: ["end-service", customer.id], retry: false, gcTime: 0, refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
-      const response = await request(base, { signal, cache: "no-store" })
+      const response = await request(base, { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: "no-store" })
       if (!response.ok) throw new Error()
       const report: EndServiceReport = await response.json()
       if (report.customer.id !== customer.id) throw new Error()
@@ -52,16 +54,20 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
   const [working, setWorking] = useState("")
   const [problem, setProblem] = useState<{ key: string; text: string }>()
   const busy = !!working
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
   const message = (key: string) => problem?.key === key && <p className="field-error-text" role="alert">{problem.text}</p>
 
   async function confirm(step: Step) {
     if (!data?.confirmations || busy || query.isFetching) return
     const saved = data.confirmations.find(row => row.step === step)
+    const controller = pending.current = new AbortController()
     setWorking(step)
     setProblem(undefined)
     try {
       const response = await request(base + "/confirmation", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ step, confirmed: !saved?.confirmed, revision: saved?.revision ?? null }),
       })
       if (response.status === 409) setProblem({ key: step, text: "Someone changed this step. Review the latest confirmation." })
@@ -69,17 +75,21 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
     } catch {
       setProblem({ key: step, text: "Could not confirm the change. Check the latest entry before trying again." })
     } finally {
-      await query.refetch()
+      if (!controller.signal.aborted) await query.refetch()
+      pending.current = null
       setWorking("")
     }
   }
 
   async function download(key: "requests" | "licenses") {
     if (busy) return
+    const controller = pending.current = new AbortController()
     setWorking(key)
     setProblem(undefined)
     try {
-      const response = await request(key === "requests" ? requestExport(customer.id) : exportPath(customer.id, "all"), { cache: "no-store" })
+      const response = await request(key === "requests" ? requestExport(customer.id) : exportPath(customer.id, "all"), {
+        cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]),
+      })
       if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error()
       const link = document.createElement("a")
       link.href = URL.createObjectURL(await response.blob())
@@ -88,7 +98,10 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
       setTimeout(() => URL.revokeObjectURL(link.href), 1000)
     } catch {
       setProblem({ key, text: `Could not export ${key}. Open ${key === "requests" ? "Orders" : "Licenses"} and try a smaller selection.` })
-    } finally { setWorking("") }
+    } finally {
+      pending.current = null
+      setWorking("")
+    }
   }
 
   function row(label: string, href: string, value: ReactNode, children?: ReactNode) {
@@ -98,11 +111,11 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
     </div>{children}</li>
   }
   const { requests, devices, operations, subscriptions, people } = data ?? {}
-  return <Drawer title="End service" close={close} busy={busy} footer={<>
+  return <Drawer title="End service" close={close} footer={<>
     <Button variant="outline" disabled={busy || query.isFetching} onClick={() => { setProblem(undefined); void query.refetch() }}>
       {query.isFetching ? "Checking customer…" : "Refresh checks"}
     </Button>
-    <Button variant={suspended ? "outline" : "destructive"} disabled={busy || changed} onClick={changeStatus}>
+    <Button variant={suspended ? "outline" : "destructive"} disabled={changed} onClick={changeStatus}>
       {suspended ? "Reactivate customer" : "Suspend customer"}
     </Button>
   </>}>
@@ -114,7 +127,7 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
       {!query.isPending && <>
         <h3>Finish first</h3>
         {suspended ? <p>Requests and quotations are locked while this customer is suspended.</p>
-          : data && openWork(data) && <p className="notice-banner notice-banner-warning">Work is still open. Finish requests and download records before suspension.</p>}
+          : data && openWork(data) && <p className="notice-banner notice-banner-warning">Work is still open. Finish requests and device operations before suspension. Download the records you need.</p>}
         <ul>
           {row("Orders", links.orders, requests && <>{requests.waiting} waiting · {requests.approved} approved{requests.other > 0 && ` · ${requests.other} to review`}</>)}
           {row("Change requests", links.changes, data?.changes != null ? `${data.changes} open` : null)}
@@ -132,7 +145,10 @@ export default function EndService({ customer, links, jobsEnabled, request, clos
               </details>}
             </>)}
           {row("Microsoft invoices", links.billing + "&tab=invoices&view=history", data?.invoices != null ? `${data.invoices} matched` : null)}
-          {row("Customer invoices", links.billing + "&tab=customer-invoices", "Unknown · Check accounting")}
+          {row("Azure costs", links.billing + "&tab=azure", suspended ? "Report locked" : data?.azureCostMonths != null
+            ? `${data.azureCostMonths} ${data.azureCostMonths === 1 ? "month" : "months"} on file` : null)}
+          {row("Customer invoices", links.billing + "&tab=customer-invoices", suspended ? "Invoices locked" :
+            c?.accountingLinked === false ? "No accounting number" : "Unknown · Check accounting")}
         </ul>
         {!changed && <div className={styles.exports}>
           {(["requests", "licenses"] as const).map(key => (key !== "requests" || !suspended) &&

@@ -55,6 +55,10 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
         Assert.False(undone.GetProperty("confirmed").GetBoolean());
         Assert.NotEqual(revision, undone.GetProperty("revision").GetGuid());
         Assert.Empty((await Read(admin, (await host.AddCustomerAsync()).Customer.Id)).GetProperty("confirmations").EnumerateArray());
+        var activity = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/activity?customerId={id}&search=consent", Token);
+        var reviews = activity.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, reviews.Length);
+        Assert.All(reviews, row => Assert.Equal("Customer Portal app and consent", row.GetProperty("target").GetString()));
         Assert.Equal(2, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.CustomerId == id &&
             e.Action.StartsWith("customer.end_service.") && e.UserId != null, Token)));
         await host.RejectAuditEventsAsync(id);
@@ -63,6 +67,33 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
         Assert.DoesNotContain("audit_events", await rejected.Content.ReadAsStringAsync(Token));
         Assert.False(Assert.Single((await Read(admin, id)).GetProperty("confirmations").EnumerateArray()).GetProperty("confirmed").GetBoolean());
         Assert.Empty(host.PartnerCenter.Calls);
+    }
+
+    [Fact]
+    public async Task Reactivation_starts_a_new_review_without_erasing_the_audit_history()
+    {
+        using var admin = await host.AddPartnerAsync();
+        var id = (await host.AddCustomerAsync()).Customer.Id;
+        var other = (await host.AddCustomerAsync()).Customer.Id;
+        Task<HttpResponseMessage> Save(Guid? revision) => admin.PostAsJsonAsync(Path(id) + "/confirmation",
+            new { step = "azure", confirmed = revision == null, revision }, Token);
+        (await Save(null)).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db =>
+        {
+            db.AuditEvents.Add(new() { CustomerId = other, Action = "customer.reactivated", Result = "success", CreatedAt = DateTimeOffset.UtcNow });
+            db.AuditEvents.Add(new() { CustomerId = id, Action = "customer.reactivated", Result = "failure", CreatedAt = DateTimeOffset.UtcNow });
+            return db.SaveChangesAsync(Token);
+        });
+        (await admin.PostAsync($"/api/admin/customers/{id}/suspend", null, Token)).EnsureSuccessStatusCode();
+        var old = Assert.Single((await Read(admin, id)).GetProperty("confirmations").EnumerateArray());
+        (await admin.PostAsync($"/api/v1/admin/customers/{id}/reactivate", null, Token)).EnsureSuccessStatusCode();
+        Assert.Empty((await Read(admin, id)).GetProperty("confirmations").EnumerateArray());
+        Assert.Equal(HttpStatusCode.Conflict, (await Save(old.GetProperty("revision").GetGuid())).StatusCode);
+        (await Save(null)).EnsureSuccessStatusCode();
+        var latest = Assert.Single((await Read(admin, id)).GetProperty("confirmations").EnumerateArray());
+        Assert.NotEqual(old.GetProperty("revision").GetGuid(), latest.GetProperty("revision").GetGuid());
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.CustomerId == id &&
+            e.Action == "customer.end_service.confirmed", Token)));
     }
 
     [Fact]
@@ -92,6 +123,10 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
             db.AutopilotBatches.Add(new() { CustomerId = other, Status = "importing", StoragePath = "moves/other" });
             db.AuditEvents.Add(new() { CustomerId = other, Action = "autopilot.partner_center.devices.removed",
                 TargetId = Guid.NewGuid(), Result = "requested", CreatedAt = now });
+            var month = new AzureCostSnapshot { Month = new(2026, 6, 1), Currency = "EUR" };
+            db.AzureCostSnapshots.Add(month);
+            foreach (var service in new[] { "Storage", "Compute" })
+                db.AzureCosts.Add(new() { SnapshotId = month.Id, CustomerId = id, Service = service, SubscriptionName = "private" });
             db.FlytimpLinks.Add(new() { CustomerId = id, CredentialEncrypted = "private" });
             foreach (var scope in new Guid?[] { null, id, other })
             {
@@ -107,6 +142,8 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
         Assert.DoesNotContain("private", data.GetRawText());
         Assert.True(data.GetProperty("customer").GetProperty("accountingLinked").GetBoolean());
         Assert.True(data.GetProperty("flytimp").GetBoolean());
+        Assert.Equal(1, data.GetProperty("azureCostMonths").GetInt32());
+        Assert.Equal(0, (await Read(admin, other)).GetProperty("azureCostMonths").GetInt32());
         foreach (var key in new[] { "waiting", "approved", "other" })
             Assert.Equal(1, data.GetProperty("requests").GetProperty(key).GetInt32());
         foreach (var key in new[] { "changes", "quotations" }) Assert.Equal(1, data.GetProperty(key).GetInt32());
@@ -143,7 +180,7 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
     public async Task Never_synced_stale_failed_and_missing_subscriptions_cannot_certify_an_empty_inventory()
     {
         using var admin = await host.AddPartnerAsync();
-        foreach (var state in new[] { "never", "stale", "failed", "not_returned", "success" })
+        foreach (var state in new[] { "never", "stale", "failed", "not_returned", "deleted", "active", "success" })
         {
             var now = DateTimeOffset.UtcNow;
             var id = (await host.AddCustomerAsync(configure: c =>
@@ -151,13 +188,13 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
                 c.LicensesLastSyncSuccessAt = state == "never" ? null : state == "stale" ? now.AddHours(-49) : now;
                 c.LicensesLastSyncStatus = state == "failed" ? state : "success";
             })).Customer.Id;
-            if (state == "not_returned")
+            if (state is "not_returned" or "deleted" or "active")
                 await host.UseDatabaseAsync(db =>
                 {
-                    db.LicenseSubscriptions.Add(new() { CustomerId = id, Status = state, LastSeenAt = now });
+                    db.LicenseSubscriptions.Add(new() { CustomerId = id, Status = state, LastSeenAt = state == "not_returned" ? now : now.AddDays(-7) });
                     return db.SaveChangesAsync(Token);
                 });
-            Assert.Equal(state == "success", (await Read(admin, id)).GetProperty("subscriptions").GetProperty("current").GetBoolean());
+            Assert.Equal(state is "success" or "deleted", (await Read(admin, id)).GetProperty("subscriptions").GetProperty("current").GetBoolean());
         }
     }
 
@@ -186,7 +223,7 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
         foreach (var (table, field) in new[] { ("license_commerce_actions", "requests"), ("change_requests", "changes"),
             ("quotations", "quotations"), ("autopilot_batches", "operations"), ("license_subscriptions", "subscriptions"),
             ("customer_identities", "people"), ("webhooks", "webhooks"), ("certificate_credentials", "credentials"),
-            ("flytimp_links", "flytimp"), ("partner_invoice_lines", "invoices"), ("audit_events", "confirmations"),
+            ("flytimp_links", "flytimp"), ("azure_costs", "azureCostMonths"), ("partner_invoice_lines", "invoices"), ("audit_events", "confirmations"),
             ("autopilot_partner_center_devices", "devices") })
         {
             fault.Table = table;
@@ -194,6 +231,7 @@ public sealed class EndServiceTests(DatabaseFactory host) : IClassFixture<Databa
             Assert.True(result.GetProperty(field).ValueKind == JsonValueKind.Null, field);
             Assert.NotEqual(JsonValueKind.Null, result.GetProperty(field == "requests" ? "people" : "requests").ValueKind);
             Assert.DoesNotContain("private", result.GetRawText());
+            Assert.Contains(host.Logs, line => line.Trim() == $"End service check {field} failed (IOException).");
         }
     }
 }

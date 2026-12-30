@@ -133,6 +133,15 @@ public static class ActivityRoutes
         var matches = events.Select(e => new
         {
             e.Id, e.CreatedAt, e.Action, e.CustomerId, e.UserId, e.TargetId,
+            // Only fixed step labels can appear in Activity or its target search.
+            Review = e.Action == "customer.end_service.confirmed" || e.Action == "customer.end_service.undone"
+                ? e.TargetType == "subscriptions" ? "Subscriptions and auto-renewal" :
+                  e.TargetType == "azure" ? "Azure commitments" :
+                  e.TargetType == "gdap" ? "Delegated admin relationships (GDAP)" :
+                  e.TargetType == "reseller" ? "Reseller relationship" :
+                  e.TargetType == "consent" ? "Customer Portal app and consent" :
+                  e.TargetType == "guests" ? "Former guest accounts" : null
+                : null,
             Result = e.Action == "licenses.sync.skipped" ? "skipped" :
                 e.Result == "failure" || e.Result == "failed" ? "failure" :
                 e.Result == "success" || e.Result == "partial" || e.Result == "prepared" || e.Result == "requested" ? e.Result : "unknown"
@@ -158,7 +167,7 @@ public static class ActivityRoutes
                    from user in actors.DefaultIfEmpty()
                    select new
                    {
-                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result,
+                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result, e.Review,
                        Actor = e.UserId == null ? "System" :
                            e.UserId == Guid.Empty ? "Unknown user" :
                            portal && (user == null || user.CustomerId != customerId || user.HomeTenantId != viewer.HomeTenantId)
@@ -201,7 +210,7 @@ public static class ActivityRoutes
                 row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
-                Target = request.Label ?? tagChange.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
+                Target = row.Review ?? request.Label ?? tagChange.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
             };
         if (search.Length != 0)
             visibleRows = visibleRows.Where(row => row.Actor.ToLower().Contains(search) ||
