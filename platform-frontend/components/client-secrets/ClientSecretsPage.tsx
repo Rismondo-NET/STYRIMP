@@ -190,6 +190,11 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
             {partner && <><dt>Last Azure cost sync</dt><dd>{accessTime(credential, access?.costs)}</dd></>}
           </dl>
         </div>
+        {key === "AZURE_AD_CLIENT_SECRET" && <>
+          <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
+          {access?.staffMembership === "Guest" && <p className="field-error-text">You signed in as a guest. The next version will refuse this account. Ask a partner administrator who is a directory member to sign in.</p>}
+          {access && (!access.staffConfirmedAt || access.staffMembership === "Unknown") && <p>In Entra ID &gt; App registrations &gt; STYRIMP - MSP &gt; Token configuration, add the optional claim <code>acct</code> to the access token. Then sign out and sign in again as a partner administrator who is a directory member.</p>}
+        </>}
         {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
         <footer>
           <RegistrationGuide app={credential} redirects={redirects} missingHosts={missingHosts} general={links.general} customerSignIn={links.customerSignIn} />

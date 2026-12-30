@@ -1363,7 +1363,11 @@ without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
-Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
+Use `?access=true` to include the optional `access` object. For the MSP app, `access.staffMembership` is the current administrator’s `Member`, `Guest` or `Unknown` classification. `access.staffConfirmedAt` is the latest successful staff check in UTC for the configured MSP client and tenant, or null. It can come from another administrator.
+
+After successful `POST /api/auth/sync-login`, an exact `Partner.Admin` with the MSP tenant, one `acct=0`, no foreign identity provider and a token issued in the last ten minutes (five minutes of clock difference allowed) confirms the check. The API records `staff_membership.confirmed` with result `success` at most once per UTC day per app and tenant. Detail contains only the configured `clientId` and `tenantId` as lower-case GUIDs. This check never changes access or blocks sign-in.
+
+The other nullable UTC timestamps are
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
 STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
@@ -1512,7 +1516,7 @@ change whose access record could not be written returns 503 with
 ## Attention
 
 - `GET /api/v1/customers/{customerId}/attention` reads one customer. Requires authentication and customer scope. Partner staff may read the customer in view. An unknown customer returns 404.
-- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
+- `GET /api/v1/admin/attention` reads all customers. Only Partner.Admin and Partner.DeviceOperator may use it. Only exact Partner.Admin receives `staffCheckRequired: true` while the configured MSP app and tenant have no staff confirmation. During a recovery pause only exact Partner.Admin receives the additional flag `accessPaused: true`. The flag is null if the check failed. Both values survive a failure of the other alerts in the 500 response.
 
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.

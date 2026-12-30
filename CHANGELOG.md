@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.19 · unreleased
+
+### Prepare for the next update
+
+- **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.
+
 ## 0.4.18 · 30.12.2026
 
 ### New
