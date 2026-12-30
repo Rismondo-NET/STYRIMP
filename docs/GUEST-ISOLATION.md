@@ -1,6 +1,6 @@
 # Retire guest accounts
 
-From 0.4.20, customers can sign in only through their own organisation. A guest account cannot use the staff console, even with a partner role. [Prepare staff access before updating](INSTALL.md#before-updating-to-0420-or-later).
+From 0.4.21, customers can sign in only through their own organisation. A guest account cannot use the staff console, even with a partner role. [Prepare staff access before updating](INSTALL.md#before-updating-to-0421-or-later).
 
 1. As a partner administrator, open **Settings > Customer sign-in > Former guest accounts**. The list appears only when there are records to review. Filter by customer and check object IDs. The next step describes the customer’s setup. A pending or approved account may belong to another person.
 2. Check that the customer exists and the tenant ID is correct. Add missing customers through the console. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), enable customer sign-in and obtain consent from the customer’s administrator.

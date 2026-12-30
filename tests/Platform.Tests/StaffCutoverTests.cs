@@ -179,7 +179,7 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         await using var empty = new DatabaseFactory();
         await empty.InitializeAsync(migrate: false);
         Assert.True(await empty.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d),
-            client, tenant, tenant, false, "0.4.20")));
+            client, tenant, tenant, false, "0.4.21")));
         Assert.True(await empty.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, client, tenant)));
         await host.AddLegacyCustomerAsync();
         Assert.False(await host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d),
@@ -194,7 +194,7 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         await using var fresh = new DatabaseFactory();
         await fresh.InitializeAsync(migrate: false);
         Task<bool> Migrate(DatabaseFactory target, string? client = null) => target.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d,
-            new AuditService(d), client ?? Guid.NewGuid().ToString(), tenant, tenant, false, "0.4.20"));
+            new AuditService(d), client ?? Guid.NewGuid().ToString(), tenant, tenant, false, "0.4.21"));
         Task<int> Run(DatabaseFactory target, string sql) => target.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync(sql, Token));
 
         // Interrupted before the first migration, between two migrations and before the marker was written.
@@ -244,14 +244,16 @@ public sealed class StaffMigrationTests : IAsyncLifetime
             return true;
         });
         Assert.False(await Migrate("update-trial"));
-        Assert.False(await Migrate("0.4.20"));
+        Assert.False(await Migrate("0.4.21"));
         Assert.Single(await host.UseDatabaseAsync(d => d.Database.GetPendingMigrationsAsync(Token)));
-        Assert.True(await Migrate("0.4.20", stage: true));
+        Assert.True(await Migrate("0.4.21", stage: true));
         Assert.Empty(await host.UseDatabaseAsync(d => d.Database.GetPendingMigrationsAsync(Token)));
-        Assert.True(await Migrate("0.4.20"));
-        Assert.True(await Migrate("0.4.20-dev.abcdef0"));
-        Assert.False(await Migrate("0.4.20", client: Guid.NewGuid().ToString()));
-        Assert.False(await Migrate("0.4.20", directory: Guid.NewGuid().ToString()));
+        Assert.True(await Migrate("0.4.21"));
+        Assert.True(await Migrate("0.4.21-dev.abcdef0"));
+        Assert.False(await Migrate("0.4.21", client: Guid.NewGuid().ToString()));
+        Assert.False(await Migrate("0.4.21", directory: Guid.NewGuid().ToString()));
+        Assert.False(await Migrate("0.4.20-dev.abcdef0"));
+        Assert.False(await Migrate("0.4.20"));
         Assert.False(await Migrate("0.4.19"));
         Assert.False(await Migrate("update-trial"));
         Assert.False(await Migrate(null));
@@ -266,7 +268,7 @@ public sealed class StaffMigrationTests : IAsyncLifetime
             return await d.AuditEvents.Where(e => e.Action == "staff_membership.confirmed")
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddDays(-8)), Token);
         });
-        Assert.True(await Migrate("0.4.20"));
+        Assert.True(await Migrate("0.4.21"));
         Assert.False(await Migrate("update-trial"));
         Assert.False(await host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant)));
         Assert.Equal(1, await host.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.Action.StartsWith("staff_membership."), Token)));

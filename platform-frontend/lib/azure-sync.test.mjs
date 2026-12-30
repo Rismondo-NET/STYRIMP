@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { emptyResult, groupFailures, jobsOff, kinds, noUsageHeading, retryLines, retryText, storedFigures } from "./azure-sync.ts"
+import { emptyResult, failedLines, failedText, groupFailures, jobsOff, kinds, noUsageHeading, progress, retryLines, retryText, storedFigures } from "./azure-sync.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 
 const states = ["permission", "signin", "temporary", "invalid", "storing", "unknown"]
@@ -69,4 +69,22 @@ test("an older API shows the message and the next attempt as before and keeps th
   assert.equal(groupFailures(old).length, 2)
   assert.equal(retryText(old[0], when), "Next attempt at 2026-12-27T03:00:00Z.")
   assert.equal(retryText({ ...old[0], nextAttemptAt: null }, when), "")
+})
+
+test("stored failures stay visible while a sync runs and name their own time and version", () => {
+  const status = syncDemo("syncing")
+  assert.match(progress(status), /^A sync is running\. .*last stored failures\.$/)
+  assert.match(progress({ ...status, state: "waiting" }), /^A sync is queued\./)
+  for (const other of [syncDemo("invalid"), syncDemo("ok"), { ...status, enabled: false }]) assert.equal(progress(other), null)
+  const [item] = status.failedPeriods
+  assert.equal(failedText(item, when), "Failed at 2026-12-26T03:08:00Z with version 0.4.20.")
+  assert.equal(failedText({ ...item, failedVersion: null }, when), "Failed at 2026-12-26T03:08:00Z.")
+  assert.match(failedText({ ...item, failedAt: null }, when), /older version/)
+  const old = { ...item }
+  delete old.failedAt
+  assert.equal(failedText(old, when), "")
+  assert.deepEqual(failedLines([old], when), [])
+  assert.equal(failedLines([item, { ...item, period: "last" }], when).length, 1)
+  assert.deepEqual(failedLines([item, { ...item, period: "last", failedAt: "later" }], when),
+    ["Current billing period: Failed at 2026-12-26T03:08:00Z with version 0.4.20.", "Previous billing period: Failed at later with version 0.4.20."])
 })
