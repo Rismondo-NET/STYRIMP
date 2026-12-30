@@ -498,6 +498,9 @@ def check_credentials(a, unattended, *, resume=False, retained_refusals=None, dr
                 print(message)
                 if not ask(PARTNER_TENANT, a, False, edit=True, correcting=True, draft=draft):
                     return False
+            ids = [a[prefix + "TENANT_ID"], a[prefix + "CLIENT_ID"]]
+            if retained_refusals and prefix in retained_refusals and retained_refusals[prefix][1:] != ids:
+                del retained_refusals[prefix]  # Microsoft refused another registration, not this one.
             result = token_check(a, prefix, scope)
             checked[prefix] = result is True
             # Only an answer that proves the registration exists settles an earlier refusal.
@@ -529,7 +532,7 @@ def check_credentials(a, unattended, *, resume=False, retained_refusals=None, dr
                 elif result == REFUSALS[7000222] and prefix == "PARTNER_CENTER_":
                     reason = "This key has expired. Add a new Key in Partner Center App management."
                 if retained_refusals is not None and field == "CLIENT_ID":
-                    retained_refusals[prefix] = reason
+                    retained_refusals[prefix] = [reason, *ids]
                     print(f"Checking for a saved {app} replacement before starting services.")
                     break
                 if retained_refusals is not None and field == "CLIENT_SECRET":

@@ -36,6 +36,8 @@ JOURNAL = PRIVATE / "install-journal"
 CURRENT = ROOT / "current"
 REMOVED = PRIVATE / "removed"
 EXCLUDED = PRIVATE / "excluded-files"
+# Outside the journal, so that a plain uninstall keeps it.
+REFUSED = PRIVATE / "refused-apps"
 DELETING = ROOT / ".deleting"
 DETAILS = PRIVATE / "failure-private.log"
 LOCKS = []
@@ -375,10 +377,9 @@ def install(args):
             print("Cancelled. The unfinished installation remains unchanged.")
             return
     # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
-    refusals = JOURNAL / "refused-apps"
     refused_apps = None
     if retained or (JOURNAL / "retained").exists():
-        refused_apps = json.loads(refusals.read_text()) if refusals.exists() else {}
+        refused_apps = json.loads(REFUSED.read_text()) if REFUSED.exists() else {}
     if resume:
         if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
@@ -406,6 +407,8 @@ def install(args):
                 if key.endswith("_CLIENT_SECRET_EXPIRY") and key not in saved and answers.get(key):
                     lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
+        if refused_apps is not None:
+            certificate.replace(REFUSED, json.dumps(refused_apps).encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)
         if retained:
@@ -420,8 +423,6 @@ def install(args):
                 staging.rename(JOURNAL)
                 certificate.sync(PRIVATE)
             REMOVED.unlink()
-        if refused_apps is not None:
-            certificate.replace(refusals, json.dumps(refused_apps).encode())
         if not resume:
             excluded = []
             for path in (args.config, *(answers.get(k) for k in (q.CERT, q.PRIVATE, q.PFX))):
@@ -472,7 +473,7 @@ def install(args):
         # matching release can check retained replacements, before migrations.
         if refused_apps:
             STEP = "retained app check"
-            for prefix, reason in refused_apps.items():
+            for prefix, (reason, *_) in refused_apps.items():
                 app = q.APPS[prefix][0]
                 if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET"), timeout=60) != "active":
                     raise Problem(f"{prefix}CLIENT_ID — {reason} Cannot verify an active replacement for {app}. "
@@ -498,6 +499,7 @@ def install(args):
         run(*shell("install_updater"))
         DETAILS.unlink(missing_ok=True)
         EXCLUDED.unlink(missing_ok=True)
+        REFUSED.unlink(missing_ok=True)
         if (PRIVATE / "installed").is_dir():
             shutil.rmtree(PRIVATE / "installed")
         JOURNAL.rename(PRIVATE / "installed")

@@ -577,10 +577,20 @@ Path.lstat = different_owner
             self.calls.write_text("")
             for block in ("700016", "unreachable", "malformed"):
                 self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block=block, ok=False))
+            self.invoke("uninstall", lines=["uninstall"])
+            self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block="unreachable", ok=False))
             self.assertNotIn("up -d", self.calls.read_text())
+            if args == AUTO:  # A corrected ID was never refused. Setup gets past the check to the failing build.
+                saved = self.env.read_text()
+                self.env.write_text(saved.replace(CLIENT, "30000000-0000-0000-0000-000000000009"))
+                self.assertNotIn("Cannot verify", self.invoke(args=args, block="unreachable,build", ok=False))
+                self.assertEqual(json.loads((self.private / "refused-apps").read_text()), {})
+                self.env.write_text(saved)
+                self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block="700016", ok=False))
             # A rejected secret proves that the original registration is back.
             self.assertNotIn("saved replacement", self.invoke(args=args, block="7000215"))
             self.assertIn("up -d", self.calls.read_text())
+            self.assertFalse((self.private / "refused-apps").exists())
             self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
 
     def test_fresh_resume_cannot_use_retained_replacement(self):
