@@ -22,6 +22,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
 - **First sign-in and first approval say what to do next.** The page for a staff account without a role names the Entra steps for the first administrator. A person waiting for approval sees their account and organisation, and is told that STYRIMP sends no email about the decision. Approving a request reminds you to tell the person. An empty request list says when it stays empty because no customer has sign-in on.
 - **The setup list uses the names of the pages.** The price step reads **Upload price list**, offers **Set markup**, and says that customers see prices after both. The notice for a shop without markup links to the default markup under Settings and no longer points to Billing.
+- **Enter no longer discards your setup answers.** At the last question of the guided setup, Enter asks again, and only `cancel` ends it. Declining Docker returns to the summary. The README leads from the check to the first sign-in.
 
 ### Prepare for the next update
 

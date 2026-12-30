@@ -430,12 +430,15 @@ def wizard(a, root, version, adding, unattended, bundle=None):
                 raise Problem(message)
             print("Invalid certificate.", message)
             invalid = True
-        action = "install" if unattended else input("Item number to edit, install or cancel [cancel]: ").lower().strip()
-        if action in ("", "cancel"):
+        action = "install" if unattended else input("Type install to continue, an item number to edit it, or cancel: ").lower().strip()
+        # Enter alone must not throw away everything that was typed.
+        while not unattended and not action:
+            action = input("Nothing changed yet. Type install, an item number or cancel: ").lower().strip()
+        if action == "cancel":
             return False
         if action == "install" and not invalid:
-            if adding and not unattended and input("Install Docker as shown? Type yes [no]: ") != "yes":
-                return False
+            if adding and not unattended and input("Install Docker as shown? Type yes, or Enter to go back: ").strip().lower() != "yes":
+                continue
             if check_credentials(a, unattended):
                 return True
             continue

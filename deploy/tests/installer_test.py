@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from installer_fixture import simulate
@@ -217,6 +218,22 @@ esac
         self.assertEqual(self.env.read_text(), before.replace("PARTNER_CENTER_CLIENT_SECRET='" + SECRET,
                                                               "PARTNER_CENTER_CLIENT_SECRET='corrected_secret")
                          .replace("PARTNER_CENTER_CLIENT_SECRET_EXPIRY=''", "PARTNER_CENTER_CLIENT_SECRET_EXPIRY='30.06.2031'"))
+
+    def test_enter_keeps_answers(self):
+        sys.path.insert(0, str(DEPLOY))
+        self.addCleanup(sys.path.remove, str(DEPLOY))
+        import questions
+        answers = {"STYRIMP_HOSTNAME": "console.example.test", "STYRIMP_TLS_MODE": "internal"}
+        for adding, typed in ((False, ["", "", "install"]), (True, ["install", "", "install", "yes"])):
+            left = iter(typed)
+            with mock.patch.multiple(questions, relevant=lambda *_: False, review=lambda *_: [], certificate=lambda _: None,
+                                     check_credentials=lambda *_: True), \
+                    mock.patch.object(questions.guest, "check_dns"), mock.patch("builtins.input", lambda _: next(left)):
+                self.assertTrue(questions.wizard(dict(answers), self.root, "1.0.0", adding, False))
+            self.assertEqual(list(left), [])
+        with mock.patch.multiple(questions, relevant=lambda *_: False, review=lambda *_: [], certificate=lambda _: None), \
+                mock.patch.object(questions.guest, "check_dns"), mock.patch("builtins.input", lambda _: "cancel"):
+            self.assertFalse(questions.wizard(dict(answers), self.root, "1.0.0", False, False))
 
     def test_resume_wrong_tenant(self):
         self.invoke(args=AUTO, block="build", ok=False)
@@ -431,10 +448,11 @@ def cleanup_imports():
         self.assertFalse(self.root.exists())
 
     def test_docker_consent(self):
-        out = self.invoke(args=["--install-docker"], lines=GUIDED + ["install", "no"], block="missing,compose")
+        out = self.invoke(args=["--install-docker"], lines=GUIDED + ["install", "no", "cancel"], block="missing,compose")
         self.assertIn("download.docker.com", out)
         self.assertIn("docker.service", out)
         self.assertFalse(self.root.exists())
+        self.assertIn("Cancelled. No files, packages or services changed.", out)
 
     def test_guided_success(self):
         out = self.invoke(lines=GUIDED + ["install"])

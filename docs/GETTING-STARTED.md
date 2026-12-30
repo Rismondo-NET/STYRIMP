@@ -67,7 +67,7 @@ Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.
    sudo ./deploy/install.sh
    ```
 
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
+   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. Only `cancel` discards your answers. Enter alone asks again. Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
 4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For the optional STYRIMP - Customer Portal app, open **Settings > App registrations**.
 
