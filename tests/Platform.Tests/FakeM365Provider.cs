@@ -2,7 +2,7 @@ using Platform.Core.Modules.M365;
 
 namespace Platform.Tests;
 
-public enum FakeOperation { Any, FindUser, UserState, Roles, Groups, Skus, Assignments, Domains }
+public enum FakeOperation { Any, FindUser, Address, UserState, Roles, Groups, Skus, Assignments, Domains }
 
 /// <summary>A healthy, enabled, cloud-only user without roles, groups or licenses. Set null to make a field unknown.</summary>
 public sealed record FakeUser(Guid Id, string Address)
@@ -10,6 +10,7 @@ public sealed record FakeUser(Guid Id, string Address)
     public bool? AccountEnabled { get; init; } = true;
     public string? UsageLocation { get; init; } = "US";
     public bool? Synced { get; init; } = false;
+    public M365UserType Type { get; init; } = M365UserType.Member;
     public string[]? Roles { get; init; } = [];
     public string[]? Groups { get; init; } = [];
     public M365LicenseAssignment[]? Assignments { get; init; } = [];
@@ -25,17 +26,34 @@ public sealed class FakeM365Provider : IM365Provider
 {
     private sealed class FakeTenant
     {
-        public readonly List<(FakeUser User, int HiddenReads)> Users = [];
+        // A user or another object (group, contact) that holds an address. Hidden entries show up after some lookups.
+        public readonly List<Entry> Entries = [];
         public readonly List<M365Sku> Skus = [];
         public readonly List<string> Domains = [];
-        public bool SkusUnknown, DomainsUnknown;
+        public bool SkusUnknown, DomainsUnknown, AddressUnknown;
+    }
+
+    private sealed class Entry(string address, FakeUser? user, int hidden)
+    {
+        public readonly string Address = address;
+        public readonly FakeUser? User = user;
+        public int Hidden = hidden;
+
+        /// <summary>True when a lookup for this address sees the entry now. A hidden entry counts down instead.</summary>
+        public bool Sees(string address, bool usersOnly)
+        {
+            if (!string.Equals(Address, address, StringComparison.OrdinalIgnoreCase) || (usersOnly && User is null)) return false;
+            if (Hidden > 0) { Hidden--; return false; }
+            return true;
+        }
     }
 
     private sealed record Fault(string TenantId, FakeOperation Operation, M365FaultKind Kind, TimeSpan? RetryAfter, int Remaining);
 
     private readonly Dictionary<string, FakeTenant> tenants = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Fault> faults = [];
-    private readonly Dictionary<string, string> wrongTenant = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string TenantId, FakeOperation Operation, string From)> wrongTenant = [];
+    private (CancellationTokenSource Source, int Calls)? cancelAfter;
 
     public List<FakeCall> Calls { get; } = [];
 
@@ -53,13 +71,19 @@ public sealed class FakeM365Provider : IM365Provider
     /// </param>
     public FakeM365Provider AddUser(string tenantId, FakeUser user, int visibleAfterReads = 0)
     {
-        Tenant(tenantId).Users.Add((user, visibleAfterReads));
+        Tenant(tenantId).Entries.Add(new(user.Address, user, visibleAfterReads));
         return this;
     }
 
-    /// <summary>The address already belongs to somebody else from the <paramref name="appearsAfterReads"/>-th lookup on.</summary>
-    public FakeM365Provider ScriptDuplicateAddress(string tenantId, string address, Guid holder, int appearsAfterReads = 0) =>
-        AddUser(tenantId, new FakeUser(holder, address), appearsAfterReads);
+    /// <summary>
+    /// Another object (a group, say) already holds the address, from the <paramref name="appearsAfterReads"/>-th lookup on.
+    /// Only the address check sees it, as a user lookup would not.
+    /// </summary>
+    public FakeM365Provider ScriptDuplicateAddress(string tenantId, string address, int appearsAfterReads = 0)
+    {
+        Tenant(tenantId).Entries.Add(new(address, null, appearsAfterReads));
+        return this;
+    }
 
     public FakeM365Provider AddSku(string tenantId, M365Sku sku)
     {
@@ -87,60 +111,59 @@ public sealed class FakeM365Provider : IM365Provider
     public FakeM365Provider ScriptMissingConsent(string tenantId, FakeOperation operation = FakeOperation.Any) =>
         ScriptFault(tenantId, M365FaultKind.ConsentMissing, operation);
 
-    /// <summary>A broken provider: every answer for the tenant claims to come from another tenant.</summary>
-    public FakeM365Provider ScriptAnswersFrom(string tenantId, string otherTenantId)
+    /// <summary>A broken provider: the answers of the operation claim to come from another tenant.</summary>
+    public FakeM365Provider ScriptAnswersFrom(string tenantId, string otherTenantId, FakeOperation operation = FakeOperation.Any)
     {
-        wrongTenant[tenantId] = otherTenantId;
+        wrongTenant.Add((tenantId, operation, otherTenantId));
         return this;
     }
 
-    /// <summary>The provider cannot say (null): the list of SKUs or of verified domains.</summary>
+    /// <summary>Cancels the source once this many reads have been made. The read that made it still answers.</summary>
+    public FakeM365Provider ScriptCancelAfter(CancellationTokenSource source, int calls)
+    {
+        cancelAfter = (source, calls);
+        return this;
+    }
+
+    /// <summary>The provider cannot say: the list of SKUs, of verified domains, or whether an address is free.</summary>
     public FakeM365Provider ScriptUnknown(string tenantId, FakeOperation operation)
     {
         if (operation == FakeOperation.Skus) Tenant(tenantId).SkusUnknown = true;
         else if (operation == FakeOperation.Domains) Tenant(tenantId).DomainsUnknown = true;
+        else if (operation == FakeOperation.Address) Tenant(tenantId).AddressUnknown = true;
         else throw new ArgumentOutOfRangeException(nameof(operation));
         return this;
     }
 
     public Task<M365Read<Guid?>> FindUserAsync(string tenantId, string address, CancellationToken cancellationToken) =>
-        Run<Guid?>(tenantId, FakeOperation.FindUser, t =>
-        {
-            for (var i = 0; i < t.Users.Count; i++)
-            {
-                var (user, hidden) = t.Users[i];
-                if (!string.Equals(user.Address, address, StringComparison.OrdinalIgnoreCase)) continue;
-                if (hidden > 0)
-                {
-                    t.Users[i] = (user, hidden - 1);
-                    continue;
-                }
-                return user.Id;
-            }
-            return null;
-        });
+        Run<Guid?>(tenantId, FakeOperation.FindUser, cancellationToken,
+            t => t.Entries.FirstOrDefault(e => e.Sees(address, usersOnly: true))?.User?.Id);
+
+    public Task<M365Read<M365AddressUse>> CheckAddressAsync(string tenantId, string address, CancellationToken cancellationToken) =>
+        Run(tenantId, FakeOperation.Address, cancellationToken, t => t.AddressUnknown ? M365AddressUse.Unknown :
+            t.Entries.Any(e => e.Sees(address, usersOnly: false)) ? M365AddressUse.InUse : M365AddressUse.Free);
 
     public Task<M365Read<M365UserState>> GetUserStateAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>
-        Run(tenantId, FakeOperation.UserState, t =>
+        Run(tenantId, FakeOperation.UserState, cancellationToken, t =>
         {
             var user = User(t, userId);
-            return new M365UserState(user.AccountEnabled, user.UsageLocation, user.Synced);
+            return new M365UserState(user.AccountEnabled, user.UsageLocation, user.Synced, user.Type);
         });
 
     public Task<M365Read<IReadOnlyList<string>?>> GetDirectRolesAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Roles, t => User(t, userId).Roles);
+        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Roles, cancellationToken, t => User(t, userId).Roles);
 
     public Task<M365Read<IReadOnlyList<string>?>> GetRoleAssignableGroupsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Groups, t => User(t, userId).Groups);
+        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Groups, cancellationToken, t => User(t, userId).Groups);
 
     public Task<M365Read<IReadOnlyList<M365Sku>?>> GetSkusAsync(string tenantId, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<M365Sku>?>(tenantId, FakeOperation.Skus, t => t.SkusUnknown ? null : t.Skus.ToArray());
+        Run<IReadOnlyList<M365Sku>?>(tenantId, FakeOperation.Skus, cancellationToken, t => t.SkusUnknown ? null : t.Skus.ToArray());
 
     public Task<M365Read<IReadOnlyList<M365LicenseAssignment>?>> GetLicenseAssignmentsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<M365LicenseAssignment>?>(tenantId, FakeOperation.Assignments, t => User(t, userId).Assignments);
+        Run<IReadOnlyList<M365LicenseAssignment>?>(tenantId, FakeOperation.Assignments, cancellationToken, t => User(t, userId).Assignments);
 
     public Task<M365Read<IReadOnlyList<string>?>> GetVerifiedDomainsAsync(string tenantId, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Domains, t => t.DomainsUnknown ? null : t.Domains.ToArray());
+        Run<IReadOnlyList<string>?>(tenantId, FakeOperation.Domains, cancellationToken, t => t.DomainsUnknown ? null : t.Domains.ToArray());
 
     private FakeTenant Tenant(string tenantId)
     {
@@ -150,10 +173,11 @@ public sealed class FakeM365Provider : IM365Provider
 
     // Users that the test hid are still users of the tenant for reads by object ID: the caller only has the ID from a lookup.
     private static FakeUser User(FakeTenant tenant, Guid id) =>
-        tenant.Users.Select(x => x.User).SingleOrDefault(x => x.Id == id) ?? throw new InvalidOperationException("The preview read a user it never found.");
+        tenant.Entries.Select(x => x.User).SingleOrDefault(x => x?.Id == id) ?? throw new InvalidOperationException("The preview read a user it never found.");
 
-    private Task<M365Read<T>> Run<T>(string tenantId, FakeOperation operation, Func<FakeTenant, T> read)
+    private Task<M365Read<T>> Run<T>(string tenantId, FakeOperation operation, CancellationToken cancellationToken, Func<FakeTenant, T> read)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Calls.Add(new(tenantId, operation));
         var tenant = Tenant(tenantId);
         var fault = faults.FirstOrDefault(f => f.Remaining > 0 && string.Equals(f.TenantId, tenantId, StringComparison.OrdinalIgnoreCase) &&
@@ -164,6 +188,9 @@ public sealed class FakeM365Provider : IM365Provider
             throw new M365ProviderException(fault.Kind, fault.RetryAfter);
         }
         var value = read(tenant);
-        return Task.FromResult(new M365Read<T>(wrongTenant.GetValueOrDefault(tenantId, tenantId), value));
+        if (cancelAfter is { } c && Calls.Count >= c.Calls) c.Source.Cancel();
+        var from = wrongTenant.FirstOrDefault(w => string.Equals(w.TenantId, tenantId, StringComparison.OrdinalIgnoreCase) &&
+            (w.Operation == FakeOperation.Any || w.Operation == operation)).From ?? tenantId;
+        return Task.FromResult(new M365Read<T>(from, value));
     }
 }

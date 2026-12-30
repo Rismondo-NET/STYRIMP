@@ -18,7 +18,7 @@ public sealed class M365PreviewTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private static M365Sku Sku(int? enabled = 25, int? consumed = 22, string? status = "Enabled", int? warning = 0, int? suspended = 0, Guid? id = null) =>
+    private static M365Sku Sku(int? enabled = 25, int? consumed = 22, M365SkuStatus status = M365SkuStatus.Enabled, int? warning = 0, int? suspended = 0, Guid? id = null) =>
         new(id ?? SkuE3, "SPE_E3", "Microsoft 365 E3", status, enabled, warning, suspended, consumed);
 
     private static FakeM365Provider Tenant(string tenant = TenantA, params string[] domains)
@@ -33,9 +33,10 @@ public sealed class M365PreviewTests
         new(customer ?? CustomerA, tenant, "assign_license", address, sku ?? SkuE3);
 
     private static M365PreviewRequest Disable(string address = "ada@example.test", Guid? requester = null, Guid[]? admins = null) =>
-        new(CustomerA, TenantA, "disable_user", address, RequesterObjectId: requester ?? Bo, ApprovedAdminObjectIds: admins ?? [Cy, Dee]);
+        new(CustomerA, TenantA, "disable_user", address, AuthorObjectId: requester ?? Bo, ApprovedAdminObjectIds: admins ?? [Cy, Dee]);
 
-    private static M365PreviewRequest Create(string address = "new.person@example.test") => new(CustomerA, TenantA, "create_user", address);
+    private static M365PreviewRequest Create(string address = "new.person@example.test", string? name = "New Person") =>
+        new(CustomerA, TenantA, "create_user", address, DisplayName: name);
 
     private static Task<M365PreviewSnapshot> Preview(IM365Provider provider, M365PreviewRequest request, DateTimeOffset? now = null) =>
         Service(provider, now).PreviewAsync(request, Token);
@@ -126,26 +127,23 @@ public sealed class M365PreviewTests
     }
 
     [Theory]
-    [InlineData("Warning")]
-    [InlineData("Suspended")]
-    [InlineData("Deleted")]
-    [InlineData("LockedOut")]
-    public async Task A_license_that_is_not_enabled_is_refused(string status)
+    [InlineData(M365SkuStatus.Warning)]
+    [InlineData(M365SkuStatus.Suspended)]
+    [InlineData(M365SkuStatus.Deleted)]
+    [InlineData(M365SkuStatus.LockedOut)]
+    public async Task A_license_that_is_not_enabled_is_refused(M365SkuStatus status)
     {
         var provider = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(status: status))
             .AddUser(TenantA, new FakeUser(Ada, "ada@example.test"));
         var snapshot = await Preview(provider, Assign());
         Refused(snapshot, "sku_not_enabled");
-        Assert.Contains(status, snapshot.Refusals[0].Message);
+        Assert.Equal(status.ToString(), snapshot.Facts["sku_status"]);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("  ")]
-    public async Task A_license_without_a_status_refuses_as_unknown(string? status)
+    [Fact]
+    public async Task A_license_with_an_unknown_status_refuses_as_unknown()
     {
-        var provider = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(status: status))
+        var provider = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(status: M365SkuStatus.Unknown))
             .AddUser(TenantA, new FakeUser(Ada, "ada@example.test"));
         Refused(await Preview(provider, Assign()), "sku_status_unknown");
     }
@@ -194,8 +192,7 @@ public sealed class M365PreviewTests
         var provider = Tenant().AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { UsageLocation = location });
         var snapshot = await Preview(provider, Assign("bo@example.test"));
         Refused(snapshot, "usage_location_missing");
-        Assert.Contains("usage location", snapshot.Refusals[0].Message);
-    }
+            }
 
     [Fact]
     public async Task A_direct_assignment_of_the_same_license_is_refused()
@@ -247,7 +244,7 @@ public sealed class M365PreviewTests
     [Fact]
     public async Task Every_reason_is_reported_together_in_a_fixed_order()
     {
-        var provider = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(5, 5, "Suspended"))
+        var provider = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(5, 5, M365SkuStatus.Suspended))
             .AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { AccountEnabled = false, UsageLocation = null, Assignments = [new(SkuE3, null, "Active", null)] });
         Refused(await Preview(provider, Assign("bo@example.test")),
             "account_disabled", "usage_location_missing", "already_assigned", "sku_not_enabled", "no_free_seat");
@@ -297,17 +294,18 @@ public sealed class M365PreviewTests
     }
 
     [Fact]
-    public async Task The_requester_cannot_disable_themselves()
+    public async Task The_author_of_the_request_cannot_have_their_own_account_blocked()
     {
         var snapshot = await Preview(Tenant(), Disable(requester: Ada));
-        Refused(snapshot, "requester_is_target");
+        Refused(snapshot, "author_is_target");
     }
 
     [Fact]
-    public async Task An_unknown_requester_refuses()
+    public async Task An_unknown_author_refuses()
     {
-        var request = Disable() with { RequesterObjectId = null };
-        Refused(await Preview(Tenant(), request), "requester_unknown");
+        var request = Disable() with { AuthorObjectId = null };
+        Refused(await Preview(Tenant(), request), "author_unknown");
+        Refused(await Preview(Tenant(), Disable() with { AuthorObjectId = Guid.Empty }), "author_unknown");
     }
 
     [Fact]
@@ -345,10 +343,14 @@ public sealed class M365PreviewTests
         var provider = Tenant()
             .AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { AccountEnabled = null })
             .AddUser(TenantA, new FakeUser(Cy, "cy@example.test") { Synced = null })
-            .AddUser(TenantA, new FakeUser(Dee, "dee@example.test") { Roles = null, Groups = null });
+            .AddUser(TenantA, new FakeUser(Dee, "dee@example.test") { Roles = null })
+            .AddUser(TenantA, new FakeUser(Id(5), "eve@example.test") { Groups = null })
+            .AddUser(TenantA, new FakeUser(Id(6), "fay@example.test") { Roles = null, Groups = null });
         Refused(await Preview(provider, Disable("bo@example.test", requester: Ada)), "account_state_unknown");
         Refused(await Preview(provider, Disable("cy@example.test", requester: Ada)), "sync_state_unknown");
-        Refused(await Preview(provider, Disable("dee@example.test", requester: Ada)), "roles_unknown", "groups_unknown");
+        Refused(await Preview(provider, Disable("dee@example.test", requester: Ada)), "roles_unknown");
+        Refused(await Preview(provider, Disable("eve@example.test", requester: Ada)), "groups_unknown");
+        Refused(await Preview(provider, Disable("fay@example.test", requester: Ada)), "roles_unknown", "groups_unknown");
     }
 
     [Fact]
@@ -366,7 +368,7 @@ public sealed class M365PreviewTests
     {
         var snapshot = await Preview(Tenant(), Create());
         Assert.True(snapshot.Allowed);
-        Assert.Equal("Creates new.person@example.test without a license. The account can sign in after the password handover.", snapshot.Impact);
+        Assert.Equal("Creates New Person (new.person@example.test) without a license. The account can sign in after the password handover.", snapshot.Impact);
     }
 
     [Fact]
@@ -380,7 +382,6 @@ public sealed class M365PreviewTests
     {
         var snapshot = await Preview(Tenant(), Create("new.person@other.test"));
         Refused(snapshot, "domain_not_verified");
-        Assert.Contains("other.test", snapshot.Refusals[0].Message);
     }
 
     [Fact]
@@ -393,7 +394,7 @@ public sealed class M365PreviewTests
     [Fact]
     public async Task A_duplicate_that_appears_after_the_preview_is_caught_by_the_next_one()
     {
-        var provider = Tenant().ScriptDuplicateAddress(TenantA, "new.person@example.test", Dee, appearsAfterReads: 1);
+        var provider = Tenant().ScriptDuplicateAddress(TenantA, "new.person@example.test", appearsAfterReads: 1);
         var first = await Preview(provider, Create());
         var second = await Preview(provider, Create());
         Assert.True(first.Allowed);
@@ -411,6 +412,43 @@ public sealed class M365PreviewTests
         Refused(await Preview(Tenant(), Create(address)), "address_reserved");
 
     [Fact]
+    public async Task Any_object_that_holds_the_address_blocks_a_creation()
+    {
+        // A group or contact is not a user: a user lookup does not find it, the address check does.
+        var provider = Tenant().ScriptDuplicateAddress(TenantA, "team@example.test");
+        Refused(await Preview(provider, Create("team@example.test")), "address_in_use");
+        Assert.Equal("InUse", (await Preview(provider, Create("team@example.test"))).Facts["address_use"]);
+        Assert.True((await Preview(provider, Create("free@example.test"))).Allowed);
+    }
+
+    [Fact]
+    public async Task An_address_that_cannot_be_checked_refuses_as_unknown()
+    {
+        var provider = Tenant().ScriptUnknown(TenantA, FakeOperation.Address);
+        Refused(await Preview(provider, Create()), "address_use_unknown");
+    }
+
+    [Theory]
+    [InlineData(null, "display_name_missing")]
+    [InlineData("", "display_name_missing")]
+    [InlineData("   ", "display_name_missing")]
+    [InlineData("Line\nBreak", "display_name_invalid")]
+    [InlineData("Tab\tName", "display_name_invalid")]
+    public async Task A_new_user_needs_a_usable_display_name(string? name, string code)
+    {
+        var provider = Tenant();
+        Refused(await Preview(provider, Create(name: name)), code);
+        Assert.Empty(provider.Calls);
+    }
+
+    [Fact]
+    public async Task A_display_name_is_not_needed_for_other_kinds()
+    {
+        Assert.True((await Preview(Tenant(), Assign())).Allowed);
+        Assert.DoesNotContain("display_name", (await Preview(Tenant(), Assign())).Facts.Keys);
+    }
+
+    [Fact]
     public async Task An_unreadable_domain_list_refuses_as_unknown()
     {
         var provider = Tenant().ScriptUnknown(TenantA, FakeOperation.Domains);
@@ -421,6 +459,85 @@ public sealed class M365PreviewTests
     public async Task Reasons_of_a_creation_come_in_a_fixed_order()
     {
         Refused(await Preview(Tenant(), Create("admin@other.test")), "address_reserved", "domain_not_verified");
+    }
+
+    // ---- member, guest and empty identifiers
+
+    [Theory]
+    [InlineData(M365UserType.Guest, "user_is_guest")]
+    [InlineData(M365UserType.Unknown, "user_type_unknown")]
+    public async Task Only_a_confirmed_member_gets_a_license(M365UserType type, string code)
+    {
+        var provider = Tenant().AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { Type = type });
+        Refused(await Preview(provider, Assign("bo@example.test")), code);
+        Assert.Equal(type.ToString(), (await Preview(provider, Assign("bo@example.test"))).Facts["user_type"]);
+    }
+
+    [Fact]
+    public async Task A_guest_can_still_be_blocked()
+    {
+        var provider = Tenant().AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { Type = M365UserType.Guest });
+        Assert.True((await Preview(provider, Disable("bo@example.test", requester: Ada))).Allowed);
+    }
+
+    [Fact]
+    public async Task An_empty_object_id_from_the_provider_is_unusable()
+    {
+        foreach (var request in new[] { Assign("zero@example.test"), Disable("zero@example.test") })
+        {
+            var provider = Tenant().AddUser(TenantA, new FakeUser(Guid.Empty, "zero@example.test"));
+            Refused(await Preview(provider, request), "read_unusable");
+            Assert.Single(provider.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task An_administrator_list_with_an_empty_id_is_unknown_but_an_empty_list_is_an_answer()
+    {
+        Refused(await Preview(Tenant(), Disable(admins: [Cy, Guid.Empty])), "admins_unknown");
+        Refused(await Preview(Tenant(), Disable(admins: [Guid.Empty])), "admins_unknown");
+        Assert.True((await Preview(Tenant(), Disable(admins: []))).Allowed);
+    }
+
+    [Fact]
+    public async Task An_assignment_or_license_with_an_empty_id_is_unknown()
+    {
+        var emptySku = Tenant().AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { Assignments = [new(Guid.Empty, null, "Active", null)] });
+        Refused(await Preview(emptySku, Assign("bo@example.test")), "assignments_unknown");
+        var emptyGroup = Tenant().AddUser(TenantA, new FakeUser(Bo, "bo@example.test") { Assignments = [new(SkuE3, Guid.Empty, "Active", null)] });
+        Refused(await Preview(emptyGroup, Assign("bo@example.test")), "assignments_unknown");
+        var emptyList = Tenant().AddSku(TenantA, Sku(id: Guid.Empty));
+        Refused(await Preview(emptyList, Assign()), "seats_unknown");
+    }
+
+    // ---- fixed texts
+
+    [Fact]
+    public async Task Refusals_never_contain_data_of_the_tenant()
+    {
+        var provider = new FakeM365Provider().AddTenant(TenantA, "example.test")
+            .AddSku(TenantA, Sku(5, 5, M365SkuStatus.Suspended))
+            .AddUser(TenantA, new FakeUser(Bo, "bo.secret@example.test") { AccountEnabled = false, UsageLocation = null, Type = M365UserType.Guest,
+                Synced = true, Roles = ["Secret role"], Groups = ["Secret group"], Assignments = [new(SkuE3, null, "Active", null)] });
+        var snapshots = new[]
+        {
+            await Preview(provider, Assign("bo.secret@example.test")),
+            await Preview(provider, Disable("bo.secret@example.test", requester: Bo, admins: [Bo])),
+            await Preview(provider, Create("bo.secret@other.test", "Secret Name")),
+            await Preview(provider, Assign("nobody.secret@example.test", sku: SkuF3)),
+        };
+        var messages = snapshots.SelectMany(x => x.Refusals).Select(r => r.Message).ToArray();
+        Assert.True(messages.Length >= 15);
+        Assert.All(messages, m => Assert.DoesNotMatch("(?i)secret|example\\.test|other\\.test|E3|SPE_|Suspended", m));
+    }
+
+    [Fact]
+    public async Task Only_an_allowed_preview_names_the_person_and_the_product()
+    {
+        var allowed = await Preview(Tenant(), Assign());
+        Assert.Contains("ada@example.test", allowed.Impact);
+        Assert.Contains("Microsoft 365 E3", allowed.Impact);
+        Assert.Contains("New Person (new.person@example.test)", (await Preview(Tenant(), Create())).Impact);
     }
 
     // ---- invalid requests
@@ -434,7 +551,7 @@ public sealed class M365PreviewTests
     {
         var provider = Tenant();
         foreach (var kind in new[] { "assign_license", "disable_user", "create_user" })
-            Refused(await Preview(provider, new M365PreviewRequest(CustomerA, TenantA, kind, address, SkuE3, Bo, [Cy])), "address_invalid");
+            Refused(await Preview(provider, new M365PreviewRequest(CustomerA, TenantA, kind, address, SkuE3, Bo, [Cy], "New Person")), "address_invalid");
         Assert.Empty(provider.Calls);
     }
 
@@ -543,28 +660,23 @@ public sealed class M365PreviewTests
     }
 
     [Fact]
-    public async Task Cancellation_is_not_turned_into_a_refusal()
+    public async Task A_cancelled_token_reaches_the_provider_and_is_not_turned_into_a_refusal()
     {
         using var cancel = new CancellationTokenSource();
-        var provider = new CancellingProvider(cancel);
+        await cancel.CancelAsync();
+        var provider = Tenant();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(provider).PreviewAsync(Assign(), cancel.Token));
+        Assert.Empty(provider.Calls);
     }
 
-    private sealed class CancellingProvider(CancellationTokenSource source) : IM365Provider
+    [Fact]
+    public async Task Cancelling_between_two_reads_stops_the_preview()
     {
-        private Task<T> Cancel<T>()
-        {
-            source.Cancel();
-            return Task.FromCanceled<T>(source.Token);
-        }
-
-        public Task<M365Read<Guid?>> FindUserAsync(string tenantId, string address, CancellationToken cancellationToken) => Cancel<M365Read<Guid?>>();
-        public Task<M365Read<M365UserState>> GetUserStateAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => Cancel<M365Read<M365UserState>>();
-        public Task<M365Read<IReadOnlyList<string>?>> GetDirectRolesAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => Cancel<M365Read<IReadOnlyList<string>?>>();
-        public Task<M365Read<IReadOnlyList<string>?>> GetRoleAssignableGroupsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => Cancel<M365Read<IReadOnlyList<string>?>>();
-        public Task<M365Read<IReadOnlyList<M365Sku>?>> GetSkusAsync(string tenantId, CancellationToken cancellationToken) => Cancel<M365Read<IReadOnlyList<M365Sku>?>>();
-        public Task<M365Read<IReadOnlyList<M365LicenseAssignment>?>> GetLicenseAssignmentsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => Cancel<M365Read<IReadOnlyList<M365LicenseAssignment>?>>();
-        public Task<M365Read<IReadOnlyList<string>?>> GetVerifiedDomainsAsync(string tenantId, CancellationToken cancellationToken) => Cancel<M365Read<IReadOnlyList<string>?>>();
+        // Fails if the service hands the provider another token than its own: the second read would then go through.
+        using var cancel = new CancellationTokenSource();
+        var provider = Tenant().ScriptCancelAfter(cancel, 1);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(provider).PreviewAsync(Assign(), cancel.Token));
+        Assert.Single(provider.Calls);
     }
 
     // ---- tenant isolation
@@ -616,8 +728,8 @@ public sealed class M365PreviewTests
     public async Task Domains_of_another_customer_do_not_verify_an_address()
     {
         var provider = TwoCustomers();
-        Refused(await Preview(provider, new M365PreviewRequest(CustomerB, TenantB, "create_user", "new.person@third.test")), "domain_not_verified");
-        Assert.True((await Preview(provider, new M365PreviewRequest(CustomerB, TenantB, "create_user", "new.person@other.test"))).Allowed);
+        Refused(await Preview(provider, new M365PreviewRequest(CustomerB, TenantB, "create_user", "new.person@third.test", DisplayName: "New Person")), "domain_not_verified");
+        Assert.True((await Preview(provider, new M365PreviewRequest(CustomerB, TenantB, "create_user", "new.person@other.test", DisplayName: "New Person"))).Allowed);
         Refused(await Preview(provider, Create("new.person@other.test")), "domain_not_verified");
     }
 
@@ -634,25 +746,12 @@ public sealed class M365PreviewTests
     [Fact]
     public async Task A_later_answer_from_another_tenant_also_stops_the_preview()
     {
-        // The first read is fine; the provider then mixes up tenants.
-        var provider = new MixingProvider(TwoCustomers());
+        // The first reads are fine; the provider then mixes up tenants.
+        var provider = TwoCustomers().ScriptAnswersFrom(TenantA, TenantB, FakeOperation.Roles);
         var snapshot = await Preview(provider, Disable());
         Refused(snapshot, "tenant_mismatch");
         Assert.DoesNotContain("roles", snapshot.Facts.Keys);
-    }
-
-    private sealed class MixingProvider(FakeM365Provider inner) : IM365Provider
-    {
-        public Task<M365Read<Guid?>> FindUserAsync(string tenantId, string address, CancellationToken cancellationToken) => inner.FindUserAsync(tenantId, address, cancellationToken);
-
-        public async Task<M365Read<M365UserState>> GetUserStateAsync(string tenantId, Guid userId, CancellationToken cancellationToken) =>
-            (await inner.GetUserStateAsync(tenantId, userId, cancellationToken)) with { TenantId = TenantB };
-
-        public Task<M365Read<IReadOnlyList<string>?>> GetDirectRolesAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => inner.GetDirectRolesAsync(tenantId, userId, cancellationToken);
-        public Task<M365Read<IReadOnlyList<string>?>> GetRoleAssignableGroupsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => inner.GetRoleAssignableGroupsAsync(tenantId, userId, cancellationToken);
-        public Task<M365Read<IReadOnlyList<M365Sku>?>> GetSkusAsync(string tenantId, CancellationToken cancellationToken) => inner.GetSkusAsync(tenantId, cancellationToken);
-        public Task<M365Read<IReadOnlyList<M365LicenseAssignment>?>> GetLicenseAssignmentsAsync(string tenantId, Guid userId, CancellationToken cancellationToken) => inner.GetLicenseAssignmentsAsync(tenantId, userId, cancellationToken);
-        public Task<M365Read<IReadOnlyList<string>?>> GetVerifiedDomainsAsync(string tenantId, CancellationToken cancellationToken) => inner.GetVerifiedDomainsAsync(tenantId, cancellationToken);
+        Assert.Equal(FakeOperation.Roles, provider.Calls[^1].Operation);
     }
 
     [Theory]
@@ -717,17 +816,35 @@ public sealed class M365PreviewTests
         Assert.True(one.IsIntact);
     }
 
+    private static FakeM365Provider Variant(int enabled = 25, int consumed = 22, Guid? id = null, string? location = "US", string address = "ada@example.test") =>
+        new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(enabled, consumed))
+            .AddUser(TenantA, new FakeUser(id ?? Ada, address) { UsageLocation = location });
+
     [Fact]
-    public async Task The_hash_changes_with_anything_the_decision_rests_on()
+    public async Task Each_single_change_of_what_the_decision_rests_on_changes_the_hash()
     {
-        var baseline = (await Preview(Tenant(), Assign())).Hash;
-        var seats = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku(25, 23)).AddUser(TenantA, new FakeUser(Ada, "ada@example.test"));
-        var location = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku()).AddUser(TenantA, new FakeUser(Ada, "ada@example.test") { UsageLocation = "DE" });
-        var replaced = new FakeM365Provider().AddTenant(TenantA, "example.test").AddSku(TenantA, Sku()).AddUser(TenantA, new FakeUser(Bo, "ada@example.test"));
-        Assert.NotEqual(baseline, (await Preview(seats, Assign())).Hash);
-        Assert.NotEqual(baseline, (await Preview(location, Assign())).Hash);
-        Assert.NotEqual(baseline, (await Preview(replaced, Assign())).Hash);
-        Assert.NotEqual(baseline, (await Preview(Tenant(), Assign("other@example.test"))).Hash);
+        var baseline = (await Preview(Variant(), Assign())).Hash;
+        Assert.Equal(baseline, (await Preview(Variant(), Assign())).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(enabled: 26), Assign())).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(consumed: 23), Assign())).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(id: Bo), Assign())).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(location: "DE"), Assign())).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(address: "other@example.test"), Assign("other@example.test"))).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant(), Assign(customer: CustomerB))).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant().AddTenant(TenantB, "example.test").AddSku(TenantB, Sku()).AddUser(TenantB, new FakeUser(Ada, "ada@example.test")),
+            Assign(tenant: TenantB))).Hash);
+        Assert.NotEqual(baseline, (await Preview(Variant().AddSku(TenantA, Sku(id: SkuF3)), Assign(sku: SkuF3))).Hash);
+    }
+
+    [Fact]
+    public async Task The_display_name_is_part_of_the_hash_and_the_snapshot()
+    {
+        var one = await Preview(Tenant(), Create(name: "New Person"));
+        var two = await Preview(Tenant(), Create(name: "Newer Person"));
+        var same = await Preview(Tenant(), Create(name: "  New Person "));
+        Assert.Equal("New Person", one.Facts["display_name"]);
+        Assert.NotEqual(one.Hash, two.Hash);
+        Assert.Equal(one.Hash, same.Hash);
     }
 
     [Fact]
@@ -771,10 +888,24 @@ public sealed class M365PreviewTests
     }
 
     [Fact]
-    public async Task A_read_time_in_the_future_counts_as_stale()
+    public async Task A_read_time_in_the_future_counts_as_stale_and_different()
     {
         var first = await Preview(Tenant(), Assign(), T0.AddMinutes(1));
-        Assert.True(M365PreviewSnapshot.Compare(first, first, T0).FirstIsStale);
+        var comparison = M365PreviewSnapshot.Compare(first, first, T0);
+        Assert.True(comparison.FirstIsStale);
+        Assert.True(comparison.DiffersMaterially);
+        Assert.False(comparison.SafeToRun);
+    }
+
+    [Fact]
+    public async Task The_read_times_must_run_first_then_later_then_now()
+    {
+        var early = await Preview(Tenant(), Assign(), T0);
+        var late = await Preview(Tenant(), Assign(), T0.AddMinutes(2));
+        Assert.True(M365PreviewSnapshot.Compare(late, early, T0.AddMinutes(3)).DiffersMaterially);
+        Assert.True(M365PreviewSnapshot.Compare(early, late, T0.AddMinutes(1)).DiffersMaterially);
+        Assert.False(M365PreviewSnapshot.Compare(early, late, T0.AddMinutes(2)).DiffersMaterially);
+        Assert.False(M365PreviewSnapshot.Compare(early, early, T0).DiffersMaterially);
     }
 
     [Fact]
@@ -822,6 +953,11 @@ public sealed class M365PreviewTests
         Assert.True(M365PreviewSnapshot.Compare(first, edited, T0).DiffersMaterially);
         Assert.False((first with { Allowed = false }).IsIntact);
         Assert.False((first with { TenantId = TenantB }).IsIntact);
+        // The read time and the texts are not in the hash but are in the seal.
+        Assert.False((first with { ReadAt = T0.AddMinutes(5) }).IsIntact);
+        Assert.False((first with { Impact = "Assigns nothing." }).IsIntact);
+        Assert.False((first with { Refusals = [new("x", "y")] }).IsIntact);
+        Assert.True(M365PreviewSnapshot.Compare(first with { ReadAt = T0.AddMinutes(5) }, later, T0.AddMinutes(6)).DiffersMaterially);
     }
 
     // ---- the provider has no way to write
@@ -830,10 +966,10 @@ public sealed class M365PreviewTests
     public void The_provider_interface_only_reads()
     {
         var methods = typeof(IM365Provider).GetMethods();
-        Assert.Equal(7, methods.Length);
+        Assert.Equal(8, methods.Length);
         Assert.All(methods, m =>
         {
-            Assert.Matches("^(Find|Get).+Async$", m.Name);
+            Assert.Matches("^(Find|Get|Check).+Async$", m.Name);
             Assert.True(m.ReturnType.IsGenericType && m.ReturnType.GetGenericTypeDefinition() == typeof(Task<>));
             Assert.Equal(typeof(M365Read<>), m.ReturnType.GetGenericArguments()[0].GetGenericTypeDefinition());
             Assert.Equal(typeof(CancellationToken), m.GetParameters()[^1].ParameterType);

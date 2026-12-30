@@ -12,8 +12,14 @@ namespace Platform.Core.Modules.M365;
 /// </remarks>
 public interface IM365Provider
 {
-    /// <summary>The object ID of the user that holds the address, or null when no user does.</summary>
+    /// <summary>The object ID of the user that holds the address, or null when no user does. Never <see cref="Guid.Empty"/>.</summary>
     Task<M365Read<Guid?>> FindUserAsync(string tenantId, string address, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether any object of the directory holds the address, not only a user: also a group, a contact or any other
+    /// recipient, under any of its addresses. A real provider must cover all of them, or answer Unknown.
+    /// </summary>
+    Task<M365Read<M365AddressUse>> CheckAddressAsync(string tenantId, string address, CancellationToken cancellationToken);
 
     Task<M365Read<M365UserState>> GetUserStateAsync(string tenantId, Guid userId, CancellationToken cancellationToken);
 
@@ -34,11 +40,23 @@ public interface IM365Provider
 /// <summary>An answer together with the tenant it was read from.</summary>
 public sealed record M365Read<T>(string TenantId, T Value);
 
-/// <summary>Null means that the provider could not say. A user without a usage location has an empty or null one.</summary>
-public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, bool? OnPremisesSynced);
+public enum M365AddressUse { Unknown = 0, Free, InUse }
+
+/// <summary>Anything Microsoft reports besides member or guest is Unknown. The provider does the mapping.</summary>
+public enum M365UserType { Unknown = 0, Member, Guest }
+
+/// <summary>Anything Microsoft reports besides these statuses is Unknown. The provider does the mapping.</summary>
+public enum M365SkuStatus { Unknown = 0, Enabled, Warning, Suspended, Deleted, LockedOut }
+
+/// <summary>
+/// Null means that the provider could not say. A user without a usage location has an empty or null one.
+/// <c>OnPremisesSynced</c>: Graph documents a null <c>onPremisesSyncEnabled</c> as "never synced". The real provider must
+/// therefore request the property explicitly, map a returned null to false and a missing property to null (unknown).
+/// </summary>
+public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, bool? OnPremisesSynced, M365UserType UserType);
 
 /// <summary>One subscribed SKU as the tenant reports it. Warning and suspended units are read but never count as free.</summary>
-public sealed record M365Sku(Guid SkuId, string PartNumber, string? DisplayName, string? CapabilityStatus,
+public sealed record M365Sku(Guid SkuId, string PartNumber, string? DisplayName, M365SkuStatus Status,
     int? Enabled, int? Warning, int? Suspended, int? Consumed)
 {
     public string Label => string.IsNullOrWhiteSpace(DisplayName) ? PartNumber : DisplayName;
