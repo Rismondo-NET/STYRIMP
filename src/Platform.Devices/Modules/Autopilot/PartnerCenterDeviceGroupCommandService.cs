@@ -127,6 +127,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
         }
 
         var customer = await GetRequiredCustomerAsync(customerId, cancellationToken);
+        await CheckForMoveAsync();
         var partnerCenterCustomerId = ResolvePartnerCenterCustomerId(customer);
         var batches = await InventoryAsync(() => partnerCenterAdapter.GetDeviceBatchesAsync(partnerCenterCustomerId, cancellationToken), cancellationToken);
         var targetBatch = batches.FirstOrDefault(batch => string.Equals(batch.Id, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase));
@@ -199,9 +200,15 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 if (!started)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Serialize the move check and publication of this removal with move
+                    // submission. The transaction ends before contacting Partner Center.
+                    await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+                    await dbContext.LockSubmissionAsync(customerId, cancellationToken);
+                    await CheckForMoveAsync();
                     await auditService.WriteAsync(customer.Id, actor.UserId, "autopilot.partner_center.devices.removed",
                         "PartnerCenterDeviceGroupDelete", operationId, "requested",
                         new { operationId, deviceGroupId = normalizedDeviceGroupId, deviceIds = normalizedDeviceIds }, cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
                     cancellationToken = CancellationToken.None;
                     started = true;
                     // An app switch treats a removal without an outcome as running for one hour.
@@ -279,6 +286,20 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 "Removing the last device can also remove the now-empty Device Group in Partner Center."
             ]
         };
+
+        async Task CheckForMoveAsync()
+        {
+            var journals = await (from row in dbContext.AutopilotDevices
+                join batch in dbContext.AutopilotBatches on row.BatchId equals batch.Id
+                where batch.CustomerId == customerId && batch.Status == "importing" &&
+                      batch.StoragePath.StartsWith(DeviceOperations.MovePrefix)
+                select row.GraphImportId).ToListAsync(cancellationToken);
+            if (journals.Select(j => MoveState.Read(j!)).Any(m =>
+                string.Equals(m.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase)))
+                throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                    "A move is using this device group. Wait for it to finish in Operations before removing devices.");
+        }
     }
 
     private const string NotSent = "The request was not sent. Partner Center sign-in failed. Contact support.";

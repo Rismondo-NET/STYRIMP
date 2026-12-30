@@ -750,6 +750,8 @@ Request body:
 Rules:
 - Max `100` device IDs per request
 - The backend validates that requested devices belong to the specified customer and Device Group before delete
+- A separate removal returns 409 `MOVE_RUNNING` while a move for this customer uses the
+  group as a source or destination. Wait for the move to finish in Operations.
 - A device found in another Device Group returns `403`
 - A missing device is returned as a per-device failed result
 - HTTP 200 includes one result per distinct device in request order. `success` means removed,
@@ -825,7 +827,10 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   `MS-ContinuationToken` in the response headers. A conflicting or repeated token, a duplicate ID,
   an unreadable or incomplete page, or more than 1,000 pages in a list stops the check.
   Moves check any collection totals and compare the members with `devicesCount` or `deviceCount`
-  when supplied. A count mismatch blocks the move even if ordinary inventory can still be displayed.
+  when supplied. Empty pages can lead to more pages. Ordinary reads tolerate duplicate IDs
+  and stale totals. A move rejects count mismatches except when a source summary exceeds
+  the returned membership by exactly the number of devices removed from that source by
+  this move whose old IDs are absent. Collection totals must still match.
 - Preflight returns 200 with `{"notProvenDeviceIds":["old-1"]}`. Start repeats all checks from live
   inventory, including the original deployment profile. A saved inventory copy cannot authorize a move.
   Registration uses a hardware hash first, then a Windows product ID, then the exact OEM tuple.
@@ -834,7 +839,9 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   start returns 409 `CONFIRM_NOT_PROVEN`. Microsoft may reject both registration and restoration.
   The assigned user and group tag configured in Intune can be lost.
 - Start returns 202 with `{"operationId":"<uuid>"}`. Only one move can run per customer (409 `MOVE_RUNNING`).
-  Other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
+  Start also checks for a separate removal already in progress in any selected group. An
+  outstanding removal request blocks start for up to one hour or until its result is recorded.
+  This and other preflight conflicts return 409 `MOVE_PREFLIGHT_FAILED`. Malformed selections return 400.
   A queue, audit or storage error stops publication. Check Operations before resubmitting an uncertain request.
 - Before every removal, including a retry, the worker checks the destination and all remaining
   source groups again. This also applies to moves queued before the update. A device whose
@@ -843,12 +850,21 @@ Send the same shape to `POST .../moves/preflight` and `POST .../moves`.
   device ID or exact identity, then restores and verifies the original `o_o_b_e` profile.
   If the destination disappears before registration or Microsoft refuses the registration,
   the worker checks for the device again before trying to return it to its original group.
-  A move never creates a group. If the original group is also gone, the result is `restore_failed`.
+  New moves never create groups. If the original group is also gone, the result is `restore_failed`.
+  An older move that already removed a device may make one recorded creation attempt. If it
+  requested a new destination and both groups are gone, it can create the destination with
+  the removed device. An older move returning a device can instead recreate the missing source.
+  A dispatched creation is never replayed, even after a 429 or restart.
+  The [device list example](https://learn.microsoft.com/en-us/partner-center/developer/get-a-list-of-devices-for-the-specified-batch-and-customer)
+  shows an explicit null `o_o_b_e` value for no assigned profile. The worker can assign the
+  saved profile in this case. Missing or contradictory policy values cannot verify assignment.
   Unclear writes are reconciled by reading Partner Center. No competing registration
   is sent. Only `moved` allows the next device to start. Even after a successful restoration,
   all remaining devices are skipped and unchanged. Start a new move without the refused device.
 - After a 429 or a failure to obtain a token, the worker waits for `Retry-After` (default 30 seconds),
-  checks inventory again and retries. Partner Center can accept a registration that it answered with
+  checks inventory again and retries eligible writes. If a device awaiting removal is missing,
+  including after a throttled DELETE, the row fails with recovery guidance. The worker cannot
+  tell who removed it and does not register it automatically. Partner Center can accept a registration that it answered with
   429. So the worker sends another registration only after an inventory read that began at least
   two minutes later. If the device appears before that, the move ends as `unconfirmed` and nothing
   is sent. A device that appears even later can still be registered twice.
@@ -887,7 +903,8 @@ Move progress includes `pending`, `removing`, `removed`, `registration_sent`, `r
 Final move results are `moved`, `restored`, `failed`, `restore_failed`, `unconfirmed` or `skipped`.
 Uploads use `submitted`, `success`, `failed` or `unconfirmed`, with null source and device ID.
 `unconfirmed` means the full move or upload could not be verified. Follow the row message.
-For a `restore_failed` or `unconfirmed` move, check all groups and pending requests in Partner Center.
+For a `restore_failed` or `unconfirmed` move, or a `failed` row reporting a missing device,
+check all groups and pending requests in Partner Center.
 Wait for pending requests to finish and check again. Register the device again only if it is still
 missing, then verify its deployment profile. The row message identifies the original group.
 No registration credentials, tracking payloads or raw provider errors are returned by these routes.

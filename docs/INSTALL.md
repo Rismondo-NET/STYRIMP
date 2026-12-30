@@ -1131,13 +1131,18 @@ The assigned user and group tag set in Intune can be lost.
   and step. Check the result in Operations if the worker exhausts those attempts.
 - A move requires an existing destination and at least one device left in each source group. A rejected
   registration or missing destination after removal triggers an attempt to return the device to its
-  original group. The worker cannot recreate a missing group. Only a confirmed move allows work on
+  original group. New moves cannot recreate a missing group. When upgrading, an older move that
+  already removed a device can make one attempt to create its requested new destination if both
+  groups are gone, or recreate a missing source during return. Check Operations before intervening.
+  Separate removals from either group are blocked during a move. Only a confirmed move allows work on
   the next device. Even a successful restoration stops the operation and leaves later devices unchanged.
   Review the refused device and start a new move without it.
 - Disabling background jobs pauses queued work until the server runs again. Turning off writes stops further
   provider changes, **including automatic recovery after a delete**. When the worker sees the switch off,
   it closes the affected move and skips the remaining rows. Turning writes back on does not replay a closed move.
-- For a failed return or an unconfirmed outcome, check all groups, pending requests and the deployment
+- If a device disappears while waiting for removal, including after a 429, the move stops without
+  registering it automatically. For a missing device, failed return or unconfirmed outcome,
+  check all groups, pending requests and the deployment
   profile in Partner Center. Wait for any outstanding Microsoft job to finish and check again.
   If the device is still absent, an authorized administrator
   must re-register it using the saved identity, recreate the original group if needed, restore the saved profile,

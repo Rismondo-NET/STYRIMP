@@ -21,6 +21,7 @@ public sealed partial class DeviceOperationJob
             .Select(d => (Device: d, State: MoveState.Read(d.GraphImportId!))).OrderBy(x => x.State.Row).ToArray();
         var (row, state) = remaining.First();
         var destination = state.Restoring ? state.Source : state.Target;
+        var creating = false;
         if (!CanAccess(customer, state.Provider) || !DeviceProviderWrites.AreEnabled(configuration))
         {
             return await FinishAsync(state.Step == "pending" ? "failed" : "unconfirmed",
@@ -36,7 +37,10 @@ public sealed partial class DeviceOperationJob
         var started = clock.Now;
         try
         {
-            inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token);
+            var removals = rows.Where(d => d.ImportStatus == "success").Select(d => MoveState.Read(d.GraphImportId!))
+                .Append(state).Where(s => s.Step != "pending" || s.DeleteThrottled)
+                .ToLookup(s => s.Source, s => s.DeviceId, StringComparer.OrdinalIgnoreCase);
+            inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token, removals);
         }
         catch (ClientSecretException ex) when (state.Step != "pending" && !token.IsCancellationRequested)
         {
@@ -54,6 +58,12 @@ public sealed partial class DeviceOperationJob
         switch (state.Step)
         {
             case "pending":
+                // A pending intent or a 429 cannot establish who removed a missing device.
+                // Report the absence before group checks and never register on that evidence.
+                if (state.LastInventoryEmpty) return await FinishAsync("failed", CheckMissing);
+                if (state.WriteAttempts.GetValueOrDefault("pending") >= DeviceOperations.Limit)
+                    return await FinishAsync("failed", "Microsoft could not process the removal. The device is unchanged. Check access and try again later.");
+
                 // This also gates pending rows from older releases and retries after a throttle.
                 if (inventory.GroupConflict(state.Target, state.CreateTarget,
                     remaining.Select(r => new MoveSelection(r.State.DeviceId, r.State.Source))) is { } reason)
@@ -88,17 +98,26 @@ public sealed partial class DeviceOperationJob
                     state.Next = read < state.SettleUntil || state.SettleUntil <= clock.Now ? read : state.SettleUntil;
                     return await CheckpointAsync(state.Step);
                 }
-                // Reconcile legacy moves already past deletion. A new name that appeared
-                // before the first registration could belong to someone else's group.
-                if (!inventory.Groups.Contains(destination))
-                    return state.Restoring
-                        ? await FinishAsync("restore_failed", "The original device group is no longer available.")
-                        : await RestoreAsync("The target Device Group changed.");
-                if (!state.Restoring && state.CreateTarget && batch.Succeeded == 0)
+                // Prefer a surviving source to creating a new target. Only a legacy move
+                // already past removal can create once, with its intent saved before dispatch.
+                creating = !inventory.Groups.Contains(destination);
+                if (!state.Restoring && (creating
+                    ? !state.CreateTarget || inventory.Groups.Contains(state.Source)
+                    : state.CreateTarget && batch.Succeeded == 0))
                     return await RestoreAsync("The target Device Group changed.");
+                if (creating)
+                {
+                    if (state.ExistingGroupsOnly || state.RecoveryCreate == true)
+                        return await FinishAsync("restore_failed", "The original device group is no longer available.");
+                    if (state.RecoveryCreate == null && state.WriteAttempts.GetValueOrDefault(state.Step) > 0)
+                        return await FinishAsync("unconfirmed", CheckRegistration);
+                    state.RecoveryCreate = true;
+                }
                 var registration = Registration(row);
                 await IntentAsync("registration_sent");
-                return await SendAsync(() => adapter.UploadDevicesToExistingBatchAsync(state.Provider, destination, [registration], token));
+                return await SendAsync(() => creating
+                    ? adapter.CreateDeviceBatchAsync(state.Provider, destination, [registration], token)
+                    : adapter.UploadDevicesToExistingBatchAsync(state.Provider, destination, [registration], token));
 
             case "registration_sent":
             case "checking_registration":
@@ -146,18 +165,22 @@ public sealed partial class DeviceOperationJob
             _ => throw new InvalidDataException("Unknown device write intent.")
         };
 
-        async Task<DateTimeOffset?> UnsentAsync(string? retryAfter)
+        async Task<DateTimeOffset?> UnsentAsync(string? retryAfter, bool throttled = false)
         {
             var check = CheckBeforeWrite(state.Step);
+            if (throttled && state.Step == "removing") state.DeleteThrottled = true;
+            if (throttled && state.Step == "registration_sent" && creating)
+                return await WaitAsync(retryAfter); // A dispatched recovery create is read-only from here.
+            if (creating) state.RecoveryCreate = false;
             // A throttled registration can still have been processed, and the list can lag behind.
             // Watch it for a while before sending another. Repeating a removal or a profile changes nothing.
             if (state.Step == "registration_sent") state.SettleUntil = clock.Now + SettleTime;
             if (state.WriteAttempts[check] >= DeviceOperations.Limit)
             {
                 state.Step = check;
-                if (check == "pending")
-                    return await FinishAsync("failed", "Microsoft could not process the removal. The device is unchanged. Check access and try again later.");
-                return await FinishAsync("unconfirmed", check == "checking_registration" ? CheckProfile : CheckRegistration);
+                if (check != "pending")
+                    return await FinishAsync("unconfirmed", check == "checking_registration" ? CheckProfile : CheckRegistration);
+                // Even the last throttled DELETE may have applied. Check once more before closing.
             }
 
             state.Next = DeviceOperations.NextRead(clock.Now, retryAfter);
@@ -177,6 +200,7 @@ public sealed partial class DeviceOperationJob
                 // Release the reserved attempt even if it was the last one.
                 var check = CheckBeforeWrite(state.Step);
                 state.WriteAttempts[check]--;
+                if (creating) state.RecoveryCreate = false;
                 state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
                 return await CheckpointAsync(check);
             }
@@ -188,7 +212,7 @@ public sealed partial class DeviceOperationJob
             }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                return await UnsentAsync(ex.RetryAfter);
+                return await UnsentAsync(ex.RetryAfter, throttled: true);
             }
             catch (Exception ex) when (ReadFailure(ex, token))
             {
@@ -197,7 +221,7 @@ public sealed partial class DeviceOperationJob
             }
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                return await UnsentAsync(response.RetryAfter);
+                return await UnsentAsync(response.RetryAfter, throttled: true);
             if (response.RetryAfter != null) state.Next = DeviceOperations.NextRead(clock.Now, response.RetryAfter);
             if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized
                 or HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
@@ -291,7 +315,7 @@ public sealed partial class DeviceOperationJob
         {
             if (++state.Checks >= DeviceOperations.Limit)
             {
-                if (state.Step == "pending")
+                if (state.Step == "pending" && !state.DeleteThrottled)
                     return await FinishAsync("failed", "The inventory could not be checked. No removal was sent. Refresh devices and try again.");
                 return await FinishAsync("unconfirmed", state.Step is "profile_sent" or "checking_profile" ? CheckProfile : CheckRegistration);
             }
@@ -316,9 +340,9 @@ public sealed partial class DeviceOperationJob
 
         async Task<DateTimeOffset?> FinishAsync(string outcome, string? message)
         {
-            if (outcome is "restore_failed" or "unconfirmed")
+            if (outcome is "restore_failed" or "unconfirmed" || outcome == "failed" && state.LastInventoryEmpty)
             {
-                if (state.LastInventoryEmpty && outcome == "unconfirmed") message = CheckMissing;
+                if (state.LastInventoryEmpty && outcome != "restore_failed") message = CheckMissing;
                 message += $" The original device group was “{state.Source}”. Check all groups and pending requests in Partner Center. " +
                     "Wait for any pending request to finish. Only register the device again if it is still missing, then verify its deployment profile.";
             }

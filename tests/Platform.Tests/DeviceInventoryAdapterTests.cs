@@ -83,7 +83,6 @@ public sealed class DeviceInventoryAdapterTests
     [InlineData("""{"items":[{"id":"a"}],"continuationToken":" "}""")]
     [InlineData("""{"items":[{"id":"a"}],"continuationToken":{}}""")]
     [InlineData("""{"items":[{"id":"a"}],"links":{"next":{"uri":"/customers/other/deviceBatches"}}}""")]
-    [InlineData("""{"items":[],"continuationToken":"more"}""")]
     [InlineData("""{"items":[{"id":"a"},{"id":"A"}]}""")]
     [InlineData("""{"items":[{"id":"a","id":"b"}]}""")]
     [InlineData("""{"items":[{"id":"a"}],"items":[]}""")]
@@ -113,6 +112,81 @@ public sealed class DeviceInventoryAdapterTests
             ? """{"items":[{"id":"a"}],"continuationToken":"one","totalCount":3}""" : second));
         await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetBatchDevicesAsync("customer", "A", Token, true));
         Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Empty_pages_and_equivalent_escaped_segments_continue_on_the_same_resource(bool strict)
+    {
+        var calls = 0;
+        using var adapter = Inventory(request =>
+        {
+            Assert.EndsWith("/deviceBatches/Laptops (2024)/devices", Uri.UnescapeDataString(request.RequestUri!.AbsolutePath));
+            if (++calls > 1) Assert.Equal($"next{calls - 1}", Assert.Single(request.Headers.GetValues("MS-ContinuationToken")));
+            return calls switch
+            {
+                1 => Answer("""{"items":[],"continuationToken":"next1","totalCount":1}"""),
+                2 => Answer("""{"items":[],"links":{"next":{"uri":"/v1/customers/customer/deviceBatches/Laptops%20(2024)/devices","headers":[{"key":"MS-ContinuationToken","value":"next2"}]}}}"""),
+                3 => Answer("""{"items":[{"id":"one"}],"continuationToken":"next3"}"""),
+                4 => Answer("""{"items":[]}"""),
+                _ => throw new InvalidOperationException()
+            };
+        });
+        Assert.Equal("one", Assert.Single(await adapter.GetBatchDevicesAsync("customer", "Laptops (2024)", Token, strict)).Id);
+        Assert.Equal(4, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Empty_pages_still_reject_repeated_tokens_and_changed_path_segments(bool strict)
+    {
+        using var repeated = Inventory(_ => Answer("""{"items":[],"continuationToken":"again"}"""));
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => repeated.GetDeviceBatchesAsync("customer", Token, strict));
+        using var changed = Inventory(_ => Answer("""{"items":[],"continuationToken":"next","links":{"next":{"uri":"/customers/customer/deviceBatches/A/B/devices"}}}"""));
+        await Assert.ThrowsAsync<PartnerCenterApiException>(() => changed.GetBatchDevicesAsync("customer", "A/B", Token, strict));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_move_reads_reject_duplicate_ids(bool strict)
+    {
+        var calls = 0;
+        using var adapter = Inventory(_ => Answer(++calls % 2 == 1
+            ? """{"items":[{"id":"A"}],"continuationToken":"next"}""" : """{"items":[{"id":"A"}]}"""));
+        if (strict)
+        {
+            await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetDeviceBatchesAsync("customer", Token, strict));
+            await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetBatchDevicesAsync("customer", "A", Token, strict));
+        }
+        else
+        {
+            Assert.Equal(2, (await adapter.GetDeviceBatchesAsync("customer", Token, strict)).Count);
+            Assert.Equal(2, (await adapter.GetBatchDevicesAsync("customer", "A", Token, strict)).Count);
+        }
+    }
+
+    [Fact]
+    public async Task Explicit_null_oobe_is_unassigned_but_missing_malformed_or_contradictory_values_are_unreadable()
+    {
+        using var adapter = Inventory(_ => Answer("""
+            {"items":[
+                {"id":"a","policies":[{"key":"o_o_b_e","value":null}]},
+                {"id":"b","policies":[{"key":"o_o_b_e"}]},
+                {"id":"c","policies":[{"key":"o_o_b_e","value":""}]},
+                {"id":"d","policies":[{"key":"o_o_b_e","value":{}}]},
+                {"id":"e","policies":[{"key":"other","value":null}]},
+                {"id":"f","policies":[null]},
+                {"id":"g","profileId":"profile","policies":[{"key":"o_o_b_e","value":null}]},
+                {"id":"h","policies":[{"key":"o_o_b_e","value":null},{"key":"o_o_b_e","value":"profile"}]}
+            ]}
+            """));
+        var devices = await adapter.GetBatchDevicesAsync("customer", "A", Token, true);
+        var unassigned = Assert.Single(devices, d => d.ProfileReadable);
+        Assert.Equal("a", unassigned.Id);
+        Assert.Null(unassigned.ProfileId);
     }
 
     [Fact]

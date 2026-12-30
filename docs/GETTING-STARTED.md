@@ -420,14 +420,17 @@ and choose **Create device group**. Register another device there first and wait
 
 Review the destination and the re-registration risk.
 A move removes devices before registering them again. If registration cannot be proven, confirm the
-risk explicitly. Removing devices separately also requires confirmation.
+risk explicitly. Wait for a move to finish before removing devices separately from any group
+it uses. Separate removals also require confirmation.
 
 Open **Operations** to find recent registrations and moves. Select an operation to see individual
 results. A finished check can include failures. Compare the number checked with the number registered
 or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations.
 Active operations refresh automatically every ten seconds.
 
-For a failed return or an unconfirmed move, note the original group and check all groups and pending
+If a device goes missing before removal, the move stops. A move already past removal when you
+upgraded may try once to recreate a missing group. If a device is missing, a return fails or a move
+is unconfirmed, note the original group and check all groups and pending
 requests in Partner Center. Wait for those requests to finish and check again. If the device is still
 missing, ask an administrator to [restore its registration and profile](INSTALL.md#autopilot-move-recovery).
 

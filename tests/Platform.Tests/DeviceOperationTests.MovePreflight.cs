@@ -51,11 +51,11 @@ public sealed partial class DeviceOperationTests
         await AssertRefusedAsync(Selection() with { Devices = [new("1", "A"), new("4", "C"), new("5", "C")] }, "at least one");
     }
 
-    private Task MarkLegacyCreateAsync() => host.UseDatabaseAsync(async db =>
+    private Task MarkLegacyCreateAsync(bool create = true) => host.UseDatabaseAsync(async db =>
     {
         var devices = await db.AutopilotDevices.Where(d => d.BatchId == Operation).ToArrayAsync(Token);
         foreach (var device in devices)
-            device.GraphImportId = (MoveState.Read(device.GraphImportId!) with { CreateTarget = true }).Encode();
+            device.GraphImportId = (MoveState.Read(device.GraphImportId!) with { CreateTarget = create, ExistingGroupsOnly = false }).Encode();
         return await db.SaveChangesAsync(Token);
     });
 

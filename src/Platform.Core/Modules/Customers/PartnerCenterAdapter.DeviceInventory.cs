@@ -60,16 +60,15 @@ public sealed partial class PartnerCenterAdapter
                 }
                 foreach (var item in page.EnumerateArray())
                 {
-                    if (ReadId(item, "id") is not { } id || !ids.Add(id)) throw IncompleteDeviceList();
+                    if (ReadId(item, "id") is not { } id || requireComplete && !ids.Add(id)) throw IncompleteDeviceList();
                     items.Add(parse(item) ?? throw IncompleteDeviceList());
                 }
 
                 // Validate any next link against this resource. Only use its opaque
                 // token, never its URL or arbitrary headers, for the next request.
                 var next = NextPage(path, root, response.ContinuationToken, IncompleteDeviceList);
-                if (length == 0 && (continuation != null || next != null)) throw IncompleteDeviceList();
                 continuation = next?.Token;
-                if (next != null && (continuation == null || !tokens.Add(continuation) || items.Count >= expected))
+                if (next != null && (continuation == null || !tokens.Add(continuation) || items.Count > expected))
                     throw IncompleteDeviceList();
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

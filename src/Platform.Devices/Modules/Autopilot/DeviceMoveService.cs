@@ -18,6 +18,12 @@ internal sealed record MoveState(int Row, string Provider, string DeviceId, stri
 {
     public string Step { get; set; } = "pending";
     public bool Restoring { get; set; }
+    // Older journals lack this marker and may already have removed the last device.
+    public bool ExistingGroupsOnly { get; init; }
+    // Null means an older checkpoint cannot rule out a prior create. False records
+    // a known failure before dispatch, true reserves the only permitted creation.
+    public bool? RecoveryCreate { get; set; }
+    public bool DeleteThrottled { get; set; }
     public string? Path { get; set; }
     public string? RegisteredId { get; set; }
     public DateTimeOffset? Next { get; set; }
@@ -38,7 +44,8 @@ internal sealed record MoveMember(string Group, PartnerCenterBatchDeviceResult D
 
 internal sealed record MoveInventory(HashSet<string> Groups, List<MoveMember> Members)
 {
-    internal static async Task<MoveInventory> LoadAsync(IPartnerCenterAdapter adapter, string provider, CancellationToken token)
+    internal static async Task<MoveInventory> LoadAsync(IPartnerCenterAdapter adapter, string provider, CancellationToken token,
+        ILookup<string, string>? removals = null)
     {
         var groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var members = new List<MoveMember>();
@@ -47,8 +54,15 @@ internal sealed record MoveInventory(HashSet<string> Groups, List<MoveMember> Me
         {
             if (!groups.Add(group.Id)) throw new PartnerCenterApiException("The Device Group list is ambiguous.", null);
             var devices = await adapter.GetBatchDevicesAsync(provider, group.Id, token, requireComplete: true);
-            if (group.DevicesCount.HasValue && group.DevicesCount != devices.Count)
-                throw new PartnerCenterApiException("The Device Group is incomplete.", null);
+            if (group.DevicesCount is int count && count != devices.Count)
+            {
+                // A source summary can lag the member list after our own deletes. Never
+                // discount an ID still present, a different group, or an unexplained gap.
+                var removed = removals?[group.Id].Count(id =>
+                    !devices.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))) ?? 0;
+                if (count - devices.Count != removed)
+                    throw new PartnerCenterApiException("The Device Group is incomplete.", null);
+            }
             foreach (var device in devices)
             {
                 if (!ids.Add(device.Id)) throw new PartnerCenterApiException("The device list is ambiguous.", null);
@@ -144,7 +158,8 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
             var row = ResolveDevice(device, history);
             var notProven = row.HardwareHash.Length == 0 && row.WindowsProductId == null;
             if (notProven) unproven.Add(device.Id);
-            var state = new MoveState(rows.Count + 1, provider, device.Id, member.Group, target!, request.CreateTarget, notProven);
+            var state = new MoveState(rows.Count + 1, provider, device.Id, member.Group, target!, request.CreateTarget, notProven)
+                { ExistingGroupsOnly = true };
             if (inventory.Possible(row, state).Length != 1)
                 throw Conflict("A selected device has more than one possible match. Check its registration in Partner Center.");
             row.Id = Guid.NewGuid();
@@ -164,6 +179,21 @@ public sealed class DeviceMoveService(PlatformDbContext db, IPartnerCenterAdapte
             b.StoragePath.StartsWith(DeviceOperations.MovePrefix) && b.Status == "importing", token))
             throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
                 "Another move is in progress. Check its results before starting a new move.");
+
+        // A separate removal may already have published its intent under the same lock.
+        // Match the one-hour in-flight window used when switching the integration app.
+        var removing = await db.AuditEvents.Where(r => r.CustomerId == customerId &&
+            r.Action == "autopilot.partner_center.devices.removed" && r.Result == "requested" &&
+            r.CreatedAt > DateTimeOffset.UtcNow.AddHours(-1) && !db.AuditEvents.Any(f =>
+                f.CustomerId == customerId && f.Action == r.Action && f.TargetId == r.TargetId &&
+                (f.Result == "success" || f.Result == "failure"))).Select(r => r.Detail).ToListAsync(token);
+        var groups = request.Devices.Select(d => d.SourceDeviceGroupId).Append(target!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var detail in removing)
+        {
+            using var removal = JsonDocument.Parse(detail!);
+            if (groups.Contains(removal.RootElement.GetProperty("deviceGroupId").GetString()!))
+                throw Conflict("A removal is using one of these device groups. Wait for it to finish, then refresh devices.");
+        }
 
         var path = $"{DeviceOperations.MovePrefix}{customerId}/{id}/registration.json";
         // Keep an immutable recovery copy. Verify it before making a job visible. After a

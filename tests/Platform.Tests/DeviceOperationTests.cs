@@ -47,11 +47,11 @@ public sealed partial class DeviceOperationTests(DatabaseFactory host) : IClassF
         SetUpHost(true);
     }
 
-    private void SetUpHost(bool enabled)
+    private void SetUpHost(bool enabled, IPartnerCenterAdapter? adapter = null)
     {
         factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.AddSingleton((IPartnerCenterAdapter)provider);
+            services.AddSingleton(adapter ?? (IPartnerCenterAdapter)provider);
             services.AddSingleton<IObjectStorageService>(storage);
             // The legacy batch detail service injects a Hangfire client even on GET.
             // Keep Hangfire storage out of this in-process worker test.
@@ -875,6 +875,7 @@ public class MoveProvider : DispatchProxy
     public List<(string Group, bool Create)> Registrations { get; } = [];
     public Func<string, PartnerCenterWriteResult?>? WriteAnswer;
     public Action? BeforePoll;
+    public Func<string, int?>? BatchCount;
 
     public void AddSourceDevice(string id, string group)
     {
@@ -954,7 +955,7 @@ public class MoveProvider : DispatchProxy
             throw new PartnerCenterApiException("Unreadable snapshot.", "raw-private");
         }
         return groups.Values.Concat(ExistingTarget ? ["B"] : Array.Empty<string>()).Distinct()
-            .Select(g => new PartnerCenterDeviceBatchResult { Id = g }).ToList();
+            .Select(g => new PartnerCenterDeviceBatchResult { Id = g, DevicesCount = BatchCount?.Invoke(g) }).ToList();
     }
 
     private PartnerCenterWriteResult? Attempt(string action)
@@ -988,6 +989,7 @@ public class MoveProvider : DispatchProxy
         RemoveFromInventory(id);
         FailAt("after-delete");
         if (Failure == "delete-timeout-applied" && id == "1") throw new TaskCanceledException();
+        if (Failure == "delete-throttle-applied") return new() { StatusCode = HttpStatusCode.TooManyRequests, RetryAfter = "245" };
         return new() { StatusCode = HttpStatusCode.NoContent };
     }
 
