@@ -228,13 +228,17 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         using var wrongCase = await isolated.AddPartnerAsync("partner.admin");
         using var devices = await isolated.AddPartnerAsync("Partner.DeviceOperator");
         var oid = Guid.NewGuid();
-        foreach (var format in new[] { "B", "N", "D", "upper", "mismatch" })
+        foreach (var format in new[] { "B", "N", "D", "P", "upper", "spaced", "mismatch" })
         {
             var mismatch = format == "mismatch";
             var tenant = Guid.NewGuid();
             var customer = (await isolated.AddCustomerAsync(configure: c =>
             {
-                c.TenantId = format == "upper" ? tenant.ToString().ToUpperInvariant() : tenant.ToString(mismatch ? "D" : format);
+                c.TenantId = format switch
+                {
+                    "upper" => tenant.ToString().ToUpperInvariant(), "spaced" => $"\t{tenant} \n",
+                    "mismatch" => tenant.ToString(), _ => tenant.ToString(format)
+                };
                 c.PortalSignInEnabled = true;
             })).Customer;
             var id = customer.Id;
@@ -261,8 +265,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             });
             var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
             var row = settings.GetProperty("customers").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == id);
-            Assert.Equal(1, row.GetProperty("approved").GetInt32());
-            Assert.Equal(1, row.GetProperty("pending").GetInt32());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("approved").GetInt32());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("pending").GetInt32());
             Assert.Equal(!mismatch, row.GetProperty("hasGuestAccounts").GetBoolean());
             Assert.Equal(!mismatch, row.GetProperty("hasCustomerAccounts").GetBoolean());
             Assert.Equal(mismatch ? 0 : 1, row.GetProperty("guests").GetInt32());

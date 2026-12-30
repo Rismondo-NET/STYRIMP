@@ -16,6 +16,8 @@ test("consent uses only a known tenant and configured app", () => {
   const tenant = "00000000-0000-0000-0000-000000000001"
   const app = "00000000-0000-0000-0000-000000000002"
   assert.equal(consentAddress(tenant, app), `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${app}`)
+  for (const old of [`{${tenant}}`, `(${tenant})`, tenant.replaceAll("-", ""), ` ${tenant} `]) assert.equal(consentAddress(old, app), consentAddress(tenant, app))
+  for (const bad of [`{${tenant}`, `(${tenant}}`, `${tenant}/x`, tenant.slice(1)]) assert.equal(consentAddress(bad, app), null)
   assert.equal(consentAddress(undefined, app), null)
   assert.equal(consentAddress(tenant, null), null)
   assert.equal(consentAddress("common", app), null)

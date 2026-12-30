@@ -1,7 +1,9 @@
 export function consentAddress(tenantId: string | undefined, clientId: string | null | undefined) {
   const guid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-  if (!tenantId || !clientId || !guid.test(tenantId) || !guid.test(clientId)) return null
-  return `https://login.microsoftonline.com/${tenantId}/adminconsent?client_id=${clientId}`
+  // Older customers can have the tenant ID without dashes or in brackets.
+  const tenant = tenantId?.trim().replace(/^\{(.*)\}$|^\((.*)\)$/, "$1$2").replace(/^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/i, "$1-$2-$3-$4-$5")
+  if (!tenant || !clientId || !guid.test(tenant) || !guid.test(clientId)) return null
+  return `https://login.microsoftonline.com/${tenant}/adminconsent?client_id=${clientId}`
 }
 
 export type CustomerAccessSummary = { id: string; name: string; oldestPendingAt: string | null; signInUnavailable?: boolean }

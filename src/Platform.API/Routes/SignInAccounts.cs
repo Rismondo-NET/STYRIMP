@@ -7,15 +7,15 @@ namespace Platform.API.Routes;
 
 internal static class SignInAccounts
 {
-    // Keep every decision in the switch's impact count, including links that need review.
+    // The switch shows this count and checks it again. A link to another tenant never signs in, so it does not count.
     internal static IQueryable<CustomerIdentity> Approved(PlatformDbContext db) =>
-        db.CustomerIdentities.Where(i => i.Status == IdentityState.Approved);
+        Identities(db).Where(i => i.Status == IdentityState.Approved);
 
     // Legacy IDs may be compact, dashed, braced or parenthesized. Never cast invalid text.
     private sealed record Tenant(Guid Id, Guid? Value);
     private static IQueryable<Tenant> Tenants(PlatformDbContext db) => db.Database.SqlQuery<Tenant>($"""
         SELECT id AS "Id", CASE WHEN pg_input_is_valid(value, 'uuid') THEN value::uuid END AS "Value"
-        FROM (SELECT id, regexp_replace(trim(tenant_id), '^\((.*)\)$', '\1') AS value FROM customers) c
+        FROM (SELECT id, regexp_replace(regexp_replace(tenant_id, '^\s+|\s+$', '', 'g'), '^\((.*)\)$', '\1') AS value FROM customers) c
         """);
 
     internal static IQueryable<CustomerIdentity> Identities(PlatformDbContext db) =>
@@ -29,7 +29,7 @@ internal static class SignInAccounts
         join c in Tenants(db) on u.CustomerId equals c.Id
         join home in db.Database.SqlQuery<Tenant>($"""
             SELECT id AS "Id", CASE WHEN pg_input_is_valid(value, 'uuid') THEN value::uuid END AS "Value"
-            FROM (SELECT id, regexp_replace(trim(home_tenant_id), '^\((.*)\)$', '\1') AS value FROM users) u
+            FROM (SELECT id, regexp_replace(regexp_replace(home_tenant_id, '^\s+|\s+$', '', 'g'), '^\((.*)\)$', '\1') AS value FROM users) u
             """) on u.Id equals home.Id
         where c.Value != null && c.Value != Guid.Empty && c.Value == home.Value
         select u;
