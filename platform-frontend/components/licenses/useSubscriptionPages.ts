@@ -9,6 +9,8 @@ import { lookupSubscriptions, type SubscriptionSender } from "./subscription-loo
 type Page = ServerPage<Item> & { current: number; returnWindow?: { syncNeeded: boolean; syncedAt?: string | null } }
 type Ownership = { items: OwnershipItem[]; total: number; hasAzurePlan: boolean }
 const defaultSort = { key: "default", descending: false }
+/** An answer about old data lists nothing as open, so rows read before it must not stay. */
+const staleWindows = (page: Page) => page.returnWindow?.syncNeeded === true
 
 function useRead<T>(key: string | null, read: (signal: AbortSignal) => Promise<T>) {
   const [attempt, setAttempt] = useState(0)
@@ -29,7 +31,7 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   draftIds: string[], synced?: string | null, send: SubscriptionSender = fetch) {
   const [sort, setSort] = useState(defaultSort)
   const query = new URLSearchParams({ ...view, sort: sort.key, direction: sort.descending ? "desc" : "asc" })
-  const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list })
+  const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list, invalidates: staleWindows })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()
   if (server.denied && current !== undefined) setCurrent(undefined)

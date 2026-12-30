@@ -56,7 +56,7 @@ public sealed partial class LicenseCommerceService
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var synced = window ? await dbContext.Customers.Where(c => c.Id == filter.CustomerId)
             .Select(c => c.LicensesLastSyncSuccessAt).SingleOrDefaultAsync(token) : null;
-        var check = window ? new ReturnWindowCheck(ReturnWindows.Fresh(synced, now), synced) : null;
+        var check = window ? new ReturnWindowCheck(ReturnWindows.Fresh(synced, now), synced, now) : null;
         var sort = window && filter.Sort == "default" ? "renewal" : filter.Sort;
         if (filter.Today != null || sort == "renewal")
         {
@@ -77,8 +77,8 @@ public sealed partial class LicenseCommerceService
                 }
                 else if (filter.Today is { } today && !dates.Matches(filter.Renewal, row.AutoRenew, row.Term, today)) continue;
                 dateIds.Add(row.Id);
-                // Windows are ordered by their deadline to the second, other lists by the day the term ends.
-                days.Add(window ? dates.CancellationAllowedUntilDate!.Value.UtcDateTime.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)
+                // Windows are ordered by their deadline to the tick, which the page mark must keep. Other lists by the day the term ends.
+                days.Add(window ? dates.CancellationAllowedUntilDate!.Value.UtcDateTime.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture)
                     : dates.TermEnd?.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
             }
         }

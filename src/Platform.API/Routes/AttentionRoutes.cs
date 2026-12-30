@@ -60,8 +60,9 @@ public static class AttentionRoutes
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
             var identities = await SignInAccounts.IdentitiesAsync(db, token);
-            // Staff only. Customers and device operators get no return windows.
-            var windows = !partner || !seesLicenses ? null
+            // Exact Partner.Admin only. Customers, device operators and other spellings of the role get no return windows.
+            // One statement reads the windows together with the sync they belong to.
+            var windows = !admin || !partner || !seesLicenses ? null
                 : await ReturnWindows.ReadStoredAsync(db, subscriptions.Select(s => s.Id), customerId, readAt, token);
             var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
                     (customerId == null || a.CustomerId == customerId) &&
@@ -151,7 +152,7 @@ public static class AttentionRoutes
                         },
                         // Only an active customer with automatic sync on has windows that the sync keeps current.
                         ReturnWindows = windows == null ? null : ReturnWindows.Summarize(row.Status == "active" && !licenses.SyncPaused && licenses.LicensesSyncEnabled,
-                            licenses.LicensesLastSyncSuccessAt, readAt, windows[row.Id]),
+                            windows.GetValueOrDefault(row.Id), readAt),
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
                         EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),

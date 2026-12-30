@@ -56,7 +56,7 @@ public static partial class LicenseRoutes
                 return Results.Ok(await service.LookupSubscriptionsAsync(customerId, azure, ids.Select(id => id!).ToArray(), token));
             }
 
-            return await SubscriptionPageAsync(customerId, admin, actor.IsPartnerUser, azure, query, service, token);
+            return await SubscriptionPageAsync(customerId, admin, actor.IsPartnerUser, actor.Roles.Contains("Partner.Admin", StringComparer.Ordinal), azure, query, service, token);
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
@@ -64,7 +64,7 @@ public static partial class LicenseRoutes
         }
     }
 
-    private static async Task<IResult> SubscriptionPageAsync(Guid customerId, bool admin, bool partner, bool azure,
+    private static async Task<IResult> SubscriptionPageAsync(Guid customerId, bool admin, bool partner, bool exactAdmin, bool azure,
         IQueryCollection query, ILicenseCommerceService service, CancellationToken token)
     {
         const string list = "subscriptions";
@@ -82,6 +82,9 @@ public static partial class LicenseRoutes
             || direction is not ("asc" or "desc"))
             return Results.BadRequest(new { message = "Check the subscription filters and order and use a search of up to 256 characters." });
 
+        // The role has to be spelled exactly, as for the other alerts that only administrators receive.
+        if (renewal == ReturnWindows.Filter && !exactAdmin)
+            return Results.Json(new { message = "You do not have access to return windows." }, statusCode: 403);
         var filter = new SubscriptionFilter(customerId, admin, partner, azure, status, query["search"].ToString().Trim(),
             renewal, sort, direction == "desc", renewal == "" ? null : SubscriptionDates.LocalDate(DateTimeOffset.UtcNow));
         SubscriptionPosition? after = null;
@@ -91,7 +94,7 @@ public static partial class LicenseRoutes
         var nextCursor = PageCursor.Write(list, filter, page.Next);
         // The window filter also says whether the stored dates were fresh enough to be read as open windows.
         return page.ReturnWindow is { } check
-            ? Results.Ok(new { page.Items, page.Current, total = page.Counts[status], page.Counts, nextCursor, returnWindow = new { syncNeeded = !check.Fresh, syncedAt = check.SyncedAt } })
+            ? Results.Ok(new { page.Items, page.Current, total = page.Counts[status], page.Counts, nextCursor, returnWindow = new { syncNeeded = !check.Fresh, syncedAt = check.SyncedAt, readAt = check.ReadAt } })
             : Results.Ok(new { page.Items, page.Current, total = page.Counts[status], page.Counts, nextCursor });
     }
 }

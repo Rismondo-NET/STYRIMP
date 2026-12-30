@@ -28,9 +28,11 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
       waiting: !calm && i === 2 ? 2 : 0, toOrder: 0, suspended: 0, renewingKeys: !calm && !i ? ["example:2026-05-01"] : [],
       // Windows that close within 48 hours: two customers with a recent sync, one whose sync is too old to tell.
       ...(state === "windows" && { returnWindows: [
-        { syncNeeded: false, count: 2, closing: [{ id: "pc-window-standard", until: "2026-04-20T23:00:00Z" }, { id: "pc-window-exchange", until: "2026-04-21T12:00:00Z" }] },
-        { syncNeeded: false, count: 1, closing: [{ id: "pc-window-teams", until: "2026-04-21T08:30:00Z" }] },
-        { syncNeeded: true, count: 1, closing: [] }][i] }),
+        { syncNeeded: false, count: 2, syncedAt: readAt, closing: [{ id: "pc-window-standard", until: "2026-04-20T23:00:00Z", name: "Microsoft 365 Business Standard" }, { id: "pc-window-exchange", until: "2026-04-21T12:00:00Z", name: "Exchange Online (Plan 1)" }] },
+        { syncNeeded: false, count: 1, syncedAt: readAt, closing: [{ id: "pc-window-teams", until: "2026-04-21T08:30:00Z", name: "Teams Premium" }] },
+        { syncNeeded: true, count: 1, syncedAt: "2026-04-17T10:00:00Z", closing: [] }][i] }),
+      // One window that closes a few seconds after the page was read, to see an alert end by itself.
+      ...(state === "windows-closing" && i === 0 && { returnWindows: { syncNeeded: false, count: 1, syncedAt: readAt, closing: [{ id: "pc-window-standard", until: "2026-04-20T18:15:04Z", name: "Microsoft 365 Business Standard" }] } }),
       ...(state === "windows" && i === 2 && { licensesLastSyncSuccessAt: "2026-04-17T10:00:00Z" }),
       ...(state === "renewals" && i < 2 && { renewals: i ? { dueSoon: 2, due: 0, needsReview: 0, newestAt: readAt, nextDate: "2026-05-08" }
         : { dueSoon: 1, due: 1, needsReview: 1, newestAt: readAt, nextDate: "2026-05-01" } }) },

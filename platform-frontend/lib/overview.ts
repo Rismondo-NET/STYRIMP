@@ -1,5 +1,5 @@
 import { matchesRenewal, termKey } from "./subscription-dates.ts"
-import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync } from "./overview-attention.ts"
+import { buildAttention, overviewDate, staleSync, recoveryAttention, updateAttention, type AttentionItem, type LicenseSync, type ReturnWindows } from "./overview-attention.ts"
 import { findCatalogOfferByAction, isAzurePlanSubscription } from "../components/licenses/catalog.ts"
 import type { OverviewDevices } from "../types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
@@ -38,6 +38,8 @@ export type OverviewInput = {
   updateVersion?: string | null
   customerStatus?: string | null
   licenseSync?: LicenseSync | null
+  /** Return windows of this customer. Only partner administrators receive them, from the scoped alert summary. */
+  returnWindows?: ReturnWindows | null
   readAt?: string
   devices: Result<OverviewDevices>
   subscriptions: Result<LicenseSubscriptionSummaryItem[]>
@@ -222,7 +224,7 @@ export function buildOverview(input: OverviewInput): Overview {
     licenses: licensesEnabled ? {
       ...sync, hasSubscriptions: Boolean(all?.length),
       suspended: all && !input.subscriptions.error ? suspended.length : null,
-      endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"),
+      endingKeys: dueKeys("ending"), renewingKeys: dueKeys("renewing"), returnWindows: input.returnWindows,
       suspendedIds: suspended.map((item) => item.partnerCenterSubscriptionId),
       names: suspended.slice(0, 2).map((item) => item.friendlyName || item.skuPartNumber || "unnamed"),
       ...requestCounts,

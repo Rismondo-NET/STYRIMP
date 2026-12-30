@@ -201,6 +201,42 @@ export const windowSubscriptions: LicenseSubscriptionSummaryItem[] = [
   renewalRequest: { possible: false, date: null, reason: null },
 }))
 
+/** The return windows that the alert summary of one customer reports in the preview, read at the preview time. */
+export function previewReturnWindows(state?: string | null) {
+  if (state === "windows") return { syncNeeded: false, count: 2, syncedAt: "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z",
+    closing: [{ id: "pc-window-standard", until: iso(5), name: "Microsoft 365 Business Standard" }, { id: "pc-window-exchange", until: iso(30), name: "Exchange Online (Plan 1)" }] }
+  if (state === "windows-stale") return { syncNeeded: true, count: 2, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z", closing: [] }
+  return null
+}
+
+/**
+ * Answers of the subscription list for the window filter, with a phase that the browser check changes:
+ * "fresh" lists the open windows, "failed" answers 503 and "stale" says that the sync is too old to tell.
+ */
+export function windowPagesPreview() {
+  let phase = "fresh"
+  let listening = false
+  return async (path: string, init?: RequestInit) => {
+    // Only the browser calls this, so the listener is added on the first read and never while the page renders on the server.
+    if (!listening) {
+      listening = true
+      window.addEventListener("preview-window-phase", event => { phase = (event as CustomEvent<string>).detail })
+    }
+    await Promise.resolve()
+    init?.signal?.throwIfAborted()
+    performance.mark(`${path}#${phase}`)
+    const { pathname } = new URL(path, location.origin)
+    if (pathname.endsWith("/lookup")) return Response.json([])
+    if (phase === "failed") return new Response(null, { status: 503 })
+    const now = Date.UTC(2026, 3, 20, 18)
+    const open = phase === "stale" ? [] : windowSubscriptions.filter(item => item.status === "active" && Date.parse(item.cancellationAllowedUntilDate ?? "") > now)
+      .sort((a, b) => Date.parse(a.cancellationAllowedUntilDate!) - Date.parse(b.cancellationAllowedUntilDate!))
+    return Response.json({ items: open, total: open.length, current: windowSubscriptions.length, counts: { all: open.length, active: open.length, suspended: 0, deleted: 0 }, nextCursor: null,
+      returnWindow: phase === "stale" ? { syncNeeded: true, syncedAt: "2026-04-17T10:00:00Z", readAt: "2026-04-20T18:00:00Z" }
+        : { syncNeeded: false, syncedAt: "2026-04-20T17:23:00Z", readAt: "2026-04-20T18:00:00Z" } })
+  }
+}
+
 export const inventorySubscriptions = Array.from({ length: 125 }, (_, index) => ({
   ...previewSubscriptions[0],
   id: `inventory-${index}`,

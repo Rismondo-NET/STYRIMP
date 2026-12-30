@@ -25,7 +25,12 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         var customer = await host.AddCustomerAsync(configure: configure);
         await host.UseDatabaseAsync(db =>
         {
-            db.LicenseSubscriptions.AddRange(subscriptions.Select(s => s(customer.Customer.Id)));
+            // A sync stores the same time on the customer and on every subscription it saw.
+            db.LicenseSubscriptions.AddRange(subscriptions.Select(s => s(customer.Customer.Id)).Select(row =>
+            {
+                if (row.LastSeenAt == Start) row.LastSeenAt = customer.Customer.LicensesLastSyncSuccessAt ?? Start;
+                return row;
+            }));
             return db.SaveChangesAsync(Token);
         });
         return customer.Customer.Id;
@@ -64,6 +69,12 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         var noModule = await AddAsync(c => { c.LicensesLastSyncSuccessAt = Start; c.AllowedModules = ["autopilot"]; }, c => Row(c, "soon", In(TimeSpan.FromHours(5))));
         var suspended = await AddAsync(c => { c.LicensesLastSyncSuccessAt = Start; c.Status = "suspended"; }, c => Row(c, "soon", In(TimeSpan.FromHours(5))));
         var nothing = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start, c => Row(c, "far", In(TimeSpan.FromDays(5))), c => Row(c, "closed", In(TimeSpan.FromMinutes(-1))));
+        var behind = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1), c =>
+        {
+            var row = Row(c, "older", In(TimeSpan.FromHours(5)));
+            row.LastSeenAt = Start.AddHours(-9);
+            return row;
+        });
         var admin = await host.AddPartnerAsync();
         var attention = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/attention", Token);
 
@@ -72,6 +83,8 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.Equal(3, windows.GetProperty("count").GetInt32());
         var closing = windows.GetProperty("closing").EnumerateArray().ToArray();
         Assert.Equal(["soon", "plan", "later"], closing.Select(w => w.GetProperty("id").GetString()));
+        Assert.Equal(["soon", "plan", "later"], closing.Select(w => w.GetProperty("name").GetString()));
+        Assert.Equal(Start.AddHours(-1).ToUnixTimeMilliseconds(), windows.GetProperty("syncedAt").GetDateTimeOffset().ToUnixTimeMilliseconds());
         Assert.All(closing, w => Assert.True(w.GetProperty("until").GetDateTimeOffset() > Start));
         Assert.True(closing[0].GetProperty("until").GetDateTimeOffset() < closing[1].GetProperty("until").GetDateTimeOffset());
 
@@ -80,9 +93,10 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.True(stale.GetProperty("syncNeeded").GetBoolean());
         Assert.Equal(1, stale.GetProperty("count").GetInt32());
         Assert.Empty(stale.GetProperty("closing").EnumerateArray());
-        Assert.True(License(attention, never).GetProperty("returnWindows").GetProperty("syncNeeded").GetBoolean());
+        Assert.DoesNotContain("until", stale.GetRawText());
 
-        foreach (var silent in new[] { off, noModule, suspended, nothing })
+        // Rows that the customer's last sync did not store are older data, whatever the sync time says.
+        foreach (var silent in new[] { never, off, noModule, suspended, nothing, behind })
             Assert.Equal(JsonValueKind.Null, License(attention, silent).GetProperty("returnWindows").ValueKind);
 
         // Neither the private payload nor a seat number reaches the answer.
@@ -163,5 +177,47 @@ public sealed class ReturnWindowDatabaseTests(DatabaseFactory host) : IClassFixt
         Assert.Equal(["far", "later", "plan", "soon"], Ids(await admin.GetStringAsync($"/api/v1/admin/licenses/export?customerId={id}&renewal=window", Token)));
         Assert.Empty(Ids(await admin.GetStringAsync($"/api/v1/admin/licenses/export?customerId={old}&renewal=window", Token)));
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync("/api/v1/admin/licenses/export?renewal=windows", Token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_the_exact_administrator_role_reads_windows_in_the_alerts_the_filter_and_the_export()
+    {
+        var id = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1), c => Row(c, "soon", In(TimeSpan.FromHours(5))));
+        var exact = await host.AddPartnerAsync("Partner.Admin");
+        Assert.NotEqual(JsonValueKind.Null, License(await exact.GetFromJsonAsync<JsonElement>("/api/v1/admin/attention", Token), id).GetProperty("returnWindows").ValueKind);
+        // Other spellings pass the older checks, but are not the administrator role.
+        foreach (var role in new[] { "partner.admin", "PARTNER.ADMIN" })
+        {
+            var spelled = await host.AddPartnerAsync(role);
+            var attention = await spelled.GetFromJsonAsync<JsonElement>("/api/v1/admin/attention", Token);
+            Assert.DoesNotContain("closing", attention.GetRawText());
+            Assert.DoesNotContain("returnWindows\":{", attention.GetRawText());
+            Assert.Equal(HttpStatusCode.Forbidden, (await spelled.GetAsync($"/api/v1/admin/customers/{id}/licenses/subscriptions/page?renewal=window", Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await spelled.GetAsync($"/api/v1/admin/licenses/export?customerId={id}&renewal=window", Token)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_page_mark_keeps_deadlines_that_differ_by_less_than_a_second()
+    {
+        // 130 deadlines within 0.2 seconds: a mark that cut the time to whole seconds would repeat or skip rows.
+        var first = Start.AddHours(6).AddTicks(-(Start.AddHours(6).Ticks % TimeSpan.TicksPerSecond));
+        var id = await AddAsync(c => c.LicensesLastSyncSuccessAt = Start.AddHours(-1),
+            Enumerable.Range(0, 130).Select(n => (Func<Guid, LicenseSubscription>)(c => Row(c, $"w{n:000}", first.AddTicks(n * 12_345).UtcDateTime.ToString("O")))).ToArray());
+        var admin = await host.AddPartnerAsync();
+        var path = $"/api/v1/admin/customers/{id}/licenses/subscriptions/page?renewal=window";
+        foreach (var direction in new[] { "asc", "desc" })
+        {
+            var seen = new List<string>();
+            string? cursor = null;
+            do
+            {
+                var page = await admin.GetFromJsonAsync<JsonElement>(path + "&direction=" + direction + (cursor == null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)), Token);
+                seen.AddRange(page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("partnerCenterSubscriptionId").GetString()!));
+                cursor = page.GetProperty("nextCursor").GetString();
+            } while (cursor != null);
+            var expected = Enumerable.Range(0, 130).Select(n => $"w{n:000}");
+            Assert.Equal(direction == "asc" ? expected : expected.Reverse(), seen);
+        }
     }
 }

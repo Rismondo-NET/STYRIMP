@@ -12,12 +12,14 @@ type Options = {
   first?: string
   /** Read again every minute and when the window gets the focus. Off for lists that would ask another service. */
   live?: boolean
+  /** An answer that makes every earlier row invalid. The rows read so far are dropped and the answer stands alone. */
+  invalidates?: (page: never) => boolean
 }
 type Sender = (input: string, init?: RequestInit) => Promise<Response>
 
 /** Reads a list page by page. Search, filters and order are part of the query and always apply to all rows on the server. */
 export function useServerPages<T extends { id: string }, P extends ServerPage<T>>(path: string, query: string, send: Sender = fetch,
-  { enabled = true, first = "", live = true }: Options = {}) {
+  { enabled = true, first = "", live = true, invalidates }: Options = {}) {
   const key = path + "?" + query
   const [result, setResult] = useState<{ key: string; page: P }>()
   const [failure, setFailure] = useState<{ key: string; append: boolean; message?: string }>()
@@ -67,12 +69,16 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
         }
         data = await response.json()
         if (controller.signal.aborted) return
-        if (!cursor) start = data
+        if (!cursor || invalidates?.(data as never)) {
+          start = data
+          if (cursor) rows.clear()
+        }
         for (const row of data.items) rows.set(row.id, row)
         cursor = data.nextCursor
         if (!cursor || rows.size >= wanted) break
       }
-      const page = { ...start!, total: data.total, counts: data.counts, nextCursor: data.nextCursor, items: Array.from(rows.values()) }
+      // The newest answer decides every field except the rows, which add up.
+      const page = { ...start!, ...data, items: Array.from(rows.values()) }
       current.current = page
       setDenied(false)
       setResult({ key, page })
@@ -84,7 +90,7 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
         setLoading(false)
       }
     }
-  }, [path, query, key, first, send])
+  }, [path, query, key, first, send, invalidates])
 
   // A change may finish after the user has already changed the search.
   const latest = useRef(read)

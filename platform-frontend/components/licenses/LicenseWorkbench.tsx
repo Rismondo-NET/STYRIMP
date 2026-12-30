@@ -13,7 +13,7 @@ import { EmptyCard } from "./EmptyCard"
 import { SeatComparison, type PreviewComparison } from "./SeatComparison"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
-import { changeNotice, freshSync, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, type ViewFilter } from "@/lib/subscription-dates"
+import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, returnWindowRows, type ViewFilter } from "@/lib/subscription-dates"
 import { formatDateTime } from "@/lib/datetime"
 import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
 import { offerTotals, validQuantity } from "@/lib/billing"
@@ -475,17 +475,24 @@ export default function LicenseWorkbench({
   }, [subscriptionSearch, subscriptions, renewal, now, lastSyncAt])
   const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
 
-  const rows = base ? page?.items ?? noSubscriptions : filteredSubscriptions
+  const listed = base ? page?.items ?? noSubscriptions : filteredSubscriptions
+  // Return windows hold only until their deadline and for 48 hours after the sync they were read from. This also applies to an
+  // answer that stays on screen because the next read failed, so no row stays open past either time.
+  const windowSynced = base ? page?.returnWindow?.syncedAt : lastSyncAt
+  const windowView = useMemo(() => renewal === "window" && (!base || page) ? returnWindowRows(listed, now, windowSynced, page?.returnWindow?.syncNeeded === true) : null,
+    [renewal, base, page, listed, now, windowSynced])
+  const rows = windowView ? windowView.rows : listed
   useEffect(() => {
     if (preview) return
-    // Refresh at the next cancellation deadline, and at least once a minute for the calendar filter.
+    // Refresh at the next cancellation deadline and at the end of the 48 hours of a sync, and at least once a minute for the calendar filter.
+    const limit = renewal === "window" ? Date.parse(windowSynced ?? "") + 48 * 3_600_000 + 1 : NaN
     const next = [...rows, ...checked].reduce((at, item) => {
       const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
       return deadline > now ? Math.min(at, deadline) : at
-    }, now + 60_000)
+    }, limit > now ? Math.min(limit, now + 60_000) : now + 60_000)
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
     return () => window.clearTimeout(timer)
-  }, [rows, checked, now, preview])
+  }, [rows, checked, now, preview, renewal, windowSynced])
 
   function setTab(nextTab: TabKey) {
     const next = new URLSearchParams(searchParams.toString())
@@ -656,10 +663,10 @@ export default function LicenseWorkbench({
     const hasSubscriptions = base ? page?.counts.all : subscriptions.length
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : hasSubscriptions ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : hasSubscriptions ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
     // Old data cannot say whether a window is open. The list is empty then, and says why.
-    const windowSync = renewal === "window" && (base ? page?.returnWindow?.syncNeeded : !freshSync(lastSyncAt, now))
-    const stale = windowSync ? <EmptyCard title="Sync needed to check the window">{lastSyncAt ? `Licenses were last synced on ${formatDateTime(lastSyncAt)}.` : "Licenses have never been synced."} Sync now, then open this filter again.</EmptyCard> : null
+    const windowSync = windowView?.syncNeeded
+    const stale = windowSync ? <EmptyCard title="Sync needed to check the window">{windowSynced ? `Licenses were last synced on ${formatDateTime(windowSynced)}.` : "Licenses have never been synced."}</EmptyCard> : null
     return <>
-      {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Renewal (Vienna). Prepare a change for a subscription to see how many seats can be returned.</p>}
+      {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Renewal, in Vienna time. Prepare a change for a subscription to see how many seats can be returned.</p>}
       <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
         status={subscriptionFilter} renewal={renewal} returnWindows={audience === "admin"} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
         canRequest={effectiveCanManageActions} empty={stale ?? empty} action={subscriptionAction} requestLabel={requestLabel} />

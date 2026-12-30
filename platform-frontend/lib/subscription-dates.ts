@@ -15,10 +15,23 @@ export type RenewalFilter = keyof typeof renewalFilters
 export const returnWindowFilter = { window: "Return window open" }
 export type ViewFilter = RenewalFilter | keyof typeof returnWindowFilter
 
-/** The same rule as for renewals: a complete successful sync within the last 48 hours. */
+/**
+ * A complete successful sync within the last 48 hours, as for renewals. The server also refuses a sync from the future.
+ * The browser cannot tell a small difference of clocks from that, so it only checks the age.
+ */
 export function freshSync(synced: string | null | undefined, now: number) {
   const at = Date.parse(synced ?? "")
-  return Number.isFinite(at) && at <= now && at >= now - 48 * 3_600_000
+  return Number.isFinite(at) && now - at <= 48 * 3_600_000
+}
+
+/**
+ * The rows of the window filter as they hold at `now`. A deadline that has passed drops its row, and once the sync is older than
+ * 48 hours, or the answer said so, no row counts as open: this also holds for an answer that stays on screen because the
+ * refresh failed. `syncNeeded` says why the list is empty.
+ */
+export function returnWindowRows<T extends Subscription>(rows: T[], now: number, synced: string | null | undefined, syncNeeded = false) {
+  const stale = syncNeeded || !freshSync(synced, now)
+  return { syncNeeded: stale, rows: stale ? [] : rows.filter(item => matchesReturnWindow(item, now, synced)) }
 }
 
 /** Used where the list is filtered in the browser. Old data never counts as an open window. */

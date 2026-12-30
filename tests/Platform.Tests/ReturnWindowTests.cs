@@ -5,6 +5,7 @@ namespace Platform.Tests;
 public sealed class ReturnWindowTests
 {
     private static DateTimeOffset At(string instant) => DateTimeOffset.Parse(instant, System.Globalization.CultureInfo.InvariantCulture);
+    private static ReturnWindowCandidate Unread(string id) => new(id, null);
     private static ReturnWindowCandidate Window(string id, DateTimeOffset until) => new(id, until);
 
     [Theory]
@@ -70,41 +71,46 @@ public sealed class ReturnWindowTests
     [InlineData(null, false)]
     public void Only_active_subscriptions_count(string? status, bool counts) => Assert.Equal(counts, ReturnWindows.Counts(status));
 
+    private static StoredReturnWindows Stored(DateTimeOffset sync, params ReturnWindowCandidate[] rows) => new(sync, rows);
+
     [Fact]
     public void Windows_are_listed_by_deadline_and_only_up_to_48_hours()
     {
         var now = At("2027-01-02T12:00:00Z");
-        var summary = ReturnWindows.Summarize(true, now.AddHours(-1), now, [
+        var summary = ReturnWindows.Summarize(true, Stored(now.AddHours(-1),
             Window("later", now.AddHours(30)), Window("soon", now.AddHours(2)), Window("edge", now.AddHours(48)),
             Window("far", now.AddHours(48).AddSeconds(1)), Window("closed", now), Window("past", now.AddHours(-3)),
-            Window("tie-b", now.AddHours(30)), Window("tie-a", now.AddHours(30))]);
+            Window("tie-b", now.AddHours(30)), Window("tie-a", now.AddHours(30)), Unread("unread")), now);
         Assert.NotNull(summary);
         Assert.False(summary.SyncNeeded);
         Assert.Equal(["soon", "later", "tie-a", "tie-b", "edge"], summary.Closing.Select(w => w.Id));
         Assert.Equal(5, summary.Count);
+        Assert.Equal(now.AddHours(-1), summary.SyncedAt);
     }
 
     [Fact]
-    public void Old_data_never_shows_an_open_window()
+    public void Old_data_never_shows_an_open_window_and_carries_no_date()
     {
         var now = At("2027-01-02T12:00:00Z");
-        var summary = ReturnWindows.Summarize(true, now.AddHours(-49), now, [Window("a", now.AddHours(2)), Window("b", now.AddHours(5))]);
+        var summary = ReturnWindows.Summarize(true, Stored(now.AddHours(-49), Unread("a"), Unread("b")), now);
         Assert.NotNull(summary);
         Assert.True(summary.SyncNeeded);
         Assert.Equal(2, summary.Count);
         Assert.Empty(summary.Closing);
-        Assert.True(ReturnWindows.Summarize(true, null, now, [Window("a", now.AddHours(2))])!.SyncNeeded);
+        Assert.Equal(now.AddHours(-49), summary.SyncedAt);
+        // A sync from the future is not a sync.
+        Assert.True(ReturnWindows.Summarize(true, Stored(now.AddMinutes(1), Unread("a")), now)!.SyncNeeded);
     }
 
     [Fact]
     public void Nothing_is_said_when_nothing_closes_soon_or_the_customer_is_not_checked()
     {
         var now = At("2027-01-02T12:00:00Z");
-        Assert.Null(ReturnWindows.Summarize(true, now, now, []));
-        Assert.Null(ReturnWindows.Summarize(true, now, now, [Window("far", now.AddDays(5)), Window("past", now.AddHours(-1))]));
-        Assert.Null(ReturnWindows.Summarize(false, now, now, [Window("soon", now.AddHours(2))]));
-        // Old data about windows that are already over is not worth a sync.
-        Assert.Null(ReturnWindows.Summarize(true, now.AddDays(-9), now, [Window("past", now.AddHours(-1))]));
+        Assert.Null(ReturnWindows.Summarize(true, null, now));
+        Assert.Null(ReturnWindows.Summarize(true, Stored(now), now));
+        Assert.Null(ReturnWindows.Summarize(true, Stored(now, Window("far", now.AddDays(5)), Window("past", now.AddHours(-1))), now));
+        Assert.Null(ReturnWindows.Summarize(false, Stored(now, Window("soon", now.AddHours(2))), now));
+        Assert.Null(ReturnWindows.Summarize(false, Stored(now.AddDays(-3), Unread("soon")), now));
     }
 
     [Theory]
