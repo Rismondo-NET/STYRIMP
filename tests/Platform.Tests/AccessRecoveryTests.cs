@@ -152,11 +152,11 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             return await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
                 "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true);
         });
-        Assert.True(await Run("pause"));
-        Assert.True(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
-        // Simulate restoring a paused database from before the current record.
-        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token));
         var copy = await File.ReadAllBytesAsync(FileName, Token);
+        Assert.True(await Run("pause"));
+        // Simulate restoring a paused database from before the current record, made by a version that kept the grant.
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
+        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token));
         Assert.Contains("MayRequestChanges", System.Text.Encoding.UTF8.GetString(copy));
         // A staff edit brings both counters level again.
         if (staffFirst) await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
@@ -179,7 +179,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Reconciliation_intersects_grants_and_treats_an_absent_flag_as_denial()
+    public async Task Every_pause_removes_the_grant_and_neither_the_record_nor_staff_can_return_it_before_opening()
     {
         var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
@@ -192,18 +192,25 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
             return true;
         });
         var copy = await File.ReadAllBytesAsync(FileName, Token);
-        Assert.True(await Run("pause"));
-        Assert.True(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
-        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), Token));
-        Assert.True(await Run("use-record", copy: new MemoryStream(copy)));
-        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
-        Assert.True(await Run("open"));
-        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.CustomerId == c.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, true), Token));
+        Task<bool> Granted() => host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token));
+        Task<bool> Grant() => host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).FirstAsync(Token);
+            var person = await db.CustomerIdentities.AsNoTracking().SingleAsync(i => i.CustomerId == c.Id, Token);
+            return await new CustomerIdentityService(db, new AuditService(db), db.Access).ChangeAsync(c.Id, person.Id, actor, IdentityState.Approved,
+                IdentityChange.ChangeRole, "Customer.Viewer", token: Token,
+                expectedRevision: CustomerIdentityService.DecisionRevision(person.DecidedAt, person.MayRequestChanges), mayRequestChanges: true);
+        });
         Assert.True(await Run("pause"));
         await AssertClearedGrantAudit();
-        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        Assert.False(await Granted());
+        Assert.False(await Grant());
+        Assert.True(await Run("use-record", copy: new MemoryStream(copy)));
+        Assert.False(await Granted());
+        Assert.True(await Run("open"));
+        Assert.False(await Granted());
+        Assert.True(await Grant());
+        Assert.True(await Granted());
     }
 
     [Theory]

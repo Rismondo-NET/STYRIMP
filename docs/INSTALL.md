@@ -661,6 +661,7 @@ to reinstate a guest if appropriate. Versions with guest suspension can read rec
 customer access when they encounter a record with guest suspensions. A database downgrade is blocked
 while a guest suspension remains.
 
+Every pause removes **May request changes** from everybody. Give it again after opening access.
 An older version cannot read an access record containing a **May request changes** grant
 and pauses customer access. Before going back, remove every such grant, including grants
 on suspended identities, and close every pending or approved change request. The database

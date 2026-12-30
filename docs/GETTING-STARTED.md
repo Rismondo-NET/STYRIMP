@@ -267,7 +267,8 @@ or withdrawing the request, or add a note describing the schedule when completin
 
 A partner administrator can enable **Change requests** for one customer and explicitly grant
 **May request changes** to a person with an approved customer sign-in and a customer role.
-Both switches start off. Guest sign-in cannot use this permission. Anyone with access can read
+Both switches start off. Guest sign-in cannot use this permission. If customer access is
+paused, for example after a restore, everybody loses the permission. Give it again after opening access. Anyone with access can read
 all requests for that customer. Requests are under **Change requests** in the customer portal and the partner console.
 
 Enter the address and the requested change. Never include a password or other secret in a name,

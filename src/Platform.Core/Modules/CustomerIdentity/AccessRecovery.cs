@@ -143,10 +143,6 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var applied = false;
             var changeGrantsCleared = 0;
             var detected = result == RestoreResult.Hold && state.HeldAt == null;
-            // A staff edit can detect the mismatch and set the hold first. Read it before a manual pause replaces the reason.
-            var unresolved = state.HeldAt != null && !state.RecordApplied && state.Reason == Mismatch;
-            // A record newer than the database shows a restored backup, also when that backup was already paused.
-            var restored = file.Record?.Counter > state.Counter || supplied?.Counter > state.Counter;
             var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
             if (pause)
@@ -170,11 +166,10 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             {
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
-                // A manual reopening without trustworthy evidence must never revive an extra grant.
-                if (staged || detected || unresolved || restored || !CanApply(file.Record, state.Installation,
-                        file.Record?.Customers.Length == 0 && await db.Customers.AnyAsync(token)))
-                    changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
-                        .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
+                // No extra grant survives a pause, whatever its reason. The record cannot prove who still has it,
+                // and staff cannot grant it before access opens.
+                changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
                 // The backup came from before counting began and took the ID of this new, still empty server.
@@ -190,7 +185,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                         // An empty server's first record cannot account for people in an older backup.
                         if (!CanApply(source, state.Installation, source.Customers.Length == 0 && await db.Customers.AnyAsync(token))) continue;
                         applied = true;
-                        changeGrantsCleared += await Reconcile.Apply(db, state, source, token);
+                        await Reconcile.Apply(db, state, source, token);
                         state.RecordApplied = true;
                         if (source.Counter > state.Counter) state.NewGuests = false;
                         state.Counter = Math.Max(state.Counter, source.Counter);

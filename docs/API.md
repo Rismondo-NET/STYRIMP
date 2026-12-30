@@ -270,8 +270,8 @@ unique index guards retries. A partial unique index on the customer and computed
 pending and approved requests. The grant is a default-false flag on `customer_identities`.
 Recovery reviews include the flag. The access record omits false, so old records still verify.
 An older server rejects a record containing a true grant as unreadable and pauses customer access.
-A staged restore or detected mismatch clears grants for explicit review. Reconciliation never adds
-a grant from the record alone. The recovery audit detail includes `changeGrantsCleared`,
+Every pause of customer access clears all grants, whatever its reason: a restore, a mismatch or an
+administrator. Staff can give them again after access opens. The record never returns a grant. The recovery audit detail includes `changeGrantsCleared`,
 the number of grants removed during that run. A database trigger clears the grant outside
 approved and suspended states, including when an older server revokes access.
 Remove all grants and close open requests before downgrading.
