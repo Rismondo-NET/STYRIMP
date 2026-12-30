@@ -22,7 +22,7 @@ async function previewOrigin() {
   throw new Error("No free preview port")
 }
 
-async function connect(url) {
+async function connect(url, onEvent) {
   const socket = new WebSocket(url)
   await once(socket, "open")
   let id = 0
@@ -33,6 +33,7 @@ async function connect(url) {
   }
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data)
+    if (message.method) onEvent?.(message.method)
     if (!requests.has(message.id)) return
     const { resolve, reject } = requests.get(message.id)
     requests.delete(message.id)
@@ -45,10 +46,10 @@ async function connect(url) {
   })
 }
 
-async function newTab(browser, http, origin) {
+async function newTab(browser, http, origin, onEvent) {
   const { targetId } = await browser("Target.createTarget", { url: "about:blank" })
   const tabs = await (await fetch(http + "/json/list")).json()
-  const send = await connect(tabs.find(tab => tab.id === targetId).webSocketDebuggerUrl)
+  const send = await connect(tabs.find(tab => tab.id === targetId).webSocketDebuggerUrl, onEvent)
   async function evaluate(expression) {
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -118,7 +119,7 @@ export async function withPreview(run) {
       }
       await delay(50)
     }
-    await run(() => newTab(browser, http, origin))
+    await run(onEvent => newTab(browser, http, origin, onEvent))
   } finally {
     await Promise.all([stop(chrome), stop(server)])
     rmSync(profile, { recursive: true, force: true, maxRetries: 3 })

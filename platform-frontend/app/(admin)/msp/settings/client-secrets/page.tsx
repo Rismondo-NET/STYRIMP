@@ -22,6 +22,10 @@ export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
     fetchInternalJson<GeneralStatus>(generalPath).catch(() => null),
   ])
 
+  const missingHosts = []
+  if (!general?.values?.externalHostname) missingHosts.push("external")
+  if (!general?.values?.customerHostname) missingHosts.push("customer")
+
   return (
     <PortalShell
       variant="admin"
@@ -31,7 +35,7 @@ export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
       {...shell}
     >
       <SettingsNav active="clientSecrets" />
-      <ClientSecretsPage initialStatus={status} signedInAt={session.user.signedInAt} staffRedirects={customerRedirects(general, true)} portalRedirects={customerRedirects(general)} />
+      <ClientSecretsPage missingHosts={missingHosts} initialStatus={status} signedInAt={session.user.signedInAt} staffRedirects={customerRedirects(general, true)} portalRedirects={customerRedirects(general)} />
     </PortalShell>
   )
 }

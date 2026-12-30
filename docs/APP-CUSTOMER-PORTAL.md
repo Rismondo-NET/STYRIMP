@@ -27,6 +27,8 @@ When it fails, only organisation sign-in stops. Staff and guests continue, so yo
 
 ## Before you start
 
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+
 | You need | Why |
 | --- | --- |
 | A running STYRIMP with STYRIMP - MSP and STYRIMP - Partner Center | The Customer Portal app needs both |
@@ -77,7 +79,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Do not add `idtyp`. Microsoft sends it in user tokens only on request, and STYRIMP refuses every token that carries it. Microsoft documents `acct`, `email` and `idtyp` as optional claims, and `amr` as an optional claim for v2.0 tokens ([Optional claims reference](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference)).
 
-5. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Add every address from [Redirect addresses](#redirect-addresses). Leave the implicit grant boxes unchecked.
+5. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Add every address from [Redirect addresses](#redirect-addresses). Leave the implicit grant boxes unchecked and **Allow public client flows** set to **No**.
 
 6. **Set the permissions.** Open **API permissions**.
    1. Next to `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
