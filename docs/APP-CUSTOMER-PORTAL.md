@@ -14,7 +14,7 @@ When it fails, only organisation sign-in stops. Staff and guests continue, so yo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customer-portal-consent-dark.svg">
-  <img alt="Two directories. In your partner directory: 1 the app registration, 2 customer sign-in turned on in STYRIMP, which sends the consent link to the customer administrator. In the customer's directory: 3 the administrator accepts, which creates an enterprise app with the same client ID, 4 a member signs in with multifactor authentication. Back in your directory: 5 a partner administrator approves the access request and chooses a role" src="images/customer-portal-consent-light.svg">
+  <img alt="Two directories. In your partner directory: 1 the app registration, 2 customer sign-in turned on in STYRIMP. A partner administrator copies the consent link from STYRIMP and sends it to the customer administrator. In the customer's directory: 3 the administrator accepts, which creates an enterprise app with the same client ID, 4 a member signs in with multifactor authentication. Back in your directory: 5 a partner administrator approves the access request and chooses a role" src="images/customer-portal-consent-light.svg">
 </picture>
 
 ## Who does it
@@ -61,6 +61,8 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    Choose **Add scope**. You see `api://<client ID>/access_as_user`. STYRIMP asks for exactly this scope.
 
+   Admins only means that members of a customer can never consent to this app themselves, whatever their directory allows. Only an administrator of the customer can, with the consent link.
+
 3. **Request version 2 tokens.** Open **Manifest**. Inside `api`, set `requestedAccessTokenVersion` to `2` (`accessTokenAcceptedVersion` in the older format). Choose **Save**.
 
    STYRIMP refuses tokens of this app that are not version 2.0. If Entra offers the OAuth 2.1 profile for new apps, you do not need it: STYRIMP uses the v2.0 endpoints, and Microsoft documents that both issue the same access tokens ([Protocol versions](https://learn.microsoft.com/entra/identity-platform/oauth-oidc-protocol-versions)).
@@ -80,12 +82,12 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 6. **Set the permissions.** Open **API permissions**.
    1. Next to `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
    2. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
-   3. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**.
+   3. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
    4. Choose **Grant admin consent for <directory name>** and confirm with **Yes**.
 
    You see five delegated permissions, each "Granted for <directory name>". See [Permissions](#permissions) for why.
 
-7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**, not the Secret ID, and note the date in **Expires**.
+7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**. Note the description, the **Secret ID** and the date in **Expires**: they identify this row when you delete it later.
 
 ## Manifest values
 
@@ -170,7 +172,7 @@ Why the list looks like this:
 - **Microsoft documents** that `openid`, `profile`, `email` and `offline_access` are OpenID Connect scopes hosted on Microsoft Graph, and that a v2.0 sign-in needs no `User.Read` to get an ID token ([Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference)). It also documents that granting tenant-wide admin consent can revoke permissions granted tenant-wide before ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)).
 - **The code implies:** STYRIMP requests exactly `openid profile email offline_access api://<client ID>/access_as_user`, reads the person from the ID token and calls no Microsoft Graph endpoint with the customer's token. Listing all five lets one admin consent cover the whole request. Whether a customer without them would see a second prompt was not checked.
 - **The code implies:** STYRIMP never signs in people of your own directory with this app. The consent in your directory is not needed for sign-in. It shows that the list is complete before a customer sees it.
-- **Check secret** asks Microsoft for an app token in your directory without any permission and reads nothing.
+- **Check secret** requests an app token for Microsoft Graph in your directory with the secret and reads no data. It confirms that Microsoft accepts the secret, not that sign-in or consent work.
 
 ## Redirect addresses
 
@@ -206,15 +208,15 @@ Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRE
 
    Microsoft documents this address for [tenant-wide admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent#construct-the-url-for-granting-tenant-wide-admin-consent).
 3. **The administrator accepts.** They sign in, compare the app name and the client ID, check the permissions and accept. Microsoft marks an app without a verified publisher as unverified, so the client ID is what they compare. Afterwards the app appears in their **Enterprise apps** with your client ID.
-4. **Approve the first person.** Ask one member to sign in with their own account. Then open **Access requests**, check the person and the organisation, choose a role and approve.
+4. **Approve the first person.** Ask one member to sign in with their own account. They see that their request is waiting. Then open **Access requests**, check the person and the organisation, choose a role and approve. The person then chooses **Check again**, or signs in again.
 
-Until consent is given, people who may not consent for themselves see **Administrator approval needed**. If the customer allows user consent, members may send requests before their administrator consents. Approval in STYRIMP is still required.
+Until an administrator of the customer has consented, every member sees **Administrator approval needed** and cannot send a request. The scope is **Admins only**, so a member cannot consent, even where the customer's directory allows user consent. After consent, approval in STYRIMP is still required.
 
 ## Check that it works
 
-1. The first person sees the portal after approval.
+1. After approval, the first person chooses **Check again** or signs in again and sees the portal.
 2. **Settings > App registrations > STYRIMP - Customer Portal** shows **Access worked** with the last customer sign-in.
-3. **Check secret** shows **Secret accepted by Microsoft** with the time. It contacts Microsoft and changes nothing.
+3. **Check secret** shows **Secret accepted by Microsoft** with the time. It requests an app token for Microsoft Graph, reads no data and changes nothing. It does not show that sign-in or consent work.
 
 ## Usual errors
 
@@ -238,10 +240,10 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
   <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, wait until Access worked shows a new time, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
-1. **Create a second secret** in Entra as in step 7. The old one stays valid.
+1. **Create a second secret** in Entra as in step 7, and note its description, Secret ID and expiry. The old one stays valid.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Customer Portal > Replace secret.** Paste the Value and enter the expiry date. STYRIMP checks it with Microsoft first. The client ID stays the same. Customers keep their sessions and need no new consent.
 3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. **Access worked** must show a time after the replacement.
-4. **Delete the old secret** in Entra.
+4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.
 
 **Replace secret** is not **Use another app**. **Use another app** switches to a different client ID. It ends all customer sessions, and every customer administrator must give consent again for the new app. Use it only when you really change the app.
 
@@ -249,17 +251,17 @@ The way back: when the server holds its own Customer Portal pair, **Use installa
 
 ## Recover over SSH
 
-Use this only when the console itself is unreachable. Staff sign-in does not depend on this app.
+Use this only when the console itself is unreachable. Staff sign-in does not depend on this app. Set `ROOT` to the folder of your installation. The command passes it as `STYRIMP_INSTALL_ROOT`, otherwise the script picks the standard folder.
 
 ```bash
 ROOT=/opt/styrimp   # the installation path, see "Start here" in INSTALL.md
-sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
   --client-id '<client ID>' --expires-at 2027-06-30T00:00:00Z --reason "Restore customer sign-in"
 ```
 
 The script asks for the Value twice without showing it, checks it with Microsoft and writes an audit event. `--client-id` is required for this app. Use the expiry date at 00:00 UTC.
 
-`client-secrets.sh clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"` removes the saved app. Then the server pair applies, or organisation sign-in is off. An unreadable Customer Portal file never needs `clear all`. [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
+`clear CUSTOMER_PORTAL_CLIENT_SECRET --reason "…"`, run the same way, removes the saved app. Then the server pair applies, or organisation sign-in is off. An unreadable Customer Portal file never needs `clear all`. Note that `clear all`, used for the other store, removes the saved Customer Portal app too: keep its client ID, a valid secret Value and its expiry date at hand. See [What each clear removes](APP-MSP.md#what-each-clear-removes). [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) has the full reference.
 
 ## With Entra application proxy
 

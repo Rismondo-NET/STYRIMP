@@ -195,8 +195,8 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ### Recommended customer sign-in
 
-1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). In **Settings > Customer sign-in**, open the customer and **turn on sign-in**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. If the tenant allows user consent, members may send requests before their administrator grants consent.
-2. Copy the consent link and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account.
+1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). In **Settings > Customer sign-in**, open the customer and **turn on sign-in**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
+2. Copy the consent link and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
 3. Choose **Review access requests**. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
 ### Older guest option
@@ -249,7 +249,7 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
-| Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If nobody can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
+| Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
 
 ## If something does not work

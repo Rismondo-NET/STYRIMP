@@ -1116,10 +1116,10 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 ### Recover over SSH when sign-in is unavailable
 
-Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here.
+Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here. Pass it as `STYRIMP_INSTALL_ROOT` as below. Without it the script uses the standard installation folder.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
   --expires-at 2030-01-31T23:59:59Z --reason "Restore administrator sign-in"
 ```
 
@@ -1132,14 +1132,14 @@ be available. Validation and auditing are required before activation.
 Revert one override to the environment bootstrap value:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides:
+If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
   --reason "Recover corrupt runtime credential store"
 ```
 
@@ -1149,15 +1149,15 @@ For the customer app, supply the client ID when replacing the secret. Clearing i
 restores the installation pair or disables customer organisation sign-in if no pair exists.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
   --client-id '<customer app ID>' --expires-at 2030-01-31T23:59:59Z --reason "Restore customer sign-in"
-sudo "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
   --reason "Remove saved customer app"
 ```
 
 An unreadable customer app never needs `clear all`. Remove it with the last command
 above or with **Remove app** in **Settings > Client secrets**, then save it again.
-Staff and Partner Center overrides stay in place.
+Clearing only the customer app leaves staff and Partner Center overrides in place.
 
 The script leaves staff and Partner Center IDs, encryption and session signing keys unchanged.
 

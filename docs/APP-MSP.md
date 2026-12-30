@@ -10,7 +10,7 @@ This app signs people in to STYRIMP: your staff, and customer guests if you use 
 - Issues the access token for STYRIMP's own API, with the scope `api://<client ID>/access_as_user`. The token carries the person's app roles.
 - Renews the session in the background with the secret.
 
-When it fails, nobody can sign in, including partner administrators. Customers who sign in through STYRIMP - Customer Portal are not affected. The fix then runs over SSH: see [Recover over SSH](#recover-over-ssh).
+When it fails, your staff and customer guests cannot sign in, partner administrators included. People who sign in with their own organisation through STYRIMP - Customer Portal can continue. The fix then runs over SSH: see [Recover over SSH](#recover-over-ssh).
 
 ## Who does it
 
@@ -85,9 +85,14 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    You see each address under **Web**. Use **Web**, not **Single-page application**: the sign-in runs on the server and uses the secret. Source: [Add a redirect URI](https://learn.microsoft.com/entra/identity-platform/how-to-add-redirect-uri).
 
-7. **Add the permission.** Open **API permissions > Add a permission > My APIs**. Choose **STYRIMP - MSP**, then **Delegated permissions**, select `access_as_user` and choose **Add permissions**.
+7. **Set the permissions.** Open **API permissions**.
+   1. Next to the default `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
+   2. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
+   3. **Add a permission > My APIs**. Choose **STYRIMP - MSP**, then **Delegated permissions**, select `access_as_user` and choose **Add permissions**.
 
-   You see `access_as_user` next to the default `User.Read` of Microsoft Graph. Keep `User.Read`. See [Permissions](#permissions).
+   You see five delegated permissions. See [Permissions](#permissions) for why, and for an app that already exists.
+
+   **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
 
 8. **Grant admin consent.** On the same page choose **Grant admin consent for <directory name>** and confirm with **Yes**.
 
@@ -97,7 +102,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 10. **Require assignment (recommended).** Open **Entra ID > Enterprise apps > All applications**, select **STYRIMP - MSP**, then **Properties**. Set **Assignment required?** to **Yes** and choose **Save**.
 
-    Then only assigned people can sign in. Microsoft documents two consequences: user consent is no longer allowed, which is why step 8 matters, and the setting does not apply to Global Administrators. STYRIMP still refuses anyone without a STYRIMP role in the token.
+    Then only assigned people can sign in. Microsoft documents two consequences: user consent is no longer allowed, which is why step 8 matters, and the setting does not apply to Global Administrators. STYRIMP still refuses anyone without a STYRIMP role in the token. Test the sign-in with an assigned person who is not a Global Administrator: only such an account shows that assignment and consent work.
 
 11. **Assign `Partner.Admin`.** In the same enterprise app open **Users and groups > Add user/group**. Select yourself and a second administrator, **Select a role > Partner Admin**, then **Assign**.
 
@@ -108,10 +113,16 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 | API | Permission | Type | Who consents | Why |
 | --- | --- | --- | --- | --- |
 | STYRIMP - MSP (this app) | `access_as_user` | Delegated | Cloud Application Administrator, once, in the partner directory | The token for STYRIMP's API. It carries the roles |
-| Microsoft Graph | `openid`, `profile`, `email`, `offline_access` | Delegated, requested at sign-in | Covered by the consent above | Sign-in, name, address and session renewal. These are [OpenID Connect scopes](https://learn.microsoft.com/entra/identity-platform/scopes-oidc) |
-| Microsoft Graph | `User.Read` | Delegated, added by Entra | The same consent | Not used by STYRIMP. Leave it: the setup above with it is the one existing installations use |
+| Microsoft Graph | `openid` | Delegated | The same admin consent | Sign-in |
+| Microsoft Graph | `profile` | Delegated | The same admin consent | Name of the person |
+| Microsoft Graph | `email` | Delegated | The same admin consent | Address of the person, if Microsoft has one |
+| Microsoft Graph | `offline_access` | Delegated | The same admin consent | Session renewal without a new sign-in |
+| Microsoft Graph | `User.Read` | Removed | | Not used |
 
-No application permission is needed. **Check secret** asks Microsoft for an app token without any permission and reads nothing. The customer import from Microsoft Graph stays paused.
+- **Microsoft documents** that the four OpenID Connect scopes are hosted on Microsoft Graph and that a v2.0 sign-in needs no `User.Read` for an ID token ([Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference)).
+- **The code implies:** STYRIMP requests exactly `openid profile email offline_access api://<client ID>/access_as_user`, reads the person from the ID token and calls no Microsoft Graph endpoint with the person's token. Listing all five lets one admin consent cover the whole request. Whether anyone still sees a prompt is not confirmed. Test it as described in step 10.
+- **An app that already exists:** find out first who else uses it, under **Enterprise apps > your app > Users and groups** and **Sign-in logs**, and ask its owners. Another application may need `User.Read`. Then remove it only if nothing else does. Add the missing permissions and grant admin consent again. Microsoft documents that granting tenant-wide admin consent can revoke permissions granted tenant-wide before ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)).
+- No application permission is needed. **Check secret** requests an app token for Microsoft Graph with the secret and reads no data. It confirms that Microsoft accepts the secret, not that sign-in or consent work. The customer import from Microsoft Graph stays paused.
 
 ## Redirect addresses
 
@@ -129,8 +140,8 @@ Nothing follows `azure-ad`, not even a slash.
 ## Create the secret
 
 1. In the app registration open **Certificates & secrets > Client secrets > New client secret**.
-2. **Description:** something you recognise later, for example `STYRIMP 2027-06`. **Expires:** choose a value. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)).
-3. Choose **Add**. Copy the **Value** now. Do not copy the **Secret ID**. Note the date in **Expires**.
+2. **Description:** something you recognise later, for example `STYRIMP 2027-06`. Note it. **Expires:** choose a value. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)).
+3. Choose **Add**. Copy the **Value** now and enter it nowhere but in STYRIMP. Note the **Secret ID** and the date in **Expires** next to the description. The Secret ID is not the secret, but it identifies this row later, when you delete it.
 
 You see the full Value once. After you leave the page, Microsoft shows only its start.
 
@@ -160,7 +171,7 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
    - **Configured** shows the tenant ID and client ID.
    - **Access worked** shows your own sign-in with its time.
-   - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. This contacts Microsoft and changes nothing.
+   - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
    - The expiry date shows, or **Record expiry date** is the next action.
 
 ## Usual errors
@@ -173,7 +184,7 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 | "Your account signed in but has no STYRIMP role" | The token has no role STYRIMP knows | Assign a role, then sign out and in. Check the value against step 5, including capitals |
 | The console signs in and then fails with 401 | Wrong audience or issuer in the token | See step 4. Check that the Application ID URI is `api://<client ID>` |
 | Microsoft shows `AADSTS7000215`, or STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied instead of the Value, or the secret belongs to another app | Create a new secret and copy the **Value** |
-| Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If nobody can sign in, [recover over SSH](#recover-over-ssh) |
+| Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If no partner administrator can sign in, [recover over SSH](#recover-over-ssh) |
 | STYRIMP says "Application … was not found in tenant …" | The client ID or tenant ID on the server is wrong, or the app was deleted | Compare both IDs with **Overview** in Entra |
 | Microsoft is limiting credential validation | Too many checks in a short time | Wait a few minutes, then try again |
 
@@ -188,20 +199,22 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
   <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, wait until Access worked shows a new time, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
-1. **Create a second secret** in Entra as in [Create the secret](#create-the-secret). Do not delete the old one. Both are valid now.
+Before you start, open **Certificates & secrets > Client secrets** and find the row of the secret STYRIMP uses now. Identify it by its description and Secret ID from your notes. An app used by other software too can have secrets that are not STYRIMP's: never touch those.
+
+1. **Create a second secret** in Entra as in [Create the secret](#create-the-secret). Note its description, Secret ID and expiry. Do not delete the old one. Both are valid now.
 2. **Replace it in STYRIMP.** Open **Settings > App registrations > STYRIMP - MSP > Replace secret**. Paste the Value and enter the expiry date. STYRIMP checks the secret with Microsoft first. If Microsoft refuses it, the old secret stays in use and STYRIMP says why. The client ID stays the same.
-3. **See that access works.** Sign out and in again. **Access worked** shows the new sign-in with a time after the replacement. Running sessions renew with the new secret without a restart.
-4. **Delete the old secret** in Entra: **Certificates & secrets > Client secrets**, the row with the old expiry date, **Delete**.
+3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window and sign in there. **Access worked** shows that sign-in with a time after the replacement. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
+4. **Delete the old secret** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for the old secret, **Delete**. If you cannot tell for certain which row it is, leave it and let it expire.
 
 The way back: as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
 
 ## Recover over SSH
 
-Use this when nobody can sign in because this app's secret is expired, deleted or wrong. Someone with SSH access and `sudo` on the STYRIMP server does it. Docker and the database must run. The web console need not.
+Use this when no partner administrator can sign in because this app's secret is expired, deleted or wrong. Someone with SSH access and `sudo` on the STYRIMP server does it. Docker and the database must run. The web console need not.
 
 1. **Create a new secret** in Entra as in [Create the secret](#create-the-secret). Entra is still reachable: the problem is only STYRIMP's copy.
 2. **Connect** to the STYRIMP server with an interactive SSH session.
-3. **Set the installation path:**
+3. **Set the installation path.** Use the folder of your installation. Every command below passes it to the script as `STYRIMP_INSTALL_ROOT`. Without it the script picks the standard folder, even when you start it from another one.
 
    ```bash
    ROOT=/opt/styrimp   # the installation path, see "Start here" in INSTALL.md
@@ -210,25 +223,45 @@ Use this when nobody can sign in because this app's secret is expired, deleted o
 4. **Replace the secret.** Write the expiry date as a UTC time. Use the date from **Expires** at 00:00 UTC. The reminder then comes a little early, never late.
 
    ```bash
-   sudo "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
      --expires-at 2027-06-30T00:00:00Z --reason "Restore staff sign-in"
    ```
+
+   If the script says "STYRIMP is not installed in …", the path is wrong. If `sudo` refuses to set the variable, its policy forbids it. Ask whoever manages `sudo` on the server.
 
    The script asks for the Value twice without showing it. Never put the Value in the command, the shell history or the reason. STYRIMP checks the secret with Microsoft before it uses it, and writes an audit event with your reason.
 
 5. **Sign in.** Then open **Settings > App registrations** and check that **Access worked** shows your sign-in.
 
-When falling back is impossible:
+### What each clear removes
 
-- `client-secrets.sh clear AZURE_AD_CLIENT_SECRET --reason "…"` returns to the installation secret. Do this only if that secret still exists in Entra and has not expired. Otherwise sign-in stays broken. Use `replace` instead.
-- `client-secrets.sh clear all --reason "…"` is only for an unreadable store. It removes the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center and returns both to their installation secrets. STYRIMP - Customer Portal keeps its own file.
-- The script never changes a client ID or tenant ID. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
+`replace` is the normal recovery. `clear` removes what was saved in STYRIMP, and the installation values from the server's environment file apply again. Run it the same way, for example:
+
+```bash
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
+  --reason "Return to the installation secret"
+```
+
+| Command | Removes | Afterwards |
+| --- | --- | --- |
+| `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
+| `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
+| `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
+| `clear all` | All three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
+
+Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
+
+- Installation secrets of STYRIMP - MSP and STYRIMP - Partner Center that still exist in Entra and have not expired, or new secrets to `replace` right after.
+- For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again in **Settings > App registrations**. Approvals, roles and guest sign-in stay.
+- The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
+
+The script never changes a client ID or tenant ID. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
 
 [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) in the installation guide has the full reference.
 
 ## What only a live tenant can confirm
 
 - That an app set up as above receives and accepts an access token (step 4).
-- That keeping `User.Read` and requesting the OpenID Connect scopes needs no further consent after **Assignment required? Yes**.
+- That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the sign-in after **Assignment required? Yes**, for an assigned person who is not a Global Administrator.
 - That guests arrive with the claims STYRIMP reads. See [Restrict guest access](GUEST-ISOLATION.md).
 - Microsoft's exact menu names, messages and error codes.
