@@ -210,7 +210,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.True((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
         settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
         Assert.False(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
-        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Restore original", Token);
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.CustomerFile), "broken", Token);
@@ -511,7 +511,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.Equal(Unauthorized, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         using var current = Client(app, Jwt(tenant, c => c["azp"] = c["aud"] = next.ToString()));
         Assert.Equal(Forbidden, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
-        await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Restore original", Token);
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal(NotFound, (await current.GetAsync(SignIn, Token)).StatusCode);
         Assert.Equal(Unauthorized, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
