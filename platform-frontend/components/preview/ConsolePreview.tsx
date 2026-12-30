@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type ComponentProps } from "react"
+import { useEffect, useMemo, useState, type ComponentProps } from "react"
 import { useSearchParams } from "next/navigation"
 import { subscriptionPreview } from "./subscription-pages"
 import { seatPreview } from "./seat-comparison"
@@ -18,6 +18,7 @@ import AutopilotDevicesPage from "@/components/AutopilotDevicesPage"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import LicenseWorkbench, { type LicenseBasketDraft } from "@/components/licenses/LicenseWorkbench"
 import { Button } from "@/components/ui/button"
+import { requestBody } from "@/lib/license-requests"
 import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
@@ -72,6 +73,15 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     if (state === "renewals") return [...renewalActions, ...previewActions]
     return previewActions
   })
+  // A refresh of the inventory: a page address starts with it, and the event of the browser check changes it while the page is open.
+  const [seats, setSeats] = useState<Record<string, number>>(() => searchParams.get("inventory") === "fell" ? { "pc-sub-business-premium": 50 } : ({} as Record<string, number>))
+  useEffect(() => {
+    const change = (event: Event) => setSeats(current => ({ ...current, ...(event as CustomEvent<Record<string, number>>).detail }))
+    window.addEventListener("preview-seats", change)
+    return () => window.removeEventListener("preview-seats", change)
+  }, [])
+  const refreshed = useMemo(() => previewSubscriptions.map(item => seats[item.partnerCenterSubscriptionId] == null ? item
+    : { ...item, quantity: seats[item.partnerCenterSubscriptionId] }), [seats])
   const [retriedCatalog, setRetriedCatalog] = useState(false)
   const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
@@ -90,7 +100,8 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const deviceCustomerId = selection.customer?.id ?? selectedCustomer
   async function submitPreviewBasket(drafts: LicenseBasketDraft[]) {
     const now = new Date().toISOString()
-    performance.mark("basket " + JSON.stringify(drafts.map(draft => [draft.actionType, draft.atRenewal ?? null, draft.renewalDate ?? null])))
+    // The marks show what would be sent, built by the code that sends it.
+    performance.mark("basket " + JSON.stringify(drafts.map(requestBody)))
     const created: LicenseCommerceActionSummary[] = drafts.map((draft) => ({
       id: `preview-${draft.id}-${now}`, customerId: selectedCustomer,
       ...(draft.atRenewal && draft.renewalDate && { renewal: {
@@ -99,8 +110,8 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
       actionType: draft.actionType,
       status: mode === "approval_required" ? draft.atRenewal ? "renewal_pending" : "pending_approval" : draft.atRenewal ? "renewal_approved" : "approved",
-      requestedQuantity: draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
-      requestedSeatDelta: draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null,
+      requestedQuantity: draft.actionType !== "cancel" && draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
+      requestedSeatDelta: draft.actionType !== "cancel" && draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null,
       targetOfferId: draft.targetOfferId || null, targetSkuId: draft.targetSkuId || null,
       productTitle: draft.productTitle, termDuration: draft.termDuration, billingPlan: draft.billingPlan,
       targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
@@ -183,7 +194,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
         previewComparison={previewComparison}
         previewSender={state === "paged" ? sendSubscriptions : undefined}
-        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : previewSubscriptions} canManageActions={canOrder}
+        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : refreshed} canManageActions={canOrder}
         preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined

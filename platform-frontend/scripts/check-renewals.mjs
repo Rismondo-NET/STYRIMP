@@ -10,6 +10,16 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     field.dispatchEvent(new Event("input", { bubbles: true }))
   })()`)
   const radios = '#request-cart input[type=radio]'
+  // The body the console would send for the one draft in the cart.
+  const sent = async () => JSON.parse(await evaluate('performance.getEntriesByType("mark").find(m => m.name.startsWith("basket ")).name.slice(7)'))[0]
+  const choose = (selector, value) => evaluate(`(() => {
+    const field = document.querySelector('${selector}')
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(field, "${value}")
+    field.dispatchEvent(new Event("change", { bubbles: true }))
+  })()`)
+  const refresh = seats => evaluate(`window.dispatchEvent(new CustomEvent("preview-seats", { detail: { "pc-sub-business-premium": ${seats} } }))`)
+  const changed = 'document.querySelector("#request-cart [role=alert]")?.innerText.includes("This request changed since you prepared it.")'
+  const submitDisabled = '[...document.querySelectorAll("button")].find(b => b.innerText === "Review and submit").disabled'
   const checked = `[...document.querySelectorAll('${radios}')].find(r => r.checked)?.parentElement.innerText ?? ""`
 
   await resize(1440)
@@ -51,8 +61,11 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     await evaluate('performance.clearMarks()')
     await evaluate(`${button("Submit for approval", 'document.querySelector(".license-review-dialog")')}.click()`)
     await wait('performance.getEntriesByType("mark").some(m => m.name.startsWith("basket "))')
-    assert.equal(await evaluate('performance.getEntriesByType("mark").find(m => m.name.startsWith("basket ")).name'),
-      'basket [["change_quantity",true,"2026-05-09"]]')
+    const body = await sent()
+    assert.equal(body.actionType, "change_quantity")
+    assert.equal(body.requestedQuantity, 60)
+    assert.equal(body.atRenewal, true)
+    assert.equal(body.renewalDate, "2026-05-09")
 
     // A subscription that cannot be changed at renewal says why, and the request goes out without a date.
     await visit(audience + "-licenses?tab=subscriptions")
@@ -66,8 +79,73 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     await evaluate(`${button("Review and submit", "document")}.click()`)
     await evaluate(`${button("Submit for approval", 'document.querySelector(".license-review-dialog")')}.click()`)
     await wait('performance.getEntriesByType("mark").some(m => m.name.startsWith("basket "))')
-    assert.equal(await evaluate('performance.getEntriesByType("mark").find(m => m.name.startsWith("basket ")).name'),
-      'basket [["change_quantity",false,null]]')
+    const now = await sent()
+    assert.equal(now.requestedQuantity, 200)
+    assert.equal("atRenewal" in now || "renewalDate" in now, false)
+
+    // A cancellation sends no number of seats, although the cart still holds the current number.
+    await visit(audience + "-licenses?tab=subscriptions")
+    await wait(row("Business Premium"))
+    await empty()
+    await evaluate(`${button("Request change", row("Business Premium"))}.click()`)
+    await wait('document.querySelector("#request-cart select")')
+    await choose("#request-cart select", "cancel")
+    await wait(`document.querySelectorAll('${radios}').length === 2`)
+    assert.ok((await evaluate(checked)).startsWith("Now"), "a cancellation starts now")
+    await evaluate(`document.querySelectorAll('${radios}')[1].click()`)
+    await evaluate('performance.clearMarks()')
+    await evaluate(`${button("Review and submit", "document")}.click()`)
+    await evaluate(`${button("Submit for approval", 'document.querySelector(".license-review-dialog")')}.click()`)
+    await wait('performance.getEntriesByType("mark").some(m => m.name.startsWith("basket "))')
+    const cancel = await sent()
+    assert.equal(cancel.actionType, "cancel")
+    assert.equal(cancel.atRenewal, true)
+    assert.equal(cancel.renewalDate, "2026-05-09")
+    assert.equal("requestedQuantity" in cancel || "requestedSeatDelta" in cancel, false)
+
+    // 60 of 68 seats at renewal is never sent as an increase after the inventory fell to 50.
+    await visit(audience + "-licenses?tab=subscriptions")
+    await wait(row("Business Premium"))
+    await empty()
+    await evaluate(`${button("Request change", row("Business Premium"))}.click()`)
+    await type("#request-cart .license-console-quantity-stepper input", "60")
+    await wait(`document.querySelectorAll('${radios}').length === 2`)
+    assert.ok((await evaluate(checked)).startsWith("At renewal on 09.05.2026"))
+    await refresh(50)
+    await wait(changed)
+    const warning = await evaluate(text("#request-cart [role=alert]"))
+    assert.ok(warning.includes("The subscription now has 50 seats, it had 68."), warning)
+    assert.ok(warning.includes("would no longer reduce the seats at renewal"), warning)
+    assert.equal(await evaluate(submitDisabled), true, "an unconfirmed change is not sent")
+    // The person's own edit does not confirm it.
+    await type("#request-cart .license-console-quantity-stepper input", "49")
+    assert.ok(await evaluate(changed), "an edit leaves the notice open")
+    // A refresh that restores the first state needs no confirmation.
+    await refresh(68)
+    await type("#request-cart .license-console-quantity-stepper input", "60")
+    await wait("!" + changed)
+    assert.equal(await evaluate(submitDisabled), false)
+    // A change while the review dialog is open blocks the submit button and says what changed.
+    await evaluate(`${button("Review and submit", "document")}.click()`)
+    await wait('document.querySelector(".license-review-dialog[open]")')
+    await refresh(50)
+    await wait('document.querySelector(".license-review-dialog [role=alert]")?.innerText.includes("The subscription now has 50 seats, it had 68.")')
+    const dialogSubmit = 'document.querySelector(".license-review-dialog .modal-footer .ui-button-default")'
+    assert.equal(await evaluate(dialogSubmit + ".disabled"), true)
+    await evaluate(`${button("Cancel", 'document.querySelector(".license-review-dialog")')}.click()`)
+    // The draft survives a reload and is checked against the new inventory.
+    await refresh(68)
+    await wait("!" + changed)
+    await visit(audience + "-licenses?tab=subscriptions&inventory=fell")
+    await wait(row("Business Premium"))
+    await wait(changed)
+    assert.ok((await evaluate(text("#request-cart [role=alert]"))).includes("The subscription now has 50 seats, it had 68."))
+    assert.equal(await evaluate(submitDisabled), true)
+    // Confirming takes the request as it is now: an immediate seat change, no longer at renewal.
+    await evaluate(`${button("Confirm changed request", 'document.querySelector("#request-cart")')}.click()`)
+    await wait("!" + changed)
+    assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
+    await empty()
   }
 
   // Orders: the state, the date and the next step.
@@ -78,6 +156,7 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   for (const part of ["Check needed", "At renewal, 15.05.2026", "Automatic renewal was turned off after the request was made.", "Check the subscription in Partner Center"])
     assert.ok(drawer.includes(part), part)
   assert.equal(await evaluate(`!!${button("Approve", dialog)}`), false)
+  assert.equal(await evaluate(`!!${button("Reject...", dialog)}`), true, "a request in review can be rejected")
   await evaluate(`${button("Mark as scheduled...", dialog)}.click()`)
   await wait('document.querySelector("dialog[open] textarea")')
   const submit = 'document.querySelector("dialog[open] .modal-footer [type=submit]")'
@@ -99,6 +178,25 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   assert.equal(await evaluate(submit + ".disabled"), false, "a request that does not need a check is marked without a note")
   assert.ok((await evaluate(text("dialog[open]"))).includes("Confirm that you scheduled this change in Partner Center for 20.04.2026."))
 
+  // What the person can do follows the state and the stored status, not the date.
+  const buttons = async id => {
+    await visit("admin-orders?state=renewals&requestId=" + id)
+    await wait(dialog)
+    return { reject: await evaluate(`!!${button("Reject...", dialog)}`), approve: await evaluate(`!!${button("Approve", dialog)}`),
+      schedule: await evaluate(`!!${button("Mark as scheduled...", dialog)}`), text: await evaluate(text("dialog[open]")) }
+  }
+  const review = await buttons("renewal-5")
+  assert.deepEqual([review.reject, review.approve, review.schedule], [true, false, true], "waiting and in review")
+  const unconfirmed = await buttons("renewal-10")
+  assert.deepEqual([unconfirmed.reject, unconfirmed.approve, unconfirmed.schedule], [true, false, false], "waiting and not confirmed")
+  assert.ok(unconfirmed.text.includes("Sync licenses to confirm the details."))
+  const approvedUnconfirmed = await buttons("renewal-6")
+  assert.deepEqual([approvedUnconfirmed.reject, approvedUnconfirmed.approve, approvedUnconfirmed.schedule], [false, false, false], "approved and not confirmed")
+  assert.ok(approvedUnconfirmed.text.includes("Sync licenses to confirm the details."))
+  const dueWaiting = await buttons("renewal-9")
+  assert.ok(dueWaiting.text.includes("Approve or reject this request.") && !dueWaiting.text.includes("Schedule this in Partner Center"), "due, but not approved yet")
+  assert.deepEqual([dueWaiting.reject, dueWaiting.approve, dueWaiting.schedule], [true, true, false])
+
   await visit("admin-orders?state=renewals&requestId=renewal-1")
   await wait(dialog)
   assert.equal(await evaluate(`!!${button("Approve", dialog)}`), true, "a waiting request can be approved")
@@ -106,6 +204,16 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   await wait('document.querySelector("tbody tr")')
   for (const part of ["Waiting for approval", "Due soon", "Due", "Check needed", "Cannot be confirmed", "At renewal, 09.05.2026"])
     assert.ok(await evaluate(`document.querySelector("tbody").innerText.includes("${part}")`), part)
+
+  // An approved renewal is no order.
+  await visit("admin-orders?state=renewals")
+  await wait('document.querySelector("tbody tr")')
+  const categories = await evaluate(text('[aria-label="Request status"]'))
+  assert.ok(categories.includes("Approved") && !categories.includes("To order"), categories)
+  assert.ok((await evaluate(text(".autopilot-stats"))).includes("approved") && !(await evaluate(text(".autopilot-stats"))).includes("to order"))
+  await visit("customer-orders?state=renewals&licenses=disabled")
+  await wait('document.querySelector("tbody tr")')
+  assert.ok((await evaluate(text('[aria-label="Request status"]'))).includes("Awaiting order"), "Azure has no renewals and keeps the order wording")
 
   await visit("customer-orders?state=renewals&requestId=renewal-2")
   await wait(dialog)
@@ -117,8 +225,10 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   await visit("admin-overview?customerId=cust-1&state=renewals")
   await wait('document.querySelector("#attention")')
   const alerts = await evaluate(text("main"))
-  for (const part of ["2 renewal requests need a check.", "1 renewal request is due. Schedule it in Partner Center, then mark it as scheduled.", "1 renewal request is due soon."])
+  // Requests that cannot be confirmed count by their date: renewal-11 has passed, renewal-12 is due within a week.
+  for (const part of ["3 renewal requests need a check. Review them in Orders.", "2 renewal requests are due today. Review them in Orders.", "2 renewal requests are due within 7 days. Review them in Orders."])
     assert.ok(alerts.includes(part), part)
+  assert.ok(!alerts.includes("Schedule it in Partner Center"), "alerts also count requests that wait for approval")
   await visit("dashboard?state=renewals")
   await wait('document.querySelector("#attention")')
   assert.ok(!(await evaluate(text("main"))).includes("renewal request"), "customers get no renewal alerts")

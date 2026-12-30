@@ -76,6 +76,8 @@ const isOpen = (row: RequestItem) => awaitsApproval(row) || isApprovedRequest(ro
 const stateLabel = (row: RequestItem, wording: Record<string, string>) => row.renewal ? renewalStateLabels[row.renewal.state] ?? "Unknown" : wording[status(row)] || "Unknown"
 const timing = (row: RequestItem) => row.renewal ? `At renewal, ${renewalDay(row.renewal.date)}` : null
 const checkNeeded = (row: RequestItem) => row.renewal?.state === "needs_review"
+/** Rejecting stays possible while the details are in doubt. Approving does not. */
+const approvable = (row: RequestItem) => row.renewal?.state !== "needs_review" && row.renewal?.state !== "unconfirmed"
 /** A rejection always says why. A request that needs a check is only scheduled with a note on what was checked. */
 const needsNote = (row: RequestItem, decision: Decision) => decision === "reject" || (decision === "complete" && checkNeeded(row))
 const creator = (row: RequestItem) => row.createdByDisplayName || row.createdByEmail || "Not recorded"
@@ -105,7 +107,7 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
     ["Decided by", row.decidedByDisplayName], [admin ? "Decision date" : isApprovedRequest(row) ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
-    ["Next step", row.renewal ? renewalNextStep(row.renewal.state, admin, row.canComplete) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
+    ["Next step", row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
   ]
   return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>
     {copy && <CopyValue label={label} value={String(value)} />}
@@ -140,7 +142,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null)
   const admin = audience === "admin"
   const wording = admin ? labels : customerLabels
-  const categories = admin ? statuses : { ...statuses, pending_approval: "Waiting for approval", approved: "Awaiting order" }
+  // Approved requests at renewal are not orders, so the category says Approved. Azure has no renewals and keeps the order wording.
+  const combined = { ...statuses, ...(azure ? {} : { approved: "Approved" }) }
+  const categories = admin ? combined : { ...combined, pending_approval: "Waiting for approval", ...(azure ? { approved: "Awaiting order" } : {}) }
   const title = (row: RequestItem) => {
     if (row.actionType === "azure_plan_create") return "Azure plan"
     if (row.actionType === "azure_subscription_create" || row.azureSubscription)
@@ -228,7 +232,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     return <>
       {row.canCancel && (close || !(row.canDecide || row.canComplete)) && <Button size="sm" variant="outline" disabled={disabled} onClick={() => open("cancel")}>Withdraw...</Button>}
       {row.canDecide && <><Button size="sm" variant="outline" disabled={disabled} onClick={() => open("reject")}>Reject...</Button>
-        {!checkNeeded(row) && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button>}</>}
+        {approvable(row) && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => { close?.(); void change(row, "approve") }}>Approve</Button>}</>}
       {row.canComplete && <Button size="sm" variant={close ? "default" : "outline"} disabled={disabled} onClick={() => open("complete")}>{row.renewal ? "Mark as scheduled..." : "Mark completed..."}</Button>}
     </>
   }

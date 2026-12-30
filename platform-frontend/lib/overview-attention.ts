@@ -69,11 +69,11 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
     const renewals = partnerAdmin ? requests.renewals : undefined
     if (renewals?.needsReview) issue(`renewal-review:${renewals.needsReview}:${time(renewals.newestAt)}`,
-      `${renewals.needsReview} ${renewals.needsReview === 1 ? "renewal request needs" : "renewal requests need"} a check. The subscription no longer matches the request.`, href, "Check renewal requests")
+      `${renewals.needsReview} ${renewals.needsReview === 1 ? "renewal request needs" : "renewal requests need"} a check. Review ${renewals.needsReview === 1 ? "it" : "them"} in Orders.`, href, "Check renewal requests")
     if (renewals?.due) issue(`renewal-due:${renewals.due}:${time(renewals.newestAt)}`,
-      `${renewals.due} ${renewals.due === 1 ? "renewal request is" : "renewal requests are"} due. Schedule ${renewals.due === 1 ? "it" : "them"} in Partner Center, then mark ${renewals.due === 1 ? "it" : "them"} as scheduled.`, href, "Review renewal requests")
+      `${renewals.due} ${renewals.due === 1 ? "renewal request is" : "renewal requests are"} due today. Review ${renewals.due === 1 ? "it" : "them"} in Orders.`, href, "Review renewal requests")
     if (renewals?.dueSoon) items.push({ id: `renewal-soon:${renewals.dueSoon}:${renewals.nextDate ?? ""}`, state: "attention", href, action: "Review renewal requests",
-      text: `${renewals.dueSoon} ${renewals.dueSoon === 1 ? "renewal request is" : "renewal requests are"} due soon.`,
+      text: `${renewals.dueSoon} ${renewals.dueSoon === 1 ? "renewal request is" : "renewal requests are"} due within 7 days. Review ${renewals.dueSoon === 1 ? "it" : "them"} in Orders.`,
       ...(renewals.nextDate && { due: renewals.nextDate }) })
     if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")
   }

@@ -1,6 +1,7 @@
 "use client"
 
 import { useId } from "react"
+import { Button } from "@/components/ui/button"
 import { renewalChoice, renewalDay, renewalPromise } from "@/lib/renewal-requests"
 import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
@@ -29,4 +30,13 @@ export function RenewalChoice({ audience, draft, item, disabled, onChange }: Pro
       <span>{option.label}{option.help && <span className="field-helper-text">{option.help}</span>}</span>
     </label>)}
   </fieldset>
+}
+
+/** A refresh changed what the draft means. It is not sent until the person confirms it as it is now. */
+export function DraftChanged({ changes, disabled, onConfirm }: { changes?: string[]; disabled?: boolean; onConfirm: () => void }) {
+  if (!changes?.length) return null
+  return <div role="alert" className="notice-banner notice-banner-info">
+    <p><strong>This request changed since you prepared it.</strong> {changes.join(" ")} It is not sent until you confirm it.</p>
+    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onConfirm}>Confirm changed request</Button>
+  </div>
 }

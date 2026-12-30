@@ -9,6 +9,25 @@ function isRecordOf(draft: LicenseBasketDraft, payload: unknown): payload is Lic
   return typeof record?.id === "string" && record.id.trim() !== "" && record.actionType === draft.actionType && typeof record.status === "string"
 }
 
+/** A cancellation has no number of seats, however the cart got there. */
+export function requestBody(draft: LicenseBasketDraft) {
+  const cancel = draft.actionType === "cancel"
+  return {
+    actionType: draft.actionType,
+    partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
+    ...(!cancel && { requestedQuantity: draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
+      requestedSeatDelta: draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null }),
+    targetOfferId: draft.targetOfferId || null,
+    targetSkuId: draft.targetSkuId || null,
+    productTitle: draft.productTitle,
+    termDuration: draft.termDuration,
+    billingPlan: draft.billingPlan,
+    targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
+    confirmationNote: draft.confirmationNote || null,
+    ...(draft.atRenewal && draft.renewalDate && { atRenewal: true, renewalDate: draft.renewalDate }),
+  }
+}
+
 /** Sends each draft on its own. A draft without a confirmed answer stays in the cart, and the notice says why. */
 export async function submitLicenseRequests(url: string, drafts: readonly LicenseBasketDraft[], send: typeof fetch = fetch): Promise<SubmittedRequests> {
   const created: LicenseCommerceActionSummary[] = []
@@ -21,20 +40,7 @@ export async function submitLicenseRequests(url: string, drafts: readonly Licens
       const response = await send(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actionType: draft.actionType,
-          partnerCenterSubscriptionId: draft.partnerCenterSubscriptionId || null,
-          requestedQuantity: draft.requestedQuantity ? Number(draft.requestedQuantity) : null,
-          requestedSeatDelta: draft.requestedSeatDelta ? Number(draft.requestedSeatDelta) : null,
-          targetOfferId: draft.targetOfferId || null,
-          targetSkuId: draft.targetSkuId || null,
-          productTitle: draft.productTitle,
-          termDuration: draft.termDuration,
-          billingPlan: draft.billingPlan,
-          targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
-          confirmationNote: draft.confirmationNote || null,
-          ...(draft.atRenewal && draft.renewalDate && { atRenewal: true, renewalDate: draft.renewalDate }),
-        }),
+        body: JSON.stringify(requestBody(draft)),
       })
       const payload = await response.json().catch(() => null) as LicenseCommerceActionSummary | { message?: string } | null
       if (response.ok && isRecordOf(draft, payload)) {

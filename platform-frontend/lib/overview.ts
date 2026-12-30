@@ -162,7 +162,7 @@ export function buildOverview(input: OverviewInput): Overview {
     toOrder, approved,
     newestWaitingAt: newest(open.filter(awaitsApproval).map(item => item.createdAt)),
     newestApprovedAt: newest(open.filter(item => status(item.status) === "approved").map(item => item.updatedAt)),
-    ...(partnerAdmin && !inactive && { renewals: renewalFacts(open) }) }
+    ...(partnerAdmin && !inactive && { renewals: renewalFacts(open, input.readAt ? Date.parse(input.readAt) : Date.now()) }) }
 
   const off = (module: string, ...keys: string[]) => {
     const local = keys.some(key => input.disabledModules?.includes(key))
@@ -196,7 +196,7 @@ export function buildOverview(input: OverviewInput): Overview {
     }) },
     { topic: "Orders", ...(inactive ? { headline: "Unavailable", proof: "This customer is not active", state: "neutral" as const } : !requestsEnabled ? input.moduleError ? unavailable : off("Orders", "licenses", "azure") : !input.requests.data ? { ...unavailable, href: orders } : {
       headline: open.length ? `${open.length} open` : "None open", href: orders,
-      proof: [waiting && `${waiting} waiting for approval`, approved && `${approved} ${partnerAdmin ? "to order" : "approved"}`].filter(Boolean).join(", ") ||
+      proof: [waiting && `${waiting} waiting for approval`, approved && `${approved} approved`].filter(Boolean).join(", ") ||
         (open.length ? "Recorded locally" : "No request is waiting"),
       state: waiting || approved ? "attention" as const : open.length ? "neutral" as const : "ok" as const,
     }) },

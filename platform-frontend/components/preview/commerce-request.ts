@@ -20,12 +20,14 @@ export const azureInventory: Inventory = {
 
 export function previewRights(row: Row, admin: boolean, viewer: boolean) {
   const waiting = awaitsApproval(row)
+  // Rejecting is allowed for every waiting request and for a renewal in review. Completing is not allowed while the details cannot be confirmed.
+  const review = (isApprovedRequest(row) || waiting) && row.renewal?.state === "needs_review"
   const partner = !admin && row.createdByDisplayName === "Robin Admin"
   return { ...row, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
     createdByEmail: partner ? null : row.createdByEmail,
     decidedByDisplayName: !admin && row.decidedByDisplayName === "Robin Admin" ? "Your partner" : row.decidedByDisplayName,
-    canDecide: admin && waiting, canCancel: (!viewer && waiting) || (admin && isApprovedRequest(row)),
-    canComplete: admin && isApprovedRequest(row), canDelete: admin && (waiting || ["cancelled", "rejected"].includes(row.status)) }
+    canDecide: admin && (waiting || review), canCancel: (!viewer && waiting) || (admin && isApprovedRequest(row)),
+    canComplete: admin && ((isApprovedRequest(row) && row.renewal?.state !== "unconfirmed") || review), canDelete: admin && (waiting || ["cancelled", "rejected"].includes(row.status)) }
 }
 
 /** Synthetic data stays inside this preview, including new Azure rows. */
@@ -55,8 +57,10 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
     const decision = command === "cancel" ? command : data.decision
     const states: Record<string, string> = { approve: row?.renewal ? "renewal_approved" : "approved", reject: "rejected", cancel: "cancelled", complete: "executed" }
     const approved = mode === "self_service"
-    if (row?.renewal?.state === "needs_review" && (decision === "approve" || decision === "complete" && !data.note?.trim()))
-      return Response.json({ message: decision === "approve" ? "This request needs a check first. Check the subscription, then mark it as scheduled with a note." : "Add a note on what you checked." }, { status: 400 })
+    if (row?.renewal && ["needs_review", "unconfirmed"].includes(row.renewal.state) && decision === "approve")
+      return Response.json({ message: row.renewal.state === "unconfirmed" ? "Sync licenses to confirm the details first." : "This request needs a check first. Reject it, or check the subscription and mark it as scheduled with a note." }, { status: 400 })
+    if (row?.renewal?.state === "needs_review" && decision === "complete" && !data.note?.trim())
+      return Response.json({ message: "Add a note on what you checked." }, { status: 400 })
     const renewalStates: Record<string, "approved" | "completed" | "closed"> = { approve: "approved", reject: "closed", cancel: "closed", complete: "completed" }
     const updated = previewRights(row ? {
       ...row, status: states[decision], updatedAt: now, decidedAt: now,
