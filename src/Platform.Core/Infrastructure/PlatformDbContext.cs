@@ -42,6 +42,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
+    public DbSet<LicenseFavourite> LicenseFavourites => Set<LicenseFavourite>();
     public DbSet<User> Users => Set<User>();
     // Guest sign-in remains independent of customer identities, including after a return to the guest account.
     public IQueryable<User> GuestUsers() => Users.Where(u => u.CustomerId != null &&
@@ -303,6 +304,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         {
             entity.HasKey(e => new { e.UserId, e.AlertId });
             entity.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<LicenseFavourite>(entity =>
+        {
+            entity.HasKey(e => new { e.UserId, e.CustomerId, e.ProductId, e.SkuId });
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<User>(entity =>
