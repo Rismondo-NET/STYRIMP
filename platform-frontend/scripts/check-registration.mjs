@@ -128,6 +128,9 @@ export async function checkRegistration({ evaluate, wait, send, visit, resize, s
   await wait("!" + serial)
   await click("Undo edit")
   await wait(serial + '?.value === "EX-0009" && ' + hash + '.value === "AAA="')
+  // A draft would ask before the next page opens.
+  await choose("preview-office")
+  await click("Start empty")
   await click("Close draft")
   await start("no-groups")
   await choose("//new")
