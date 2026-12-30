@@ -10,15 +10,15 @@ export type SingleDeviceForm = {
 
 export const SINGLE_DEVICE_CSV_HEADER = "Device Serial Number,Windows Product ID,Hardware Hash,Manufacturer name,Device model"
 
-const COLUMNS = ["serialNumber", "windowsProductId", "hardwareHash", "manufacturer", "model"] as const
+export const COLUMNS = ["serialNumber", "windowsProductId", "hardwareHash", "manufacturer", "model"] as const
 
-const MODE_FIELDS: Record<SingleDeviceIdentityMode, readonly (keyof SingleDeviceForm)[]> = {
+export const MODE_FIELDS: Record<SingleDeviceIdentityMode, readonly (keyof SingleDeviceForm)[]> = {
   hardwareHash: ["hardwareHash"],
   windowsProductId: ["windowsProductId"],
   serial: ["serialNumber", "manufacturer", "model"],
 }
 
-function escapeCell(value: string) {
+export function escapeCell(value: string) {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
 }
 

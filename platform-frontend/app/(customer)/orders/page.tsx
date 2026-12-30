@@ -20,7 +20,7 @@ export default async function CustomerOrdersRoute({ searchParams }: {
 
   const access = await loadModuleAccess()
   const shell = { me, licensesEnabled: access.licensesEnabled, azureEnabled: access.azureEnabled,
-    billingEnabled: access.billingEnabled, autopilotEnabled: access.autopilotEnabled }
+    billingEnabled: access.billingEnabled, changesEnabled: access.changesEnabled, autopilotEnabled: access.autopilotEnabled }
   const { requestId } = await searchParams
   if (customerCanView(me.roles, "licenses") && !access.licensesEnabled && access.azureEnabled) {
     return <PortalShell variant="customer" active="orders" {...shell}>

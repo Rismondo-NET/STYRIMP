@@ -34,6 +34,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         return count;
     }
 
+    public DbSet<ChangeRequest> ChangeRequests => Set<ChangeRequest>();
     public DbSet<AccessState> AccessStates => Set<AccessState>();
     public DbSet<Webhook> Webhooks => Set<Webhook>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
@@ -117,9 +118,60 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             entity.ToTable(tb => tb.HasCheckConstraint("ck_access_state", "id = 1 AND counter >= 0"));
         });
 
+        modelBuilder.Entity<ChangeRequest>(entity =>
+        {
+            entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(e => e.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(e => new { e.CustomerId, e.ClientKey }).IsUnique();
+            entity.HasIndex(e => new { e.CustomerId, e.CreatedAt, e.Id });
+            entity.HasIndex(e => new { e.CreatedAt, e.Id });
+            entity.Property<string>("target").HasComputedColumnSql("""
+                CASE
+                  WHEN kind IN ('create_user','create_shared_mailbox') THEN 'create:' || lower(subject_address)
+                  WHEN kind = 'create_distribution_group' THEN 'create:' || lower(container_address)
+                  WHEN kind IN ('disable_user','enable_user') THEN 'login:' || lower(subject_address)
+                  WHEN kind IN ('assign_license','remove_license') THEN 'license:' || lower(subject_address) || ':' || lower(product_id)
+                  ELSE split_part(kind,'_',2) || ':' || split_part(kind,'_',3) || ':' || lower(container_address) || ':' || lower(subject_address)
+                END
+                """, stored: true);
+            entity.HasIndex("CustomerId", "target").IsUnique().HasFilter("status IN ('pending','approved')");
+            entity.ToTable(tb =>
+            {
+                tb.HasCheckConstraint("ck_change_kind", """
+                    kind IN ('assign_license','remove_license','create_user','disable_user','enable_user',
+                    'create_shared_mailbox','add_mailbox_member','remove_mailbox_member','create_distribution_group',
+                    'add_group_member','remove_group_member','add_group_owner','remove_group_owner')
+                    """);
+                tb.HasCheckConstraint("ck_change_status", """
+                    status IN ('pending','approved','completed','rejected','cancelled')
+                    AND (status IN ('approved','completed','rejected')) = (decided_at IS NOT NULL)
+                    AND (decided_by IS NULL) = (decided_at IS NULL)
+                    AND (status = 'completed') = (completed_at IS NOT NULL)
+                    AND (completed_by IS NULL) = (completed_at IS NULL)
+                    AND (status = 'completed') = (cardinality(confirmed) > 0)
+                    AND (status = 'rejected') = (reason IS NOT NULL) AND (reason IS NULL OR length(btrim(reason)) BETWEEN 1 AND 500)
+                    """);
+                tb.HasCheckConstraint("ck_change_fields", """
+                    length(btrim(subject_address)) BETWEEN 1 AND 113 AND length(note) <= 500
+                    AND (kind IN ('create_user','create_shared_mailbox')) = (subject_name IS NOT NULL)
+                    AND length(btrim(subject_name)) BETWEEN 1 AND 120
+                    AND (kind IN ('add_mailbox_member','remove_mailbox_member','create_distribution_group',
+                        'add_group_member','remove_group_member','add_group_owner','remove_group_owner')) = (container_address IS NOT NULL)
+                    AND length(btrim(container_address)) BETWEEN 1 AND 113 AND lower(container_address) <> lower(subject_address)
+                    AND (kind = 'create_distribution_group') = (container_name IS NOT NULL)
+                    AND length(btrim(container_name)) BETWEEN 1 AND 120
+                    AND (kind IN ('assign_license','remove_license')) = (product_id IS NOT NULL)
+                    AND (product_id IS NULL) = (product_title IS NULL)
+                    AND length(btrim(product_id)) BETWEEN 1 AND 256 AND length(btrim(product_title)) > 0
+                    """);
+            });
+        });
+
         modelBuilder.Entity<CustomerIdentity>(entity =>
         {
             entity.HasOne<Customer>().WithMany().HasForeignKey(e => e.CustomerId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.MayRequestChanges).HasDefaultValue(false);
+            entity.ToTable(tb => tb.HasCheckConstraint("ck_change_grant", "NOT may_request_changes OR status IN ('approved','suspended')"));
             entity.HasOne<User>().WithOne().HasForeignKey<CustomerIdentity>(e => e.UserId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<User>().WithMany().HasForeignKey(e => e.DecidedBy).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(e => new { e.TenantId, e.ObjectId }).IsUnique();
@@ -202,6 +254,10 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             });
         });
 
+        modelBuilder.Entity<PartnerInvoiceSync>().HasData(new PartnerInvoiceSync());
+        modelBuilder.Entity<PartnerInvoice>().HasIndex(x => x.InvoiceDate);
+        modelBuilder.Entity<PartnerInvoiceLine>().HasOne<PartnerInvoice>().WithMany().HasForeignKey(x => x.InvoiceNumber);
+        modelBuilder.Entity<PartnerInvoiceLine>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<AzureCostSync>().HasData(new AzureCostSync());
         modelBuilder.Entity<AzureCostOperation>().HasData(new AzureCostOperation { Period = "current" }, new AzureCostOperation { Period = "last" });
         modelBuilder.Entity<AzureCostSnapshot>().HasIndex(x => x.Month).IsUnique();

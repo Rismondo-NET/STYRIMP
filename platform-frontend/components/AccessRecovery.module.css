@@ -27,7 +27,6 @@
 .warning svg { flex: none; }
 .ok { display: flex; align-items: center; gap: 8px; color: var(--success-foreground); }
 .verify { align-items: flex-start; padding-top: 16px; cursor: pointer; }
-.verify input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
 .page :is(button, a, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (max-width: 700px) {
   .page :is(button, a, summary) { min-height: 44px; min-width: 44px; }

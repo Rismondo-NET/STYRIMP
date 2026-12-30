@@ -34,7 +34,7 @@ public static partial class LicenseRoutes
             {
                 if (stored.FormatVersion != 1) throw new JsonException();
                 var rows = JsonSerializer.Deserialize<StoredSeat[]>(stored.Rows) ?? throw new JsonException();
-                var observation = new SeatObservation(customerId, stored.ReadAt, true, rows.Select(r =>
+                var observation = new SeatObservation(customerId, stored.ReadAt, true, rows.Where(r => r?.Departed != true).Select(r =>
                     r == null ? throw new JsonException() : new SeatSubscription(customerId, r.SubscriptionId,
                         r.SkuKey, r.Name, r.Quantity, "active", null, false, false)).ToArray());
                 observation.Validate(customerId);

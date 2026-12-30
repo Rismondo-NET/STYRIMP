@@ -1,0 +1,4 @@
+.grant { padding-block: 4px; border-block: 1px solid var(--table-row-border); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.row > span { display: grid; gap: 4px; min-width: 0; }
+.row b { font-weight: var(--weight-semibold); }

@@ -28,11 +28,20 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     {
         var now = DateTimeOffset.UtcNow;
         if (!await db.Set<AzureCostSync>().AnyAsync(x => x.Enabled && x.NextAttemptAt <= now, token)) return;
+        await WithExportLock(db, async () =>
+        {
+            if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Enabled && x.OperationId != null &&
+                x.StartedAt > now.AddHours(-6), token)) await RunLocked(token);
+        }, token);
+    }
+
+    internal static async Task WithExportLock(PlatformDbContext db, Func<Task> run, CancellationToken token)
+    {
         await db.Database.OpenConnectionAsync(token);
         try
         {
             if (!await db.Database.SqlQueryRaw<bool>("SELECT pg_try_advisory_lock(751403892) AS \"Value\"").SingleAsync(token)) return;
-            try { await RunLocked(token); }
+            try { await run(); }
             finally { await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(751403892)", CancellationToken.None); }
         }
         finally { await db.Database.CloseConnectionAsync(); }

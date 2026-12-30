@@ -10,6 +10,7 @@ public sealed class ResolvedRequestContext
     public string Email { get; init; } = string.Empty;
     public IReadOnlyCollection<string> Roles { get; init; } = Array.Empty<string>();
     public IReadOnlyCollection<string> AllowedModules { get; init; } = Array.Empty<string>();
+    public bool MayRequestChanges { get; init; }
     public bool IsPartnerUser { get; init; }
 
     /// <summary>Partner staff who work on devices and nothing else.</summary>
@@ -17,7 +18,8 @@ public sealed class ResolvedRequestContext
 
     /// <summary>The role includes the area. Administrators open all, device operators only devices, and an unknown partner role nothing.</summary>
     public bool RoleIncludes(string module) => IsPartnerUser
-        ? HasRole("Partner.Admin") || (IsDeviceOperatorOnly && module.Equals("autopilot", StringComparison.OrdinalIgnoreCase))
+        ? module == "change-requests" ? Roles.Contains("Partner.Admin", StringComparer.Ordinal) : HasRole("Partner.Admin") || (IsDeviceOperatorOnly && module.Equals("autopilot", StringComparison.OrdinalIgnoreCase))
+        : module == "change-requests" ? MayRequestChanges && CustomerRoles.IsKnown(Roles)
         : CustomerRoles.CanView(Roles, module);
 
     /// <summary>The role includes the area and the module is on for the customer. Partner staff work independently of the customer's modules.</summary>

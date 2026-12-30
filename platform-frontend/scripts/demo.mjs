@@ -11,6 +11,7 @@ console.log(`STYRIMP demo with fictional data
   Partner console   http://127.0.0.1:${port}/preview/admin-overview
   Azure costs       http://127.0.0.1:${port}/preview/admin-billing?tab=azure
   Azure sync        http://127.0.0.1:${port}/preview/admin-billing?tab=usage
+  Microsoft invoices http://127.0.0.1:${port}/preview/admin-billing?tab=invoices
   Customer portal   http://127.0.0.1:${port}/preview/dashboard
   Sign-in page      http://127.0.0.1:${port}/preview/login
 Stop it with Ctrl+C.`)

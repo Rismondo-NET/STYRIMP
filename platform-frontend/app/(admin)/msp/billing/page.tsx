@@ -1,4 +1,6 @@
 import AzureReport from "@/components/billing/AzureReport"
+import PartnerInvoicesPage from "@/components/billing/PartnerInvoicesPage"
+import { loadInvoiceView, type InvoiceQuery } from "@/lib/partner-invoices-loader"
 import CustomerUnavailable from "@/components/CustomerUnavailable"
 import AzureUsage, { BillingTabs, type SyncStatus } from "@/components/billing/AzureUsage"
 import { redirect } from "next/navigation"
@@ -14,7 +16,7 @@ import { ADMIN_PREFIX } from "@/lib/navigation"
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Billing" }
 
-export default async function BillingPage({ searchParams }: { searchParams: Promise<{ customerId?: string; tab?: string; month?: string; subscriptionId?: string }> }) {
+export default async function BillingPage({ searchParams }: { searchParams: Promise<InvoiceQuery & { customerId?: string; subscriptionId?: string }> }) {
   const session = await requirePageSession("admin")
   if (!hasPartnerAdminRole(session.user?.roles)) redirect("/dashboard")
   const query = await searchParams
@@ -33,6 +35,12 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     const [scope, sync] = await Promise.all([loadPartnerScope(query.customerId), loadOptionalJson<SyncStatus>(billing + "/azure-costs/sync")])
     return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
       <AzureUsage initial={sync.data} />
+    </PortalShell>
+  }
+  if (query.tab === "invoices") {
+    const [scope, view] = await Promise.all([loadPartnerScope(query.customerId), loadInvoiceView(query)])
+    return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
+      <PartnerInvoicesPage {...view} />
     </PortalShell>
   }
   const [{ me, customers, hasCustomers, customer: selected, problem, unavailableId }, lists] = await Promise.all([

@@ -15,7 +15,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     return { id: tenantId, name, tenantId, status: i === 2 ? "suspended" : "active", portalSignInEnabled: i !== 2,
       allowedModules: ["autopilot", "licenses"], disabledModules: i === 2 ? ["licenses"] : [], fingerprint: String(i),
       people: [{ id: "person", tenantId, displayName: "Sample account", email: "person@example.test", objectId: "00000000-0000-4000-8000-000000000010",
-        status: i === 2 ? "Revoked" : "Approved", role: i === 2 ? null : "Customer.Viewer", guestBlocked: false, guestKey: null, guestHomeTenant: null, userId: "account" }],
+        status: i === 2 ? "Revoked" : "Approved", role: i === 2 ? null : "Customer.Viewer", mayRequestChanges: i !== 2, guestBlocked: false, guestKey: null, guestHomeTenant: null, userId: "account" }],
       guests: [{ id: "guest", displayName: "Example guest", email: "guest@example.test", entraOid: "00000000-0000-4000-8000-000000000011", homeTenantId: tenantId }] }
   })
   const data: Recovery = { state: scene === "none" ? "none" : scene === "waiting" ? "waiting" : "held",
