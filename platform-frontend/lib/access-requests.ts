@@ -10,6 +10,12 @@ export type SignInCustomer = Omit<CustomerAccessSummary, "signInUnavailable"> & 
   lastSignInSeen?: string | null; lastRequestSeen?: string | null; hasGuestAccounts?: boolean
   pending: number; approved: number; guests: number; suspendedGuests: number
 }
+export function confirmationChanged(previous: SignInCustomer, clientId: string | null | undefined, settings: SignInSettings) {
+  const current = settings.customers.find(c => c.id === previous.id)
+  return !current || clientId !== settings.clientId || previous.enabled !== current.enabled ||
+    previous.approved !== current.approved || previous.status !== current.status || previous.paused !== current.paused
+}
+
 export type SignInSettings = {
   clientId?: string | null; appProblem?: "unreadable" | "storage" | "missing" | null
   configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[]

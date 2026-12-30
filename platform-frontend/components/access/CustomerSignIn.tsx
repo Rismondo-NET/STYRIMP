@@ -98,7 +98,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
         columns={[
           { key: "customer", label: "Customer", width: 260, min: 140, max: 500, text: c => c.name },
           { key: "enabled", label: "Sign-in", width: 145, min: 110, max: 250, text: c => c.enabled ? "On" : "Off",
-            cell: c => toggle(c, !!configured && !data.appProblem && !!secrets?.rotationEnabled) },
+            cell: c => toggle(c, !!configured) },
           { key: "pending", label: "Pending", width: 135, min: 100, max: 250, text: c => String(c.pending), sort: c => c.pending },
           { key: "approved", label: "Approved", width: 145, min: 110, max: 250, text: c => String(c.approved), sort: c => c.approved },
           { key: "guests", label: "Guests", width: 120, min: 90, max: 250, text: c => String(c.guests), sort: c => c.guests,

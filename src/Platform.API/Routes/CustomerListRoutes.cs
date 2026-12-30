@@ -30,7 +30,7 @@ public static class CustomerListRoutes
             var missingApp = !http.CustomerConfigured();
             var row = await db.Customers.Where(c => c.Id == customerId).Select(c => new
             {
-                c.Id, c.Name, signInUnavailable = missingApp && c.PortalSignInEnabled,
+                c.Id, c.Name, signInUnavailable = missingApp && c.Status == "active" && c.PortalSignInEnabled,
                 oldestPendingAt = db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                     .Min(i => (DateTimeOffset?)i.RequestedAt)
             }).SingleOrDefaultAsync(token);

@@ -20,7 +20,7 @@ internal static class CustomerSignInAdminRoutes
         {
             var store = http.RequestServices.GetRequiredService<EncryptedClientSecretStore>();
             var app = store.Metadata(store.Read(true), DateTimeOffset.UtcNow, customer: true).Credentials.Single();
-            return (app.ClientId, !store.Enabled ? "storage" : app.ClientId == null ? "missing" : null);
+            return (app.ClientId, app.ClientId != null ? null : store.Enabled ? "missing" : "storage");
         }
         catch (ClientSecretException) { return (null, "unreadable"); }
     }
@@ -38,44 +38,47 @@ internal static class CustomerSignInAdminRoutes
         {
             if (!Admin(http)) return Denied();
             var paused = await hold.IsHeldAsync(token);
-            var guests = db.GuestUsers();
-            var counts = db.CustomerIdentities.GroupBy(i => i.CustomerId).Select(g => new
-            {
-                CustomerId = g.Key,
-                Approved = g.Count(i => i.Status == IdentityState.Approved),
-                Pending = g.Count(i => i.Status == IdentityState.Pending),
-                Oldest = g.Min(i => i.Status == IdentityState.Pending ? (DateTimeOffset?)i.RequestedAt : null)
-            });
-            // Recovery can recreate a restriction with a synthetic RequestedAt. Only original requests have this audit event.
-            var activity = from i in db.CustomerIdentities
-                           join c in db.Customers on i.CustomerId equals c.Id
-                           where i.TenantId != Guid.Empty && i.TenantId.ToString() == c.TenantId.ToLower()
-                           group i by i.CustomerId into g
-                           select new
-                           {
-                               CustomerId = g.Key,
-                               LastSignIn = g.Max(i => i.LastSignInAt),
-                               LastRequest = g.Max(i => db.AuditEvents.Any(e => e.CustomerId == i.CustomerId &&
-                                   e.TargetId == i.Id && e.Action == "customer_identity.requested" && e.Result == "success")
-                                   ? (DateTimeOffset?)i.RequestedAt : null)
-                           };
+            var guests = from u in db.GuestUsers()
+                         join c in db.Customers on u.CustomerId equals c.Id
+                         group new { u.GuestSuspendedAt, u.HomeTenantId, c.TenantId } by c.Id into g
+                         select new
+                         {
+                             CustomerId = g.Key, Total = g.Count(), Suspended = g.Count(u => u.GuestSuspendedAt != null),
+                             Active = g.Count(u => u.GuestSuspendedAt == null && u.HomeTenantId.ToLower() == u.TenantId.ToLower())
+                         };
+            // Recovery can recreate a restriction with a synthetic RequestedAt. Join the original creation events once.
+            var requests = db.AuditEvents.Where(e => e.Action == "customer_identity.requested" && e.Result == "success");
+            var counts = from i in db.CustomerIdentities
+                         join c in db.Customers on i.CustomerId equals c.Id
+                         where i.TenantId != Guid.Empty && i.TenantId.ToString() == c.TenantId.ToLower()
+                         join e in requests.Select(e => new { e.CustomerId, e.TargetId }).Distinct()
+                             on new { CustomerId = (Guid?)i.CustomerId, TargetId = (Guid?)i.Id } equals e into events
+                         from creation in events.DefaultIfEmpty()
+                         group new { i, creation.TargetId } by i.CustomerId into g
+                         select new
+                         {
+                             CustomerId = g.Key,
+                             Approved = g.Count(x => x.i.Status == IdentityState.Approved),
+                             Pending = g.Count(x => x.i.Status == IdentityState.Pending),
+                             Oldest = g.Min(x => x.i.Status == IdentityState.Pending ? (DateTimeOffset?)x.i.RequestedAt : null),
+                             LastSignIn = g.Max(x => x.i.LastSignInAt),
+                             LastRequest = g.Max(x => x.TargetId != null ? (DateTimeOffset?)x.i.RequestedAt : null)
+                         };
             var appStatus = AppStatus(http);
             var customers = await (from c in db.Customers
                                    join count in counts on c.Id equals count.CustomerId into matches
                                    from count in matches.DefaultIfEmpty()
-                                   join history in activity on c.Id equals history.CustomerId into histories
-                                   from history in histories.DefaultIfEmpty()
+                                   join guest in guests on c.Id equals guest.CustomerId into guestCounts
+                                   from guest in guestCounts.DefaultIfEmpty()
                                    orderby c.Name, c.Id
                                    select new
                                    {
                                        c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
                                        approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
                                        oldestPendingAt = count.Oldest,
-                                       lastSignInSeen = history.LastSignIn, lastRequestSeen = history.LastRequest,
-                                       hasGuestAccounts = guests.Any(u => u.CustomerId == c.Id && u.HomeTenantId.ToLower() == c.TenantId.ToLower()),
-                                       // Everyone linked to the customer who was not moved to customer sign-in, or was moved back.
-                                       guests = guests.Count(u => u.CustomerId == c.Id),
-                                       suspendedGuests = guests.Count(u => u.CustomerId == c.Id && u.GuestSuspendedAt != null)
+                                       lastSignInSeen = count.LastSignIn, lastRequestSeen = count.LastRequest,
+                                       hasGuestAccounts = ((int?)guest.Active ?? 0) > 0,
+                                       guests = (int?)guest.Total ?? 0, suspendedGuests = (int?)guest.Suspended ?? 0
                                    }).ToListAsync(token);
             return Results.Ok(new
             {

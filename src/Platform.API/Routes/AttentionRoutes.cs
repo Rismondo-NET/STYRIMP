@@ -64,7 +64,7 @@ public static class AttentionRoutes
                 .Select(c => new
                 {
                     c.Id, c.Name, c.Status,
-                    SignInUnavailable = missingApp && c.PortalSignInEnabled,
+                    SignInUnavailable = missingApp && c.Status == "active" && c.PortalSignInEnabled,
                     OldestPendingAt = admin && c.Status == "active" ? db.CustomerIdentities.Where(i => i.CustomerId == c.Id && i.Status == IdentityState.Pending)
                         .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new

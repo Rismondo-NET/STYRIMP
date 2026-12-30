@@ -69,7 +69,7 @@ export async function readMe() {
 export async function loadMe() {
   const me = await readMe()
   if (!me) redirect("/signed-in")
-  return { ...me, accountMethod: accountMethod(false, me.homeTenantId, process.env.AZURE_AD_TENANT_ID) }
+  return { ...me, accountMethod: accountMethod(false, me.customerId, me.homeTenantId, process.env.AZURE_AD_TENANT_ID) }
 }
 
 
@@ -87,5 +87,5 @@ export async function portalAccess() {
   if (!me) redirect("/customer-access")
   if (!me.customerId || !hasOnlyKnownRoles(me.roles) || me.roles.some(role => role.startsWith("Partner.")))
     redirect("/customer-access?error=check")
-  return { me: { ...me, organisationAccount: true, accountMethod: accountMethod(true, me.homeTenantId) }, roles: me.roles }
+  return { me: { ...me, organisationAccount: true, accountMethod: accountMethod(true, me.customerId, me.homeTenantId) }, roles: me.roles }
 }

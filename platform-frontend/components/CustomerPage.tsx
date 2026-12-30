@@ -23,7 +23,9 @@ import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, Customer
 export type SyncSchedule = { jobsEnabled: boolean; nextRunAt: string | null }
 type Person = CustomerDetail["users"][number]
 const sourceName = (user: Person) => user.accountSource === "guest" ? "MSP guest" : user.accountSource === "customer" ? "Customer account" : "Unknown"
-const approval = (user: Person) => user.accountSource === "guest" ? "Managed in Entra" : user.approvalStatus ?? "Unknown"
+const approval = (user: Person) => user.accountSource === "guest"
+  ? user.guestSuspended ? "Suspended in STYRIMP" : "Managed in Entra"
+  : user.approvalStatus ?? "Unknown"
 const roleName = (user: Person) => Object.hasOwn(CUSTOMER_ROLES, user.role) ? CUSTOMER_ROLES[user.role as keyof typeof CUSTOMER_ROLES] : "Unknown"
 const updates = (user: Person) => !user.hasContactEmail ? "No email address for updates"
   : user.requestUpdatesEnabled ? "Receives request updates" : "Request updates are off"

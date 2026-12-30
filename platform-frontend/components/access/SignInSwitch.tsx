@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import Modal from "@/components/ui/modal"
-import { signInPath, read, post, type SignInCustomer, type SignInSettings } from "@/lib/access-requests"
+import { confirmationChanged, signInPath, read, post, type SignInCustomer, type SignInSettings } from "@/lib/access-requests"
 
 export function useSettings(request: typeof fetch) {
-  return useQuery({ queryKey: ["customer-sign-in"], retry: false, refetchOnWindowFocus: true,
+  return useQuery({ queryKey: ["customer-sign-in"], retry: false, refetchOnWindowFocus: false,
     queryFn: ({ signal }) => read<SignInSettings>(request, "", signal) })
 }
 
@@ -20,12 +20,17 @@ export function ReadProblem({ error, retry }: { error: Error; retry: () => void 
 export function useSignInChanges(request: typeof fetch) {
   const query = useSettings(request)
   const { data, refetch } = query
-  const [selected, select] = useState<SignInCustomer>()
+  const [confirmation, select] = useState<{ customer: SignInCustomer; clientId?: string | null }>()
+  const selected = confirmation?.customer
   const [guests, setGuests] = useState<boolean>()
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [notice, setNotice] = useState<{ text: string; failed?: boolean }>()
   const noticeRef = useRef<HTMLParagraphElement>(null)
+  if (!busy && confirmation && data && confirmationChanged(confirmation.customer, confirmation.clientId, data)) {
+    select(undefined)
+    setNotice({ text: "The setting changed. Check it again.", failed: true })
+  }
   // A switch that can no longer be used cannot take the focus back from the dialog.
   useEffect(() => {
     if (notice && !busy && document.activeElement === document.body) noticeRef.current?.focus()
@@ -78,5 +83,5 @@ export function useSignInChanges(request: typeof fetch) {
   return { ...query, busy, change, guests, setGuests, setNotice, feedback,
     toggle: (c: SignInCustomer, configured: boolean) => <input type="checkbox" className="customers-switch" role="switch" aria-label={`Customer sign-in for ${c.name}`}
       disabled={busy || (!c.enabled && (!configured || c.status !== "active" || c.paused))}
-      checked={c.enabled} onChange={() => select(c)} /> }
+      checked={c.enabled} onChange={() => select({ customer: c, clientId: data?.clientId })} /> }
 }

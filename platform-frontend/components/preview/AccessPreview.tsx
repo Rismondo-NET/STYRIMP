@@ -38,6 +38,7 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       suspendedAt: (i === 3 ? "2026-12-29T10:00:00Z" : null) as string | null }
   })
   let stale = mode === "stale"
+  let reads = 0
   let newGuests = mode === "ready"
   return async (input, init) => {
     if (mode === "denied" || mode === "failed") return new Response(null, { status: mode === "denied" ? 403 : 500 })
@@ -87,9 +88,11 @@ export function accessFixture(mode: string, initial: ReturnType<typeof buildClie
       }
       return new Response(null, { status: conflict ? 409 : 204 })
     }
+    if (pathname === signInPath && mode === "replaced")
+      clientId = "00000000-0000-0000-0000-" + String(++reads + 5).padStart(12, "0")
     if (pathname === signInPath) return Response.json({ configured, clientId, appProblem: mode === "unreadable" ? mode : configured ? null : "missing", newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
       customers: customers.map(c => ({ ...c,
-        hasGuestAccounts: guests.some(g => g.customerId === c.id),
+        hasGuestAccounts: guests.some(g => g.customerId === c.id && !g.suspendedAt),
         lastSignInSeen: people.find(p => p.customerId === c.id)?.lastSignInAt ?? null,
         lastRequestSeen: people.find(p => p.customerId === c.id)?.requestedAt ?? null,
         guests: guests.filter(g => g.customerId === c.id).length,
@@ -132,7 +135,7 @@ export default function AccessPreview({ settings, mode, customerId, guests }: { 
   })
   if (mode === "shared") return <>
     <CustomerAccess id={autopilotCustomers[0].id} tenant={autopilotCustomers[0].tenantId} request={request} preview />
-    <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview />
+    <CustomerSignIn customers={autopilotCustomers} initial={{ ...initial, rotationEnabled: false }} redirects={redirects} request={request} preview />
   </>
   if (guests) return <Guests userId="preview" customerId={customerId} request={request} preview />
   return settings ? <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview /> :

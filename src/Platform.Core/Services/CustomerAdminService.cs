@@ -143,7 +143,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
                           orderby u.DisplayName, u.Id
                           select new
                           {
-                              u.Id, u.HomeTenantId, u.EntraOid, u.DisplayName, u.Email, u.ContactEmail,
+                              u.Id, u.HomeTenantId, u.EntraOid, u.DisplayName, u.Email, u.ContactEmail, u.GuestSuspendedAt,
                               Identity = i == null ? null : new
                               {
                                   i.CustomerId, i.TenantId, i.ObjectId, i.GuestKey, i.GuestBlocked, i.GuestHomeTenant, i.Status, i.Role
@@ -169,7 +169,10 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
             if (identity == null || identity.GuestKey != null && !identity.GuestBlocked)
             {
                 if (identity == null || identity.GuestKey == row.EntraOid && identity.GuestHomeTenant == row.HomeTenantId)
+                {
                     user.AccountSource = "guest";
+                    user.GuestSuspended = row.GuestSuspendedAt != null;
+                }
             }
             else if (Guid.TryParse(row.EntraOid, out var oid) && oid == identity.ObjectId)
             {
