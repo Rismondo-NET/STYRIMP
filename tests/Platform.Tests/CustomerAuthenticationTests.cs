@@ -219,7 +219,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     }
 
     [Fact]
-    public async Task Switch_impact_includes_all_links_but_only_matching_tenants_supply_account_details()
+    public async Task Counts_lists_and_account_details_include_only_the_matching_tenant_in_any_notation()
     {
         // Deliberately inconsistent records cannot share a recovery ledger with other tests.
         await using var isolated = new DatabaseFactory();
@@ -228,13 +228,17 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         using var wrongCase = await isolated.AddPartnerAsync("partner.admin");
         using var devices = await isolated.AddPartnerAsync("Partner.DeviceOperator");
         var oid = Guid.NewGuid();
-        foreach (var format in new[] { "B", "N", "D", "upper", "mismatch" })
+        foreach (var format in new[] { "B", "N", "D", "P", "X", "short", "upper", "spaced", "mismatch" })
         {
             var mismatch = format == "mismatch";
-            var tenant = Guid.NewGuid();
+            // Leading zeros can be missing in the hexadecimal notation.
+            var tenant = format == "short" ? Guid.Parse("0a0b0c0d-0e0f-0001-0203-040506070809") : Guid.NewGuid();
             var customer = (await isolated.AddCustomerAsync(configure: c =>
             {
-                c.TenantId = format == "upper" ? tenant.ToString().ToUpperInvariant() : tenant.ToString(mismatch ? "D" : format);
+                c.TenantId = format switch
+                {
+                    "upper" => tenant.ToString().ToUpperInvariant(), "spaced" or "short" or "mismatch" => tenant.ToString(), _ => tenant.ToString(format)
+                };
                 c.PortalSignInEnabled = true;
             })).Customer;
             var id = customer.Id;
@@ -246,6 +250,9 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             {
                 var guest = await d.Users.SingleAsync(u => u.CustomerId == id, Token);
                 guest.HomeTenantId = home.ToString();
+                var odd = format == "spaced" ? $"\t{tenant} \n" : format == "short" ? " {0xa0b0c0d, 0xE0F,0x1,{0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9}}" : null;
+                Assert.True(odd == null || Guid.Parse(odd) == tenant);
+                if (odd != null) (await d.Customers.SingleAsync(c => c.Id == id, Token)).TenantId = odd;
                 var user = new User { Id = Guid.NewGuid(), CustomerId = id, HomeTenantId = home.ToString(),
                     EntraOid = oid.ToString(), Email = "private@example.test", DisplayName = format };
                 d.Users.Add(user);
@@ -261,8 +268,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             });
             var settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
             var row = settings.GetProperty("customers").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == id);
-            Assert.Equal(1, row.GetProperty("approved").GetInt32());
-            Assert.Equal(1, row.GetProperty("pending").GetInt32());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("approved").GetInt32());
+            Assert.Equal(mismatch ? 0 : 1, row.GetProperty("pending").GetInt32());
             Assert.Equal(!mismatch, row.GetProperty("hasGuestAccounts").GetBoolean());
             Assert.Equal(!mismatch, row.GetProperty("hasCustomerAccounts").GetBoolean());
             Assert.Equal(mismatch ? 0 : 1, row.GetProperty("guests").GetInt32());
@@ -300,6 +307,10 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             }
             var off = new { enabled = false, expectedEnabled = true, expectedApproved = row.GetProperty("approved").GetInt32() };
             Assert.Equal(NoContent, (await admin.PostAsJsonAsync($"{Settings}/{id}", off, Token)).StatusCode);
+            var after = (await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("customers").EnumerateArray()
+                .Single(r => r.GetProperty("id").GetGuid() == id);
+            Assert.False(after.GetProperty("enabled").GetBoolean());
+            Assert.Equal(mismatch ? 0 : 1, after.GetProperty("approved").GetInt32());
         }
     }
 

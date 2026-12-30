@@ -42,10 +42,6 @@ internal static class CustomerSignInAdminRoutes
             {
                 CustomerId = g.Key, Total = g.Count(), Suspended = g.Count(u => u.GuestSuspendedAt != null)
             });
-            var approvals = SignInAccounts.Approved(db).GroupBy(i => i.CustomerId)
-                .Select(g => new { CustomerId = g.Key, Total = g.Count() });
-            var pending = db.CustomerIdentities.Where(i => i.Status == IdentityState.Pending).GroupBy(i => i.CustomerId)
-                .Select(g => new { CustomerId = g.Key, Total = g.Count() });
             // Recovery can recreate a restriction with a synthetic RequestedAt. Join the original creation events once.
             var requests = db.AuditEvents.Where(e => e.Action == "customer_identity.requested" && e.Result == "success");
             var counts = from i in SignInAccounts.Identities(db)
@@ -57,16 +53,13 @@ internal static class CustomerSignInAdminRoutes
                          {
                              CustomerId = g.Key,
                              Approved = g.Count(x => x.i.Status == IdentityState.Approved),
+                             Pending = g.Count(x => x.i.Status == IdentityState.Pending),
                              Oldest = g.Min(x => x.i.Status == IdentityState.Pending ? (DateTimeOffset?)x.i.RequestedAt : null),
                              LastSignIn = g.Max(x => x.i.LastSignInAt),
                              LastRequest = g.Max(x => x.TargetId != null ? (DateTimeOffset?)x.i.RequestedAt : null)
                          };
             var appStatus = AppStatus(http);
             var customers = await (from c in db.Customers
-                                   join approval in approvals on c.Id equals approval.CustomerId into approvedRows
-                                   from approval in approvedRows.DefaultIfEmpty()
-                                   join waiting in pending on c.Id equals waiting.CustomerId into pendingRows
-                                   from waiting in pendingRows.DefaultIfEmpty()
                                    join count in counts on c.Id equals count.CustomerId into matches
                                    from count in matches.DefaultIfEmpty()
                                    join guest in guests on c.Id equals guest.CustomerId into guestCounts
@@ -75,7 +68,7 @@ internal static class CustomerSignInAdminRoutes
                                    select new
                                    {
                                        c.Id, c.Name, c.Status, enabled = c.PortalSignInEnabled, paused = paused || c.AccessHold,
-                                       approved = (int?)approval.Total ?? 0, pending = (int?)waiting.Total ?? 0,
+                                       approved = (int?)count.Approved ?? 0, pending = (int?)count.Pending ?? 0,
                                        hasCustomerAccounts = ((int?)count.Approved ?? 0) > 0,
                                        oldestPendingAt = count.Oldest,
                                        lastSignInSeen = count.LastSignIn, lastRequestSeen = count.LastRequest,
