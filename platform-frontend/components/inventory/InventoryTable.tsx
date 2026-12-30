@@ -263,6 +263,13 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener("storage", listener)
 }
 
+// The header cells stick to the top. The thead element itself scrolls away with the table.
+function inSight(row: Element) {
+  const bounds = row.getBoundingClientRect()
+  const header = row.closest("table")?.querySelector("th")?.getBoundingClientRect().bottom ?? 0
+  return bounds.top >= header - 1 && bounds.bottom <= window.innerHeight + 1
+}
+
 export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const { storageKey, columns, defaults, rows, category, filters, search, noun, onSelectedView, selection, order, server } = props
   const saved = useSyncExternalStore(subscribe, () => {
@@ -282,6 +289,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const setSort = order?.change ?? setLocalSort
   const [limit, setLimit] = useState(pageSize)
   const [partialFocus, setPartialFocus] = useState<string>()
+  const followFocus = useRef(true)
   const [localIds, setSelected] = useState(new Set<string>())
   const selected = selection?.ids ?? localIds
   const [only, setOnly] = useState(false)
@@ -340,15 +348,22 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     const index = results.findIndex(row => row.id === partialFocus)
     if (index >= limit - 1) setLimit(index + 2)
   }
+  // Someone who scrolled away from the focused row keeps their place when the final sort moves it.
+  useEffect(() => {
+    if (!props.partial) return
+    const check = () => {
+      const target = surface.current?.querySelector("tbody :focus")
+      if (target) followFocus.current = inSight(target)
+    }
+    window.addEventListener("scroll", check, { passive: true })
+    return () => window.removeEventListener("scroll", check)
+  }, [props.partial])
   useLayoutEffect(() => {
-    if (props.partial !== false) return
+    if (props.partial !== false || !followFocus.current) return
     const target = surface.current?.querySelector("tbody :focus")
     if (!target) return
     const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== target) return
-      const bounds = target.getBoundingClientRect()
-      const header = surface.current?.querySelector("thead")?.getBoundingClientRect().bottom ?? 0
-      if (bounds.top < header || bounds.bottom > window.innerHeight) target.scrollIntoView({ block: "center" })
+      if (document.activeElement === target && !inSight(target)) target.scrollIntoView({ block: "center" })
     })
     return () => cancelAnimationFrame(frame)
   }, [props.partial])
@@ -436,6 +451,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     emptyFocus.current = !shown.length ? event.target : null
     if (props.partial) {
       const row = event.target.closest("tbody tr[aria-rowindex]")
+      followFocus.current = true
       setPartialFocus(row ? shown[Number(row.getAttribute("aria-rowindex")) - 2]?.id : undefined)
     }
   }}>

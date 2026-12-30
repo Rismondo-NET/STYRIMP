@@ -115,33 +115,44 @@ export async function checkLongLists({ visit, resize, evaluate, wait, send }) {
   assert.ok(await evaluate('document.querySelector(".autopilot-stats").innerText.includes("119 devices") && document.querySelector("table").ariaRowCount === "120"'))
   assert.deepEqual(await evaluate("window.cursors"), ["old", "fresh", "fresh"])
 
-  await visit("admin-devices?state=inventory")
-  await wait('document.querySelector("tbody input")')
-  await evaluate(`(() => {
-    const json = Response.json.bind(Response)
-    let page = 0
-    Response.json = (data, init) => {
-      if (!data?.items?.[0]?.serialNumber) return json(data, init)
-      const start = page++ * 200
-      const items = Array.from({ length: 200 }, (_, i) => ({
-        ...data.items[0], id: String(start + i), serialNumber: "S" + (600 - start - i),
-      }))
-      const answer = json({ ...data, items, totalCount: 600, hasMore: page < 3, nextCursor: page < 3 ? String(page) : null })
-      if (!start) return answer
-      return new Promise(resolve => { window.next = () => { window.next = null; resolve(answer) } })
+  for (const away of [false, true]) {
+    await visit("admin-devices?state=inventory")
+    await wait('document.querySelector("tbody input")')
+    await evaluate(`(() => {
+      const json = Response.json.bind(Response)
+      let page = 0
+      Response.json = (data, init) => {
+        if (!data?.items?.[0]?.serialNumber) return json(data, init)
+        const start = page++ * 200
+        const items = Array.from({ length: 200 }, (_, i) => ({
+          ...data.items[0], id: String(start + i), serialNumber: "S" + (600 - start - i),
+        }))
+        const answer = json({ ...data, items, totalCount: 600, hasMore: page < 3, nextCursor: page < 3 ? String(page) : null })
+        if (!start) return answer
+        return new Promise(resolve => { window.next = () => { window.next = null; resolve(answer) } })
+      }
+      Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Refresh devices").click()
+    })()`)
+    await wait('window.next && document.body.innerText.includes("200 of 600 rows loaded")')
+    await evaluate('document.querySelector("th[aria-label=Serial] button").click()')
+    await evaluate('window.row = document.querySelectorAll("tbody [aria-haspopup=dialog]")[3]; row.focus(); window.next()')
+    await wait('window.next && document.body.innerText.includes("400 of 600 rows loaded")')
+    assert.ok(await evaluate('document.activeElement === row && row.closest("tr").ariaRowIndex === "5" && row.innerText.includes("S597")'))
+    if (away) {
+      await evaluate("new Promise(done => { addEventListener('scroll', () => requestAnimationFrame(done), { once: true }); scrollTo(0, 1200) })")
+      assert.ok(await evaluate("row.getBoundingClientRect().bottom < 0"))
     }
-    Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Refresh devices").click()
-  })()`)
-  await wait('window.next && document.body.innerText.includes("200 of 600 rows loaded")')
-  await evaluate('document.querySelector("th[aria-label=Serial] button").click()')
-  await evaluate('window.row = document.querySelectorAll("tbody [aria-haspopup=dialog]")[3]; row.focus(); window.next()')
-  await wait('window.next && document.body.innerText.includes("400 of 600 rows loaded")')
-  assert.ok(await evaluate('document.activeElement === row && row.closest("tr").ariaRowIndex === "5" && row.innerText.includes("S597")'))
-  await evaluate("window.next()")
-  await wait('document.querySelector(".device-exports") && document.querySelector("table").ariaRowCount === "601"')
-  await wait('document.activeElement === row && row.closest("tr").ariaRowIndex === "598" && row.getBoundingClientRect().top > 0 && row.getBoundingClientRect().bottom <= innerHeight + 1')
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", windowsVirtualKeyCode: 40 })
-  await wait('document.activeElement.innerText.includes("S598") && document.activeElement.matches("tbody [aria-haspopup=dialog]")')
+    await evaluate("window.next()")
+    await wait('document.querySelector(".device-exports") && document.querySelector("table").ariaRowCount === "601"')
+    if (away) {
+      await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+      assert.ok(await evaluate("document.activeElement === row && (row.getBoundingClientRect().bottom < 0 || row.getBoundingClientRect().top > innerHeight)"), "The final sort moved the page to a row the user had left")
+      continue
+    }
+    await wait('document.activeElement === row && row.closest("tr").ariaRowIndex === "598" && row.getBoundingClientRect().top > 0 && row.getBoundingClientRect().bottom <= innerHeight + 1')
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", windowsVirtualKeyCode: 40 })
+    await wait('document.activeElement.innerText.includes("S598") && document.activeElement.matches("tbody [aria-haspopup=dialog]")')
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
