@@ -143,6 +143,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var applied = false;
             var changeGrantsCleared = 0;
             var detected = result == RestoreResult.Hold && state.HeldAt == null;
+            // A staff edit can detect the mismatch and set the hold first. Read it before a manual pause replaces the reason.
+            var unresolved = state.HeldAt != null && !state.RecordApplied && state.Reason == Mismatch;
             var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
             if (pause)
@@ -167,8 +169,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
                 // A manual reopening without trustworthy evidence must never revive an extra grant.
-                // A staff edit can detect the mismatch and set the hold before this run.
-                if (staged || detected || !state.RecordApplied && state.Reason == Mismatch || !CanApply(file.Record, state.Installation,
+                if (staged || detected || unresolved || !CanApply(file.Record, state.Installation,
                         file.Record?.Customers.Length == 0 && await db.Customers.AnyAsync(token)))
                     changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
                         .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);

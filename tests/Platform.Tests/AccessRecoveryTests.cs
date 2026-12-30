@@ -108,9 +108,11 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(-1)]
-    [InlineData(2)]
-    public async Task Counter_mismatch_found_by_a_staff_edit_clears_grants_that_both_copies_hold(int change)
+    [InlineData(-1, "startup")]
+    [InlineData(2, "startup")]
+    [InlineData(-1, "pause")]
+    [InlineData(2, "pause")]
+    public async Task Counter_mismatch_found_by_a_staff_edit_clears_grants_that_both_copies_hold(int change, string action)
     {
         var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         await host.UseDatabaseAsync(async db =>
@@ -125,7 +127,7 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.Contains("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
         await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
         Assert.NotNull((await State()).HeldAt);
-        Assert.True(await Run("startup"));
+        Assert.True(await Run(action));
         await AssertClearedGrantAudit();
         Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
     }
