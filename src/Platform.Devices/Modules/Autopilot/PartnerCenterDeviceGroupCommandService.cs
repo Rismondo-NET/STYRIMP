@@ -303,7 +303,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 var states = MoveJournal.ReadAll(move.Total, move.Journals);
                 if (states == null)
                     throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
-                        "STYRIMP could not read an unfinished move. Check Operations after the next recovery check. Removals are blocked until the move closes.");
+                        "STYRIMP could not read an unfinished move. Keep background jobs on and check Operations after the next recovery check. Removals are blocked until the move closes.");
                 if (states.Any(state => string.Equals(state.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(state.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase)))
                     throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
