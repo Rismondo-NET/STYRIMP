@@ -110,7 +110,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
         // It also documents the manifest inside the answer, as a navigation link and as a plain address.
         var inside = body.TryGetProperty("resourceLocation", out var resource) && resource.ValueKind == JsonValueKind.Object;
-        if (inside && resource.TryGetProperty("rootDirectory", out _)) return (null, resource, null);
+        if (inside && (resource.TryGetProperty("rootDirectory", out _) || resource.TryGetProperty("blobs", out _))) return (null, resource, null);
         var link = body.TryGetProperty("resourceLocation" + NavigationLink, out var navigation) ? navigation : resource;
         if (link.ValueKind != JsonValueKind.String) throw Invalid(inside ? "manifest-answer" : "manifest-link");
         using var get = new HttpRequestMessage(HttpMethod.Get, ManifestAddress(link.GetString()!));

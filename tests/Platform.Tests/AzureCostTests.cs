@@ -641,6 +641,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("format", "invalid", "manifest", "manifest-format")]
     [InlineData("count", "invalid", "manifest", "manifest-files")]
     [InlineData("storage", "invalid", "manifest", "manifest-storage")]
+    [InlineData("no address", "invalid", "manifest", "manifest-address")]
     public async Task Refused_answers_name_the_stage_before_any_download(string shape, string problem, string stage, string? reason)
     {
         var admin = await Start();
@@ -659,6 +660,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             "tenant" => Done("resourceLocation", Files(tenant: Guid.NewGuid())),
             "format" => Done("resourceLocation", Files("marker")),
             "count" => Done("resourceLocation", Files(count: 2)),
+            "no address" => Done("resourceLocation", new { dataFormat = "compressedJSON", partnerTenantId = partner, sasToken = "sig=marker",
+                blobCount = 1, blobs = new[] { new { name = "marker.gz" } } }),
             _ => Done("resourceLocation", Files(root: "https://marker.example.org/usage"))
         });
         Assert.All(requests, x => Assert.EndsWith("/operations/test", x));
