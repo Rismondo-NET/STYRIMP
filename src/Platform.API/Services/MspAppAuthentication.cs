@@ -12,6 +12,14 @@ internal delegate Guid MspAudience();
 
 internal static class MspAppAuthentication
 {
+    private const string ObjectId = "http://schemas.microsoft.com/identity/claims/objectidentifier";
+
+    // The pairwise subject (NameIdentifier) can differ across app registrations.
+    // Bind the trial only to a single directory object ID from the validated bearer.
+    internal static Guid TrialActor(HttpContext? context) =>
+        context?.User.Claims.Where(c => c.Type is "oid" or ObjectId).ToArray() is [var oid] &&
+        Guid.TryParseExact(oid.Value, "D", out var actor) ? actor : Guid.Empty;
+
     internal static void AddMspAuthentication(this IServiceCollection services, string clientId)
     {
         services.AddSingleton<MspAudience>(sp =>
@@ -74,10 +82,12 @@ internal static class MspAppAuthentication
         string[] Values(params string[] names) => jwt.Claims.Where(c => names.Contains(c.Type, StringComparer.Ordinal))
             .Select(c => c.Value).ToArray();
         // Match the role allow-list applied by the normal provisioning route.
-        if (Values("roles").Any(role => role is not ("Partner.Admin" or "Partner.DeviceOperator") &&
+        if (Values("roles", System.Security.Claims.ClaimTypes.Role).Any(role => role is not ("Partner.Admin" or "Partner.DeviceOperator") &&
             !CustomerRoles.All.Contains(role, StringComparer.Ordinal))) return MspTrialRefusal.NoAdminRole;
-        return MspAppTrial.Check(new(Values("aud"), Values("azp", "appid"), Values("tid"), Values("oid"),
-            Values("roles"), Values("scp"), Values("idtyp"), Values("acct"), Values("idp"), Values("iat")),
+        return MspAppTrial.Check(new(Values("aud"), Values("azp", "appid"), Values("tid", "http://schemas.microsoft.com/identity/claims/tenantid"),
+            Values("oid", ObjectId),
+            Values("roles"), Values("scp"), Values("idtyp"), Values("acct"),
+            Values("idp", "http://schemas.microsoft.com/identity/claims/identityprovider"), Values("iat")),
             ticket, tenant, (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow());
     }
 }

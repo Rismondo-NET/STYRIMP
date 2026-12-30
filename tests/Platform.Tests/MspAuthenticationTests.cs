@@ -51,8 +51,8 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         var next = Guid.NewGuid().ToString();
         string Proposed(Action<Dictionary<string, object>>? edit = null, bool expired = false) =>
             Jwt(Partner, c => { c["azp"] = c["aud"] = next; c["scp"] = "access_as_user"; edit?.Invoke(c); }, expired: expired);
-        using var before = Client(app, Jwt(Partner, c => c["azp"] = c["aud"] = Staff));
-        var valid = Proposed();
+        using var before = Client(app, Jwt(Partner, c => { c["azp"] = c["aud"] = Staff; c["sub"] = "original-subject"; }));
+        var valid = Proposed(c => c["sub"] = "new-subject");
         using var after = Client(app, valid);
         using var devices = Client(app, Jwt(Partner, c => { c["azp"] = c["aud"] = Staff; c["roles"] = new[] { "Partner.DeviceOperator" }; }));
         const string login = "/api/auth/sync-login";
@@ -73,6 +73,10 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(Unauthorized, (await after.GetAsync(Me, Token)).StatusCode);
         using var other = new MspAuthenticationTests(db);
         foreach (var raw in new[] { Proposed(c => c["oid"] = Guid.NewGuid().ToString()), Proposed(c => c["acct"] = "1"),
+            Proposed(c => c["roles"] = new[] { "Partner.DeviceOperator" }), Proposed(c => c["roles"] = new[] { "partner.admin" }),
+            Proposed(c => c["idp"] = "live.com"), Proposed(c => c["http://schemas.microsoft.com/identity/claims/identityprovider"] = "mail"),
+            Proposed(c => c["tid"] = Guid.NewGuid().ToString()), Proposed(c => c["azp"] = Staff),
+            Proposed(c => c["aud"] = Staff), Proposed(c => c["acct"] = new[] { "0", "0" }),
             Proposed(c => c.Remove("acct")), Proposed(c => c["iss"] = Issuer(Guid.NewGuid().ToString())), Proposed(expired: true),
             other.Jwt(Partner, c => { c["azp"] = c["aud"] = next; c["oid"] = oid; c["scp"] = "access_as_user"; }), valid })
         {
@@ -87,6 +91,8 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
             if ((await result.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("passed").GetBoolean())
             {
                 Assert.True(valid == raw);
+                var settings = await before.GetFromJsonAsync<JsonElement>("/api/v1/admin/client-secrets", Token);
+                Assert.True(settings.GetProperty("credentials")[0].GetProperty("replacement").GetProperty("provenUntil").GetDateTimeOffset() > DateTimeOffset.UtcNow);
                 break;
             }
             Assert.Equal(Conflict, (await before.PostAsJsonAsync(path + "switch", new { expectedRevision = await Revision() }, Token)).StatusCode);
@@ -99,6 +105,10 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.False(await db.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, next, Partner, Guid.NewGuid())));
         Assert.Equal(Unauthorized, (await before.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(OK, (await after.PostAsync(login, null, Token)).StatusCode);
+        Assert.True(UpdateGuard.MspBusy(app.Services));
+        using var callback = Client(app, Proposed(c => c["sub"] = "new-subject"));
+        callback.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+        Assert.Equal(OK, (await callback.PostAsync(login, null, Token)).StatusCode);
         Assert.False(UpdateGuard.MspBusy(app.Services));
         Assert.Null(storage.Store.Msp().ConfirmBy);
         Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);

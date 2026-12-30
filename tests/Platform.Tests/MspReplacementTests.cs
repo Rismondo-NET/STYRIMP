@@ -162,6 +162,81 @@ public sealed class MspReplacementTests : IDisposable
         Assert.Equal(initial, f.Store.Msp().ClientId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restore_ends_outstanding_trials_and_proofs_without_changing_the_preparation(bool passed)
+    {
+        await Prepare(next, await Revision());
+        var ticket = passed ? await Prove() : (await Service.StartTrialAsync(await Revision(), user, actor, Token)).Ticket;
+        var before = await Revision();
+        await Service.RecoverMspAsync(Token, restored: true);
+        Assert.NotEqual(before, await Revision());
+        Assert.Equal(initial, f.Store.Msp().ClientId);
+        Assert.Equal(next, (await Service.GetMetadataAsync(Token)).Credentials[0].Replacement?.PreparedId);
+        await Assert.ThrowsAsync<ClientSecretException>(() => Service.CompleteTrialAsync(ticket, user, actor, Pass, Token));
+        var revision = await Revision();
+        Assert.Equal(MspAppTrial.TrialRequired, (await Assert.ThrowsAsync<ClientSecretException>(() => Change("switch", revision))).Code);
+        await Prove();
+        await Change("switch", await Revision());
+        Assert.Equal(next, f.Store.Msp().ClientId);
+    }
+
+    [Fact]
+    public async Task Changing_directory_after_a_trial_requires_a_new_trial()
+    {
+        await Prepare(next, await Revision());
+        await Prove();
+        f.Configuration["AzureAd:TenantId"] = Guid.NewGuid().ToString();
+        var revision = await Revision();
+        Assert.Equal(MspAppTrial.TrialRequired, (await Assert.ThrowsAsync<ClientSecretException>(() => Change("switch", revision))).Code);
+        Assert.Equal(initial, f.Store.Msp().ClientId);
+    }
+
+    [Fact]
+    public async Task Security_checks_and_settings_show_only_the_active_expiry_even_after_rotation_or_damage()
+    {
+        ClientSecretMetadata Report() => f.Store.ReadSettled(clock.Now, false)!.Credentials[0];
+        f.Configuration[Key + "_EXPIRY"] = "04.01.2031";
+        var first = Report();
+        Assert.True(first.ExpiresSoon);
+        await Prepare(next, await Revision());
+        Assert.Equal(first.ExpiresAt, Report().ExpiresAt);
+        await Prove();
+        await Change("switch", await Revision());
+        var active = f.Store.Msp();
+        Assert.Equal(first.ExpiresAt, Report().Replacement?.PreviousExpiry);
+        Assert.Equal(clock.Now.AddDays(40), Report().ExpiresAt);
+        Assert.False(Report().ExpiresSoon);
+        await Service.ConfirmMspAsync(active, user, Token);
+        await Change("finish", await Revision());
+        var expiry = clock.Now.AddDays(20);
+        await Service.ReplaceAsync(Key, "rotated", expiry, await Revision(), user, "console", null, Token);
+        Assert.Equal(active.Generation, f.Store.Msp().Generation);
+        Assert.Equal(next, Report().ClientId);
+        Assert.Equal(expiry, Report().ExpiresAt);
+        Assert.True(Report().ExpiresSoon);
+        Assert.Equal(Report().ExpiresAt, (await Service.GetMetadataAsync(Token)).Credentials[0].ExpiresAt);
+        clock.Now = expiry;
+        Assert.True(Report().Expired);
+        await File.WriteAllTextAsync(Path.Combine(f.Root, EncryptedClientSecretStore.MspFile), "broken", Token);
+        Assert.True(Report().Unreadable);
+        Assert.Null(Report().ExpiresAt);
+        Assert.True(f.Store.ReadSettled(clock.Now, false)!.Credentials[1].Configured);
+    }
+
+    [Fact]
+    public async Task A_secret_expiring_after_proof_but_before_switch_leaves_the_original_app_in_use()
+    {
+        await Service.ChangeAppAsync(Key, "prepare", await Revision(), user, Token, next,
+            "short-lived", clock.Now.AddMinutes(2), objectId: actor);
+        await Prove();
+        clock.Now = clock.Now.AddMinutes(3);
+        var revision = await Revision();
+        Assert.Equal("APP_PREPARATION_INVALID", (await Assert.ThrowsAsync<ClientSecretException>(() => Change("switch", revision))).Code);
+        Assert.Equal(initial, f.Store.Msp().ClientId);
+    }
+
     [Fact]
     public async Task Cross_file_collision_damage_and_emergency_reset_do_not_change_other_apps()
     {

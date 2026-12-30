@@ -659,7 +659,7 @@ Older releases may lack this check.
 **Restoring into 0.4.20 or later** works even if the backup predates the staff check.
 Use `restore.sh` from the installed release. Older scripts cannot request a staged
 migration safely and the command stops before replacing the database. The restored
-database can restart with the same MSP app and tenant, even after an update rolls
+database can restart with the same MSP app, activation and tenant, even after an update rolls
 back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
 record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
 Staff need the `acct` access token claim even on the first sign-in after restore.
@@ -869,14 +869,15 @@ counts when available. Check the database connection and server clock if the
 confirmation is unreadable, expired or dated in the future.
 
 Verify that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` identify the same
-partner directory. If you changed the MSP app or corrected the settings, follow
+partner directory. If you changed the installation settings, follow
 [Change the MSP app on the installed version](APP-MSP.md#change-the-msp-app-on-the-installed-version)
 before signing in again. The installed services still use the old settings until
 you run `compose up -d --no-deps web api` as shown there. Repeat steps 2 and 3.
 
 The migration check allows one extra day for the backup after shutdown. This
 does not extend the seven-day window for starting an update. Once the switch is
-complete, later updates can use the recorded switch for the same app and tenant.
+complete, later updates can use the recorded switch for the same app, activation and tenant.
+After an SSH change or automatic return, sign in again as a member with **Partner.Admin** before updating, even when returning to the original client ID.
 
 If the console cannot offer 0.4.19, download **styrimp-0.4.19.tar.gz** and
 **styrimp-0.4.19.tar.gz.sha256** from the
@@ -1251,7 +1252,7 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 ### Whole-app replacements
 
-For [staff sign-in](APP-MSP.md#replace-the-staff-app), STYRIMP uses a separate encrypted `msp-app.json` and pending journal in the same backed-up volume. A damaged MSP file blocks staff access. Customer sign-in remains independent. Restore checks the backup with the configured encryption key and reports the staff client ID. Restoring a backup taken before an administrator confirmed a switch returns to the previous pair. Updates wait for confirmation or automatic return.
+For [staff sign-in](APP-MSP.md#replace-the-staff-app), STYRIMP uses a separate encrypted `msp-app.json` and pending journal in the same backed-up volume. A damaged MSP file blocks staff access. Customer sign-in remains independent. Restore checks the backup with the configured encryption key and reports the staff client ID. Restoring encrypted credentials ends outstanding trials and discards saved trial proofs. Restoring an unconfirmed switch returns to the previous pair. Updates wait for confirmation or automatic return.
 
 **Rolling back to 0.4.19** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
 

@@ -10,6 +10,14 @@ public static class ClientSecretCommand
     {
         try
         {
+            // The installed updater reads the same activation as the API, including after a return.
+            if (args is ["--client-secrets", "staff-binding"])
+            {
+                var activation = services.GetRequiredService<EncryptedClientSecretStore>().Msp();
+                if (activation.ClientId == Guid.Empty || activation.ConfirmBy.HasValue) return 1;
+                Console.WriteLine(activation.Generation == Guid.Empty ? "installation" : $"{activation.ClientId:D}/{activation.Generation:D}");
+                return 0;
+            }
             if (args is ["--client-secrets", "check"])
             {
                 // restore.sh asks before it replaces the store. Nothing is written and no value is printed.

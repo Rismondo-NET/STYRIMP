@@ -760,6 +760,7 @@ case "$*" in
   "info -f "*) echo "$root" ;;
   *"-czf -"*) tar -czf - --files-from /dev/null ;;
   *" df -Pk "*) echo "x 1 1 99999999 1% /" ;;
+  *" api --client-secrets staff-binding") echo "${STAFF_BINDING-installation}" ;;
   *" psql "*)
     sql=$(cat)
     [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
@@ -1135,7 +1136,7 @@ INSERT INTO customers VALUES (1,'active',:'client',true), (2,'active',:'client',
 INSERT INTO users VALUES (1,NULL,:'tenant',NULL), (2,NULL,:'client',NULL), (3,1,:'client',NULL),
  (4,1,:'client',now()), (5,2,:'client',NULL);
 INSERT INTO customer_identities VALUES (2,5,:'client','approved',NULL,false);
-CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz);
+CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz, target_id uuid);
 """
         def event(client, directory, days):
             detail = json.dumps(dict(clientId=client, tenantId=directory))
@@ -1201,6 +1202,21 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         fixture.write_text(setup + marker)
         self.invoke(PROOF_FIXTURE=str(fixture))
         self.assert_version("0.4.21")
+
+        # After switching, neither the original marker nor an earlier activation of the same ID counts.
+        (self.source / "VERSION").write_text("0.4.22")
+        replacement = "00000000-0000-0000-0000-000000000003"
+        generation = "00000000-0000-0000-0000-000000000004"
+        binding = replacement + "/" + generation
+        current = event(replacement, tenant, 1).replace("confirmed", "cutover")
+        fixture.write_text(setup + marker + current + f"UPDATE audit_events SET target_id = '{app}' WHERE detail->>'clientId' = '{replacement}';\n")
+        for value in (binding, "", "invalid"):
+            self.trace.write_text("")
+            calls = self.invoke(PROOF_FIXTURE=str(fixture), STAFF_BINDING=value, expect=False)
+            self.assertNotRegex(calls, "build --pull|stop -t|pg_dump|--exit-code-from")
+        fixture.write_text(setup + current + f"UPDATE audit_events SET target_id = '{generation}';\n")
+        self.invoke(PROOF_FIXTURE=str(fixture), STAFF_BINDING=binding)
+        self.assert_version("0.4.22")
 
     def cutover_from(self, version):
         self.old = version

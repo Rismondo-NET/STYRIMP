@@ -201,7 +201,7 @@ public static class ClientSecretRoutes
                 credential.Unreadable,
                 credential.ClientId,
                 Replacement = credential.Replacement is { ProvenBy: { } actor } replacement &&
-                    (!Guid.TryParse(context?.GetRequiredResolvedRequestContext().EntraOid, out var current) || actor != current)
+                    actor != MspAppAuthentication.TrialActor(context)
                     ? replacement with { ProvenUntil = null } : credential.Replacement,
                 credential.Configured,
                 credential.Source,

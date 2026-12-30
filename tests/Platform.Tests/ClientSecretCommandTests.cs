@@ -12,6 +12,49 @@ public sealed class CredentialCliConsoleCollection;
 public sealed class ClientSecretCommandTests
 {
     [Fact]
+    public async Task Staff_binding_reports_only_the_settled_active_id_and_generation()
+    {
+        using var fixture = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var initial = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        fixture.Configuration["AzureAd:ClientId"] = initial.ToString();
+        fixture.Configuration["AzureAd:TenantId"] = Guid.NewGuid().ToString();
+        using var services = Services(fixture.Configuration, fixture.Validator, fixture.Audit);
+        var service = new ClientSecretRotationService(fixture.Store, fixture.Validator, fixture.Audit, new MspChecks());
+        async Task Binding(int code, string expected)
+        {
+            var original = Console.Out;
+            using var output = new StringWriter();
+            Console.SetOut(output);
+            try
+            {
+                Assert.Equal(code, await ClientSecretCommand.RunAsync(["--client-secrets", "staff-binding"], services));
+                Assert.Equal(expected, output.ToString().Trim());
+            }
+            finally { Console.SetOut(original); }
+        }
+        await Binding(0, "installation");
+        async Task<Guid> Revision() => (await service.GetMetadataAsync(token)).Credentials[0].Revision!.Value;
+        await service.ChangeAppAsync(ClientSecretKeys.AzureAd, "prepare", await Revision(), user, token, next,
+            "synthetic", DateTimeOffset.UtcNow.AddDays(40), objectId: actor);
+        await Binding(0, "installation");
+        var trial = await service.StartTrialAsync(await Revision(), user, actor, token);
+        await service.CompleteTrialAsync(trial.Ticket, user, actor, (_, _) => Task.FromResult<MspTrialRefusal?>(null), token);
+        await service.ChangeAppAsync(ClientSecretKeys.AzureAd, "switch", await Revision(), user, token, objectId: actor);
+        await Binding(1, "");
+        var active = fixture.Store.Msp();
+        await service.ConfirmMspAsync(active, user, token);
+        await Binding(0, $"{next:D}/{active.Generation:D}");
+        await service.ClearAppAsync(ClientSecretKeys.AzureAd, "Restore", token);
+        await Binding(0, $"{initial:D}/{fixture.Store.Msp().Generation:D}");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, EncryptedClientSecretStore.MspFile), "broken", token);
+        await Binding(1, "");
+    }
+
+    [Fact]
     public async Task Recovery_clear_all_is_audited_with_operator_reason_without_provider_calls()
     {
         using var fixture = new RotationFixture();

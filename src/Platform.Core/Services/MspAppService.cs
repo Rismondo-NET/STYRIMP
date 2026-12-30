@@ -116,8 +116,8 @@ public sealed partial class ClientSecretRotationService
         if (!store.Enabled) return;
         try
         {
-            if (store.ReadAppPending(true) == null &&
-                (store.Msp().ConfirmBy is not { } due || !restored && Now <= due)) return;
+            if (!restored && store.ReadAppPending(true) == null &&
+                (store.Msp().ConfirmBy is not { } due || Now <= due)) return;
         }
         catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE")
         {
@@ -127,7 +127,17 @@ public sealed partial class ClientSecretRotationService
         await using var lease = await store.AcquireLockAsync(token);
         await ReconcileAppsAsync(token, true);
         var apps = store.ReadApps(true);
-        if (apps.Apps.GetValueOrDefault(MspKey) is not { ConfirmBy: { } deadline, Previous: { } previous } ||
+        var entry = apps.Apps.GetValueOrDefault(MspKey);
+        // A backup may predate a ticket's consumption or a later failed trial.
+        if (restored && entry is { Trial: not null } or { Proof: not null })
+        {
+            apps.Apps[MspKey] = entry with { Trial = null, Proof = null };
+            var reset = AppOperation(apps, MspKey, null, "system", "End the saved MSP trial during restore", null);
+            reset.Completion = "interrupted";
+            await PublishAppAsync(apps, reset, false, token);
+            return;
+        }
+        if (entry is not { ConfirmBy: { } deadline, Previous: { } previous } ||
             !restored && Now <= deadline) return;
         // The kept pair was active at the switch. Recovery cannot depend on Microsoft being reachable.
         apps.Apps[MspKey] = RestorePair(MspKey, previous);

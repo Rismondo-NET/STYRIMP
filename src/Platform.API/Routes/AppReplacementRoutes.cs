@@ -48,7 +48,7 @@ internal static class AppReplacementRoutes
                 var bytes = new byte[step == "trial-result" ? 65537 : step == "prepare" ? 32769 : 4097];
                 var count = await http.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, token);
                 if (count == bytes.Length) return jsonError(413, "CREDENTIAL_BODY_TOO_LARGE", "The app change request is too large.");
-                Guid.TryParse(actor.EntraOid, out var oid);
+                var oid = MspAppAuthentication.TrialActor(http);
                 if (trial && oid == Guid.Empty) return jsonError(403, "PARTNER_ADMIN_REQUIRED", "Sign in again as an administrator.");
                 if (step == "trial-result")
                 {

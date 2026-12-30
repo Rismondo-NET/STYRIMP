@@ -68,7 +68,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
-   - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
+   - The code implies: STYRIMP accepts both versions. The API checks for a single audience matching the active MSP app, either `api://<client ID>` or the bare client ID.
 
 5. **Create the two app roles.** Open **App roles** and choose **Create app role** once per row. For each: **Allowed member types** **Users/Groups**, **Do you want to enable this app role?** checked, then **Apply**.
 
@@ -154,9 +154,11 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 - If the installation secret has no date, choose **Record expiry date** and enter it. The secret itself stays unchanged. After a replacement the same action is called **Correct expiry date**.
 - To use a new secret, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
-The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
+To change the client ID on 0.4.20 or later, [replace the staff app](#replace-the-staff-app). The tenant stays the same. STYRIMP never shows the secret.
 
 ## Change the MSP app on the installed version
+
+Use these steps on 0.4.19 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
 
 Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
 
@@ -231,7 +233,7 @@ Before you start, open **Certificates & secrets > Client secrets** and find the 
 3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window, sign in there and open **Settings > App registrations**. Wait until **Your current sign-in** shows a time in that window. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
 4. **Delete the old secret** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for the old secret, **Delete**. If you cannot tell for certain which row it is, leave it and let it expire.
 
-The way back: as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
+For the original app without a pending replacement, as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
 
 ## Recover over SSH
 
@@ -282,7 +284,7 @@ Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP
 - For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals and roles stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
-The script keeps the MSP client ID and all tenant IDs unchanged. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
+The `replace` command keeps the MSP client ID and all tenant IDs unchanged. The separate [app recovery commands](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) can change the active app. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
 
 [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) in the installation guide has the full reference.
 

@@ -79,7 +79,7 @@ public sealed partial class EncryptedClientSecretStore
     internal Guid MspTenant => Guid.TryParse(_configuration["AzureAd:TenantId"] ?? _configuration["AZURE_AD_TENANT_ID"],
         out var tenant) ? tenant : Guid.Empty;
 
-    internal byte[] BindTrial(string target, AppPair pair) => Binding("msp-trial", target, pair.Value, pair.ClientId);
+    internal byte[] BindTrial(string target, AppPair pair) => Binding("msp-trial", $"{MspTenant:D}/{target}", pair.Value, pair.ClientId);
 
     public MspActivation Msp()
     {
@@ -174,11 +174,16 @@ public sealed partial class EncryptedClientSecretStore
         }
         // An active replacement does not depend on the original file.
         catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { (original, unreadable) = (new(), true); }
-        AppSnapshot? apps = null;
-        try { apps = ReadAppPending() == null ? ReadApps() : null; }
-        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
+        ClientSecretMetadata Settled(ClientSecretMetadata item)
+        {
+            var msp = item.Key == ClientSecretKeys.AzureAd;
+            AppSnapshot? apps = null;
+            try { apps = ReadAppPending(msp) == null ? ReadApps(msp) : null; }
+            catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE") { }
+            return WithApp(item, original, apps, now);
+        }
         var result = Metadata(original, now, customer, unreadable);
-        return result with { Credentials = result.Credentials.Select(item => WithApp(item, original, apps, now)).ToArray() };
+        return result with { Credentials = result.Credentials.Select(Settled).ToArray() };
     }
 
     internal ClientSecretMetadata WithApp(ClientSecretMetadata item, ClientSecretPayload original, AppSnapshot? snapshot, DateTimeOffset now)
