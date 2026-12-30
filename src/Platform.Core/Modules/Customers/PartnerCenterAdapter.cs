@@ -55,7 +55,9 @@ public sealed partial class PartnerCenterAdapter(
             {
                 IsCustomer = false,
                 ProviderErrorRaw = ex.ProviderErrorRaw,
-                IsTransientError = ex.StatusCode is null || ex.StatusCode >= HttpStatusCode.InternalServerError || ex.StatusCode == HttpStatusCode.TooManyRequests
+                IsTransientError = ex.StatusCode is null || ex.StatusCode >= HttpStatusCode.InternalServerError || ex.StatusCode == HttpStatusCode.TooManyRequests,
+                IsThrottled = ex.StatusCode == HttpStatusCode.TooManyRequests,
+                RetryAfter = ex.StatusCode == HttpStatusCode.TooManyRequests ? RetryAdvice.Seconds(ex.RetryAfter) : null
             };
         }
         catch (HttpRequestException ex)
@@ -267,13 +269,24 @@ public sealed partial class PartnerCenterAdapter(
         CancellationToken cancellationToken = default,
         int maxAttempts = 5)
     {
+        // A person's request shares one waiting budget over all its reads. Jobs and automatic reads have their own.
+        var person = InteractiveWait.Current;
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var signingIn = IsDeviceGroupPath(relativePath) || IsCustomerLookupPath(relativePath);
+            var signingIn = false;
+            // Also ends a slow answer, so several attempts cannot add up to minutes.
+            using var overall = person == null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             try
             {
-                var token = await AcquireTokenAsync(cancellationToken);
+                if (person != null)
+                {
+                    await person.BeforeRequestAsync(cancellationToken);
+                    overall!.CancelAfter(person.Remaining);
+                }
+                signingIn = IsDeviceGroupPath(relativePath) || IsCustomerLookupPath(relativePath);
+                var ct = overall?.Token ?? cancellationToken;
+                var token = await AcquireTokenAsync(ct);
                 signingIn = false;
                 var requestUri = BuildRequestUri(relativePath, seekNext);
 
@@ -285,9 +298,9 @@ public sealed partial class PartnerCenterAdapter(
                     request.Headers.TryAddWithoutValidation("MS-ContinuationToken", continuationToken);
                 }
 
-                if (refresh != null) await refresh.BeforeRequestAsync(cancellationToken);
-                using var response = await _httpClient.SendAsync(request, cancellationToken);
-                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (refresh != null) await refresh.BeforeRequestAsync(ct);
+                using var response = await _httpClient.SendAsync(request, ct);
+                var body = await response.Content.ReadAsStringAsync(ct);
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -313,18 +326,43 @@ public sealed partial class PartnerCenterAdapter(
                         response.StatusCode);
                 }
 
+                // A person waits only as long as the shared budget allows. Anything longer is answered with the time to try again.
+                if (person != null && ShouldRetry(response.StatusCode))
+                {
+                    var asked = response.Headers.RetryAfter;
+                    var delay = GetRetryDelay(asked, attempt, person.Now);
+                    var until = person.Now + delay;
+                    var named = RetryAdvice.Parse(asked?.ToString(), person.Now) != null;
+                    // Whatever else this request reads must not start before Microsoft's time either.
+                    if (named || response.StatusCode == HttpStatusCode.TooManyRequests) person.Hold(until);
+                    if (attempt < maxAttempts && person.TryReserve(until))
+                    {
+                        _logger.LogWarning(
+                            "Partner Center request returned {StatusCode}. Retrying in {DelaySeconds}s (attempt {Attempt}/{MaxAttempts}).",
+                            (int)response.StatusCode, delay.TotalSeconds, attempt, maxAttempts);
+                        await person.WaitUntilAsync(until, cancellationToken);
+                        continue;
+                    }
+
+                    var advice = named ? RetryAdvice.Seconds(until - person.Now)
+                        : response.StatusCode == HttpStatusCode.TooManyRequests ? RetryAdvice.Seconds(RetryAdvice.Unknown) : null;
+                    throw new PartnerCenterApiException(
+                        $"Partner Center request failed with status {(int)response.StatusCode}.",
+                        $"{(int)response.StatusCode} - {body}", response.StatusCode, advice);
+                }
+
                 // An automatic read waits out the shared pause. A shorter sleep would only end in it and hide the failure.
-                var delay = InventoryRefresh.IsAutomatic && response is { StatusCode: HttpStatusCode.TooManyRequests, Headers.RetryAfter: null }
+                var pause = InventoryRefresh.IsAutomatic && response is { StatusCode: HttpStatusCode.TooManyRequests, Headers.RetryAfter: null }
                     ? InventoryRefresh.DefaultPause : GetRetryDelay(response.Headers.RetryAfter, attempt);
-                if (ShouldRetry(response.StatusCode) && attempt < maxAttempts && InventoryRefresh.TryWait(delay))
+                if (ShouldRetry(response.StatusCode) && attempt < maxAttempts && InventoryRefresh.TryWait(pause))
                 {
                     _logger.LogWarning(
                         "Partner Center request returned {StatusCode}. Retrying in {DelaySeconds}s (attempt {Attempt}/{MaxAttempts}).",
                         (int)response.StatusCode,
-                        delay.TotalSeconds,
+                        pause.TotalSeconds,
                         attempt,
                         maxAttempts);
-                    await Task.Delay(delay, cancellationToken);
+                    await Task.Delay(pause, cancellationToken);
                     continue;
                 }
 
@@ -343,17 +381,17 @@ public sealed partial class PartnerCenterAdapter(
                 throw new PartnerCenterAuthorizationException("Partner Center sign-in failed.", null,
                     (ex as HttpRequestException)?.StatusCode ?? HttpStatusCode.BadGateway);
             }
-            catch (HttpRequestException) when (attempt < maxAttempts && InventoryRefresh.TryWait(GetRetryDelay(null, attempt)))
+            catch (HttpRequestException) when (attempt < maxAttempts && CanRetry(person, attempt, out _))
             {
-                var delay = GetRetryDelay(null, attempt);
+                var delay = Backoff(person, attempt);
                 _logger.LogWarning("Partner Center network failure. Retrying in {DelaySeconds}s (attempt {Attempt}/{MaxAttempts}).", delay.TotalSeconds, attempt, maxAttempts);
-                await Task.Delay(delay, cancellationToken);
+                await WaitAsync(person, delay, cancellationToken);
             }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < maxAttempts && InventoryRefresh.TryWait(GetRetryDelay(null, attempt)))
+            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < maxAttempts && CanRetry(person, attempt, out _))
             {
-                var delay = GetRetryDelay(null, attempt);
+                var delay = Backoff(person, attempt);
                 _logger.LogWarning("Partner Center timeout. Retrying in {DelaySeconds}s (attempt {Attempt}/{MaxAttempts}).", delay.TotalSeconds, attempt, maxAttempts);
-                await Task.Delay(delay, cancellationToken);
+                await WaitAsync(person, delay, cancellationToken);
             }
             catch (HttpRequestException ex)
             {
@@ -367,6 +405,18 @@ public sealed partial class PartnerCenterAdapter(
 
         throw new PartnerCenterApiException("Partner Center request failed after retry attempts.", null);
     }
+
+    // A connection failure has no Retry-After. Its short pause counts against the same budget for a person.
+    private static bool CanRetry(InteractiveWait? person, int attempt, out TimeSpan delay)
+    {
+        delay = GetRetryDelay(null, attempt);
+        return person == null ? InventoryRefresh.TryWait(delay) : person.TryReserve(person.Now + delay);
+    }
+
+    private static TimeSpan Backoff(InteractiveWait? person, int attempt) => GetRetryDelay(null, attempt, person?.Now);
+
+    private static Task WaitAsync(InteractiveWait? person, TimeSpan delay, CancellationToken token) =>
+        person == null ? Task.Delay(delay, token) : person.WaitUntilAsync(person.Now + delay, token);
 
     private static PartnerCenterCatalogProductResult? ParseCatalogProduct(JsonElement element)
     {
@@ -637,7 +687,7 @@ public sealed partial class PartnerCenterAdapter(
         return statusCode == HttpStatusCode.TooManyRequests || (int)statusCode >= 500;
     }
 
-    private static TimeSpan GetRetryDelay(RetryConditionHeaderValue? retryAfter, int attempt)
+    private static TimeSpan GetRetryDelay(RetryConditionHeaderValue? retryAfter, int attempt, DateTimeOffset? now = null)
     {
         if (retryAfter?.Delta is { } delta)
         {
@@ -646,7 +696,7 @@ public sealed partial class PartnerCenterAdapter(
 
         if (retryAfter?.Date is { } date)
         {
-            var delay = date - DateTimeOffset.UtcNow;
+            var delay = date - (now ?? DateTimeOffset.UtcNow);
             if (delay > TimeSpan.Zero)
             {
                 return delay;
@@ -898,9 +948,13 @@ public sealed partial class PartnerCenterAdapter(
 
         // The next sign-in waits for this one, so it must already see the pause.
         refresh?.ThrowIfPaused();
+        var person = InteractiveWait.Current;
+        person?.ThrowIfHeld();
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
             refresh?.Pause(response.Headers.RetryAfter?.ToString(), response.StatusCode == HttpStatusCode.TooManyRequests);
+        if (person != null && response.StatusCode == HttpStatusCode.TooManyRequests)
+            person.Hold(person.Now + RetryAdvice.From(response.Headers.RetryAfter?.ToString(), person.Now));
         if (response.StatusCode == HttpStatusCode.TooManyRequests || (InventoryRefresh.IsAutomatic &&
             response is { StatusCode: HttpStatusCode.ServiceUnavailable, Headers.RetryAfter: not null }))
             throw new PartnerCenterApiException("Partner Center sign-in was throttled.", null,

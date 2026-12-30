@@ -294,7 +294,9 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
         };
         return new(status == HttpStatusCode.TooManyRequests ? 429 : 502,
             auth ? "PARTNER_CENTER_AUTHORIZATION_FAILED" : "PARTNER_CENTER_NOT_SENT",
-            auth ? NotSent : "The request was not sent. Partner Center inventory could not be checked. Try again later.", retry);
+            auth ? NotSent : status == HttpStatusCode.TooManyRequests
+                ? $"The request was not sent. {RetryAdvice.BusyMessage(retry)}"
+                : "The request was not sent. Partner Center inventory could not be checked. Try again later.", retry);
     }
 
     private static async Task<T> InventoryAsync<T>(Func<Task<T>> read, CancellationToken token)

@@ -288,7 +288,8 @@ namespace Platform.Core.Services
                 if (isTransient && customer == null)
                 {
                     // Not an answer about this organisation, so it must not be told that it is not registered.
-                    throw new PartnerCenterApiException("The organisation could not be checked with Partner Center.", null);
+                    throw new PartnerCenterApiException("The organisation could not be checked with Partner Center.", null,
+                        pcResult.IsThrottled ? System.Net.HttpStatusCode.TooManyRequests : null, pcResult.RetryAfter);
                 }
 
                 return isTransient ? customer : null;

@@ -4,6 +4,8 @@ import type { CustomerListItem } from "@/types/customers"
 import { registerTenant } from "@/lib/partner-center-page"
 import { moduleLabels } from "@/lib/customers"
 import { useServerPages, type ServerPage } from "./inventory/useServerPages"
+import { useRetryWait } from "./useRetryWait"
+import { Busy, busyUntil } from "@/lib/retry-wait"
 import { Building2 } from "lucide-react"
 import { useCallback, useRef, useState } from "react"
 import { CopyValue, Drawer, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
@@ -23,6 +25,8 @@ const guidance = "Adding a customer gives nobody portal access."
 const words = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ")
 
 function useDiscovery(request: typeof fetch, filters: Record<string, string>, enabled = true) {
+  const wait = useRetryWait()
+  const note = wait.note
   const snapshot = useRef<string>("")
   const expired = useRef(false)
   const send = useCallback(async (url: string, init?: RequestInit) => {
@@ -34,12 +38,13 @@ function useDiscovery(request: typeof fetch, filters: Record<string, string>, en
       message: "You need partner administrator access to list customers. Check your account.",
     }, { status: 403 })
     if (!init?.signal?.aborted) expired.current = response.status === 410
+    note(response)
     if (response.ok && !snapshot.current) {
       const first = await response.clone().json()
       if (!init?.signal?.aborted) snapshot.current = first.readAt
     }
     return response
-  }, [request])
+  }, [request, note])
   const list = useServerPages<Row, Snapshot>("/api/v1/admin/customers/partner-center/page",
     new URLSearchParams(filters).toString(), send, { enabled, live: false })
   // Only an expired list is read from Partner Center again. Anything else repeats the failed page.
@@ -48,7 +53,7 @@ function useDiscovery(request: typeof fetch, filters: Record<string, string>, en
     snapshot.current = ""
     void list.refresh()
   }
-  return { ...list, retry, error: list.failure && (list.message || "Could not load Partner Center customers.") }
+  return { ...list, retry, waiting: wait.waiting, label: wait.label, error: list.failure && (list.message || "Could not load Partner Center customers.") }
 }
 
 export default function PartnerCenterCustomers({ userId, preview, request = fetch, onAdded }: Props) {
@@ -90,7 +95,7 @@ export default function PartnerCenterCustomers({ userId, preview, request = fetc
     {selected !== undefined && <AddCustomer initial={selected} userId={userId} preview={preview} request={request} close={() => setSelected(undefined)} onAdded={onAdded} />}
     {error && !last ? <div className="notice-banner notice-banner-error" role="alert">
       <p>{error}</p>
-      <Button variant="outline" disabled={list.loading} onClick={list.retry}>{list.loading ? "Loading customers..." : "Try again"}</Button>
+      <Button variant="outline" disabled={list.loading || list.waiting} onClick={list.retry}>{list.loading ? "Loading customers..." : list.waiting ? list.label : "Try again"}</Button>
     </div> : !last ? <div className="table-skeleton" role="status" aria-label="Loading Partner Center customers">
       {[1, 2, 3, 4].map(key => <Skeleton className="table-skeleton-row" key={key} />)}
     </div> : last.available === 0 ? <div className="empty-panel" role="status">Partner Center returned no customers. Check your customer relationships in Partner Center.</div>
@@ -138,7 +143,7 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
       <p>Choose a customer from Partner Center. {guidance}</p>
       <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={value => setSearch(value.slice(0, 256))} />
       {error ? <div role="alert" className="notice-banner notice-banner-error">
-        <p>{error}</p><Button variant="outline" disabled={list.loading} onClick={list.retry}>Retry loading</Button>
+        <p>{error}</p><Button variant="outline" disabled={list.loading || list.waiting} onClick={list.retry}>{list.waiting ? list.label : "Retry loading"}</Button>
       </div> : null}
       {!data ? error ? null : <p role="status">Loading Partner Center customers...</p>
         : !data.available ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
@@ -170,6 +175,7 @@ function VerifyCustomer({ selection, request, close, back, added }: {
   const [verified, setVerified] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const wait = useRetryWait()
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -181,10 +187,15 @@ function VerifyCustomer({ selection, request, close, back, added }: {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tenantId: form.tenantId }),
       }).catch(() => null)
       const result = await response?.json().catch(() => null)
+      const until = response && busyUntil(response, Date.now())
+      if (until && result?.message) throw new Busy(result.message, until)
       if (!response?.ok || !result) throw new Error(result?.message || "Could not verify the tenant. Check the ID and try again.")
       setForm({ ...form, name: result.name?.trim() || form.name })
       setVerified(true)
-    } catch (reason) { setError((reason as Error).message) }
+    } catch (reason) {
+      if (reason instanceof Busy) wait.set(reason.retryAt)
+      setError((reason as Error).message)
+    }
     finally { setBusy(false) }
   }
 
@@ -192,7 +203,7 @@ function VerifyCustomer({ selection, request, close, back, added }: {
   return <Drawer title="Verify customer" busy={busy} dirty={changed} close={close} footer={<>
     <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
     <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
-    <Button type="submit" form="verify-customer" disabled={busy}>{verified ? busy ? "Adding customer..." : "Add customer" : busy ? "Verifying tenant..." : "Verify tenant"}</Button>
+    <Button type="submit" form="verify-customer" disabled={busy || wait.waiting}>{wait.waiting ? wait.label : verified ? busy ? "Adding customer..." : "Add customer" : busy ? "Verifying tenant..." : "Verify tenant"}</Button>
   </>}>
     <form id="verify-customer" onSubmit={submit}>
       <fieldset className="customers-create-fields" disabled={busy}>

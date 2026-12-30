@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Platform.API.Services;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
 
@@ -50,6 +51,8 @@ internal sealed class CustomerDiscoveryCache(IHostApplicationLifetime lifetime, 
         {
             if (snapshot != null && snapshot.ReadAt.AddMinutes(1) > Now) return Use(snapshot.ReadAt) ?? snapshot;
             // Others may wait for this read, so it does not end with the request that started it.
+            // This read is shared and outlives the request of its first visitor, so it gets a budget of its own.
+            using var wait = InteractiveWait.Begin();
             var customers = await adapter.GetCustomersAsync(lifetime.ApplicationStopping);
             snapshot = Snapshot.Create(Now, customers);
             lock (retained)
@@ -141,8 +144,7 @@ internal static class CustomerDiscoveryRoutes
             catch (CustomerDiscoveryCache.SnapshotExpiredException) { return expired(); }
             catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                http.Response.Headers.RetryAfter = ex.RetryAfter ?? "60";
-                return jsonMessage(429, "Partner Center is busy. Wait before trying again.");
+                return jsonMessage(429, PartnerCenterBusy.Answer(http, ex));
             }
             catch (Exception) when (!token.IsCancellationRequested)
             {
