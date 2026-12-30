@@ -7,8 +7,8 @@ import { useServerPages, type ServerPage } from "./inventory/useServerPages"
 import { useRetryWait } from "./useRetryWait"
 import { Busy, busyUntil } from "@/lib/retry-wait"
 import { Building2 } from "lucide-react"
-import { useCallback, useRef, useState } from "react"
-import { CopyValue, Drawer, InventoryTable, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { CopyValue, Drawer, InventoryTable, useRetryFocus, type Column, type InventorySort } from "@/components/inventory/InventoryTable"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -129,6 +129,20 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
   const [search, setSearch] = useState("")
   const list = useDiscovery(request, { search }, initial === undefined)
   const { page: data, error } = list
+  const { surface, anchor, retry } = useRetryFocus<HTMLParagraphElement>(list)
+  const more = selection === undefined && data?.nextCursor && !list.loading && !error ? list.more : undefined
+  useEffect(() => {
+    const end = anchor.current
+    if (!more || !end) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect()
+        more()
+      }
+    }, { root: end.closest("article"), rootMargin: "300px" })
+    observer.observe(end)
+    return () => observer.disconnect()
+  }, [anchor, more])
   const address = (customerId: string) => buildLinks({ variant: "admin", roles: [], customerId, preview }).customer
   if (selection !== undefined) return <VerifyCustomer selection={selection} request={request} close={close}
     back={initial === undefined ? () => select(undefined) : close} added={customer => {
@@ -140,28 +154,31 @@ export function AddCustomer({ initial, close, preview, request = fetch, onAdded 
 
   const rows = data?.items ?? []
   return <Drawer title="Add customer" close={close} footer={<Button variant="outline" onClick={close}>Cancel</Button>}>
-    <section className="portal-page-stack">
+    <section ref={surface} className="portal-page-stack">
       <p>Choose a customer from Partner Center. {guidance}</p>
       <SearchField label="Search Partner Center" placeholder="Name, domain or tenant ID" value={search} onChange={value => setSearch(value.slice(0, 256))} />
-      {error ? <div role="alert" className="notice-banner notice-banner-error">
-        <p>{error}</p><Button variant="outline" disabled={list.loading || list.waiting} onClick={list.retry}>{list.waiting ? list.label : "Retry loading"}</Button>
-      </div> : null}
-      {!data ? error ? null : <p role="status">Loading Partner Center customers...</p>
-        : !data.available ? <p role="status">No customers found. Check your relationships in Partner Center.</p>
-        : !rows.length ? <p role="status">No matches. Try another name, domain or tenant ID.</p>
-        : <div className="customer-discovery">{rows.map(row => <div key={row.id} className="customers-toggle-row">
+      {data && rows.length > 0 && <p role="status">{rows.length} of {data.total} customers loaded</p>}
+      {rows.length > 0 && <ul className="customer-discovery" aria-label="Partner Center customers">
+        {rows.map(row => <li key={row.id} className="customers-toggle-row">
           <span><strong>{row.name || row.domain || "Unnamed customer"}</strong>
             <span className="table-secondary-text">{row.domain}</span><span className="table-secondary-text">{row.tenantId}</span>
             {row.possibleDuplicate && <span>Possible duplicate. {row.duplicateReason} Check the tenant ID.</span>}
           </span>
           {row.customerId ? <a className="summary-link" href={address(row.customerId)}>Already added</a>
             : <Button onClick={() => select(row)}>Select</Button>}
-        </div>)}
-          <span className="sr-only" role="status">{rows.length} of {data.total} customers shown</span>
-          {data.nextCursor && !error && <Button variant="outline" aria-disabled={list.loading} onClick={list.more}>
-            {list.loading ? "Loading customers..." : "Load more customers"}
-          </Button>}
-        </div>}
+        </li>)}
+      </ul>}
+      <p ref={anchor} role="status" tabIndex={-1}>
+        {list.loading ? "Loading Partner Center customers..." : error ? null
+          : !data?.available ? "No customers found. Check your relationships in Partner Center."
+          : !rows.length ? "No matches. Try another name, domain or tenant ID."
+          : !data.nextCursor ? "End of results." : null}
+      </p>
+      {error && <div role="alert" className="notice-banner notice-banner-error">
+        <p>{error}</p><Button variant="outline" disabled={list.waiting} onClick={() =>
+          retry(rows.length ? `.customer-discovery > li:nth-child(${rows.length + 1}) :is(a, button)` : undefined)
+        }>{list.waiting ? list.label : "Retry loading"}</Button>
+      </div>}
       <div><Button variant="outline" onClick={() => select(null)}>Enter tenant ID manually</Button></div>
     </section>
   </Drawer>

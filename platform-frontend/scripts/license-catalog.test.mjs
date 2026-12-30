@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildDraftFromCatalog, catalogResults, catalogBatch, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
+import { buildDraftFromCatalog, catalogResults, catalogBatch, catalogSelections, defaultFilters, draftPriceKey, findCatalogOfferByAction, priceKey, selectedTerm, termLabel } from "../components/licenses/catalog.ts"
 import { productIcon } from "../components/licenses/product-icons.ts"
 import { offerPriceLabel, offerPricePath } from "../lib/billing.ts"
 import { submitLicenseRequests } from "../lib/license-requests.ts"
@@ -43,6 +43,17 @@ test("only the current page needs price keys, even for a large list", () => {
   const url = new URL(offerPricePath("customer", keys), "https://example.test")
   assert.deepEqual(url.searchParams.getAll("product"), keys)
   assert.equal(keys.some(key => first.items.some(item => key === priceKey(item, terms[1]))), false)
+})
+
+test("rebuilding a catalogue page restores each billing option and prices only that batch", () => {
+  const first = Array.from({ length: 50 }, (_, i) => ({ ...offer, productId: `P${i}` }))
+  const items = [...first, offer, { ...offer, skuId: "2", trial: true }]
+  const quantities = { "FICT:1:P1M:Monthly": "11", "FICT:1:P1Y:Monthly": "4" }
+  const monthly = catalogSelections(items, 1, { "FICT:1": "P1M:Monthly" }, quantities)
+  assert.deepEqual(monthly.rows.map(row => [row.id, row.quantity]), [["FICT:1", "11"], ["FICT:2", "1"]])
+  assert.deepEqual(monthly.products, [{ product: "FICT:1:P1M:Monthly", quantity: 11 }])
+  assert.equal(catalogSelections(items, 0, {}, quantities).products.length, 50)
+  assert.deepEqual(catalogSelections(items, 1, {}, quantities).products, [{ product: "FICT:1:P1Y:Monthly", quantity: 4 }])
 })
 
 test("recommendations use the exact product and normalized SKU before other variants and core suites", () => {

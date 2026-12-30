@@ -449,7 +449,7 @@ export async function checkReopen({ visit, resize, scheme, evaluate, wait, send 
       await evaluate(submit + ".click()")
       await wait('document.body.innerText.includes("Request marked as completed.")')
       await choose("Completed")
-      const reopen = `${row}?.querySelector('[aria-label="Reopen request for Fictional Sketch"]')`
+      const reopen = `${row}?.querySelector('[aria-label="Reopen request... for Fictional Sketch"]')`
       await wait(reopen)
       await evaluate(reopen + ".focus()")
       await enter()
@@ -461,7 +461,7 @@ export async function checkReopen({ visit, resize, scheme, evaluate, wait, send 
       await wait(`${drawer}?.innerText.includes("Check the total again.")`)
       assert.doesNotMatch(await evaluate(drawer + ".innerText"), /Already visible|Confirmed by Partner Center/)
       assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth`))
-      await evaluate(`${drawer}.querySelector('[aria-label="Could not complete request for Fictional Sketch"]').click()`)
+      await evaluate(`${drawer}.querySelector('[aria-label="Could not complete... request for Fictional Sketch"]').click()`)
       await decide("Reason the request could not be completed", "Choose another offer.")
       await wait('document.body.innerText.includes("Request closed.")')
       await choose("Rejected")
@@ -479,7 +479,7 @@ export async function checkReopen({ visit, resize, scheme, evaluate, wait, send 
   await evaluate(submit + ".click()")
   await wait('document.body.innerText.includes("Request marked as completed.")')
   await choose("Completed")
-  const reopenBuy = `${purchase}?.querySelector('[aria-label="Reopen request for Microsoft Teams Premium"]')`
+  const reopenBuy = `${purchase}?.querySelector('[aria-label="Reopen request... for Microsoft Teams Premium"]')`
   await wait(reopenBuy)
   await evaluate(reopenBuy + ".click()")
   await wait(field)

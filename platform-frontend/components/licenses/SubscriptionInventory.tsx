@@ -4,6 +4,7 @@ import type { useSubscriptionPages } from "./useSubscriptionPages"
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { RenewalReader, isPlanner, planningIssue, stalePlan } from "@/lib/renewal-planner"
 import { Button } from "@/components/ui/button"
+import { rowSubjects } from "@/lib/inventory-table"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { keepInAddress } from "@/lib/address"
@@ -40,7 +41,7 @@ type Props = {
   orders: string
   onPlan: (item: Item) => void
   empty: ReactNode
-  action: (item: Item, close?: () => void) => ReactNode
+  action: (item: Item, subject: string, close?: () => void) => ReactNode
   requestLabel: (item: Item) => string | null
 }
 
@@ -129,17 +130,20 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
     readSeats(`${seatBase}/${encodeURIComponent(id)}/reducible-seats`, id, signal)) : null }), [planner, seatBase, scope])
   const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} cart={cartReading(item)} preview={previewSeats} details={details} />
   const previous = (item: Item) => item.renewalPlan?.seatsLastMonth?.toLocaleString("de-AT") ?? "Not recorded"
+  const name = (item: Item) => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId
+  const subject = rowSubjects(rows, name)
+  const requestAction = (item: Item, close?: () => void) => action(item, subject(item), close)
   function planAction(item: Item, close?: () => void) {
     const request = item.renewalPlan?.openRequestId
     if (request) return <a className="summary-link" href={orders + (orders.includes("?") ? "&" : "?") + "requestId=" + encodeURIComponent(request)}>View open request</a>
     const reason = planningIssue(item, canRequest, now)
     if (reason) return <span>{reason}</span>
-    return <Button type="button" variant="outline" size="sm" onClick={() => { close?.(); onPlan(item) }}>Record renewal request</Button>
+    return <Button type="button" variant="outline" size="sm" aria-label={`Record renewal request for ${subject(item)}`} onClick={() => { close?.(); onPlan(item) }}>Record renewal request</Button>
   }
   const counts = pages ? pages.server.page?.counts ?? {} : Object.fromEntries((Object.keys(statuses) as SubscriptionFilter[]).map(key =>
     [key, matching.filter(item => matchesSubscriptionStatus(item.status, key)).length]))
   const columns: Column<Item>[] = [
-    { key: "name", label: "Subscription", width: planner ? 222 : 260, min: 180, max: 600, text: item => item.friendlyName || item.skuPartNumber || item.partnerCenterSubscriptionId },
+    { key: "name", label: "Subscription", width: planner ? 222 : 260, min: 180, max: 600, text: name },
     { key: "status", label: "Status", width: 104, min: 90, max: 300, text: statusLabel,
       cell: item => <span data-active={matchesSubscriptionStatus(item.status)}>{statusLabel(item)}</span> },
     { key: "quantity", label: "Seats / units", width: 120, min: 100, max: 300, text: item => item.quantity?.toLocaleString("de-AT"), sort: item => item.quantity },
@@ -148,7 +152,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
         {matchesSubscriptionStatus(item.status) && <small>{cancellationLabel(item, now)}</small>}
         {item.status?.trim().toLowerCase() === "not_returned" && <small>Last seen {formatDateTime(item.lastSeenAt)}</small>}
       </> },
-    { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: item => action(item) ?? "—" },
+    { key: "request", label: "Request", width: 182, min: 130, max: 360, text: requestLabel, cell: item => requestAction(item) ?? "—" },
     { key: "billing", label: "Billing", width: 110, min: 90, max: 280, text: item => item.billingCycle },
     { key: "term", label: "Term", width: 100, min: 80, max: 280, text: item => item.termDuration },
     { key: "sku", label: "SKU", width: 180, min: 110, max: 420, text: item => item.skuPartNumber },
@@ -200,6 +204,6 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
           <p>Auto-renew is off. Check what happens at term end {staff ? "in Partner Center" : "with your partner"}.</p>}
         {matchesSubscriptionStatus(item.status) && <p>{cancellationLabel(item, now)}</p>}
         {isAzurePlanSubscription(item) && <p>One Azure Plan per customer</p>}
-      </>} actions={planner ? planAction : canRequest ? action : undefined} />
+      </>} actions={planner ? planAction : canRequest ? requestAction : undefined} />
   </>
 }
