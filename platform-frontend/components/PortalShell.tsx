@@ -6,13 +6,14 @@ import AttentionPanel from "@/components/AttentionPanel"
 import type { AttentionSnapshot } from "@/lib/overview-attention"
 import AccountMenu from "@/components/AccountMenu"
 import RememberCustomer from "@/components/RememberCustomer"
+import ReturnToOverview from "@/components/ReturnToOverview"
 import Brand from "@/components/Brand"
 import ConsoleCustomerSwitcher from "@/components/ConsoleCustomerSwitcher"
 import CommandPalette from "@/components/CommandPalette"
 import SidebarFrame from "@/components/SidebarFrame"
 import ClientSecretExpiryWarning from "@/components/client-secrets/ClientSecretExpiryWarning"
 import { hasPartnerAdminRole } from "@/lib/client-secrets/access.mjs"
-import { buildCommands, buildConsoleLinks, buildNavigation, deviceCapabilitiesPath, type NavItem, type NavKey } from "@/lib/navigation"
+import { buildCommands, buildConsoleLinks, buildLinks, buildNavigation, deviceCapabilitiesPath, type NavItem, type NavKey } from "@/lib/navigation"
 import type { SwitcherCustomer } from "@/lib/customer-switcher"
 import { cn } from "@/lib/utils"
 import type { ClientSecretsResponse } from "@/types/client-secrets"
@@ -111,6 +112,7 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
           <p className="notice-message">The new staff app needs confirmation. A partner administrator must sign in by {formatDateTime(me.staffAppConfirmBy)} or STYRIMP will return to the previous app and sign staff out.</p>
         </div>}
         {canManageSecrets ? <ClientSecretExpiryWarning preview={preview} initialStatus={preview ? previewClientSecrets : undefined} /> : null}
+        {canManageSecrets && active !== "overview" ? <ReturnToOverview href={buildLinks({ ...input, customerId: "all" }).overview} /> : null}
         {title ? <div className="portal-page-title"><div><h1>{title}</h1>{subtitle ? <p>{subtitle}</p> : null}</div></div> : null}
         {children}
       </main>

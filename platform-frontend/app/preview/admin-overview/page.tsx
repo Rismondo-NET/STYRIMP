@@ -13,14 +13,28 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
     return <ConsolePreview page="admin-overview" mixedBasket={false} />
   const readAt = "2026-04-20T18:00:00Z"
   const first = state === "setup" || state === "empty"
-  const calm = state === "calm"
-  const customers = first ? [] : switcherPreviewCustomers.slice(0, 3).map((customer, i) => ({
-    ...customer, status: "active", autopilotPartnerCenterLastSyncedAt: readAt,
+  // setup-<stage>: one customer was just added. Each stage is a different mix of what the server could read.
+  const stage = state?.startsWith("setup-") ? state.slice(6) : ""
+  const calm = state === "calm" || Boolean(stage)
+  const synced = stage === "late" || stage === "approve"
+  const customers = first ? [] : switcherPreviewCustomers.slice(0, stage ? 1 : 3).map((customer, i) => ({
+    ...customer, status: stage === "suspended" ? "suspended" : "active", autopilotPartnerCenterLastSyncedAt: stage && !synced ? undefined : readAt,
     autopilotPartnerCenterLastFailedAt: !calm && !i ? "2026-04-20T18:10:00Z" : undefined,
     autopilotPartnerCenterDeviceCount: [15, 23, 26][i],
   }))
-  const setup = { connected: state !== "empty", customer: !first, synced: !first, prices: false,
-    backup: state === "partial" ? null : !first, configured: state !== "empty", signIn: false, approved: false }
+  const sync = (value: string, waitUntil: string | null = null) => ({ state: value, customerId: switcherPreviewCustomers[0].id, startedAt: "2026-04-20T18:00:00Z", waitUntil })
+  const details: Record<string, object> = {
+    queued: { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, backupEnabled: true, sync: sync("queued") },
+    "pc-wait": { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, backupEnabled: true, sync: sync("waiting", "2026-04-20T18:45:00Z") },
+    failed: { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, backupEnabled: true, sync: sync("failed") },
+    "jobs-off": { jobsEnabled: false, modulesChosen: false, pendingRequests: 0, backupEnabled: false, sync: { state: "none", customerId: null, startedAt: null, waitUntil: null } },
+    late: { jobsEnabled: true, modulesChosen: true, pendingRequests: 0, backupEnabled: true, sync: sync("done") },
+    approve: { jobsEnabled: true, modulesChosen: true, pendingRequests: 2, backupEnabled: true, sync: sync("done") },
+    suspended: { jobsEnabled: true, modulesChosen: false, pendingRequests: 0, activeCustomers: 0, backupEnabled: true, sync: sync("done") },
+  }
+  const setup = { connected: state !== "empty", customer: !first, synced: stage ? synced : !first, prices: false,
+    backup: state === "partial" ? null : stage ? false : !first, configured: state !== "empty", signIn: synced, approved: false,
+    ...(stage && { first: details[stage] ?? details.queued }) }
   const data = { staffCheckRequired: state === "staff", readAt: "2026-04-20T18:15:00Z", customers: customers.map(({ id, name, status }, i) => ({
     id, name, status, oldestPendingAt: !calm && i === 1 ? readAt : null,
     devices: { syncedAt: readAt, unidentified: 0 },

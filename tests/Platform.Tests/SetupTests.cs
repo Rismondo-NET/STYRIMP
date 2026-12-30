@@ -64,7 +64,11 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
         {
             using var response = await client.GetAsync(Route, Token);
             Assert.True(response.Headers.CacheControl?.NoStore);
-            return (await response.Content.ReadFromJsonAsync<Dictionary<string, bool?>>(Token))!;
+            var all = (await response.Content.ReadFromJsonAsync<Dictionary<string, JsonElement>>(Token))!;
+            // The optional detail has its own tests. The flat checks stay true, false or null.
+            Assert.Equal(JsonValueKind.Object, all["first"].ValueKind);
+            all.Remove("first");
+            return all.ToDictionary(x => x.Key, x => x.Value.ValueKind == JsonValueKind.Null ? (bool?)null : x.Value.GetBoolean());
         }
 
         Assert.False((await admin.GetFromJsonAsync<JsonElement>(Route, Token)).GetProperty("configured").GetBoolean());

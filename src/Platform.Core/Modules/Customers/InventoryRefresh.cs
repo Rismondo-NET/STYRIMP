@@ -284,6 +284,9 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
 
     private DateTimeOffset PauseUntil() { lock (gate) return pausedUntil; }
 
+    /// <summary>When Partner Center asked this process to wait, or null. Only this process knows it.</summary>
+    public DateTimeOffset? WaitingUntil => PauseUntil() is var until && until > DateTimeOffset.UtcNow ? until : null;
+
     internal static async Task<bool> ShouldAuditAsync(PlatformDbContext db, Guid id, string prefix,
         bool success, bool changed, string trigger, CancellationToken token)
     {
