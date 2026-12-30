@@ -59,7 +59,7 @@ internal static class AccountingRoutes
             catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
             {
                 if (http.Request.RouteValues["customerId"] is string value && Guid.TryParse(value, out var id)
-                    && HttpMethods.IsGet(http.Request.Method)) LogFailure(http, id, AccountingFailure.Unreachable);
+                    && HttpMethods.IsGet(http.Request.Method)) LogFailure(http, id, AccountingFailure.Internal);
                 return jsonError(503, "ACCOUNTING_UNAVAILABLE", "Accounting is unavailable. Reload the page before trying again.", null);
             }
         }
@@ -176,7 +176,9 @@ internal static class AccountingRoutes
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
-            LogFailure(http, null, reads.Changed(state.Revision) ? AccountingFailure.Changed : AccountingReader.Reason(error));
+            var changed = reads.Changed(state.Revision);
+            LogFailure(http, null, changed ? AccountingFailure.Changed : AccountingReader.Reason(error));
+            if (changed) throw new BillingError("Settings changed. Reload the page.", 409);
             throw new BillingError("Could not read the service details. Check the address and token.", 502);
         }
         if (!await db.Set<AccountingConnection>().AnyAsync(s => s.Revision == state.Revision, token))

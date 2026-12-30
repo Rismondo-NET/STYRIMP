@@ -211,6 +211,23 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         Assert.Equal(["/v1/info"], bridge.Paths);
     }
 
+    [Fact]
+    public async Task A_check_ended_by_a_settings_change_does_not_blame_the_address_or_token()
+    {
+        await Setup();
+        bridge.Pause = "/info";
+        var pending = admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct);
+        await bridge.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        try
+        {
+            (await Save(2, null, false)).EnsureSuccessStatusCode();
+            var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("Settings changed", await response.Content.ReadAsStringAsync(Ct));
+        }
+        finally { bridge.Resume.SetResult(); }
+    }
+
     private Task<int> ChangeAccess(string change) => host.UseDatabaseAsync(async db =>
     {
         var c = await db.Customers.SingleAsync(c => c.Id == id, Ct);

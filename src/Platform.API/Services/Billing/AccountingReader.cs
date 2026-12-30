@@ -36,7 +36,7 @@ internal sealed class TryLater(TimeSpan delay, bool local = false) : Exception("
 }
 
 internal sealed class ForeignCustomer : Exception;
-internal enum AccountingFailure { Timeout, RefusedCredentials, Unreachable, Throttled, InvalidAnswer, ForeignCustomerNumber, Changed }
+internal enum AccountingFailure { Timeout, RefusedCredentials, Unreachable, Throttled, InvalidAnswer, ForeignCustomerNumber, Changed, Internal }
 
 internal static class AccountingReader
 {
