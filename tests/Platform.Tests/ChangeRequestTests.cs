@@ -384,8 +384,12 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
     }
 }
 
-public sealed class ChangeRequestMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+// Each test changes the schema, so each gets a database of its own. The order must not matter.
+public sealed class ChangeRequestMigrationTests : IAsyncLifetime
 {
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
