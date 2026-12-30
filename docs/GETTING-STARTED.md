@@ -45,7 +45,7 @@ sha256sum --check styrimp-X.Y.Z.tgz.sha256 &&
 
 Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If the script reports a problem with both on, update the host, restart the container and run the script again. It keeps an installed Docker and repeats the test. If local Docker still cannot run there, ask your hosting team for a dedicated Linux VM.
 
-Enter the console DNS name and HTTPS port. Leave the external DNS name empty unless you use a different name through application proxy. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
+Enter the console DNS name. Setup asks for another port only if 443 or 80 is taken. For custom ports or additional host names, add `--advanced`. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
 
 These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo` in every command, including `--prepare`. See [Installation and operation](INSTALL.md#start-here).
 
@@ -59,12 +59,12 @@ Keep these values ready for part 3. Copy each secret’s **Value** while it is v
 
 | Value | Source | Installer question |
 | --- | --- | --- |
-| DNS name and HTTPS port | Your DNS administrator | Console DNS name, HTTPS port |
+| DNS name and HTTPS port | Your DNS administrator | Console DNS name, HTTPS port if occupied |
 | Certificate chain and key, or PFX and password | Your certificate authority | Certificate mode and files |
 | Tenant ID and client ID of STYRIMP - MSP | Its **Overview** in Entra | STYRIMP - MSP tenant ID, STYRIMP - MSP client ID |
-| Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
+| Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry with `--advanced` |
 | Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
-| Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
+| Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry with `--advanced` |
 
 ## 3. Install
 
@@ -74,11 +74,11 @@ From the same release folder, start guided setup. Add `--install-docker` if need
 sudo ./deploy/install.sh
 ```
 
-1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup fills in the usual defaults, generates the encryption key and lists everything in the summary. It asks about a default only if that does not fit, for example when port 80 is taken. Both apps must be in the same partner directory.
+1. Press Enter to use your saved answers. Supply the certificate and the two apps. Both apps must be in the same partner directory. Setup checks each secret straight away. It cannot check the `acct` claim needed for staff sign-in. If consent is pending, press Enter to retry, type `later` to pause or `back` to edit the app. Use `--advanced` for expiry dates (DD.MM.YYYY) and other options, or record dates later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date.
 2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to delete the saved answers, Ctrl+C to continue later or `install` to approve. Enter alone asks again.
 3. After installation, copy `styrimp.env` from the installation folder to a safe place as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 
-If setup stops, run the same command again. During the questions, setup saves your answers except secrets and their expiry dates. Keep these with Enter or type `restart` when offered to start over. Supply secrets, their dates, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
+If setup stops, run the same command again. During the questions, setup saves your answers except secrets and their expiry dates. Press Enter to continue or type `restart` to start over. Supply secrets, their dates, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
 
 ## 4. Sign in
 
@@ -239,6 +239,23 @@ If Overview reports a missing or unreadable app, check **Settings > Customer sig
 ## 9. Handle a request
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
+
+Only one request can be open per license subscription, including changes at renewal.
+Customers can withdraw a waiting request in **Orders**. After approval they must ask
+their partner to close it because staff may already have placed the order.
+
+If you marked a license request completed by mistake, open **Orders > Completed** and
+choose **Reopen request** within 30 days. For a purchase, first check in Partner
+Center that the order does not already exist. For a seat change, check the target
+total before ordering. Explain why you are reopening the request. The customer sees the note
+in Orders and receives no email. Check the current offer and subscription before
+continuing. A confirmed change, a renewal date that has arrived or another open
+or newer completed request on the subscription can prevent reopening.
+
+If you cannot fulfil an approved license request, choose **Could not complete**.
+Give the customer a reason and a next step. Find the closed request under **Rejected**.
+For an old request stuck in progress or with unreadable history, a partner
+administrator can check Partner Center and choose **Withdraw** in Orders.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">

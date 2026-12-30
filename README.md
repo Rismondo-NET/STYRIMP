@@ -56,16 +56,16 @@ You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB
      sudo ./deploy/install.sh --prepare
    ```
 
-   Fix any `blocked` checks. Enter the console DNS name, HTTPS port and, if you use one, a different external name. Setup saves these answers and prints a sheet for the app registrations. To correct an address, run `--prepare` again. If the VM needs Docker, add `--install-docker` here and in step 3. Docker installation waits for your approval in step 3.
+   Fix any `blocked` checks. Enter the console DNS name. Setup uses ports 443 and 80 if free, saves the addresses and prints a sheet for the app registrations. For other ports or extra host names, add `--advanced`. To correct an address, run `--prepare` again. If the VM needs Docker, add `--install-docker` here and in step 3. Docker installation waits for your approval in step 3.
 
 2. **Register two apps.** Follow [Register the apps](docs/APP-REGISTRATION.md). Copy the Web addresses under **STYRIMP - MSP** into Entra. Create **STYRIMP - Partner Center** in Partner Center. Keep the tenant ID, client IDs, secret values and expiry dates safe. **STYRIMP - Customer Portal** can wait. Customer access needs it.
-3. **Install.** Copy the certificate chain and key, or the PFX file, to the VM first. For a test, STYRIMP can create its own. Keep the proposed addresses with Enter, supply the certificate and app details and review the summary. Type `install` to approve. If you get disconnected, run the command again. Setup remembers your answers and asks for the secrets and their dates again.
+3. **Install.** Copy the certificate chain and key, or the PFX file, to the VM first. For a test, STYRIMP can create its own. Press Enter to use your saved answers. Supply the certificate and the two apps. Setup checks each app as you enter it. Review the summary and type `install` to approve. If you get disconnected, rerun the command and enter the secrets again. Add `--advanced` for optional settings such as expiry dates, or record the dates later in **Settings > App registrations**.
 
    ```bash
    sudo ./deploy/install.sh
    ```
 
-4. **Sign in** at the address setup prints. **Overview** then shows what is left to do, up to your first customer.
+4. **Sign in** as a partner administrator at the address printed after **Machine installed**. **Overview** then shows what is left to do, up to your first customer.
 
 Customers sign in with their own organisation account, and a partner administrator approves each person. Guest sign-in has ended. Before you update an older installation, [prepare staff and move customer accounts](docs/INSTALL.md#before-updating-to-0421-or-later).
 

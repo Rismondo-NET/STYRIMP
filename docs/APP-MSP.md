@@ -26,7 +26,7 @@ One Cloud Application Administrator can do all of it.
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups. **Blocks sign-in** and **Staff check** both mean that staff cannot sign in: without the `acct` claim of step 4 this version refuses staff sign-in. **Staff check** names whether `acct` is missing or listed twice, and the steps. **Recommended** does not block sign-in by itself, but can name something the manifest cannot show, such as consent. The customer app needs `acct` too, but under **Blocks sign-in**.
 
 | You need | Why |
 | --- | --- |
@@ -121,7 +121,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 - **Microsoft documents** that the four OpenID Connect scopes are hosted on Microsoft Graph and that a v2.0 sign-in needs no `User.Read` for an ID token ([Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference)).
 - **The code implies:** STYRIMP requests exactly `openid profile email offline_access api://<client ID>/access_as_user`, reads the person from the ID token and calls no Microsoft Graph endpoint with the person's token. Listing all five lets one admin consent cover the whole request. Whether anyone still sees a prompt is not confirmed. Test it as described in step 10.
-- **An app that already exists:** find out first who else uses it, under **Enterprise apps > your app > Users and groups** and **Sign-in logs**, and ask its owners. Another application may need `User.Read`. Then remove it only if nothing else does. Add the missing permissions and grant admin consent again. Microsoft documents that granting tenant-wide admin consent can revoke permissions granted tenant-wide before ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)).
+- **An app that already exists:** find out first who else uses it, under **Enterprise apps > your app > Users and groups** and **Sign-in logs**, and ask its owners. Another application may need `User.Read`. Then remove it only if nothing else does. This version also does not use `User.Invite.All` or the two Partner Center `user_impersonation` entries that an older registration may list. Review them with the app’s owner instead of removing them at once, and know that removing an entry does not revoke consent already granted: check **Enterprise apps > your app > Permissions**. Add the missing permissions and grant admin consent again. Microsoft documents that granting tenant-wide admin consent can revoke permissions granted tenant-wide before ([Grant admin consent](https://learn.microsoft.com/entra/identity/enterprise-apps/grant-admin-consent)).
 - No application permission is needed. **Check secret** requests an app token for Microsoft Graph with the secret and reads no data. It confirms that Microsoft accepts the secret, not that sign-in or consent work. The customer import from Microsoft Graph stays paused.
 
 ## Redirect addresses
@@ -147,7 +147,7 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 | STYRIMP - MSP tenant ID | **Directory (tenant) ID** from step 1 |
 | STYRIMP - MSP client ID | **Application (client) ID** from step 1 |
 | STYRIMP - MSP secret | The secret **Value**, never the Secret ID |
-| STYRIMP - MSP expiry | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
+| STYRIMP - MSP expiry with `--advanced` | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
 
 **Later.** Open **Settings > App registrations > STYRIMP - MSP**.
 
@@ -158,7 +158,7 @@ To change the client ID on 0.4.21 or later, [replace the staff app](#replace-the
 
 ## Change the MSP app on the installed version
 
-Use these steps on 0.4.19 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
+Use these steps on 0.4.19 or 0.4.20 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
 
 Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
 
@@ -219,9 +219,11 @@ If Entra gives a member listed under **Restricted or customer-linked records** a
 5. Sign in as a member with **Partner.Admin** by the time shown on the staff login page. Without that sign-in within 30 minutes, STYRIMP automatically returns to the previous app. Keep both apps valid during this interval.
 6. Verify staff access on each host. To go back later, choose **Manage replacement > Review impact**, run a trial with the previous app and choose **Restore previous app**. Otherwise choose **Finish replacement** to remove the saved previous pair. Retire the old secret and registration in Entra only when you no longer need them for rollback.
 
+For a [reinstall with retained data](INSTALL.md#resume-inspect-and-remove) after retiring the original registration, keep the credential volume and its matching encryption key. Setup must be able to read the active replacement. If it cannot, restore them from backup or restore the original registration before retrying.
+
 If the deadline passes before confirmation, staff sign-in and existing staff sessions stop working until the previous app is restored. Customer sign-in continues. If the automatic return stalls, check that the server can write to the credential volume. Over SSH, use `client-secrets.sh review` and then `back` for `AZURE_AD_CLIENT_SECRET` with the revision from the review.
 
-If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Version 0.4.19 always uses the original staff app, even after Finish.
+If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Versions 0.4.19 and 0.4.20 always use the original staff app, even after Finish.
 
 ## Rotate the secret without downtime
 

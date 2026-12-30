@@ -66,6 +66,64 @@ public sealed class CustomerMailTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reopen_sends_no_mail_and_only_the_current_completion_can_be_delivered()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        var path = $"{Actions(customer, true)}/{id}/decision";
+        await Post(admin, path, new { decision = "approve" });
+        await Post(admin, path, new { decision = "complete", note = "Wrong reference" });
+        await Post(admin, path, new { decision = "reopen", note = "Correcting the order" });
+        Assert.Equal(2, await host.UseDatabaseAsync(db => db.NotificationOutbox.CountAsync(n => n.RequestId == id, Token)));
+        await Post(admin, path, new { decision = "complete", note = "Correct reference" });
+        var sender = new Sender();
+        await Run(sender);
+        Assert.Equal(2, sender.Messages.Count);
+        var mail = Assert.Single(sender.Messages, m => m.Message.Subject.Contains("completed")).Message.Body;
+        Assert.Contains("Correct reference", mail);
+        Assert.DoesNotContain("Wrong reference", mail);
+        Assert.DoesNotContain("Correcting the order", mail);
+    }
+
+    [Fact]
+    public async Task A_stale_completion_with_the_same_timestamp_is_blocked_by_status_alone()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        var path = $"{Actions(customer, true)}/{id}/decision";
+        await Post(admin, path, new { decision = "approve" });
+        await Post(admin, path, new { decision = "complete", note = "Wrong reference" });
+        await Post(admin, path, new { decision = "reopen", note = "Check the order" });
+        await host.UseDatabaseAsync(async db =>
+        {
+            var delivery = await db.NotificationOutbox.SingleAsync(n => n.RequestId == id && n.Decision == "completed", Token);
+            return await db.LicenseCommerceActions.Where(a => a.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ExecutedAt, delivery.CreatedAt), Token);
+        });
+        var sender = new Sender();
+        await Run(sender);
+        Assert.Contains("approved", Assert.Single(sender.Messages).Message.Subject);
+        Assert.Equal("failed", await host.UseDatabaseAsync(db => db.NotificationOutbox.Where(n => n.RequestId == id &&
+            n.Decision == "completed").Select(n => n.Status).SingleAsync(Token)));
+    }
+
+    [Fact]
+    public async Task Closing_an_approved_request_explains_the_reason_without_calling_it_a_rejection()
+    {
+        var (admin, customer) = await Configure();
+        var id = await Request(customer);
+        var path = $"{Actions(customer, true)}/{id}/decision";
+        await Post(admin, path, new { decision = "approve" });
+        await Post(admin, path, new { decision = "reject", note = "Choose a different term." });
+        var sender = new Sender();
+        await Run(sender);
+        var mail = Assert.Single(sender.Messages, m => m.Message.Subject.Contains("could not complete")).Message;
+        Assert.Contains("Your partner could not complete your approved request", mail.Body);
+        Assert.Contains("Choose a different term.", mail.Body);
+        Assert.DoesNotContain("rejected", mail.Body);
+    }
+
+    [Fact]
     public async Task Former_guest_status_stops_waiting_mail_and_new_decision_mail_without_closing_requests()
     {
         var (admin, customer) = await Configure();

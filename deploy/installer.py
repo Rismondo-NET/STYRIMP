@@ -36,6 +36,8 @@ JOURNAL = PRIVATE / "install-journal"
 CURRENT = ROOT / "current"
 REMOVED = PRIVATE / "removed"
 EXCLUDED = PRIVATE / "excluded-files"
+# Outside the journal, so that a plain uninstall keeps it.
+REFUSED = PRIVATE / "refused-apps"
 DELETING = ROOT / ".deleting"
 DETAILS = PRIVATE / "failure-private.log"
 LOCKS = []
@@ -98,7 +100,10 @@ def locked():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Problem(f"Another operation holds {PRIVATE}/lock. Wait for it to finish.")
+            raise Problem(f"Another operation holds {PRIVATE}/lock. Wait for it to finish or close the open setup.")
+        # Data deletion removes the lock file. A lock on the removed file protects nothing.
+        if not (PRIVATE / "lock").exists() or not os.path.samestat(os.fstat(lock.fileno()), (PRIVATE / "lock").stat()):
+            raise Problem("Installation state changed. Check status and retry.")
         LOCKS.append(lock.fileno())
         try:
             yield
@@ -294,6 +299,15 @@ def copy_release(version):
 
 
 def install(args):
+    # A retry decides from saved state. Hold the lock from the first read until the services run,
+    # so that no other setup or removal can change that state in between.
+    resume = JOURNAL.is_dir() or REMOVED.exists()
+    held = resume and not args.check
+    with locked() if held else contextlib.nullcontext():
+        setup(args, resume, contextlib.nullcontext if held else locked)
+
+
+def setup(args, resume, lock):
     global STEP
     version = (SOURCE / "VERSION").read_text().strip()
     if not re.fullmatch(INSTALLED, version):
@@ -301,7 +315,9 @@ def install(args):
     if DELETING.exists():
         raise Problem(f"Deletion stopped at {DELETING}. Run {UNINSTALL} --delete-data.")
     retained = REMOVED.exists()
-    resume = JOURNAL.is_dir() or retained
+    # Another run finished a step since the lock was chosen. This run holds the wrong lock for the new state.
+    if resume != (JOURNAL.is_dir() or retained):
+        raise Problem("Installation state changed. Check status and retry.")
     if args.prepare and resume:
         raise Problem(f"Setup already has a saved configuration. Run {INSTALL} to resume.")
     previous = "release copy"
@@ -360,11 +376,11 @@ def install(args):
         if draft:
             draft.start(args.prepare)
         if args.prepare:
-            q.prepare(answers, draft)
+            q.prepare(answers, draft, args.advanced)
             options = [arg for arg in sys.argv[2:] if arg != "--prepare"]
             print("After registration run", guest.command(ROOT, "install", *options))
             return
-        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle, draft):
+        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle, draft, args.advanced):
             if draft:
                 draft.discard()
             print("Cancelled. No installation changes made.")
@@ -374,9 +390,12 @@ def install(args):
         if not args.non_interactive and input("Install Docker as shown? Type yes [no]: ") != "yes":
             print("Cancelled. The unfinished installation remains unchanged.")
             return
+    # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
+    refused_apps = None
+    if retained or (JOURNAL / "retained").exists():
+        refused_apps = json.loads(REFUSED.read_text()) if REFUSED.exists() else {}
     if resume:
-        if not q.check_credentials(answers, args.non_interactive, resume=True,
-                                   retained=retained or (JOURNAL / "retained").exists()):
+        if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
             return
     STEP = "configuration"
@@ -385,13 +404,16 @@ def install(args):
         ROOT.chmod(0o755)
     PRIVATE.mkdir(exist_ok=True, mode=0o700)
     PRIVATE.chmod(0o700)
-    with locked():
+    with lock():
         cleanup()
+        if DELETING.exists():
+            raise Problem(f"Deletion stopped at {DELETING}. Run {UNINSTALL} --delete-data.")
         if resume != (JOURNAL.is_dir() or REMOVED.exists()) or (not resume and ENV.exists()) or set(journals()) - {"install-journal"}:
             raise Problem("Installation state changed. Check status and retry.")
+        # The apps were checked with these answers. An administrator may have edited the file since.
+        if resume and (not saved_path.exists() or config(saved_path) != saved):
+            raise Problem("Saved answers changed. Restart setup to check the latest values.")
         if resume and saved != answers:
-            if config(saved_path) != saved:
-                raise Problem("Saved answers changed. Restart setup to check the latest values.")
             lines = saved_path.read_text().splitlines()
             for i, line in enumerate(lines):
                 key = line.partition("=")[0]
@@ -402,6 +424,8 @@ def install(args):
                 if key.endswith("_CLIENT_SECRET_EXPIRY") and key not in saved and answers.get(key):
                     lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
+        if refused_apps is not None:
+            certificate.replace(REFUSED, json.dumps(refused_apps).encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)
         if retained:
@@ -462,6 +486,18 @@ def install(args):
             else:
                 print("Downloading images and packages. The first build can take several minutes.", flush=True)
                 run(*shell("compose build --pull"))
+        # Uninstall removes current and the image may need rebuilding. Only the
+        # matching release can check retained replacements, before migrations.
+        if refused_apps:
+            STEP = "retained app check"
+            for prefix, (reason, *_) in refused_apps.items():
+                app = q.APPS[prefix][0]
+                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET"), timeout=60) != "active":
+                    raise Problem(f"{prefix}CLIENT_ID — {reason} Cannot verify an active replacement for {app}. "
+                                  f"If the saved ID is wrong, correct it in {ENV}. Otherwise "
+                                  "restore the original registration or the matching credential volume and encryption key. "
+                                  "See docs/INSTALL.md before retrying.")
+                print(f"attention  Microsoft refused the original {app} registration. Using the saved replacement.")
         if not bundle and (JOURNAL / "retained").exists():
             run(*shell('ensure_runtime_images "$STYRIMP_INSTALL_ROOT/current"'))
         phase("start")
@@ -480,12 +516,12 @@ def install(args):
         run(*shell("install_updater"))
         DETAILS.unlink(missing_ok=True)
         EXCLUDED.unlink(missing_ok=True)
+        REFUSED.unlink(missing_ok=True)
         if (PRIVATE / "installed").is_dir():
             shutil.rmtree(PRIVATE / "installed")
         JOURNAL.rename(PRIVATE / "installed")
         certificate.sync(PRIVATE)
-    print("Installed. Local API and web ready. Waiting for Entra setup or verification.")
-    print("Console", a["STYRIMP_PUBLIC_URL"].rstrip("/") + "/msp/login")
+    print("Machine installed. Local API and web ready.")
     print(f"Save a protected copy of {ENV} off this machine now.")
     print("If setup generated the encryption key, this file holds its only copy.")
     if not (PRIVATE / "installed/retained").exists():
@@ -500,16 +536,47 @@ def install(args):
                                           "openssl x509 -noout -fingerprint -sha256"))
         print(fingerprint if fingerprint and re.fullmatch(r"(?i)sha256 fingerprint=[A-F0-9:]{95}", fingerprint)
               else "See docs/INSTALL.md for the guest fingerprint command.")
-    q.redirects(a)
-    print("""In STYRIMP - MSP, add the staff redirect URI under Authentication > Web.
-Expose access_as_user. Have an admin review permissions and grant admin consent.
-In Token configuration > Add optional claim > Access, add acct.
-Create only Partner.Admin and Partner.DeviceOperator. In Enterprise applications >
-Users and groups, assign Partner.Admin to a member of the partner directory.
-Customers use STYRIMP - Customer Portal. Approve their roles in STYRIMP.
-Sign in at /msp/login as Partner.Admin. Open Customers and view an approved test customer.
-If empty, add an approved test tenant with device changes off, then view it.
-Interactive sign-in and Partner Center access have not been tested. See docs/INSTALL.md.""")
+    show_connection(a["STYRIMP_PUBLIC_URL"])
+
+
+# Read only the two dates. A client-credentials token or local readiness proves neither.
+# Match the MSP proof and the persisted Partner Center checks used by Overview.
+CONNECTION_QUERY = """staff_activation_query status <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT
+  (SELECT to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+   FROM audit_events WHERE action = 'staff_membership.confirmed' AND result = 'success'
+     AND target_id IS NOT DISTINCT FROM nullif(:'generation', '')::uuid
+     AND created_at >= coalesce(nullif(:'activated', '')::timestamptz, '-infinity'::timestamptz)
+     AND created_at <= now() AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)),
+  (SELECT to_char(max(read_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+   FROM (SELECT pc_last_verified_at AS read_at FROM customers
+         UNION ALL SELECT licenses_last_sync_success_at FROM customers
+         UNION ALL SELECT e.created_at FROM audit_events e JOIN customers c ON c.id = e.customer_id
+                   WHERE e.action = 'autopilot.partner_center_sync.completed' AND e.result = 'success') reads
+   WHERE read_at <= now());
+COMMIT;
+SQL"""
+
+
+def show_connection(url=""):
+    # The metadata check starts a container. Never read another installation with the same project name.
+    dates = guest.output(*shell(CONNECTION_QUERY), timeout=60) if guest.project_matches(ROOT) else None
+    if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
+        print("Microsoft app status unavailable. Check the MSP switch, credential storage and database access, then run status again.")
+        if url:
+            print("Sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+        return
+    staff, partner = dates.split("|")
+    if not staff:
+        print("Waiting for first sign-in")
+        print("Next, sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+    elif not partner:
+        print(f"Administrator signed in on {staff} UTC. Waiting for a saved Partner Center result.")
+        print("Next, open Overview and add your first customer.")
+    else:
+        print(f"Microsoft apps connected. Administrator sign-in {staff} UTC, Partner Center read {partner} UTC.")
 
 
 def service_state(service):
@@ -566,6 +633,12 @@ def status(diagnostics):
                 print(key, value or "none")
             if key == "certificate expiry" and a.get("STYRIMP_TLS") == "internal" and CURRENT.is_dir():
                 print("  Caddy renews the internal certificate automatically.")
+        if report["services"] and not report["unfinished"] and not REMOVED.exists():
+            if report["readiness"] == "local API and web ready":
+                print("Machine installed")
+            else:
+                print("Showing saved Microsoft results only. Restore local services before signing in.")
+            show_connection(a.get("STYRIMP_PUBLIC_URL", ""))
         return
     if not PRIVATE.is_dir():
         raise Problem(f"Missing {PRIVATE}. Run {INSTALL} --check.")
@@ -875,6 +948,7 @@ def main():
     if operation == "install":
         parser.add_argument("--check", action="store_true", help="read-only guest checks")
         parser.add_argument("--prepare", action="store_true", help="check the guest and print app registration addresses")
+        parser.add_argument("--advanced", action="store_true", help="include optional questions and allow custom ports")
         parser.add_argument("--config", type=Path, help="restricted KEY=value answers file")
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument("--build", action="store_true", help="forget the saved bundle and build locally using internet access")
@@ -918,6 +992,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, interrupt)
     try:
         main()
+    except q.ContinueLater:
+        print("Setup paused. No installation changes made.")
+        print("To continue, run", guest.command(ROOT, "install", *sys.argv[2:]))
     except (KeyboardInterrupt, EOFError, Problem, OSError, ValueError, KeyError, RuntimeError,
             subprocess.SubprocessError) as exc:
         interrupted = isinstance(exc, (KeyboardInterrupt, EOFError))

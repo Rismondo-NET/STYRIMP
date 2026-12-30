@@ -38,7 +38,7 @@ export function renewalNextStep({ state, status, admin, canComplete = true, conf
   if (state === "completed") return admin ? "Marked as scheduled by staff. Check the result in Partner Center." : "Your partner marked this change as scheduled. Contact them if the subscription does not change on the renewal date."
   if (state === "closed") return "No further action is needed."
   if (admin) {
-    if (state === "needs_review") return `Check the subscription in Partner Center, then reject or withdraw the request.${canComplete ? " If you scheduled it anyway, mark it as scheduled with a note." : ""}`
+    if (state === "needs_review") return `Check the subscription in Partner Center, then ${waiting ? "reject or withdraw the request" : "choose Could not complete or withdraw the request"}.${canComplete ? " If you scheduled it anyway, mark it as scheduled with a note." : ""}`
     if (state === "unconfirmed") return "Sync licenses to confirm the details."
     if (!waiting && confirmCancellation) return "Auto-renew is off. Confirm in Partner Center that the end of term is set to Cancel, then choose Mark as scheduled and add a note."
     return waiting ? "Approve or reject this request. Nothing changes at Microsoft before a person schedules it."

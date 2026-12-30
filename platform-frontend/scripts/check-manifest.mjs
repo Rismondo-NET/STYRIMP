@@ -99,9 +99,9 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
       await wait('document.activeElement.matches(".modal-content textarea")')
       await evaluate(`(() => { const data = new DataTransfer(); data.setData("text/plain", '{"appId":"00000000-0000-0000-0000-000000000099","web":{"redirectUris":["http://old.example.test/a"]}}')
         document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })) })()`)
-      await wait('document.querySelector(".modal-content [role=status]").innerText.includes("needed")')
+      await wait('document.querySelector(".modal-content [role=status] h4")')
       assert.ok(await box(expected), where + app + " check fits")
-      assert.equal(await evaluate('document.querySelector(".modal-content section h4").innerText'), "Needs a change")
+      assert.match(await evaluate('document.querySelector(".modal-content section[data-level] h4").innerText'), app === "Partner Center" ? /^Blocks access · / : /^Blocks sign-in · /)
       if (app === "MSP") {
         if (height > 500) await evaluate('document.querySelector(".modal-content textarea").style.height = "300px"')
         await tabThrough(where + "check, ")

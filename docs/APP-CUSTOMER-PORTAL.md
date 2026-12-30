@@ -29,11 +29,11 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups for this app: **Blocks sign-in** (including the claims `acct` and `amr`, no `idtyp` in user tokens and token version 2), **Review before customers consent** (permissions STYRIMP does not use, which every customer would grant) and **Recommended**. There is no staff check, because `acct` belongs under **Blocks sign-in** here. Only the first group means that sign-in fails.
 
 | You need | Why |
 | --- | --- |
-| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it in the setup summary or, once STYRIMP runs, in **Settings > Customer sign-in** |
+| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it with `--advanced` or, once STYRIMP runs, in **Settings > Customer sign-in** |
 | The host names of the console, and of the external and customer hosts if you use them | Each needs its own redirect address |
 | A test customer whose administrator can grant consent | To try the whole path once before you invite others |
 

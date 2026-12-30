@@ -133,6 +133,8 @@ public static class ActivityRoutes
         var matches = events.Select(e => new
         {
             e.Id, e.CreatedAt, e.Action, e.CustomerId, e.UserId, e.TargetId,
+            CouldNotComplete = e.Action == "licenses.commerce_action.rejected" && e.Detail != null &&
+                EF.Functions.JsonContains(e.Detail, """{"couldNotComplete":true}"""),
             Result = e.Action == "licenses.sync.skipped" ? "skipped" :
                 e.Result == "failure" || e.Result == "failed" ? "failure" :
                 e.Result == "success" || e.Result == "partial" || e.Result == "prepared" || e.Result == "requested" ? e.Result : "unknown"
@@ -158,7 +160,7 @@ public static class ActivityRoutes
                    from user in actors.DefaultIfEmpty()
                    select new
                    {
-                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result,
+                       e.Id, e.CreatedAt, e.Action, e.CustomerId, e.TargetId, e.Result, e.CouldNotComplete,
                        Actor = e.UserId == null ? "System" :
                            e.UserId == Guid.Empty ? "Unknown user" :
                            portal && (user == null || user.CustomerId != customerId || user.HomeTenantId != viewer.HomeTenantId)
@@ -198,7 +200,7 @@ public static class ActivityRoutes
                 .Select(b => (int?)b.Total).FirstOrDefault() : null
             select new
             {
-                row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
+                row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId, row.CouldNotComplete,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
                 Target = request.Label ?? tagChange.Label ?? targetUser ?? quotation ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
@@ -212,7 +214,9 @@ public static class ActivityRoutes
         var items = page.Take(limit).Select(row =>
         {
             var action = ActivityActions.All.GetValueOrDefault(row.Action, ActivityActions.Unknown);
-            return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, action.Message, row.Result!,
+            var message = !row.CouldNotComplete ? action.Message :
+                portal ? ActivityActions.CouldNotComplete : ActivityActions.CouldNotCompleteForStaff;
+            return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, message, row.Result!,
                 row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
         }).ToArray();
         var nextCursor = page.Count > limit ? $"{items[^1].CreatedAt.UtcTicks:D19}-{items[^1].Id:N}" : null;
