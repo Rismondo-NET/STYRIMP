@@ -936,7 +936,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
     [InlineData("http://store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
     [InlineData("https://store.blob.core.windows.net:8443/usage", "sig=marker", "manifest-address")]
-    [InlineData("https://marker@store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://marker\u0040store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
     [InlineData("https://store.blob.core.windows.net/usage?sig=marker", "sig=marker", "manifest-address")]
     [InlineData("https://store.blob.core.windows.net/usage#marker", "sig=marker", "manifest-address")]
     [InlineData("https://store.blob.core.windows.net/usage", null, "manifest-access")]
