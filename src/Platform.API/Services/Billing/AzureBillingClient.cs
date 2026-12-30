@@ -134,7 +134,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     // The public endpoints Microsoft documents for a storage account: Blob and Data Lake, each with or without a DNS zone.
     // Exactly one account label, so a look-alike domain or a private link name never matches.
     private static readonly Regex Storage = new(
-        @"\A[a-z0-9]{3,24}\.(?:(?:blob|dfs)\.core\.windows\.net|z[0-9]{1,2}\.(?:blob|dfs)\.storage\.azure\.net)\z",
+        @"\A[a-z0-9]{3,24}\.(?:(?:blob|dfs)\.core\.windows\.net|z(?:[0-9]{2}|[1-9])\.(?:blob|dfs)\.storage\.azure\.net)\z",
         RegexOptions.CultureInvariant);
 
     private static (List<string> Names, Uri? Root, string Sas) Files(JsonElement manifest, Guid tenant)
@@ -154,10 +154,10 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             if (!Regex.IsMatch(name, @"\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}\z") || names.Contains(name)) throw Invalid("manifest-files");
             names.Add(name);
         }
-        if (!Uri.TryCreate(manifest.GetProperty("rootDirectory").GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
+        if (!manifest.TryGetProperty("rootDirectory", out var address) || !Uri.TryCreate(address.GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
             !host.IsDefaultPort || host.UserInfo != "" || host.Query != "" || host.Fragment != "") throw Invalid("manifest-address");
         if (!Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host.Host));
-        var sas = manifest.GetProperty("sasToken").GetString()?.TrimStart('?') ?? "";
+        var sas = manifest.TryGetProperty("sasToken", out var key) ? key.GetString()?.TrimStart('?') ?? "" : "";
         if (sas.Length == 0 || sas.Contains('#')) throw Invalid("manifest-access");
         return (names, host, sas);
     }
