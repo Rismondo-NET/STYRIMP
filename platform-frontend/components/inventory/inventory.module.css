@@ -73,7 +73,7 @@
 .root table label { display: grid; place-items: center; height: 44px; }
 .root small { display: block; line-height: 1.4; }
 .root small:empty { display: none; }
-.identity button:first-of-type { scroll-margin-top: var(--header); font-weight: 600; min-width: 0; flex: 1; user-select: text; }
+.identity button:first-of-type { scroll-margin-top: var(--header); min-height: 24px; font-weight: 600; min-width: 0; flex: 1; user-select: text; }
 .identity button:first-of-type:hover { text-decoration: underline; }
 .root [data-active]::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted-foreground); }
 .root [data-active=true]::before { background: var(--success-foreground); }
@@ -94,7 +94,13 @@ button.copy:hover { color: var(--primary-strong); }
 .drawer[open] { display: flex; flex-direction: column; }
 .drawer::backdrop { background: var(--console-overlay); }
 .drawer header, .drawer footer { padding: 16px; border-block: 1px solid var(--border); justify-content: space-between; }
-.drawer h2 { font-size: var(--font-size-dialog); overflow-wrap: anywhere; flex: 1; margin: 0; font-weight: 600; }
+.drawer h2 {
+  font-size: var(--font-size-dialog); line-height: 1.3; overflow-wrap: anywhere; flex: 1; margin: 0; font-weight: 600;
+  max-height: 3lh; overflow: auto;
+}
+@media (max-height: 600px) {
+  .drawer header, .drawer footer { padding-block: 4px; }
+}
 .drawer article { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 16px; }
 .drawer article > div { padding-block: 10px; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }
 .drawer article > div > span:first-of-type { margin-right: auto; min-width: 88px; color: var(--muted-foreground); }
@@ -120,6 +126,7 @@ button.copy:hover { color: var(--primary-strong); }
 }
 @media (pointer: coarse), (max-width: 700px) {
   .root :is(button, select, summary, a, input[type=search]), button.copy, .drawer button[aria-label] { min-width: 44px; min-height: 44px; }
+  .controls fieldset label { min-height: 44px; }
   .root td a { display: inline-flex; align-items: center; }
   .root [role=separator] { width: 44px; right: 0; }
   .root th button { min-height: 44px; max-width: calc(100% - 28px); }
