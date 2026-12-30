@@ -86,6 +86,62 @@ public sealed class HttpAccountingReaderTests
     }
 
     [Fact]
+    public async Task Source_and_invoice_number_are_bounded_and_control_free()
+    {
+        Assert.False((await Read(Info.Replace("Example", new string('A', 200)),
+            First.Replace("INV-1", new string('B', 128)), Final, Balances)).Unknown);
+        foreach (var bad in new[] { new string('A', 201), @"A\nB", @"A\u0085B" })
+            Unknown(await Read(Info.Replace("Example", bad), First, Final, Balances));
+        foreach (var bad in new[] { new string('A', 129), @"A\tB", @"A\u007fB" })
+            Unknown(await Read(Info, First.Replace("INV-1", bad), Final, Balances));
+    }
+
+    [Theory]
+    [InlineData(429, true)]
+    [InlineData(503, true)]
+    [InlineData(401, false)]
+    [InlineData(500, false)]
+    public async Task Retry_after_only_pauses_for_temporary_limits(int status, bool wait)
+    {
+        var reply = new HttpResponseMessage((HttpStatusCode)status);
+        reply.Headers.RetryAfter = new(TimeSpan.FromDays(10));
+        var view = await Read(reply);
+        Unknown(view);
+        Assert.Equal(wait ? TimeSpan.FromMinutes(15) : (TimeSpan?)null, view.RetryAfter);
+    }
+
+    [Fact]
+    public void Revision_clears_the_pause_but_preserves_the_check_limit()
+    {
+        using var reads = new AccountingReads();
+        reads.Invalidate(1);
+        reads.Reserve(check: true);
+        reads.Delay(TimeSpan.MaxValue, 1);
+        Assert.InRange(Assert.Throws<TryLater>(() => reads.Reserve()).Delay, TimeSpan.FromMinutes(14), TimeSpan.FromMinutes(15));
+        reads.Invalidate(2);
+        reads.Delay(TimeSpan.FromDays(1), 1);
+        reads.Reserve();
+        Assert.Throws<TryLater>(() => reads.Reserve(check: true));
+        using var stale = reads.Begin(1, Token);
+        Assert.True(stale.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task A_request_waiting_for_a_commit_cannot_start_on_the_old_revision()
+    {
+        using var reads = new AccountingReads();
+        using var operation = reads.Begin(1, Token);
+        var bridge = new Bridge(Info);
+        using var reader = new HttpAccountingReader(Origin, "synthetic", bridge) { Dispatch = reads.Dispatch };
+        await reads.Dispatch.WaitAsync(Token);
+        var pending = reader.InfoAsync(operation.Token);
+        reads.Invalidate(2);
+        reads.Dispatch.Release();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.Empty(bridge.Paths);
+    }
+
+    [Fact]
     public async Task Broken_pages_and_conflicting_snapshots_discard_every_row()
     {
         foreach (var page in new[] { "{", First, Final.Replace("\"page\":2", "\"page\":3"),
@@ -96,7 +152,7 @@ public sealed class HttpAccountingReaderTests
             Final.Replace("\"end\":true", "\"end\":false").Replace("null", "\"a+b&?\"") })
             Unknown(await Read(Info, First, page, Balances));
         Unknown(await Read(Info, First, Final, Balances.Replace("\"2.00\"", "2.00")));
-        Unknown(await Read(Info, First, Final, Balances.Replace("22:00", "22:01")));
+        Unknown(await Read(Info, First, Final, Balances.Replace("22:00", "22:02")));
         Unknown(await Read(Info, First, Final, Balances.Replace("22:00", "21:54")));
         Unknown(await Read(Info, First, Final, Balances.Replace("00Z", "00")));
         Unknown(await Read(Info, First.Replace("invoice\"", "INVOICE\""), Final, Balances));

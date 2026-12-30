@@ -211,6 +211,23 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         Assert.Equal(["/v1/info"], bridge.Paths);
     }
 
+    [Fact]
+    public async Task A_check_ended_by_a_settings_change_does_not_blame_the_address_or_token()
+    {
+        await Setup();
+        bridge.Pause = "/info";
+        var pending = admin.PostAsJsonAsync(Settings + "/check", new { revision = 2 }, Ct);
+        await bridge.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        try
+        {
+            (await Save(2, null, false)).EnsureSuccessStatusCode();
+            var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("Settings changed", await response.Content.ReadAsStringAsync(Ct));
+        }
+        finally { bridge.Resume.SetResult(); }
+    }
+
     private Task<int> ChangeAccess(string change) => host.UseDatabaseAsync(async db =>
     {
         var c = await db.Customers.SingleAsync(c => c.Id == id, Ct);
@@ -246,6 +263,40 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Foreign_number_is_logged_once_with_only_the_local_customer_id()
+    {
+        await Setup();
+        bridge.Number = "foreign-synthetic";
+        var response = await Get(customer, Own + "/invoices");
+        Assert.Equal("unreadable", response.GetProperty("state").GetString());
+        var line = Assert.Single(host.Logs, line => line.Contains("Accounting read failed"));
+        Assert.Contains(id.ToString(), line);
+        Assert.Contains("ForeignCustomerNumber", line);
+        Assert.DoesNotContain(bridge.Number, line);
+        Assert.DoesNotContain(Address, line);
+        Assert.DoesNotContain(Secret, line);
+    }
+
+    [Fact]
+    public async Task Turning_off_cancels_the_list_before_any_further_request()
+    {
+        await Setup();
+        bridge.Pause = "/invoices";
+        var pending = Get(customer, Own + "/invoices");
+        await bridge.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        try
+        {
+            (await Save(2, null, false)).EnsureSuccessStatusCode();
+            var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            Assert.Equal("changed", response.GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, response.GetProperty("invoices").ValueKind);
+            Assert.Equal(JsonValueKind.Null, response.GetProperty("balances").ValueKind);
+            Assert.Equal(["/v1/info", "/v1/customers/001/invoices"], bridge.Paths);
+        }
+        finally { bridge.Resume.SetResult(); }
+    }
+
+    [Fact]
     public async Task Download_rechecks_list_version_and_audits_before_sending_an_attachment()
     {
         await Setup();
@@ -261,7 +312,11 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         Assert.Equal("attachment", result.Content.Headers.ContentDisposition?.DispositionType);
         Assert.Equal("document.pdf", result.Content.Headers.ContentDisposition?.FileName);
         Assert.StartsWith("%PDF-", await result.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(1, await host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.Action == "accounting.download", Ct)));
+        var audit = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(e => e.Action == "accounting.download", Ct));
+        var detail = JsonSerializer.Deserialize<JsonElement>(audit.Detail!);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("doc"u8)),
+            detail.GetProperty("documentIdSha256").GetString());
+        Assert.DoesNotContain("\"doc\"", audit.Detail);
         Assert.DoesNotContain(host.Logs, line => line.Contains(Secret));
     }
 
@@ -286,6 +341,7 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string? Pause;
+        internal string Number = "001";
         internal long Version = 2;
         internal bool Throttle, Empty;
         protected override void Dispose(bool disposing) { }
@@ -303,7 +359,7 @@ public sealed class AccountingRoutesTests : IAsyncLifetime
             }
             if (Throttle) return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(1)) } };
             var readAt = DateTime.UtcNow;
-            const string customerNumber = "001";
+            var customerNumber = Number;
             if (path.EndsWith("/document"))
             {
                 var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent("%PDF-1.7\n%%EOF"u8.ToArray()) };

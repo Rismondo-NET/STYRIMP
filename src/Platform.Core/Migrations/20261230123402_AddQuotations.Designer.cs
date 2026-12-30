@@ -12,7 +12,7 @@ using Platform.Core.Infrastructure;
 namespace Platform.Core.Migrations
 {
     [DbContext(typeof(PlatformDbContext))]
-    [Migration("20261230112339_AddQuotations")]
+    [Migration("20261230123402_AddQuotations")]
     partial class AddQuotations
     {
         /// <inheritdoc />
@@ -1028,6 +1028,13 @@ namespace Platform.Core.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("status");
+
+                    b.PrimitiveCollection<string[]>("Tags")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValue(new string[0])
+                        .HasColumnName("tags");
 
                     b.Property<string>("TenantId")
                         .IsRequired()

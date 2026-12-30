@@ -189,6 +189,7 @@ public class CustomerAdminService(PlatformDbContext dbContext, IAuditService aud
         return new CustomerDetail
         {
             Customer = ApplySyncSummary(BuildCustomerSummary(customer), syncSummary),
+            Tags = customer.Tags,
             Users = users
         };
     }

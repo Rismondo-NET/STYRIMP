@@ -82,6 +82,7 @@ export default function AccountingInvoices({ customerId, admin = false, access, 
       <>
         <p className="autopilot-stats"><strong>Open amount</strong>
           {Object.entries(data.balances).map(([currency, value]) => <span key={currency}>{amount(value, currency)}</span>)}</p>
+        <p>Payments on account can make the balance differ from the sum of open amounts on the listed invoices.</p>
         {!data.invoices.length ? <div className="empty-panel">No invoices or credit notes yet. Check again after the next billing date.</div> :
           <SettingsInventory<Invoice> table="customer-invoices" noun="invoices" label="Customer invoices" rows={data.invoices}
             category="Payment" status={row => payments[row.payment]} icon={<FileText size={20} aria-hidden="true" />} secondary={kind}

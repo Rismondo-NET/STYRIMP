@@ -57,7 +57,7 @@ export async function checkAccounting({ visit, resize, evaluate, wait, send, sch
   for (const area of ["customer", "admin"]) {
     await visit(area + "-billing?tab=customer-invoices&customerId=cust-1")
     await wait(has("INV-120"))
-    for (const word of ["Part paid", "Disputed", "01.12.2026", "15.12.2026", "35,25 EUR", "-12,50 USD", "Cancelled", "Credit note", "Download PDF"])
+    for (const word of ["Payments on account", "Part paid", "Disputed", "01.12.2026", "15.12.2026", "35,25 EUR", "-12,50 USD", "Cancelled", "Credit note", "Download PDF"])
       assert.ok(await evaluate(has(word)), word)
     assert.equal(await evaluate(has("Microsoft invoices")), area === "admin")
     await fits()

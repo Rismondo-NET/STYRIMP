@@ -136,6 +136,12 @@ Open **Customers** and choose **Add customer**. STYRIMP lists your customers fro
 
 If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 
+### Label customers with tags
+
+Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Open a customer and choose **Edit tags**, type a tag and press Enter, or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
+
+**Add filter > Tag** shows customers with any of the chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
+
 ### Find a customer's tenant ID
 
 In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**, select the customer and open **Account**. The **Microsoft ID** is the tenant ID: a GUID such as `11111111-2222-3333-4444-555555555555`. Do not use the domain name. Source: [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id). The label can change.

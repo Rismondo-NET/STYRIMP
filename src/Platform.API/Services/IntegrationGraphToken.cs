@@ -33,11 +33,10 @@ internal sealed class IntegrationGraphToken(HttpClient http, IConfiguration conf
 
     internal async Task<string> Bearer(Func<Task> checkEnabled, TimeSpan bodyTimeout, CancellationToken token)
     {
-        var secret = secrets.GetCurrent(ClientSecretKeys.PartnerCenter);
-        var client = config["PartnerCenter:ClientId"] ?? throw new GraphSignInProblem("signin");
         var tenant = TenantId(config) ?? throw new GraphSignInProblem("signin");
-        return await cache.GetAsync($"{tenant}:{client}:{secret.Revision}", async () =>
+        return await cache.GetCurrentAsync("graph:" + tenant, secrets, async secret =>
         {
+            var client = secret.ClientId ?? throw new GraphSignInProblem("signin");
             await checkEnabled();
             using var request = new HttpRequestMessage(HttpMethod.Post, $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token")
             {

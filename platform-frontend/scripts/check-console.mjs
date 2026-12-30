@@ -5,10 +5,12 @@ import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
+import { checkCustomerTags } from "./check-customer-tags.mjs"
 import { checkConnections } from "./check-connections.mjs"
 import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
+import { checkAppReplacement } from "./check-app-replacement.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -296,6 +298,7 @@ await withPreview(async newTab => {
   await checkChangeRequests(other)
   await checkRenewals(other)
   await checkCustomers(other)
+  await checkCustomerTags(other)
   await checkBackdrop(other)
   await checkSeatComparison(other)
   await checkFavourites(other)
@@ -305,6 +308,7 @@ await withPreview(async newTab => {
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)
+  await checkAppReplacement(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)

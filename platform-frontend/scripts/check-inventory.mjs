@@ -321,7 +321,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await checkWidths("customers")
   const href = new URL("/preview/customer?customerId=cust-1", await evaluate("location.href")).href
   await click("details:has(select) summary")
-  await change("details label:last-child select", "costs")
+  await change("details label:nth-of-type(3) select", "costs")
   await count(1)
   await click("tbody button[aria-haspopup=dialog]")
   await wait('document.querySelector("dialog[open] [role=switch]")?.checked')
@@ -355,7 +355,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await wait('document.querySelector("dialog[open] [role=switch]")')
   await click("dialog[open] [role=switch]")
   await wait('document.querySelector("dialog[open] [role=alert]")?.innerText.includes("Reload the page")')
-  assert.equal(await evaluate('document.querySelectorAll("dialog[open] [role=switch]:disabled").length'), 2)
+  assert.equal(await evaluate('document.querySelectorAll("dialog[open] [role=switch]:disabled").length'), 3)
 
   await click("dialog[open] header button")
   await click("tbody tr:last-child button[aria-haspopup=dialog]")

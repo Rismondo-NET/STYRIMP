@@ -31,7 +31,7 @@ function pageHarness(request, button = "Replace secret for STYRIMP - MSP", state
     require(name) {
       if (name === "@/lib/source") return require("../lib/source.ts")
       if (name === "@/lib/navigation") return require("../lib/navigation.ts")
-      if (name === "./CustomerAppDialog" || name === "./RegistrationGuide") return { __esModule: true, default: () => null }
+      if (name === "./AppReplacementDialog" || name === "./RegistrationGuide") return { __esModule: true, default: () => null }
       if (name === "@tanstack/react-query") return { useQueryClient: () => ({}) }
       if (name === "react") return {
         useState(initial) {
@@ -141,7 +141,7 @@ test("customer app links to setup and removal uses the independent revision", as
     body: { expectedRevision: "preview-customer-1" } }])
   const damaged = pageHarness(async () => Response.json(buildClientSecretsFixture()), "Remove app for STYRIMP - Customer Portal", "unreadable")
   assert.ok(damaged.render().some(item => String(item.props?.children).includes("Staff and Partner Center secrets stay unchanged")))
-  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Use another app for STYRIMP - Customer Portal"), false)
+  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Replace app for STYRIMP - Customer Portal"), false)
 })
 
 test("customer rotation retains its client ID and never sends an editable replacement ID", async () => {

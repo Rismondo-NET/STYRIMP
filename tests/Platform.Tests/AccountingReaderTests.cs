@@ -154,7 +154,10 @@ public sealed class AccountingReaderTests
         var result = await AccountingReader.ReadAsync(fake, Customer, Links, () => Now, Age, previous, Token);
         Assert.True(result.Unknown);
         Assert.Equal(previous, result.LastGoodRead);
-        fake.List = fake.List with { ReadAt = Now.AddSeconds(1) };
+        fake.List = fake.List with { ReadAt = Now.AddSeconds(60) };
+        fake.Balance = fake.Balance with { ReadAt = Now.AddSeconds(30) };
+        Assert.Equal(Now, (await Read(fake)).LastGoodRead);
+        fake.List = fake.List with { ReadAt = Now.AddSeconds(61) };
         Unknown(await Read(fake));
         Assert.Null(await Download(fake));
     }
@@ -195,6 +198,41 @@ public sealed class AccountingReaderTests
         Unknown(await Read(fake));
         Assert.Null(await Download(fake));
         Assert.True(new CustomerEstimate(Now, null, [], [], null, null).IsEstimate);
+    }
+
+    [Theory]
+    [InlineData(false, -1, 0)]
+    [InlineData(true, 1, 0)]
+    [InlineData(true, 0, 1)]
+    [InlineData(true, 0, 0)]
+    [InlineData(false, 0, 0)]
+    public async Task Amounts_follow_document_kind(bool credit, int total, int open)
+    {
+        var fake = new Fake();
+        fake.List = fake.List with { Invoices = [Bill with { Total = total, Open = open,
+            Kind = credit ? AccountingInvoiceKind.CreditNote : AccountingInvoiceKind.Invoice }] };
+        Assert.Equal(total != 0 || open != 0, (await Read(fake)).Unknown);
+    }
+
+    [Fact]
+    public async Task Clear_all_only_removes_an_unreadable_accounting_token()
+    {
+        using var fixture = new RotationFixture();
+        var store = new Platform.Core.Services.AccountingTokenStore(fixture.Store, fixture.Configuration);
+        await store.ReplaceAsync("https://bridge.invalid", 1, "synthetic-token", Token);
+        var removed = false;
+        await fixture.Service.ClearAsync("all", "Recovery", Token, () => removed = true);
+        Assert.False(removed);
+        Assert.Equal("saved", store.State("https://bridge.invalid", 1, out _));
+        fixture.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"] = Convert.ToBase64String(new byte[32]);
+        Assert.Throws<Platform.Core.Services.ClientSecretException>(store.CheckArchive);
+        var service = new Platform.Core.Services.ClientSecretRotationService(
+            new Platform.Core.Services.EncryptedClientSecretStore(fixture.Configuration), fixture.Validator, fixture.Audit);
+        await service.ClearAsync("all", "Recovery", Token, () => removed = true);
+        Assert.True(removed);
+        store.CheckArchive();
+        Assert.Equal("missing", store.State("https://bridge.invalid", 1, out _));
+        Assert.Equal("accounting", fixture.Audit.Operations.Last().Key);
     }
 
     [Fact]

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { formatDateTime } from "@/lib/datetime"
+import { buildLinks } from "@/lib/navigation"
 import SettingsNav from "@/components/SettingsNav"
 import { releaseNotes } from "@/lib/release-notes"
 import { startingVersion, connectionAge, installationSnapshot, restoreInstallation, measuredDownload, defaultRepository, labels, resultText, tokenError, stages, stage, updateActions, updateBody, updateBusy, type UpdateStatus, type UpdateAction, type Release } from "@/lib/updates"
@@ -206,8 +207,10 @@ export default function PlatformUpdates({ initial, preview = false, disconnected
     }
   }
 
+  const staffCheck = <p>The next version requires a staff check confirmed within the last seven days. See <a className="summary-link" href={buildLinks({ variant: "admin", roles: ["Partner.Admin"], preview }).clientSecrets}>App registrations</a>.</p>
   if (!status) return <div className="portal-page-stack">
     <h1 className="page-heading">Platform updates</h1><SettingsNav preview={preview} active="updates" />
+    {staffCheck}
     <p role="status">Update status is unavailable. The console will keep trying to reconnect.</p>
   </div>
 
@@ -247,6 +250,7 @@ export default function PlatformUpdates({ initial, preview = false, disconnected
       {actions.includes("check") && <Button variant={release ? "outline" : "default"} onClick={() => void send("check")}><RefreshCw size={16} aria-hidden="true" />Check for updates</Button>}
     </header>
     <SettingsNav active="updates" preview={preview} />
+    {staffCheck}
     {error && !offline && <div className="notice-banner notice-banner-error" role="alert">{error}</div>}
     <section className="overview-panel" aria-label="Release status">
       <div className="update-summary">

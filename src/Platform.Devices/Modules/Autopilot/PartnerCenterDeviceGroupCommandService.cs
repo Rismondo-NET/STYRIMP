@@ -30,6 +30,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
     IAuditService auditService,
     IAutopilotRowValidationService rowValidationService,
     DeviceOperationQueue jobs,
+    DeviceOperationClock clock,
     IConfiguration configuration) : IPartnerCenterDeviceGroupCommandService
 {
     private void EnsureDeviceChangesEnabled()
@@ -163,6 +164,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
 
         string? stopReason = null;
         var started = false;
+        DateTimeOffset? lastStart = null;
         int? retryAfterSeconds = null;
         PartnerCenterDeviceGroupOperationException? unsent = null;
         foreach (var deviceId in normalizedDeviceIds)
@@ -170,6 +172,8 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
             void Record(string status, string message) =>
                 results.Add(new() { DeviceId = deviceId, Status = status, Message = message });
 
+            if (stopReason == null && clock.Now > lastStart)
+                stopReason = "Not attempted. Partner Center took too long. Refresh the device list, then remove the remaining devices.";
             if (stopReason != null)
             {
                 Record("not_attempted", stopReason);
@@ -200,9 +204,12 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                         new { operationId, deviceGroupId = normalizedDeviceGroupId, deviceIds = normalizedDeviceIds }, cancellationToken);
                     cancellationToken = CancellationToken.None;
                     started = true;
+                    // An app switch treats a removal without an outcome as running for one hour.
+                    // Stop well before that, so no removal can still be sending when a switch is allowed.
+                    lastStart = clock.Now.AddMinutes(30);
                 }
-                outcome = await DispatchAsync(() => partnerCenterAdapter.DeleteDeviceAsync(
-                    partnerCenterCustomerId, normalizedDeviceGroupId, deviceId, cancellationToken));
+                outcome = await DispatchAsync(limit => partnerCenterAdapter.DeleteDeviceAsync(
+                    partnerCenterCustomerId, normalizedDeviceGroupId, deviceId, limit));
             }
             catch (Exception) when (started)
             {
@@ -315,9 +322,12 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
 
     // Credential and token acquisition failures occur before the write leaves the adapter.
     // Never replay a request whose response may have been lost.
-    private static async Task<WriteOutcome> DispatchAsync(Func<Task<PartnerCenterWriteResult>> send)
+    // The deadline includes waiting for a token. With the 30 minutes for starting removals it
+    // stays below the hour after which an app switch no longer waits for this request.
+    private async Task<WriteOutcome> DispatchAsync(Func<CancellationToken, Task<PartnerCenterWriteResult>> send)
     {
-        try { return new(await send()); }
+        using var limit = clock.Deadline(TimeSpan.FromMinutes(20));
+        try { return new(await send(limit.Token)); }
         catch (Exception ex) when (ex is PartnerCenterAuthorizationException or ClientSecretException)
         {
             return new(null, BeforeDispatch(ex));
@@ -492,7 +502,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
         }
         // Once the write leaves the API a disconnected browser must not discard the result.
         cancellationToken = CancellationToken.None;
-        var outcome = await DispatchAsync(() => submitAsync(partnerCenterCustomerId, requestDevices, cancellationToken));
+        var outcome = await DispatchAsync(limit => submitAsync(partnerCenterCustomerId, requestDevices, limit));
         if (outcome.Unknown || outcome.Unsent != null)
         {
             var reason = outcome.Unsent?.Message ?? DeviceOperations.Unknown;

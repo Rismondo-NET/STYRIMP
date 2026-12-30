@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { isAccountingSettingsPath, isFavouritesPath, platformPath } from "./proxy-path.ts"
+import { isAccountingSettingsPath, isCustomerTagsPath, isFavouritesPath, platformPath } from "./proxy-path.ts"
 
 test("decoded path parameters stay single segments and the query stays separate", () => {
   for (const value of [".", "..", "a/b", "a\\b"]) assert.equal(platformPath(["customers", value]), null)
@@ -26,4 +26,10 @@ test("only the favourites of one customer take part in the open PUT route", () =
   for (const path of ["/api/v1/customers/c1/licenses/favourites/other", "/api/v1/customers/licenses/favourites", "/api/v1/customers/a/b/licenses/favourites",
     "/api/v1/admin/licenses/favourites", "/api/v1/customers/c1/licenses/actions"])
     assert.ok(!isFavouritesPath(path), path)
+})
+
+test("only the tags of one customer take part in the open PUT route for staff", () => {
+  for (const path of ["/api/v1/admin/customers/c1/tags", "/API/v1/Admin/Customers/c1/Tags/", "/api/v1/admin/customers/c1/tags?x=1"]) assert.ok(isCustomerTagsPath(path), path)
+  for (const path of ["/api/v1/admin/customers/tags", "/api/v1/customers/c1/tags", "/api/v1/admin/customers/a/b/tags", "/api/v1/admin/customers/c1/tags/other"])
+    assert.ok(!isCustomerTagsPath(path), path)
 })
