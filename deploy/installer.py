@@ -24,6 +24,7 @@ import guest
 import images
 import questions as q
 from questions import Problem
+from setup_answers import Draft
 from updater import INSTALLED, env_file, install_root, normalized
 
 SOURCE = DEPLOY.parent
@@ -301,6 +302,8 @@ def install(args):
         raise Problem(f"Deletion stopped at {DELETING}. Run {UNINSTALL} --delete-data.")
     retained = REMOVED.exists()
     resume = JOURNAL.is_dir() or retained
+    if args.prepare and resume:
+        raise Problem(f"Setup already has a saved configuration. Run {INSTALL} to resume.")
     previous = "release copy"
     saved_bundle = Path((JOURNAL / "images").read_text()) if (JOURNAL / "images").is_file() else None
     bundle = args.images.resolve() if args.images else None
@@ -345,16 +348,26 @@ def install(args):
         bundle = saved_bundle
     print("STYRIMP", version)
     blocked, adding = guest.check(ROOT, answers, args.install_docker, resume, args.check, args.non_interactive,
-                                  resume and PHASES.index(previous) >= PHASES.index("start"), bundle, version)
+                                  resume and PHASES.index(previous) >= PHASES.index("start"), bundle, version, args.prepare)
     check_journals()
     if blocked:
         raise Problem("Correct the blocked checks above and retry: " + ", ".join(blocked))
     if args.check:
         return
     STEP = "review"
+    draft = None if args.config or args.non_interactive else Draft(ROOT, version)
     if not resume:
-        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle):
-            print("Cancelled. No files, packages or services changed.")
+        if draft:
+            draft.start(args.prepare)
+        if args.prepare:
+            q.prepare(answers, draft)
+            options = [arg for arg in sys.argv[2:] if arg != "--prepare"]
+            print("After registration run", guest.command(ROOT, "install", *options))
+            return
+        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle, draft):
+            if draft:
+                draft.discard()
+            print("Cancelled. No installation changes made.")
             return
     elif adding:
         q.docker_review()
@@ -410,6 +423,8 @@ def install(args):
                     excluded.append(str(Path(path).resolve().relative_to(SOURCE)))
             save_answers(answers, version, excluded)
             previous = "configuration"
+        # Also after --prepare followed by an unattended run, and after a power loss at this point.
+        Draft(ROOT).discard()
         if previous == "build":
             certificate.replace(JOURNAL / "phase", b"build")
         if bundle:
@@ -633,9 +648,18 @@ def retained_message(version):
 def uninstall(delete):
     global STEP, PROJECT, ENV
     STEP = "uninstall"
+    draft = Draft(ROOT)
     if (not any(path.exists() for path in (ENV, PRIVATE, CURRENT, DELETING))
             and not CURRENT.is_symlink() and not any((ROOT / "releases").glob("*"))):
-        print(f"No STYRIMP installation in {ROOT}. Nothing removed.")
+        if draft.exists():
+            print(f"No STYRIMP installation in {ROOT}. Only guided setup answers remain.")
+            if input("Type uninstall to remove the answers [cancel]: ") == "uninstall":
+                draft.discard()
+                print("Removed saved setup answers.")
+            else:
+                print("Cancelled. Nothing removed.")
+        else:
+            print(f"No STYRIMP installation in {ROOT}. Nothing removed.")
         return
     if DELETING.exists() and not delete:
         raise Problem(f"Data deletion was interrupted. Run {UNINSTALL} --delete-data.")
@@ -680,12 +704,14 @@ def uninstall(delete):
             cleanup()
             # After an erased installation only its maintenance records were left.
             discard_private(erased)
+            draft.discard()
             DELETING.unlink(missing_ok=True)
             print(f"No remaining release under {ROOT}. Volumes were not checked.")
             return
         if installed and REMOVED.exists() and not delete and not releases and not CURRENT.is_symlink():
             cleanup()
             discard_journal()
+            draft.discard()
             retained_message(installed["STYRIMP_VERSION"])
             return
         docker = guest.local_engine() and guest.output("docker", "info") is not None
@@ -750,6 +776,7 @@ def uninstall(delete):
                 delete and input("Type DELETE DATA to permanently erase live data: ") != "DELETE DATA"):
             print("Cancelled. Nothing removed.")
             return
+        draft.discard()
         if delete and not erased:
             certificate.replace(DELETING, f"deleting {PROJECT}".encode())
         cleanup()
@@ -847,6 +874,7 @@ def main():
     parser = argparse.ArgumentParser(prog=f"deploy/{operation}.sh")
     if operation == "install":
         parser.add_argument("--check", action="store_true", help="read-only guest checks")
+        parser.add_argument("--prepare", action="store_true", help="check the guest and print app registration addresses")
         parser.add_argument("--config", type=Path, help="restricted KEY=value answers file")
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument("--build", action="store_true", help="forget the saved bundle and build locally using internet access")
@@ -856,6 +884,8 @@ def main():
     elif operation == "uninstall":
         parser.add_argument("--delete-data", action="store_true", help="also erase live data after typed confirmation")
     args = parser.parse_args(sys.argv[2:])
+    if operation == "install" and args.prepare and (args.check or args.config or args.non_interactive):
+        parser.error("Use --prepare without --check, --config or --non-interactive.")
     os.umask(0o077)
     if operation != "install" and guest.output("id", "-u") != "0":
         raise Problem(f"Run {guest.command(ROOT, operation)}.")

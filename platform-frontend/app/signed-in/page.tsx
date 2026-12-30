@@ -31,5 +31,6 @@ export default async function SignedInPage({ searchParams }: { searchParams: Pro
   }
   if (result.state === "refused") return <><RoleRejectedSignOut /><SignInProblemView login={login} title="No access" message={`${result.message} You were signed out.`} /></>
 
+  if (result.state === "busy") return <SignInProblemView title="Sign-in not finished" message={result.message} wait={{ seconds: result.seconds, until: result.until }} retry={completionAddress("admin", returnTo)} />
   return <SignInProblemView title="Sign-in not finished" message="STYRIMP could not check your access right now. Try again in a moment." retry={completionAddress("admin", returnTo)} />
 }

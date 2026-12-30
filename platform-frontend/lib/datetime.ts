@@ -2,6 +2,7 @@
 const zone = "Europe/Vienna"
 const day = new Intl.DateTimeFormat("de-AT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: zone })
 const clock = new Intl.DateTimeFormat("de-AT", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: zone })
+const hourMinute = new Intl.DateTimeFormat("de-AT", { hour: "2-digit", minute: "2-digit", timeZone: zone })
 const minute = new Intl.DateTimeFormat("de-AT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone })
 const parts = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: zone })
 
@@ -11,6 +12,8 @@ function format(formatter: Intl.DateTimeFormat, value: string | number | Date | 
 }
 
 export const formatTime = (value: string | number | Date | null | undefined, empty = "—") => format(clock, value, empty)
+/** 14:05 in Vienna. */
+export const formatHourMinute = (value: string | number | Date | null | undefined, empty = "—") => format(hourMinute, value, empty)
 /** 28.12.2026 in Vienna. */
 export const formatDate = (value: string | number | Date | null | undefined, empty = "—") => format(day, value, empty)
 /** 28.12.2026, 14:05 in Vienna. */

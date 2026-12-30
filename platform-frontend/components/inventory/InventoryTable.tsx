@@ -41,6 +41,9 @@ type Props<T> = {
     nextCursor: string | null
     more: () => void
     retry: () => void
+    /** Set while the provider asked to wait: the retry is locked and shows this text. */
+    waiting?: boolean
+    label?: string
     exportControl?: (keys: string[]) => ReactNode
   }
   columns: Column<T>[]
@@ -409,7 +412,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
       }}</InventoryBody>
     </table>}
     {space > 0 && !shown.length && !server?.loading && !server?.failure && props.empty}
-    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" onClick={server.retry}>Retry page</Button></div>}
+    {server?.failure && <div role="alert">{server.message || `Could not load ${noun}.`} <Button variant="outline" disabled={server.waiting} onClick={server.retry}>{server.waiting ? server.label : "Retry page"}</Button></div>}
     <div ref={end} role="status" hidden={!space}>
       {server && !only ? <>
         {props.total != null && <>{shown.length} of {props.total} {noun} loaded. </>}

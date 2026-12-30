@@ -205,7 +205,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
           : state === "catalog-error" && !retriedCatalog ? null : previewCatalog}
         previewFavourites={previewFavourites(`${audience}:${selectedCustomer}`, state)} previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
-        shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" /> : null}
+        shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" customerHref="/preview/customer" /> : null}
         error={state === "error" ? "License data could not be loaded." : null}
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}

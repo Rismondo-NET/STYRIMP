@@ -3,11 +3,11 @@ import SignOutButton from "@/components/SignOutButton"
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card"
 
 const messages = {
-  pending: ["Pending approval", "You requested access to the customer portal. Your partner will decide whether to approve your request."],
+  pending: ["Pending approval", "Your request is with your partner, who must approve it and give you a role. STYRIMP does not email you. Ask your partner to review it, then choose Check again."],
   person_suspended: ["Account suspended", "Your access to the customer portal has been suspended. Contact your partner."],
   organisation_suspended: ["Organisation suspended", "Your organisation’s access to the customer portal has been suspended. Contact your partner."],
   recovery_hold: ["Sign-in paused", "Sign-in is temporarily paused while your provider verifies access. No new request is needed."],
-  refused: ["Access refused", "You cannot open the customer portal. Contact your partner."],
+  refused: ["Access refused", "You cannot open the customer portal with this account. Your organisation may not be set up for sign-in yet, or your access was declined. Contact your partner."],
   mfa: ["Multifactor authentication needed", "Sign in again with multifactor authentication to open the customer portal."],
   account: ["Work or school account needed", "You used a personal Microsoft account. Sign in with the account of your organisation."],
   failed: ["Sign-in not finished", "STYRIMP could not check your access. Try again in a moment."],
@@ -29,6 +29,7 @@ export default function CustomerAccessView({ state, account, preview = false }: 
       </CardHeader>
       <CardContent className="auth-card-content">
         {state === "pending" && <div>
+          <p>Tell your partner which account and organisation you used:</p>
           <strong>Account</strong><p>{account?.email || account?.name || "Name unavailable"}</p>
           <strong>Organisation (tenant ID)</strong><p>{account?.tid}</p>
         </div>}

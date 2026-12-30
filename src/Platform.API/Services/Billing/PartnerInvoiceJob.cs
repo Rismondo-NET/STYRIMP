@@ -114,12 +114,13 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
                     current.LastAttemptAt = now;
                     current.NextAttemptAt = current.PollAt > failed ? current.PollAt : failed.AddMinutes(15);
                 }
-                await Save(current, "failed", token);
+                await Save(current, "failed", token, problem?.Reason);
             }
         }, token);
     }
 
-    private async Task Save(PartnerInvoiceSync state, string action, CancellationToken token)
+    // The reason is a constant of AzureSyncReason, never text from Microsoft.
+    private async Task Save(PartnerInvoiceSync state, string action, CancellationToken token, string? reason = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await Lock(db, token);
@@ -130,7 +131,7 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
         }
         else if (action == "failed")
             await audit.WriteAsync(null, null, "billing.partner_invoice.failed", "partner_invoice", null,
-                "failure", new { state.Problem }, token);
+                "failure", new { state.Problem, reason }, token);
         else
             await audit.WriteAsync(null, null, action == "waiting" ? "billing.partner_invoice.waiting" : "billing.partner_invoice.checked",
                 "partner_invoice", null, "success", new { state.Problem }, token);

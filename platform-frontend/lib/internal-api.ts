@@ -8,10 +8,13 @@ import { headers } from "next/headers"
 
 export class InternalApiError extends Error {
   status: number
+  /** The Retry-After header of the answer, when Partner Center asked to wait. */
+  retryAfter: string | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: string | null = null) {
     super(message)
     this.status = status
+    this.retryAfter = retryAfter
     this.name = "InternalApiError"
   }
 }
@@ -50,7 +53,7 @@ export async function fetchInternalJson<T>(path: string): Promise<T> {
       // Ignore invalid JSON error bodies and keep generic message.
     }
 
-    throw new InternalApiError(response.status, message)
+    throw new InternalApiError(response.status, message, response.headers.get("retry-after"))
   }
 
   return response.json() as Promise<T>

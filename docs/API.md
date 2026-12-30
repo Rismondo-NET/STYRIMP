@@ -316,6 +316,27 @@ HTTP mapping rules for the Partner Center Device Group surface:
 - `429`: provider throttling, honor `Retry-After`
 - `502`: Partner Center authorization or upstream provider failure
 
+Partner Center throttling for a request from a person (any route that reads Partner Center while a person waits, including
+sign-in and adding a customer):
+- All pauses of one request together, retries and further pages included, take at most 10 seconds. The reads end after
+  four minutes at the latest, and a request that waits for the shared customer list read counts that wait. The request
+  also ends when the client closes the connection. A shared read continues, because others may wait for it. A manual
+  sync that waits for another read of the same customer counts that wait as well.
+- Partner Center answering `503` with a usable `Retry-After` counts as throttling, also at the sign-in endpoint. A `503`
+  without one stays a provider failure (`502`).
+- A pause that does not fit into what is left is not waited for. The request answers at once with `429`, a `Retry-After` of
+  whole seconds and a message such as `Partner Center is busy. Try again in about 2 minutes.` The message names the wait, never a clock time.
+- `Retry-After` is always a number of seconds from 1 to 86400. A missing, invalid or past value from Microsoft gives 60,
+  a larger one 86400. The provider's own text is never passed on.
+- A request sends nothing to Partner Center before a time that Microsoft named earlier in the same request.
+- Exception: the device list of a customer (`.../devices/autopilot/devices`) reads each Device Group on its own and answers
+  `200` with the last synced devices of a Device Group that was throttled (see Partial results below), not `429`.
+- Changes are never retried. Background jobs, automatic reads and device operations keep their own budgets.
+- Routes that answered `500` or `502` for such a throttle now answer `429`: `POST /api/auth/sync-login`,
+  `POST /api/v1/admin/customers/verify`, `POST /api/admin/customers`, the Device Group reads of a customer, the
+  rename readiness reads, `POST /api/admin/customers/{id}/autopilot-partner-center-sync/run` and the license catalog reads.
+  Routes that already answered `429` keep their error shape and now send the normalised `Retry-After` and message.
+
 ---
 
 ## Current Wave 1 Autopilot CSV contract
@@ -405,9 +426,9 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
 | GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name, oldest pending access request time and optional `signInUnavailable`, or 404. |
 | GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
-| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
+| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with a `Retry-After` of whole seconds and a message that names the wait, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
-| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
+| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, a throttled provider 429 with `Retry-After` and a message that names the wait (the customer was not created), another unavailable provider 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
@@ -1880,7 +1901,7 @@ the portal switches and include `portalVisible` after applying the customer’s 
 
 `failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
 `problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
-`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`, `manifest-storage`,
 `file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. `nextAttemptAt` is when the
 job continues that period: `retryAt`, but not later than the next daily run at 03:00 UTC (which clears it), and never
 before Microsoft's waiting time. Optional additions, all fixed texts or numbers: `category` (`access`, `unavailable`,

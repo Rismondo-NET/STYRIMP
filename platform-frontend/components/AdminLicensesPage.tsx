@@ -84,7 +84,7 @@ export default function AdminLicensesPage({ me, customer }: Props) {
     isSubmitting={busy}
     catalogCustomerId={customer.id}
     priceCustomerId={customer.id}
-    shopNotice={withoutMarkup ? <MissingMarkup href={`${ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customer.id)}`} /> : null}
+    shopNotice={withoutMarkup ? <MissingMarkup href={`${ADMIN_PREFIX}/settings/pricing`} customerHref={`${ADMIN_PREFIX}/customer?customerId=${encodeURIComponent(customer.id)}#prices`} /> : null}
     notice={notice}
     headerActions={<Button type="button" variant="outline" onClick={() => void handleRunSync()} disabled={busy || customer.status !== "active"}>{syncing || refreshing ? "Syncing licenses..." : "Sync now"}</Button>}
     onSubmitBasket={handleSubmitBasket}

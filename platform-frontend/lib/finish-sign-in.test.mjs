@@ -23,3 +23,13 @@ test("a refusal keeps the reason, anything else can be tried again", async () =>
   assert.deepEqual(await finishSignIn("", "t", async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("<html>") } })), { state: "failed" })
   assert.deepEqual(await finishSignIn("", undefined, answer(200, {})), { state: "failed" })
 })
+
+test("a throttle keeps its message and the time to wait", async () => {
+  const busy = async () => ({ ok: false, status: 429, headers: { get: () => "125" }, json: async () => ({ message: "Partner Center is busy. Try again in about 3 minutes." }) })
+  const before = Date.now()
+  const first = await finishSignIn("", "t", busy)
+  assert.deepEqual({ ...first, until: undefined }, { state: "busy", message: "Partner Center is busy. Try again in about 3 minutes.", seconds: 125, until: undefined })
+  assert.ok(first.until >= before + 125_000)
+  const bare = async () => ({ ok: false, status: 429, json: async () => null })
+  assert.deepEqual({ ...await finishSignIn("", "t", bare), until: undefined }, { state: "busy", message: "Partner Center is busy. Try again in a minute.", seconds: 60, until: undefined })
+})

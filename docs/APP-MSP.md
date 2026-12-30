@@ -24,11 +24,13 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
 | --- | --- |
-| The final DNS name of the console, and its HTTPS port if not 443 | The redirect address is built from it |
+| The addresses from setup or the console | Sign-in needs an exact match, including any custom HTTPS port |
 | The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
 | A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
 
@@ -41,7 +43,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    | Field | Value |
    | --- | --- |
    | Name | `STYRIMP - MSP` |
-   | Supported account types | **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**) |
+   | Supported account types | **Single tenant only - \<your tenant>** (older portals: **Accounts in this organizational directory only**) |
    | Redirect URI | Leave empty. You add it in step 6 |
 
    Choose **Register**. You see the **Overview** page. Copy **Application (client) ID** and **Directory (tenant) ID**.
@@ -92,9 +94,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
 
-8. **Grant admin consent.** On the same page choose **Grant admin consent for <directory name>** and confirm with **Yes**.
+8. **Grant admin consent.** On the same page choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
 
-   You see "Granted for <directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
+   You see "Granted for \<directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
 
 9. **Create the secret.** See [Create the secret](#create-the-secret).
 
@@ -124,13 +126,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 ## Redirect addresses
 
-Register each address as **Web**. **Settings > App registrations** shows the exact list for your installation with copy buttons. Without a console yet, build them by hand:
-
-| Host | Address |
-| --- | --- |
-| Console | `https://<console host>/api/auth/callback/azure-ad` |
-| Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
-| External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
+Register each address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
 
 Nothing follows `azure-ad`, not even a slash. Leave the customer-only host off this app. Register that address on STYRIMP - Customer Portal.
 
