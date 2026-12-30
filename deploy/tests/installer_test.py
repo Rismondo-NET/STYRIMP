@@ -585,6 +585,12 @@ Path.lstat = different_owner
                 self.env.write_text(saved.replace(CLIENT, "30000000-0000-0000-0000-000000000009"))
                 self.assertNotIn("Cannot verify", self.invoke(args=args, block="unreachable,build", ok=False))
                 self.assertEqual(json.loads((self.private / "refused-apps").read_text()), {})
+                self.assertIn("Another setup run checked the apps", self.invoke(args=args, block="unreachable,race", ok=False))
+                self.env.write_text(saved.replace(CLIENT, "a0000000-0000-0000-0000-000000000009"))
+                self.invoke(args=args, block="700016", ok=False)
+                self.env.write_text(saved.replace(CLIENT, "A0000000-0000-0000-0000-000000000009"))
+                self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block="unreachable", ok=False))
+                self.assertNotIn("Cannot verify", self.invoke(args=args, block="65001,build", ok=False))
                 self.env.write_text(saved)
                 self.assertIn("Cannot verify an active replacement", self.invoke(args=args, block="700016", ok=False))
             # A rejected secret proves that the original registration is back.

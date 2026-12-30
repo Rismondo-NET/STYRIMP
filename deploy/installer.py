@@ -378,8 +378,9 @@ def install(args):
             return
     # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
     refused_apps = None
+    recorded = REFUSED.read_text() if REFUSED.exists() else "{}"
     if retained or (JOURNAL / "retained").exists():
-        refused_apps = json.loads(REFUSED.read_text()) if REFUSED.exists() else {}
+        refused_apps = json.loads(recorded)
     if resume:
         if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
@@ -408,6 +409,9 @@ def install(args):
                     lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
         if refused_apps is not None:
+            # Another run may have recorded a refusal while this one waited for Microsoft.
+            if (REFUSED.read_text() if REFUSED.exists() else "{}") != recorded:
+                raise Problem("Another setup run checked the apps. Run setup again.")
             certificate.replace(REFUSED, json.dumps(refused_apps).encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)

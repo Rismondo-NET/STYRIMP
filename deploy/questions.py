@@ -498,14 +498,14 @@ def check_credentials(a, unattended, *, resume=False, retained_refusals=None, dr
                 print(message)
                 if not ask(PARTNER_TENANT, a, False, edit=True, correcting=True, draft=draft):
                     return False
-            ids = [a[prefix + "TENANT_ID"], a[prefix + "CLIENT_ID"]]
+            ids = [a[prefix + "TENANT_ID"].lower(), a[prefix + "CLIENT_ID"].lower()]
             if retained_refusals and prefix in retained_refusals and retained_refusals[prefix][1:] != ids:
                 del retained_refusals[prefix]  # Microsoft refused another registration, not this one.
             result = token_check(a, prefix, scope)
             checked[prefix] = result is True
             # Only an answer that proves the registration exists settles an earlier refusal.
             # Without an answer, or with an unclear one, the refusal stands.
-            if retained_refusals is not None and (result is True or result in SECRET_REFUSALS):
+            if retained_refusals is not None and (result is True or result == CONSENT or result in SECRET_REFUSALS):
                 retained_refusals.pop(prefix, None)
             if result is True:
                 print(f"passed     {app} received a token.")
