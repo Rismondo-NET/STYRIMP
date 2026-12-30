@@ -24,6 +24,50 @@ public sealed class ClientSecretRotationTests
         Assert.Equal("override", after.Credentials[0].Source);
     }
 
+    [Fact]
+    public async Task Installation_binding_uses_a_dedicated_derived_key()
+    {
+        using var f = new RotationFixture();
+        const string key = ClientSecretKeys.AzureAd;
+        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+        var derived = HKDF.DeriveKey(HashAlgorithmName.SHA256,
+            Convert.FromBase64String(f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]!), 32,
+            info: "styrimp:client-secret-bindings:v1"u8.ToArray());
+        var message = System.Text.Encoding.UTF8.GetBytes($"styrimp:installation-expiry:v1\0{key}\0\0{f.Configuration[key]}");
+        Assert.True(CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(derived, message),
+            f.Store.Read().InstallationDates[key].Binding));
+    }
+
+    [Fact]
+    public async Task Invalid_reminders_do_not_hide_an_override_or_a_valid_sibling_date()
+    {
+        using var f = new RotationFixture();
+        const string key = ClientSecretKeys.AzureAd;
+        var token = TestContext.Current.CancellationToken;
+        var date = DateTimeOffset.UtcNow.AddDays(6);
+        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), date, token);
+        await f.ReplaceAsync(ClientSecretKeys.PartnerCenter, Guid.NewGuid().ToString());
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var payload = JsonSerializer.SerializeToNode(f.Store.Read(), options)!;
+        var entries = payload["installationDates"]!;
+        entries[ClientSecretKeys.PartnerCenter] = "invalid";
+        ClientSecretPayload Read() => JsonSerializer.Deserialize<ClientSecretPayload>(payload, options)!;
+        Assert.Equal(date, f.Store.Metadata(Read(), DateTimeOffset.UtcNow).Credentials[0].ExpiresAt);
+        f.Configuration[key + "_EXPIRY"] = "01.01.2031";
+        foreach (var field in new[] { "expiresAt", "binding" })
+        {
+            var original = entries[key]![field]!.DeepClone();
+            entries[key]![field] = "invalid";
+            f.Store.Publish(Read());
+            var status = await f.Service.GetMetadataAsync(token);
+            Assert.Null(status.Credentials[0].ExpiresAt);
+            Assert.Equal("override", status.Credentials[1].Source);
+            entries[key]![field] = original;
+        }
+        payload["installationDates"] = null;
+        Assert.Empty(Read().InstallationDates);
+    }
+
     [Theory]
     [InlineData(ClientSecretKeys.AzureAd, 0)]
     [InlineData(ClientSecretKeys.PartnerCenter, 1)]
@@ -61,7 +105,9 @@ public sealed class ClientSecretRotationTests
         Assert.NotNull(restored.CheckedAt);
         f.Configuration[key] = Guid.NewGuid().ToString();
         var changed = (await f.Service.GetMetadataAsync(token)).Credentials[index];
-        Assert.Null(changed.ExpiresAt);
+        Assert.Equal(new DateTimeOffset(2032, 3, 31, 21, 59, 59, 999, TimeSpan.Zero), changed.ExpiresAt);
+        f.Configuration[key + "_EXPIRY"] = null;
+        Assert.Null((await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
         Assert.Null(changed.CheckedAt);
         Assert.DoesNotContain("binding", JsonSerializer.Serialize(new { changed, f.Audit.Operations }), StringComparison.OrdinalIgnoreCase);
     }

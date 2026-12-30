@@ -17,6 +17,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     private static readonly byte[] AssociatedData = Encoding.UTF8.GetBytes("skye-client-secrets:v1");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly byte[]? _key;
+    private readonly byte[]? _bindingKey;
     private readonly string? _root;
     private readonly IConfiguration _configuration;
     private readonly SemaphoreSlim _processLock = new(1, 1);
@@ -38,6 +39,8 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
                 throw new FormatException();
             }
             _key = SecretEnvelope.DecodeKey(key);
+            _bindingKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, _key, 32,
+                info: Encoding.UTF8.GetBytes("styrimp:client-secret-bindings:v1"));
             _root = Path.GetFullPath(root);
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException or NotSupportedException)
@@ -128,7 +131,7 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     }
 
     private byte[] Binding(string purpose, string key, string value, Guid? id) =>
-        HMACSHA256.HashData(_key!, Encoding.UTF8.GetBytes($"styrimp:{purpose}:v1\0{key}\0{id}\0{value}"));
+        HMACSHA256.HashData(_bindingKey!, Encoding.UTF8.GetBytes($"styrimp:{purpose}:v1\0{key}\0{id}\0{value}"));
 
     internal void Accepted(string key, string value, Guid? id) =>
         _accepted[key] = (Binding("accepted", key, value, id), DateTimeOffset.UtcNow);
@@ -148,9 +151,13 @@ public sealed class EncryptedClientSecretStore : IRuntimeClientSecrets
     private DateTimeOffset? InstallationDate(ClientSecretPayload payload, string key, string value)
     {
         if (payload.InstallationDates.TryGetValue(key, out var saved))
-            return CryptographicOperations.FixedTimeEquals(saved.Binding,
-                Binding("installation-expiry", key, value, key == ClientSecretKeys.Customer ? InstallationId : null))
-                ? saved.ExpiresAt : null;
+        {
+            if (saved.Binding.Length != 32 || saved.ExpiresAt == default || saved.ExpiresAt.Offset != TimeSpan.Zero)
+                return null;
+            if (CryptographicOperations.FixedTimeEquals(saved.Binding,
+                    Binding("installation-expiry", key, value, key == ClientSecretKeys.Customer ? InstallationId : null)))
+                return saved.ExpiresAt;
+        }
         if (!DateOnly.TryParseExact(_configuration[key + "_EXPIRY"], "dd.MM.yyyy",
                 System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)
             || day.Year < 2) return null;

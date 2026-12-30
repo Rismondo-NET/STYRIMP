@@ -105,7 +105,7 @@ The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the
 
 1. Open **Settings > App registrations > STYRIMP - Partner Center** and choose **Check secret**. STYRIMP requests an app token for Partner Center and reads no data. It changes nothing. **Secret accepted by Microsoft** then shows the time.
 2. Add a first customer by tenant ID. STYRIMP checks it with Partner Center. A wrong key shows at once.
-3. Wait for the next hourly sync, or choose **Sync now** for a customer. Reload **Settings > App registrations**. **Last license or device sync** shows the time of the last successful sync.
+3. Wait for the next hourly sync, or choose **Sync now** for a customer. Reload **Settings > App registrations**. **Last license or device sync** shows the latest successful license sync or the newest sync time on a stored device. An empty device inventory has no device time.
 4. With Azure costs: **Last Azure cost sync** shows the last successful Azure cost sync. Until then it says "Not seen yet". That line tells you whether the Graph permission works. **Last license or device sync** says nothing about it.
 
 ## Usual errors
@@ -113,7 +113,7 @@ The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | No **App management** page in Partner Center | Wrong role or account type | Sign in as global admin of a direct-bill or indirect provider tenant |
-| "Partner Center rejected the integration app" when you add a customer | The key is wrong or expired, the app is not in **App management**, or Partner Center refuses app-only access for this call | Check client ID and tenant ID against Entra. Choose **Check secret**. Create a new key and [replace it](#rotate-the-secret-without-downtime) |
+| "Partner Center rejected STYRIMP - Partner Center" when you add a customer | The key is wrong or expired, the app is not in **App management**, or Partner Center refuses app-only access for this call | Check client ID and tenant ID against Entra. Choose **Check secret**. Create a new key and [replace it](#rotate-the-secret-without-downtime) |
 | "Partner Center has no customer with this tenant ID" | The ID is not a customer of your account, or has no reseller relationship | Check the ID: [Find a customer's tenant ID](GETTING-STARTED.md#find-a-customers-tenant-id) |
 | "Partner Center could not confirm this tenant right now" | Partner Center was busy or unreachable | Try again in a few minutes |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The value is not the key of this app | Copy the key again, or create a new one with **Add key** |
@@ -136,7 +136,7 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
    - Microsoft documents **Add key** for an existing web app.
    - The code implies: a **New client secret** in Entra under **Certificates & secrets** works the same, because STYRIMP only sends it to Entra. Not confirmed by Microsoft.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Partner Center > Replace secret.** Paste the key and enter its expiry date. STYRIMP checks it with Microsoft first. If Microsoft refuses it, the old key stays in use. The client ID stays the same.
-3. **See that access works.** Wait for the next license or device sync, or choose **Sync now** for a customer. Then reload the page. **Last license or device sync** must show a time after the replacement. With Azure costs, **Last Azure cost sync** must show a later time too.
+3. **See that access works.** Wait for the next license or device sync, or choose **Sync now** for a customer. Then reload the page. Wait until **Last license or device sync** shows a time. If you use Azure costs, wait for a time under **Last Azure cost sync** too.
 4. **Delete the old key** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for STYRIMP's old key, **Delete**. Never delete a row you cannot identify for certain. In a shared app other integrations depend on their own keys. If in doubt, leave the old key to expire.
 
 The way back: as long as the old installation key exists, **Use installation secret** switches back to it after a check. After step 4 that way is gone.

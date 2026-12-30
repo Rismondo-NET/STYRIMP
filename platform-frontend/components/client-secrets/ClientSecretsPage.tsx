@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import Modal from "@/components/ui/modal"
-import { entraLink, nextStep, expiryStatus, looksLikeSecretId, secretExpiry } from "@/lib/client-secrets/presentation"
+import { accessTime, entraLink, nextStep, expiryStatus, looksLikeSecretId, secretExpiry } from "@/lib/client-secrets/presentation"
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus, type ClientSecretKey, type ClientSecretsResponse } from "@/types/client-secrets"
 import { formatDate, formatDateTime } from "@/lib/datetime"
 
@@ -142,7 +142,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
   return <div className="portal-page-stack">
     {!status.rotationEnabled ? <div className="notice-banner notice-banner-warning" role="status">Credential replacement is unavailable until the encrypted store is configured. Ask the platform administrator to complete the installation settings.</div> : null}
     {notice && !selected ? <div className={`notice-banner ${notice.error ? "notice-banner-error" : "notice-banner-success"}`} role={notice.error ? "alert" : "status"}>{notice.message}</div> : null}
-    <p className="field-helper-text">Check secret contacts Microsoft. A successful check confirms the secret only. Access times show the last successful use and may predate a replacement. All times use Vienna time.</p>
+    <p className="field-helper-text">Check secret contacts Microsoft to verify the secret only. Times are shown in Vienna time.</p>
     {status.credentials.map(credential => {
       const { key, clientId, tenantId, unreadable, configured, source, expiresAt, changedAt, checkedAt } = credential
       const [, required, purpose] = apps[key]
@@ -184,9 +184,9 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
             <dt>Secret source</dt><dd>{!configured ? "—" : source === "override" ? "Replaced in STYRIMP" + (changedAt ? " on " + formatDate(changedAt) : "") : "Installation"}</dd>
             <dt>Expiry</dt><dd>{configured ? <>{expiresAt && formatDate(expiresAt)} <Badge variant={expiry.tone}>{expiry.label}</Badge></> : "—"}</dd>
             <dt>Secret accepted by Microsoft</dt><dd>{formatDateTime(checkedAt, "Not checked by STYRIMP")}</dd>
-            <dt>{customer ? "Last customer sign-in" : partner ? "Last license or device sync" : "This sign-in"}</dt>
-            <dd>{formatDateTime(customer ? access?.customer : partner ? access?.inventory : signedInAt, "Not seen yet")}</dd>
-            {partner && <><dt>Last Azure cost sync</dt><dd>{formatDateTime(access?.costs, "Not seen yet")}</dd></>}
+            <dt>{customer ? "Last customer sign-in" : partner ? "Last license or device sync" : "Your current sign-in"}</dt>
+            <dd>{accessTime(credential, customer ? access?.customer : partner ? access?.inventory : signedInAt)}</dd>
+            {partner && <><dt>Last Azure cost sync</dt><dd>{accessTime(credential, access?.costs)}</dd></>}
           </dl>
         </div>
         {next && <p className={unreadable || credential.expired ? "field-error-text" : ""}>Next step · {next}</p>}
@@ -212,7 +212,9 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {notice?.error && <a className="summary-link" href={guideSection(selected.key, "usual-errors")} target="_blank" rel="noreferrer">Usual errors</a>}
         {action === "replace" && <div>
           <p>Keep this client ID. Create a second secret in Entra and paste its value below. STYRIMP checks it with Microsoft before using it. Verify access works before deleting the old secret in Entra. <a className="summary-link" href={guideSection(selected.key, "rotate-the-secret-without-downtime")} target="_blank" rel="noreferrer">Rotation guide</a></p>
-          <p className="field-helper-text">{selected.installationAvailable ? `After replacement, choose ${actionLabel(selected, "installation")} to restore the original app and secret while they are still valid.` : "There is no installation secret to switch back to. Keep the old secret until you have verified access."}</p>
+          <p className="field-helper-text">{selected.installationAvailable ? selected.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
+            ? "Use installation values restores the original app and secret while they are still valid."
+            : "Use installation secret brings back the installation secret while it is still valid." : "There is no installation secret to switch back to. Keep the old secret until you have verified access."}</p>
           <label className="field-label" htmlFor={`${selected.key}-replacement`}>Replacement secret value</label>
           <Input id={`${selected.key}-replacement`} name="replacement" type="password" autoComplete="new-password" required maxLength={8192} disabled={formDisabled} onChange={event => setSecretIdWarning(looksLikeSecretId(event.target.value))} aria-invalid={secretIdWarning || undefined} aria-describedby={`${selected.key}-help${secretIdWarning ? ` ${selected.key}-warning` : ""}`} />
           <p id={`${selected.key}-help`} className="field-helper-text">Paste the Value column from Entra &gt; Certificates &amp; secrets. Entra shows it only right after you create the secret. {selected.key === "AZURE_AD_CLIENT_SECRET" && <a className="summary-link" href={guideSection(selected.key, "create-the-secret")} target="_blank" rel="noreferrer">Create a secret</a>}</p>

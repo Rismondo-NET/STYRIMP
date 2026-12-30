@@ -246,7 +246,7 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
 
 1. **Create a second secret** in Entra as in step 7, and note its description, Secret ID and expiry. The old one stays valid.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Customer Portal > Replace secret.** Paste the Value and enter the expiry date. STYRIMP checks it with Microsoft first. The client ID stays the same. Customers keep their sessions and need no new consent.
-3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. **Last customer sign-in** must show a time after the replacement.
+3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. Wait until **Last customer sign-in** shows a time. A change of client ID also requires a fresh sign-in.
 4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.
 
 **Replace secret** is not **Use another app**. **Use another app** switches to a different client ID. It ends all customer sessions, and every customer administrator must give consent again for the new app. Use it only when you really change the app.

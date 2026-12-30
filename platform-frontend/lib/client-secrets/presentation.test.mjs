@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { customerAppProblem, expiryStatus, looksLikeSecretId, secretExpiry, secretProblem } from "./presentation.ts"
+import { accessTime, customerAppProblem, expiryStatus, looksLikeSecretId, secretExpiry, secretProblem } from "./presentation.ts"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "../../components/preview/client-secrets-request.ts"
 
 test("customer app validation names one field without echoing credentials", () => {
@@ -103,4 +103,15 @@ test("Entra links accept only full, nonempty application GUIDs and actions use r
   item.expiresAt = "2032-01-01"
   assert.match(nextStep(item), /Check/)
   assert.equal(nextStep({ ...item, checkedAt: "2026-01-01" }), null)
+})
+
+test("access before rotation or a Customer Portal app change cannot confirm the new credential", () => {
+  const changedAt = "2030-01-02T23:30:00Z"
+  for (const app of buildClientSecretsFixture("configured").credentials) {
+    const item = { ...app, changedAt }
+    assert.equal(accessTime(item, "2030-01-02T23:29:59Z"), "Not seen since the change on 03.01.2030")
+    assert.equal(accessTime(item, changedAt), "03.01.2030, 00:30")
+    assert.equal(accessTime(item, "2030-01-03T00:30:00Z"), "03.01.2030, 01:30")
+    assert.equal(accessTime(item, null), item.key === "AZURE_AD_CLIENT_SECRET" ? "Before this version was installed" : "Not seen yet")
+  }
 })

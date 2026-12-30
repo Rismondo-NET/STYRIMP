@@ -104,7 +104,12 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
         Backup(now.AddDays(-30), true);
         await host.UseDatabaseAsync(db =>
         {
-            db.AuditEvents.Add(new AuditEvent { CustomerId = id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = now });
+            db.AuditEvents.Add(new AuditEvent { CustomerId = id, Action = "autopilot.partner_center_sync.completed", Result = "success", CreatedAt = now.AddMinutes(1) });
+            db.AutopilotPartnerCenterDevices.Add(new AutopilotPartnerCenterDevice
+            {
+                Id = Guid.NewGuid(), CustomerId = id, PartnerCenterDeviceId = "fixture", DeviceGroupId = "group",
+                DeviceGroupName = "Group", SyncedAt = now, CreatedAt = now, UpdatedAt = now
+            });
             return db.SaveChangesAsync(Token);
         });
         Assert.All((await Read()).Values, x => Assert.True(x));

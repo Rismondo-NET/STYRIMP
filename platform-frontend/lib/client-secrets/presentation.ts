@@ -1,4 +1,4 @@
-import { parseDate, viennaTime } from "../datetime.ts"
+import { formatDate, formatDateTime, parseDate, viennaTime } from "../datetime.ts"
 import type { ClientSecretStatus } from "../../types/client-secrets"
 
 export function secretProblem(credential: ClientSecretStatus) {
@@ -46,4 +46,11 @@ export function nextStep(item: ClientSecretStatus) {
   if (!item.expiresAt) return "Record the expiry date."
   if (!item.checkedAt) return "Check the secret with Microsoft."
   return null
+}
+
+export function accessTime(item: ClientSecretStatus, time?: string | null) {
+  if (!time && item.key === "AZURE_AD_CLIENT_SECRET") return "Before this version was installed"
+  if (time && item.changedAt && Date.parse(time) < Date.parse(item.changedAt))
+    return "Not seen since the change on " + formatDate(item.changedAt)
+  return formatDateTime(time, "Not seen yet")
 }

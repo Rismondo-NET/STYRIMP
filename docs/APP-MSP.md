@@ -170,7 +170,7 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
-   - **This sign-in** shows when you signed in, with the time.
+   - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.
    - **Expiry** shows the date, or the card says "Next step · Record the expiry date." Then choose **Record expiry date**.
 
@@ -203,7 +203,7 @@ Before you start, open **Certificates & secrets > Client secrets** and find the 
 
 1. **Create a second secret** in Entra as in [Create the secret](#create-the-secret). Note its description, Secret ID and expiry. Do not delete the old one. Both are valid now.
 2. **Replace it in STYRIMP.** Open **Settings > App registrations > STYRIMP - MSP > Replace secret**. Paste the Value and enter the expiry date. STYRIMP checks the secret with Microsoft first. If Microsoft refuses it, the old secret stays in use and STYRIMP says why. The client ID stays the same.
-3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window, sign in there and open **Settings > App registrations**. On **STYRIMP - MSP**, **This sign-in** in that window shows a time after the replacement. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
+3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window, sign in there and open **Settings > App registrations**. Wait until **Your current sign-in** shows a time in that window. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
 4. **Delete the old secret** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for the old secret, **Delete**. If you cannot tell for certain which row it is, leave it and let it expire.
 
 The way back: as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
@@ -231,7 +231,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
    The script asks for the Value twice without showing it. Never put the Value in the command, the shell history or the reason. STYRIMP checks the secret with Microsoft before it uses it, and writes an audit event with your reason.
 
-5. **Sign in.** Then open **Settings > App registrations** and check that **This sign-in** on **STYRIMP - MSP** shows the time of that sign-in.
+5. **Sign in.** Then open **Settings > App registrations** and check that **Your current sign-in** on **STYRIMP - MSP** shows the time of that sign-in.
 
 ### What each clear removes
 

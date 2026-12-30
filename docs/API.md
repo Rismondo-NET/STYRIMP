@@ -1185,15 +1185,20 @@ There is no endpoint that returns a secret value, prefix, suffix or token.
 Overrides use source `override` and UTC `expiresAt`/`changedAt`. `expiresSoon`
 is true at or within 30 days before expiry; `expired` is true at or after expiry.
 An installation secret uses the expiry recorded for that exact credential, otherwise its optional installation date.
-A mismatched record or invalid date yields null. A date by itself never proves acceptance.
+When the secret changes, the API falls back to the corresponding `_EXPIRY` setting.
+A missing or invalid setting yields null. A damaged reminder entry yields an unknown date
+without affecting credential use. A date by itself never proves acceptance.
 Optional `checkedAt` is the UTC time this API process successfully validated the active secret.
 It is null without evidence, including after restart. GET never contacts Microsoft.
 
 Use `?access=true` to include the optional `access` object. Its nullable UTC timestamps are
-`inventory` (latest successful license or device sync), `costs` (last successful Azure cost sync)
+`inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
-STYRIMP - MSP sign-in separately. Historical access can predate the current secret.
- Rotation is disabled when both runtime settings
+STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
+The console hides access timestamps older than the saved credential’s `changedAt`,
+including when the Customer Portal client ID changes.
+
+Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
 
 The staff and integration entries include non-secret `tenantId` and `clientId` from their existing

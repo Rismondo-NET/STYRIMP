@@ -85,7 +85,7 @@ public sealed class PartnerCenterAdapterTests
     private static void AssertRejectedMessage(PartnerCenterCustomerResult result)
     {
         var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
-        Assert.Contains("rejected the integration app", error.Message);
+        Assert.Contains("rejected STYRIMP - Partner Center", error.Message);
         Assert.DoesNotContain("few minutes", error.Message);
         Assert.DoesNotContain("private-provider-text", error.Message);
     }

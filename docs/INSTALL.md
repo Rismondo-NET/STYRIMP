@@ -1113,8 +1113,9 @@ use these optional fields with DD.MM.YYYY dates. Older installations can omit al
 Skip a date to record it later. Setup rejects invalid dates. The API treats invalid or missing
 dates as unknown and sends no expiry warning. **Record expiry date** updates only the reminder.
 The encrypted backup includes these dates. A console date takes precedence while the same
-installation secret is in use, including after switching back. If you change that secret,
-record its date again. Older releases can discard reminders when rewriting credentials.
+installation secret is in use, including after switching back. If you edit a secret in `styrimp.env` by hand,
+update its corresponding `_EXPIRY` line at the same time. Clear that line if the new
+date is unknown. STYRIMP uses this setting when the saved date belongs to a different secret. Older releases can discard reminders when rewriting credentials.
 
 **Check secret** contacts Microsoft and is audited. The result lasts until the API restarts
 or the active credential changes. A token alone cannot confirm permissions. Check the

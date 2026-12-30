@@ -169,3 +169,11 @@ test("manual checks and installation expiry records send only their allowed fiel
     assert.deepEqual(keys, fields)
   }
 })
+
+test("an older staff session explains its missing sign-in time and staff fallback keeps the app", () => {
+  const page = pageHarness(async () => Response.json(buildClientSecretsFixture()))
+  const labels = page.render().map(item => item.props?.children)
+  assert.ok(labels.includes("Your current sign-in"))
+  assert.ok(labels.includes("Before this version was installed"))
+  assert.ok(labels.some(label => typeof label === "string" && label.startsWith("Use installation secret brings back the installation secret")))
+})

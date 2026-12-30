@@ -172,9 +172,7 @@ public static class ClientSecretRoutes
     private static async Task<Access> ReadAccess(PlatformDbContext db, CancellationToken token)
     {
         var licenses = await db.Customers.MaxAsync(c => c.LicensesLastSyncSuccessAt, token);
-        var devices = await db.AuditEvents
-            .Where(e => e.Action == "autopilot.partner_center_sync.completed" && e.Result == "success")
-            .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
+        var devices = await db.AutopilotPartnerCenterDevices.MaxAsync(d => (DateTimeOffset?)d.SyncedAt, token);
         var costs = await db.Set<AzureCostSync>().MaxAsync(s => s.LastSuccessAt, token);
         var customer = await db.CustomerIdentities.MaxAsync(i => i.LastSignInAt, token);
         return new(licenses > devices ? licenses : devices ?? licenses, costs, customer);
