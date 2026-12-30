@@ -29,7 +29,7 @@ export async function checkFirstRun({ visit, resize, scheme, evaluate, wait, sen
       assert.match(panel, /Hide next steps/)
       assert.doesNotMatch(panel, /Approve the first request/, "a step that waits for sign-in is not listed first")
       assert.deepEqual(await evaluate('[...document.querySelectorAll("[aria-labelledby=next-steps-title] a")].map(a => a.getAttribute("href"))'),
-        ["/preview/price-lists", "/preview/pricing", "/preview/customer-sign-in"])
+        ["price-lists", "pricing", "customer-sign-in"].map(page => `/preview/${page}?from=overview`))
       await fits(label + " next steps")
       if (width <= 700) assert.ok(await evaluate('[...document.querySelectorAll("[aria-labelledby=next-steps-title] a")].every(a => a.offsetHeight >= 44)'), label + " touch targets")
       // The keyboard reaches the button, hides the panel and leaves the focus on the page title. The choice survives a reload.

@@ -20,6 +20,7 @@ import { checkChangeRequests } from "./check-change-requests.mjs"
 import { checkApprovedVisible, checkRenewals, checkRenewalPlanner, checkReopen } from "./check-renewals.mjs"
 import { checkReturnWindows } from "./check-return-windows.mjs"
 import { checkInventory } from "./check-inventory.mjs"
+import { checkLongLists } from "./check-long-lists.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
@@ -297,6 +298,7 @@ await withPreview(async newTab => {
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkSubscriptions(other)
   await checkInventory(other)
+  await checkLongLists(await newTab())
   await checkRegistration(other)
   await checkAutopilotLists(other)
   await checkCustomerRequests(other)
