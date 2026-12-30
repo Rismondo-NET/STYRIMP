@@ -104,7 +104,7 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 var failedAt = DateTimeOffset.UtcNow;
                 op.PollAt = problem.Retry > TimeSpan.Zero ? failedAt + problem.Retry : null;
                 op.RetryAt = problem.Code is "permission" or "signin" ? Daily(failedAt) :
-                    failedAt.AddMinutes(Math.Min(240, 5 << Math.Min(op.FailureCount - 1, 6)));
+                    failedAt + Pause(op.FailureCount);
                 // Stored first, so it also counts when the switch changed meanwhile.
                 if (problem.Shared && op.PollAt is { } poll)
                     await db.Set<AzureCostOperation>().Where(x => x.PollAt == null || x.PollAt < poll)
@@ -151,6 +151,17 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
     internal static DateTimeOffset NextAttempt(IEnumerable<AzureCostOperation> pending, DateTimeOffset started, DateTimeOffset now) =>
         pending.Select(x => (x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt) ?? now.AddMinutes(5))
             .Append(Daily(started)).Min();
+
+    private static TimeSpan Pause(int failures) => TimeSpan.FromMinutes(Math.Min(240, 5 << Math.Clamp(failures - 1, 0, 6)));
+
+    /// <summary>
+    /// When a period failed, worked out from the pause that began then. Null once a new attempt has cleared the pause,
+    /// so an old failure never gets the time of a newer attempt.
+    /// </summary>
+    internal static DateTimeOffset? FailedAt(AzureCostOperation op, DateTimeOffset? lastAttempt) =>
+        op.RetryAt is not { } retry || op.Problem == null ? null :
+        AzureSyncReason.Code(op.Problem) is not ("permission" or "signin") ? retry - Pause(op.FailureCount) :
+        lastAttempt is { } last && Daily(last) == retry ? last : null;
 
     /// <summary>
     /// When the job continues a failed period: at RetryAt, but the daily run at 03:00 UTC clears RetryAt, and never before

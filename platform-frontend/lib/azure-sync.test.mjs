@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { emptyResult, groupFailures, jobsOff, kinds, noUsageHeading, retryLines, retryText, storedFigures } from "./azure-sync.ts"
+import { earlierResult, emptyResult, groupFailures, jobsOff, kinds, noUsageHeading, previousFailure, retryLines, retryText, storedFigures } from "./azure-sync.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 
 const states = ["permission", "signin", "temporary", "invalid", "storing", "unknown"]
@@ -69,4 +69,16 @@ test("an older API shows the message and the next attempt as before and keeps th
   assert.equal(groupFailures(old).length, 2)
   assert.equal(retryText(old[0], when), "Next attempt at 2026-12-27T03:00:00Z.")
   assert.equal(retryText({ ...old[0], nextAttemptAt: null }, when), "")
+})
+
+test("a queued or running sync shows the failure before it as history, never as its own result", () => {
+  const status = syncDemo("syncing")
+  assert.equal(status.state, "running")
+  assert.match(previousFailure(status), /^The sync is running\. The attempt before it failed: The export uses a file format/)
+  assert.match(previousFailure({ ...status, state: "waiting" }), /^The sync is queued\./)
+  assert.equal(previousFailure(status).split(status.failedPeriods[0].message).length, 2)
+  for (const p of status.failedPeriods) assert.match(p.diagnostic, /attempt=unknown; failures=3; result=earlier$/)
+  assert.match(previousFailure({ ...status, failedPeriods: undefined, message: "Old message." }), /failed: Old message\. This page/)
+  for (const other of [syncDemo("invalid"), syncDemo("running"), syncDemo("ok"), { ...status, enabled: false }]) assert.equal(previousFailure(other), null)
+  assert.match(earlierResult, /before STYRIMP last started/)
 })

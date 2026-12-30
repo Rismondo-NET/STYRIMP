@@ -10,6 +10,8 @@ internal static class AzureSyncReason
 
     private const string Elsewhere = "The download address belongs to Microsoft but is not a storage address that STYRIMP knows.";
 
+    private const string Unknown = "The download address is not a Microsoft storage address.";
+
     private static readonly Dictionary<string, (string Stage, string Message)> Known = new(StringComparer.Ordinal)
     {
         ["export-link"] = ("request", "Microsoft accepted the request without a usable status address."),
@@ -21,10 +23,23 @@ internal static class AzureSyncReason
         ["manifest-files"] = ("manifest", "The file list has too many files, wrong names or a wrong count."),
         ["manifest-address"] = ("manifest", "The download address is missing or has an unexpected form."),
         ["manifest-access"] = ("manifest", "The file list has no usable access key for the download."),
-        ["manifest-storage"] = ("manifest", "The download address is not a Microsoft storage address."),
+        ["manifest-storage"] = ("manifest", Unknown),
         ["manifest-storage-windows"] = ("manifest", Elsewhere),
         ["manifest-storage-azure"] = ("manifest", Elsewhere),
         ["manifest-storage-microsoft"] = ("manifest", Elsewhere),
+        ["manifest-storage-ip"] = ("manifest", "The download address is a number instead of a storage name."),
+        ["manifest-storage-name"] = ("manifest", "The download address has a name without a domain."),
+        ["manifest-storage-dot"] = ("manifest", "The download address ends with a dot."),
+        ["manifest-storage-lookalike"] = ("manifest", "The download address only looks like Microsoft storage and belongs to another domain."),
+        ["manifest-storage-nested"] = ("manifest", "The download address leads to another server that names a storage address in its path."),
+        ["manifest-storage-cdn"] = ("manifest", "The download address belongs to Azure Front Door or Azure CDN, not to a storage account."),
+        ["manifest-storage-service"] = ("manifest", "The download address belongs to an Azure service other than storage."),
+        ["manifest-storage-national"] = ("manifest", "The download address belongs to a Microsoft cloud for a government or for China."),
+        ["manifest-storage-office"] = ("manifest", "The download address belongs to Microsoft 365, not to a storage account."),
+        ["manifest-storage-test"] = ("manifest", "The download address belongs to a Microsoft test environment."),
+        ["manifest-storage-net"] = ("manifest", Unknown + " It ends in .net."),
+        ["manifest-storage-com"] = ("manifest", Unknown + " It ends in .com."),
+        ["manifest-storage-ms"] = ("manifest", Unknown + " It ends in .ms."),
         ["manifest-refused"] = ("manifest", "Microsoft refused access to the file list. Check the permission for STYRIMP - Partner Center."),
         ["manifest-expired"] = ("manifest", "The file list of the export was unavailable."),
         ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired."),
@@ -38,11 +53,37 @@ internal static class AzureSyncReason
         ["row-currency"] = ("rows", "The usage has a different currency than the partner billing currency.")
     };
 
-    /// <summary>Names the kind of a refused host by a fixed code. The host itself is never kept.</summary>
-    internal static string StorageHost(string host) =>
-        host.EndsWith(".windows.net", StringComparison.Ordinal) ? "manifest-storage-windows" :
-        host.EndsWith(".azure.net", StringComparison.Ordinal) || host.EndsWith(".azure.com", StringComparison.Ordinal) ? "manifest-storage-azure" :
-        host.EndsWith(".microsoft.com", StringComparison.Ordinal) ? "manifest-storage-microsoft" : "manifest-storage";
+    // Only for naming a refusal. None of these is ever contacted.
+    private static readonly (string Reason, string[] Domains)[] Refused =
+    [
+        ("manifest-storage-windows", ["windows.net"]),
+        ("manifest-storage-azure", ["azure.net", "azure.com"]),
+        ("manifest-storage-microsoft", ["microsoft.com"]),
+        ("manifest-storage-cdn", ["azurefd.net", "azureedge.net"]),
+        ("manifest-storage-service", ["trafficmanager.net", "cloudapp.net", "azurewebsites.net", "azure-api.net", "azuredatabricks.net"]),
+        ("manifest-storage-national", ["chinacloudapi.cn", "azure.cn", "usgovcloudapi.net", "azure.us"]),
+        ("manifest-storage-office", ["office.com", "office.net", "office365.com", "sharepoint.com", "live.com", "microsoftonline.com"]),
+        ("manifest-storage-test", ["windows-int.net", "windows-ppe.net", "azure-int.net", "azure-test.net"])
+    ];
+
+    private static readonly string[] StorageDomains = [".core.windows.net", ".storage.azure.net"];
+
+    /// <summary>Names the kind of a refused address by a fixed code. The address itself is never kept.</summary>
+    internal static string StorageHost(Uri address)
+    {
+        var host = address.Host;
+        if (address.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6) return "manifest-storage-ip";
+        if (host.EndsWith('.')) return "manifest-storage-dot";
+        if (!host.Contains('.')) return "manifest-storage-name";
+        foreach (var (reason, domains) in Refused)
+            if (domains.Any(x => host.EndsWith("." + x, StringComparison.OrdinalIgnoreCase))) return reason;
+        if (StorageDomains.Any(x => host.Contains(x + ".", StringComparison.OrdinalIgnoreCase))) return "manifest-storage-lookalike";
+        if (StorageDomains.Any(x => address.AbsolutePath.Contains(x, StringComparison.OrdinalIgnoreCase))) return "manifest-storage-nested";
+        return host[(host.LastIndexOf('.') + 1)..] switch
+        {
+            "net" => "manifest-storage-net", "com" => "manifest-storage-com", "ms" => "manifest-storage-ms", _ => "manifest-storage"
+        };
+    }
 
     private static readonly string[] Fields =
         ["ChargeStartDate", "UsageDate", "BillingCurrency", "InvoiceNumber", "BillingPreTaxTotal", "CustomerId",
@@ -92,8 +133,9 @@ internal static class AzureSyncReason
     /// <summary>
     /// One line for support. It holds only the version, constants of this file and numbers.
     /// Everything else is replaced, so nothing from Microsoft, a customer or a setting can enter it.
+    /// "result=earlier" marks a failure from before the last start or of unknown time: another version may have caused it.
     /// </summary>
-    internal static string Diagnostic(string? version, string period, string problem, DateTimeOffset? attempt, int failures)
+    internal static string Diagnostic(string? version, string period, string problem, DateTimeOffset? attempt, int failures, bool earlier = false)
     {
         var (stage, reason, _) = Describe(problem);
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
@@ -102,7 +144,8 @@ internal static class AzureSyncReason
         return string.Join("; ", $"STYRIMP {(version != null && System.Text.RegularExpressions.Regex.IsMatch(version, @"\A(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(-[0-9A-Za-z.]{1,16})?\z") ? version : "unknown")}",
             "azure-sync", "period=" + (period is "current" or "last" ? period : "unknown"), "stage=" + stage,
             "code=" + code + (reason == null ? "" : ":" + reason), "attempt=" + when,
-            "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            "failures=" + Math.Clamp(failures, 0, 100000).ToString(System.Globalization.CultureInfo.InvariantCulture)) +
+            (earlier ? "; result=earlier" : "");
     }
 
     /// <summary>Every fixed reason, for tests that cover each one.</summary>

@@ -156,7 +156,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
         if (!manifest.TryGetProperty("rootDirectory", out var address) || !Uri.TryCreate(address.GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
             !host.IsDefaultPort || host.UserInfo != "" || host.Query != "" || host.Fragment != "") throw Invalid("manifest-address");
-        if (!Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host.Host));
+        if (!Storage.IsMatch(host.Host)) throw Invalid(AzureSyncReason.StorageHost(host));
         var sas = manifest.TryGetProperty("sasToken", out var key) ? key.GetString()?.TrimStart('?') ?? "" : "";
         if (sas.Length == 0 || sas.Contains('#')) throw Invalid("manifest-access");
         return (names, host, sas);

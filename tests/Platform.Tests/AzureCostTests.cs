@@ -921,13 +921,13 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://store.z1.blob.storage.azure.net/usage", "sig=marker", null)]
     [InlineData("https://store.z38.blob.storage.azure.net/usage", "sig=marker", null)]
     [InlineData("https://store.z07.dfs.storage.azure.net/usage", "sig=marker", null)]
-    [InlineData("https://store.blob.core.windows.net.example.org/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://store.z1.blob.storage.azure.net.example.org/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://storeblob.core.windows.net.evil/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://evilwindows.net/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://127.0.0.1/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://[::1]/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://store.blob.core.windows.net./usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://store.blob.core.windows.net.example.org/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://store.z1.blob.storage.azure.net.example.org/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://storeblob.core.windows.net.evil/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://evilwindows.net/usage", "sig=marker", "manifest-storage-net")]
+    [InlineData("https://127.0.0.1/usage", "sig=marker", "manifest-storage-ip")]
+    [InlineData("https://[::1]/usage", "sig=marker", "manifest-storage-ip")]
+    [InlineData("https://store.blob.core.windows.net./usage", "sig=marker", "manifest-storage-dot")]
     [InlineData("https://st\u00F6re.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://a.store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://store.privatelink.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
@@ -936,6 +936,19 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://store.z123.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://store.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://marker.microsoft.com/usage", "sig=marker", "manifest-storage-microsoft")]
+    [InlineData("https://marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://marker.azureedge.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://marker.trafficmanager.net/usage", "sig=marker", "manifest-storage-service")]
+    [InlineData("https://marker.blob.core.chinacloudapi.cn/usage", "sig=marker", "manifest-storage-national")]
+    [InlineData("https://marker.blob.core.usgovcloudapi.net/usage", "sig=marker", "manifest-storage-national")]
+    [InlineData("https://marker.sharepoint.com/usage", "sig=marker", "manifest-storage-office")]
+    [InlineData("https://marker.blob.core.windows-int.net/usage", "sig=marker", "manifest-storage-test")]
+    [InlineData("https://marker/usage", "sig=marker", "manifest-storage-name")]
+    [InlineData("https://https://store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-name")]
+    [InlineData("https://marker.example.org/https://store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-nested")]
+    [InlineData("https://marker.example.com/usage", "sig=marker", "manifest-storage-com")]
+    [InlineData("https://marker.example.ms/usage", "sig=marker", "manifest-storage-ms")]
+    [InlineData("https://marker.example.org/usage", "sig=marker", "manifest-storage")]
     [InlineData(null, "sig=marker", "manifest-address")]
     [InlineData("store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
     [InlineData("http://store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
@@ -1028,6 +1041,58 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Fact]
+    public void Failure_time_comes_from_its_own_pause_and_is_unknown_once_a_new_attempt_began()
+    {
+        var failed = new DateTimeOffset(2026, 12, 26, 5, 8, 0, TimeSpan.Zero);
+        AzureCostOperation Op(string? problem, int count, DateTimeOffset? retry) =>
+            new() { Period = "last", Problem = problem, FailureCount = count, RetryAt = retry };
+        foreach (var (count, minutes) in new[] { (1, 5), (2, 10), (6, 160), (7, 240), (14, 240) })
+            Assert.Equal(failed, AzureCostJob.FailedAt(Op("invalid:manifest-storage", count, failed.AddMinutes(minutes)), failed.AddHours(9)));
+        var daily = new DateTimeOffset(2026, 12, 27, 3, 0, 0, TimeSpan.Zero);
+        Assert.Equal(failed, AzureCostJob.FailedAt(Op("permission", 3, daily), failed));
+        Assert.Null(AzureCostJob.FailedAt(Op("permission", 3, daily), failed.AddDays(2)));
+        Assert.Null(AzureCostJob.FailedAt(Op("invalid", 3, null), failed));
+        Assert.Null(AzureCostJob.FailedAt(Op(null, 0, daily), failed));
+    }
+
+    [Fact]
+    public async Task Running_sync_never_gives_an_old_failure_its_own_time_or_version()
+    {
+        var admin = await Start();
+        using var broken = new Fake(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)));
+        await Run(broken);
+        var failed = (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray().ToList();
+        Assert.Equal(2, failed.Count);
+        Assert.All(failed, x =>
+        {
+            Assert.False(x.GetProperty("earlier").GetBoolean());
+            Assert.InRange(x.GetProperty("failedAt").GetDateTimeOffset(), DateTimeOffset.UtcNow.AddMinutes(-2), DateTimeOffset.UtcNow.AddSeconds(5));
+            Assert.EndsWith("failures=1", x.GetProperty("diagnostic").GetString());
+        });
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.RequestedAt, DateTimeOffset.UtcNow).SetProperty(x => x.NextAttemptAt, DateTimeOffset.UtcNow.AddSeconds(-1))));
+        JsonElement? during = null;
+        using var next = new Fake(async _ =>
+        {
+            during ??= await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+            return new(HttpStatusCode.BadRequest);
+        });
+        await Run(next);
+        Assert.Equal("running", during!.Value.GetProperty("state").GetString());
+        Assert.All(during.Value.GetProperty("failedPeriods").EnumerateArray(), x =>
+        {
+            Assert.True(x.GetProperty("earlier").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, x.GetProperty("failedAt").ValueKind);
+            Assert.EndsWith("attempt=unknown; failures=1; result=earlier", x.GetProperty("diagnostic").GetString());
+        });
+        // A failure from before the process started may belong to another version.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.RetryAt, DateTimeOffset.UtcNow.AddDays(-2))));
+        Assert.All((await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray(),
+            x => Assert.EndsWith("; result=earlier", x.GetProperty("diagnostic").GetString()));
+    }
+
+    [Fact]
     public void Support_line_holds_only_constants_and_numbers()
     {
         var at = new DateTimeOffset(2026, 12, 26, 3, 8, 59, TimeSpan.FromHours(2));
@@ -1035,6 +1100,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             AzureSyncReason.Diagnostic("0.4.18", "last", "invalid:manifest-format", at, 3));
         Assert.Equal("STYRIMP 0.4.18; azure-sync; period=current; stage=request; code=permission; attempt=unknown; failures=0",
             AzureSyncReason.Diagnostic("0.4.18", "current", "permission", null, -4));
+        Assert.EndsWith("; attempt=unknown; failures=2; result=earlier", AzureSyncReason.Diagnostic("0.4.18", "current", "permission", null, 2, true));
         // Whatever arrives in any argument, only fixed words, the version pattern and numbers remain.
         const string hostile = "https://a.blob.core.windows.net/x?sig=sas-marker tenant 3f2a9c1e-0000-0000-0000-000000000000\nbearer-marker";
         foreach (var line in new[]

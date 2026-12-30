@@ -2,6 +2,7 @@ export type FailedPeriod = {
   period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null
   /** The fields below are absent in answers of an older API. */
   category?: string; needsAction?: boolean; nextStep?: string; link?: string | null; failureCount?: number; diagnostic?: string
+  failedAt?: string | null; earlier?: boolean
 }
 export type SyncStatus = {
   enabled: boolean; state: "off" | "never" | "waiting" | "running" | "ok" | "failed"; stale: boolean; problem: string | null; message: string | null
@@ -29,6 +30,15 @@ export function emptyResult(status: SyncStatus): "reported-none" | "never" | nul
 /** Also true after a later failure, so the sentence names the last successful sync and never "the last sync". */
 export const noUsageHeading = (lastSuccessAt: string, when: (value: string) => string) => `The last successful sync on ${when(lastSuccessAt)} returned no usage.`
 export const storedFigures = "These are the last stored figures. A failed period leaves its stored figures unchanged. Each row shows when it was updated."
+
+export const earlierResult = "This result is from before STYRIMP last started, for example before an update. The next attempt shows whether it still applies."
+
+/** While a sync is queued or running, the stored failure belongs to an attempt before it. */
+export function previousFailure(status: SyncStatus) {
+  if (!status.enabled || !status.message || !["running", "waiting"].includes(status.state)) return null
+  const messages = [...new Set(status.failedPeriods?.map(p => p.message) ?? [])]
+  return `${status.state === "running" ? "The sync is running." : "The sync is queued."} The attempt before it failed: ${(messages.length ? messages : [status.message]).join(" ")} This page shows the new result when the sync has finished.`
+}
 
 export const periodName = (period: FailedPeriod["period"]) => period === "last" ? "Previous billing period" : "Current billing period"
 

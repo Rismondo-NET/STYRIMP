@@ -329,7 +329,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
             Assert.Equal("invalid", sync.Problem);
             Assert.Equal("REFUSED1", Assert.Single(sync.FailedInvoices));
             var details = await db.AuditEvents.Where(x => x.Action == "billing.partner_invoice.failed").Select(x => x.Detail!).ToListAsync(Token);
-            Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage");
+            Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage-lookalike");
             Assert.All(details, x => Assert.DoesNotContain("discard-marker", x));
             sync.Enabled = false;
             sync.Problem = null;

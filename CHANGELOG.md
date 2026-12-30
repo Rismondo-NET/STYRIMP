@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## Unreleased
+
+### Fixed
+
+- **Azure sync.** While a sync runs, the page shows the failure before it as the previous result instead of giving it the time and version of the new attempt. The warning is laid out in one column again. When Microsoft sends a download address that STYRIMP does not accept, the support line names what kind of address it is, without the address itself. The same applies to Microsoft invoices.
+
 ## 0.4.19 · 30.12.2026
 
 ### New

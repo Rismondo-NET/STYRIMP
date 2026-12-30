@@ -44,12 +44,14 @@ public static class AzureCostRoutes
                 {
                     var (stage, reason, message) = AzureSyncReason.Describe(x.Problem!);
                     var guide = AzureSyncReason.Guide(x.Problem!);
+                    var failedAt = AzureCostJob.FailedAt(x, status.LastAttemptAt);
+                    var earlier = failedAt == null || failedAt < Started;
                     // A queued request clears RetryAt as soon as the worker starts.
                     return new { x.Period, problem = AzureSyncReason.Code(x.Problem!), stage, reason, message,
                         nextAttemptAt = AzureCostJob.NextFor(x.PollAt, status.RequestedAt ?? x.RetryAt, DateTimeOffset.UtcNow),
                         category = guide.Category, guide.NeedsAction, nextStep = guide.Step, link = guide.Link,
-                        failureCount = x.FailureCount,
-                        diagnostic = AzureSyncReason.Diagnostic(config["STYRIMP_VERSION"], x.Period, x.Problem!, status.LastAttemptAt, x.FailureCount) };
+                        failureCount = x.FailureCount, failedAt, earlier,
+                        diagnostic = AzureSyncReason.Diagnostic(config["STYRIMP_VERSION"], x.Period, x.Problem!, failedAt, x.FailureCount, earlier) };
                 }),
                 months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })
@@ -102,6 +104,9 @@ public static class AzureCostRoutes
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("azure-costs")
             .AddEndpointFilter(BillingRoutes.HandleAsync);
     }
+
+    // An update always restarts the process, so a failure from before may belong to another version.
+    private static readonly DateTimeOffset Started = System.Diagnostics.Process.GetCurrentProcess().StartTime;
 
     private sealed record Switch(bool? Enabled);
 

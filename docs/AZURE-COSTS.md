@@ -85,6 +85,14 @@ also waits for a waiting time that Microsoft set.
 A failed period leaves its snapshot unchanged. **Monthly snapshots** keep the last stored figures,
 and each row shows when it was updated.
 
+**While a sync is queued or running,** the page names the failure before it as the previous result.
+The new result replaces it when the sync has finished.
+
+**Refused download address.** STYRIMP downloads usage only from Microsoft's documented storage
+addresses. For any other address the fixed code names its kind, for example
+`manifest-storage-cdn` for Azure Front Door, and nothing is downloaded. The address itself is not
+kept. Microsoft invoices use the same check, and the failure event records the same code.
+
 **The sync worked, but Microsoft reported no usage.** The page then says that the last successful
 sync on a date returned no usage, also when a later attempt failed. This is not proof that there
 is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned
@@ -94,8 +102,9 @@ Microsoft appears as a failure. Compare with Azure usage in Partner Center.
 **Support line.** Each failure shows one line to copy, for example
 `STYRIMP 0.4.18; azure-sync; period=last; stage=manifest; code=invalid:manifest-format; attempt=2026-12-26T03:08Z; failures=3`.
 It holds only the product version (in the form `1.2.3`, optionally with a short suffix such as
-`-rc1`, otherwise `unknown`), the period, the stage, the fixed code, the time of the newest attempt
-in UTC (STYRIMP does not store the time of each period's failure) and the number of failures of this period in a row.
+`-rc1`, otherwise `unknown`), the period, the stage, the fixed code, the time of this failure
+in UTC and the number of failures of this period in a row. `result=earlier` means that the failure is from
+before the running attempt or before STYRIMP last started, so an older version may have caused it.
 It never holds anything that Microsoft sent, an address, a tenant, customer or operation ID, a
 token or an amount.
 
