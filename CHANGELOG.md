@@ -27,6 +27,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Activity and Microsoft invoices.** Long lists load only the rows near your place as you scroll. In Unusual costs, you can show more changes and invoice lines beyond the first 25.
 - **Keyboard navigation.** Keep your place when removing filters, clearing a selection, retrying a page or waiting for devices to finish loading.
 
+### Fixed
+
+- **Safer device moves.** STYRIMP checks every page before removal, requires an existing destination and leaves at least one device in each source group. It blocks separate removals from the groups involved and can restore the saved profile when a new registration has none. Older moves that already removed a device can try once to create a missing group. If a device is missing, a return fails or a move is unconfirmed, Operations names the original group and explains what to check before registering again.
+
 ## 0.4.20 · 30.12.2026
 
 ### Fixed

@@ -89,6 +89,8 @@ STYRIMP uses [client credentials](https://learn.microsoft.com/entra/identity-pla
 
 **Microsoft documents** that not every Partner Center operation supports app-only access. Each Partner Center API page lists app only, app + user or both. [Get a customer by ID](https://learn.microsoft.com/partner-center/developer/get-a-customer-by-id) and [Get a list of products (by customer)](https://learn.microsoft.com/partner-center/developer/get-a-list-of-products-by-customer) support app-only access. [Uploading devices to a new batch](https://learn.microsoft.com/partner-center/developer/upload-a-list-of-devices-to-create-a-new-batch-for-the-specified-customer) lists app + user. STYRIMP uses app-only access for every call. Device changes in particular are not confirmed this way. Leave them off until you have checked them.
 
+[Moving devices](GETTING-STARTED.md#find-move-and-check-devices) requires an existing destination and at least one device left in each source group. New moves never call the new-batch operation. An older move already past removal may try once to create its requested new destination if both groups are gone, or recreate its original group during return. Check Operations for the result.
+
 ## Enter it in STYRIMP
 
 **First installation.** The installer asks:

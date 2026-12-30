@@ -4,11 +4,11 @@ import { moveRequest, operationLabel, resultLabel, resultCounts, notConfirmed, r
 
 test("move requests bind each selected device to its own source and pass only the explicit risk choice", () => {
   const devices = [{ id: "1", deviceGroupId: "A", serialNumber: "One" }, { id: "2", deviceGroupId: "B" }]
-  assert.deepEqual(moveRequest(devices, " New ", true, false), {
+  assert.deepEqual(moveRequest(devices, " C ", false), {
     devices: [{ deviceId: "1", sourceDeviceGroupId: "A" }, { deviceId: "2", sourceDeviceGroupId: "B" }],
-    targetDeviceGroupId: "New", createTarget: true, confirmNotProven: false,
+    targetDeviceGroupId: "C", createTarget: false, confirmNotProven: false,
   })
-  assert.equal(moveRequest(devices, "C", false, true).confirmNotProven, true)
+  assert.equal(moveRequest(devices, "C", true).confirmNotProven, true)
 })
 
 test("submitted, restored and unknown results do not claim a successful registration", () => {

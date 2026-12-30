@@ -409,15 +409,26 @@ Scroll to reveal 50 more devices at a time. The header checkbox selects loaded r
 include devices outside the current filter. Check **Show selected** before exporting, moving or removing
 devices. **Export CSV** lets you choose the full filtered list or the current selection.
 
-Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose a destination
-outside the source groups or **Create new group**. Review the destination and the re-registration risk.
+Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose an existing
+destination outside the source groups. Leave at least one device in each source group so STYRIMP
+can try to return a device if registration fails. If you need a new destination, open **Device groups**
+and choose **Create device group**. Register another device there first and wait for it to appear.
+
+Review the destination and the re-registration risk.
 A move removes devices before registering them again. If registration cannot be proven, confirm the
-risk explicitly. Removing devices separately also requires confirmation.
+risk explicitly. Wait for a move to finish before removing devices separately from any group
+it uses. Separate removals also require confirmation.
 
 Open **Operations** to find recent registrations and moves. Select an operation to see individual
 results. A finished check can include failures. Compare the number checked with the number registered
-or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations. Check unconfirmed devices in Partner Center before
-making any further changes. Active operations refresh automatically every ten seconds.
+or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations.
+Active operations refresh automatically every ten seconds.
+
+If a device goes missing before removal, the move stops. A move already past removal when you
+upgraded may try once to recreate a missing group. If a device is missing, a return fails or a move
+is unconfirmed, note the original group and check all groups and pending
+requests in Partner Center. Wait for those requests to finish and check again. If the device is still
+missing, ask an administrator to [restore its registration and profile](INSTALL.md#autopilot-move-recovery).
 
 ## End service for a customer
 

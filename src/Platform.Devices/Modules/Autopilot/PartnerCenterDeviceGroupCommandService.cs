@@ -127,6 +127,7 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
         }
 
         var customer = await GetRequiredCustomerAsync(customerId, cancellationToken);
+        await CheckForMoveAsync();
         var partnerCenterCustomerId = ResolvePartnerCenterCustomerId(customer);
         var batches = await InventoryAsync(() => partnerCenterAdapter.GetDeviceBatchesAsync(partnerCenterCustomerId, cancellationToken), cancellationToken);
         var targetBatch = batches.FirstOrDefault(batch => string.Equals(batch.Id, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase));
@@ -199,9 +200,15 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 if (!started)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Serialize the move check and publication of this removal with move
+                    // submission. The transaction ends before contacting Partner Center.
+                    await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+                    await dbContext.LockSubmissionAsync(customerId, cancellationToken);
+                    await CheckForMoveAsync();
                     await auditService.WriteAsync(customer.Id, actor.UserId, "autopilot.partner_center.devices.removed",
                         "PartnerCenterDeviceGroupDelete", operationId, "requested",
                         new { operationId, deviceGroupId = normalizedDeviceGroupId, deviceIds = normalizedDeviceIds }, cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
                     cancellationToken = CancellationToken.None;
                     started = true;
                     // An app switch treats a removal without an outcome as running for one hour.
@@ -279,6 +286,41 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
                 "Removing the last device can also remove the now-empty Device Group in Partner Center."
             ]
         };
+
+        async Task CheckForMoveAsync()
+        {
+            var moves = await dbContext.AutopilotBatches
+                .Where(b => b.CustomerId == customerId && b.Status == "importing" &&
+                    b.StoragePath.StartsWith(DeviceOperations.MovePrefix))
+                .Select(b => new
+                {
+                    b.Total,
+                    Journals = dbContext.AutopilotDevices.Where(d => d.BatchId == b.Id)
+                        .Select(d => d.GraphImportId).ToArray()
+                }).ToListAsync(cancellationToken);
+            try
+            {
+                foreach (var move in moves)
+                {
+                    if (move.Total == 0 || move.Journals.Length != move.Total) throw new InvalidDataException();
+                    foreach (var journal in move.Journals)
+                    {
+                        var state = MoveState.Read(journal ?? throw new InvalidDataException());
+                        if (string.IsNullOrWhiteSpace(state.Source) || string.IsNullOrWhiteSpace(state.Target))
+                            throw new InvalidDataException();
+                        if (string.Equals(state.Source, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(state.Target, normalizedDeviceGroupId, StringComparison.OrdinalIgnoreCase))
+                            throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                                "A move is using this device group. Wait for it to finish in Operations before removing devices.");
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            {
+                throw new PartnerCenterDeviceGroupOperationException(409, "MOVE_RUNNING",
+                    "The groups used by an unfinished move could not be checked. Review the move in Operations before removing devices.");
+            }
+        }
     }
 
     private const string NotSent = "The request was not sent. Partner Center sign-in failed. Contact support.";
