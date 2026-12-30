@@ -360,11 +360,11 @@ def install(args):
         if draft:
             draft.start(args.prepare)
         if args.prepare:
-            q.prepare(answers, draft)
+            q.prepare(answers, draft, args.advanced)
             options = [arg for arg in sys.argv[2:] if arg != "--prepare"]
             print("After registration run", guest.command(ROOT, "install", *options))
             return
-        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle, draft):
+        if not q.wizard(answers, ROOT, version, adding, args.non_interactive, bundle, draft, args.advanced):
             if draft:
                 draft.discard()
             print("Cancelled. No installation changes made.")
@@ -484,8 +484,7 @@ def install(args):
             shutil.rmtree(PRIVATE / "installed")
         JOURNAL.rename(PRIVATE / "installed")
         certificate.sync(PRIVATE)
-    print("Installed. Local API and web ready. Waiting for Entra setup or verification.")
-    print("Console", a["STYRIMP_PUBLIC_URL"].rstrip("/") + "/msp/login")
+    print("Machine installed. Local API and web ready.")
     print(f"Save a protected copy of {ENV} off this machine now.")
     print("If setup generated the encryption key, this file holds its only copy.")
     if not (PRIVATE / "installed/retained").exists():
@@ -500,16 +499,44 @@ def install(args):
                                           "openssl x509 -noout -fingerprint -sha256"))
         print(fingerprint if fingerprint and re.fullmatch(r"(?i)sha256 fingerprint=[A-F0-9:]{95}", fingerprint)
               else "See docs/INSTALL.md for the guest fingerprint command.")
-    q.redirects(a)
-    print("""In STYRIMP - MSP, add the staff redirect URI under Authentication > Web.
-Expose access_as_user. Have an admin review permissions and grant admin consent.
-In Token configuration > Add optional claim > Access, add acct.
-Create only Partner.Admin and Partner.DeviceOperator. In Enterprise applications >
-Users and groups, assign Partner.Admin to a member of the partner directory.
-Customers use STYRIMP - Customer Portal. Approve their roles in STYRIMP.
-Sign in at /msp/login as Partner.Admin. Open Customers and view an approved test customer.
-If empty, add an approved test tenant with device changes off, then view it.
-Interactive sign-in and Partner Center access have not been tested. See docs/INSTALL.md.""")
+    show_connection(a["STYRIMP_PUBLIC_URL"])
+
+
+# Read only the two dates. A client-credentials token or local readiness proves neither.
+# Match the MSP proof and the persisted Partner Center checks used by Overview.
+CONNECTION_QUERY = """staff_query <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT
+  (SELECT to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+   FROM audit_events WHERE action = 'staff_membership.confirmed' AND result = 'success'
+     AND created_at <= now() AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)),
+  (SELECT to_char(max(read_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+   FROM (SELECT pc_last_verified_at AS read_at FROM customers
+         UNION ALL SELECT licenses_last_sync_success_at FROM customers
+         UNION ALL SELECT e.created_at FROM audit_events e JOIN customers c ON c.id = e.customer_id
+                   WHERE e.action = 'autopilot.partner_center_sync.completed' AND e.result = 'success') reads
+   WHERE read_at <= now());
+COMMIT;
+SQL"""
+
+
+def show_connection(url=""):
+    dates = guest.output(*shell(CONNECTION_QUERY))
+    if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
+        print("Microsoft app status unavailable. Check database access and run status again.")
+        if url:
+            print("Sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+        return
+    staff, partner = dates.split("|")
+    if not staff:
+        print("Waiting for first sign-in")
+        print("Next, sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
+    elif not partner:
+        print(f"Administrator signed in on {staff} UTC. Waiting for a saved Partner Center result.")
+        print("Next, open Overview and add your first customer.")
+    else:
+        print(f"Microsoft apps connected. Administrator sign-in {staff} UTC, Partner Center read {partner} UTC.")
 
 
 def service_state(service):
@@ -566,6 +593,9 @@ def status(diagnostics):
                 print(key, value or "none")
             if key == "certificate expiry" and a.get("STYRIMP_TLS") == "internal" and CURRENT.is_dir():
                 print("  Caddy renews the internal certificate automatically.")
+        if report["readiness"] == "local API and web ready" and not report["unfinished"] and not REMOVED.exists():
+            print("Machine installed")
+            show_connection()
         return
     if not PRIVATE.is_dir():
         raise Problem(f"Missing {PRIVATE}. Run {INSTALL} --check.")
@@ -875,6 +905,7 @@ def main():
     if operation == "install":
         parser.add_argument("--check", action="store_true", help="read-only guest checks")
         parser.add_argument("--prepare", action="store_true", help="check the guest and print app registration addresses")
+        parser.add_argument("--advanced", action="store_true", help="include optional questions and allow custom ports")
         parser.add_argument("--config", type=Path, help="restricted KEY=value answers file")
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument("--build", action="store_true", help="forget the saved bundle and build locally using internet access")
@@ -918,6 +949,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, interrupt)
     try:
         main()
+    except q.ContinueLater:
+        print("Setup paused. No installation changes made.")
+        print("To continue, run", guest.command(ROOT, "install", *sys.argv[2:]))
     except (KeyboardInterrupt, EOFError, Problem, OSError, ValueError, KeyError, RuntimeError,
             subprocess.SubprocessError) as exc:
         interrupted = isinstance(exc, (KeyboardInterrupt, EOFError))

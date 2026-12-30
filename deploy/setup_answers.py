@@ -12,7 +12,7 @@ import questions as q
 DIRECTORY = Path("/var/lib/styrimp-setup")
 OWNER = 0
 # New questions stay in memory unless explicitly added here. Expiry dates belong to a secret that is typed again.
-ALLOWED = {q.HOST, q.HTTPS, q.HTTP, q.EXTERNAL, q.MODE, q.CERT, q.PRIVATE, q.PFX,
+ALLOWED = {q.HOST, q.HTTPS, q.HTTP, q.EXTERNAL, q.CUSTOMER, q.MODE, q.CERT, q.PRIVATE, q.PFX,
            q.TENANT, q.CLIENT, q.PARTNER_TENANT, q.PARTNER, q.PORTAL,
            "DEVICES_PROVIDER_WRITES_ENABLED",
            "BACKGROUND_JOBS_ENABLED", "UPDATE_REPOSITORY"}
@@ -72,8 +72,8 @@ class Draft:
             print("Setup saves the addresses for installation. No app credentials needed.")
         else:
             print("Setup saves each non-secret answer. You can interrupt setup and return later.")
-            print("Secrets and their expiry dates are not saved. Enter them again on each run.")
-            print("A custom encryption key or GitHub token goes in at the summary.")
+            print("Enter secrets again on each run. Setup never saves secrets or their expiry dates in the draft.")
+            print("Use --advanced for optional settings, including a custom encryption key or GitHub token.")
         if not os.path.lexists(self.path):
             return
         try:
@@ -93,7 +93,7 @@ class Draft:
             print("Earlier answers are unsafe or damaged. Starting fresh.")
             return
         print(f"Found earlier answers saved on {saved:%Y-%m-%d at %H:%M:%S UTC}.")
-        print("Press Enter at each question to keep the suggested value.")
+        print("Setup checks the saved values again. You can edit them at review.")
         while True:
             choice = input("Press Enter to continue or type restart to start over: ").strip().lower()
             if not choice:
