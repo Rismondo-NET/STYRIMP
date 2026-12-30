@@ -112,7 +112,7 @@ public sealed partial class PartnerCenterAdapter(
     }
 
     /// <summary>The same GUID can be written in several formats. Other IDs are compared as they are, ignoring case.</summary>
-    internal sealed class SubscriptionIdComparer : IEqualityComparer<string>
+    public sealed class SubscriptionIdComparer : IEqualityComparer<string>
     {
         public static readonly SubscriptionIdComparer Instance = new();
         private static string Key(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id;

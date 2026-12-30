@@ -104,23 +104,30 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             var renewal = action.RenewalDate != null;
             // Completion holds FOR SHARE on the customer. Recheck after taking the conflicting
             // lock, so another request cannot finish between this check and the audit.
-            var laterRequests = completedLicenses.Where(later => later.CustomerId == key.CustomerId && later.Id != key.Id &&
-                later.PartnerCenterSubscriptionId!.ToLower() == action.PartnerCenterSubscriptionId!.ToLower() &&
-                later.ExecutedAt >= completed);
-            var superseded = previous != "differs" && await laterRequests.AnyAsync(later => !renewal || later.RenewalDate != null, token);
+            // Older versions stored one GUID in several spellings, so the IDs are compared here and not in SQL.
+            var same = PartnerCenterAdapter.SubscriptionIdComparer.Instance;
+            var laterRequests = (await completedLicenses
+                .Where(later => later.CustomerId == key.CustomerId && later.Id != key.Id && later.ExecutedAt >= completed)
+                .Select(later => new { later.PartnerCenterSubscriptionId, later.ActionType, later.RenewalDate, later.ExecutedAt })
+                .ToArrayAsync(token)).Where(later => same.Equals(later.PartnerCenterSubscriptionId, action.PartnerCenterSubscriptionId)).ToArray();
+            var superseded = previous != "differs" && laterRequests.Any(later => !renewal || later.RenewalDate != null);
             // Seats changed after the renewal no longer show what the renewal did.
-            var seatsChanged = false;
+            DateTimeOffset? seatsChanged = null;
             if (action is { RenewalDate: { } day, ActionType: "change_quantity" })
             {
                 DateTimeOffset renewed = new(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-                seatsChanged = await laterRequests.AnyAsync(later => later.ActionType == "change_quantity" && later.RenewalDate == null &&
-                    later.ExecutedAt >= renewed, token);
+                seatsChanged = laterRequests.Where(later => later.ActionType == "change_quantity" && later.RenewalDate == null &&
+                    later.ExecutedAt >= renewed).Max(later => later.ExecutedAt);
             }
-            var item = await db.LicenseSubscriptions.AsNoTracking().SingleOrDefaultAsync(s =>
-                s.CustomerId == key.CustomerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId, token);
+            var stored = (await db.LicenseSubscriptions.Where(s => s.CustomerId == key.CustomerId).OrderBy(s => s.LastSeenAt).ThenBy(s => s.Id)
+                .Select(s => new { s.Id, s.PartnerCenterSubscriptionId }).ToArrayAsync(token))
+                .LastOrDefault(s => same.Equals(s.PartnerCenterSubscriptionId, action.PartnerCenterSubscriptionId))?.Id;
+            var item = stored == null ? null : await db.LicenseSubscriptions.AsNoTracking().SingleAsync(s => s.Id == stored, token);
             LicenseVerification result;
-            var corrected = seatsChanged && previous == "differs" && item?.LastSeenAt == sync && item.Quantity == expected;
-            if (seatsChanged)
+            // Read after the later request, active, and with everything as requested.
+            var corrected = previous == "differs" && sync > seatsChanged && item?.LastSeenAt == sync && item.Quantity == expected &&
+                string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) && (offer == null || RenewalOffer.From(item) == offer);
+            if (seatsChanged != null)
             {
                 // A known difference stays until the later request has brought the requested total. Neither confirms the renewal.
                 if (previous == "differs" && !corrected) continue;
@@ -129,7 +136,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             else if (superseded)
                 result = new("uncheckable", sync, Reason: "Another request was completed for this subscription. Check its history in Partner Center.");
             // A change that was completed long before its first check says little about today's subscription.
-            else if (action.RenewalDate == null && previous == null && sync - completed > TimeSpan.FromDays(7))
+            else if (action.RenewalDate == null && previous == null && now - completed > TimeSpan.FromDays(7))
                 result = new("uncheckable", sync, Reason: "The request was completed too long before the first check. Check its history in Partner Center.");
             else if (action.RenewalDate == null)
                 result = Immediate(action.ActionType, expected, item, completed, sync);
