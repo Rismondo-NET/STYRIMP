@@ -33,7 +33,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
 | Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both required [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
 
 ### Names in older installations
 
@@ -57,11 +57,11 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Follow [Register the apps](APP-REGISTRATION.md). It lists every step, the seven app roles and the usual errors. Use a separate client ID for each app. For customers, we recommend the separate customer app below. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
+Follow [App registrations](APP-REGISTRATION.md): [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). The guides list every step, the seven app roles and the usual errors. Use a separate client ID for each app. For customers, we recommend the separate customer app below. People use their own organisation account and a partner administrator approves each person and assigns a role in STYRIMP. The older guest option is still supported. Before inviting guests, [restrict guest access to STYRIMP](GUEST-ISOLATION.md).
 
 ### Optional customer organisation sign-in
 
-For customer organisation sign-in, follow [part 3 of the app registration guide](APP-REGISTRATION.md).
+For customer organisation sign-in, follow [Set up STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md).
 Open **Settings > Customer sign-in > Set up customer app** as a partner administrator.
 Copy each Web redirect URI into Entra. Enter the client ID, secret value and expiry date,
 then choose **Check and save**. STYRIMP checks the pair with Microsoft
@@ -93,8 +93,8 @@ sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
 The console is unavailable for a few seconds. If there is no saved app, turn the option off by emptying both
 values and repeating the restart. People, roles and decisions stay stored.
 
-Use a separate web app for accounts in any organisational directory. [Part 3 of the app
-guide](APP-REGISTRATION.md#part-3-customer-portal-app-optional) lists every step, including
+Use a separate web app for accounts in any organisational directory. [Set up STYRIMP - Customer
+Portal](APP-CUSTOMER-PORTAL.md) lists every step, including
 the redirect address for each console host, the token settings and the consent of the
 customer's administrator. Keep the existing staff and guest callback.
 Turn on sign-in for the customer before sending the consent link to their administrator. Each user still needs partner approval and a role.
@@ -474,7 +474,7 @@ sudo systemctl start styrimp-certificate.service styrimp-certificate.path
 The console signs users in itself (OpenID Connect), so every URL users reach it by must be known to the console and registered as a redirect URI. Sign-in URLs are built from the host name of each request; Caddy serves only the configured host names.
 
 If customers use their own organisations’ accounts on the same host as staff,
-see [the two proxy apps](APP-REGISTRATION.md#with-entra-application-proxy).
+see [the two proxy apps](APP-CUSTOMER-PORTAL.md#with-entra-application-proxy).
 The proxy prompt covers pages under `/msp`, including the staff sign-in page
 at `/msp/login`. The addresses Microsoft returns to after sign-in and everything under `/api`
 stay reachable through `/` with passthrough. STYRIMP protects data and
