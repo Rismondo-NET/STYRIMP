@@ -418,6 +418,15 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
     await wait('document.querySelector(".customer-prices input[inputmode=decimal]").value === ""')
   }
 
+  // A failed save is shown and announced at the prices form, not in a notice for the whole page.
+  await visit("customer?customerId=cust-1&state=price-error")
+  await wait('document.querySelector(".customer-prices input[inputmode=decimal]")')
+  await change(".customer-prices input[inputmode=decimal]", "5")
+  await button("Save prices", ".customer-prices ")
+  await wait('document.querySelector(".customer-prices [role=alert]")?.innerText.includes("could not be saved")')
+  assert.equal(await evaluate('document.querySelectorAll(".notice-banner-error").length'), 0)
+  assert.equal(await evaluate('document.querySelector(".customer-prices input[inputmode=decimal]").value'), "5")
+
   await visit("admin-azure?customers=many&state=inventory")
   const azure = 'table[aria-label="Azure subscriptions"]'
   const subscriptions = `document.querySelectorAll('${azure} tbody tr')`

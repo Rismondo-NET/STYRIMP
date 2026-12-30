@@ -33,8 +33,10 @@ type Prices = Pick<Customer, "market" | "markupPercent" | "azureMarkupPercent">
 export const pricesKey = (prices: Partial<Prices>) => [prices.market, prices.markupPercent, prices.azureMarkupPercent].join(":")
 
 /** Country and markup of one customer. The caller sends them, so it can show its own progress. */
-export function CustomerPriceForm({ customer, settings, save, close, leave, busy }: {
+export function CustomerPriceForm({ customer, settings, save, close, leave, busy, error }: {
   customer: Customer; settings: Settings; save: (values: Prices, submit: () => Promise<unknown>) => void; close?: () => void; leave?: () => void; busy: boolean
+  /** Why the last save failed, shown at the form. */
+  error?: string
 }) {
   const [azure, setAzure] = useState(customer.azureMarkupPercent?.toLocaleString("de-AT", { useGrouping: false }) ?? "")
   const [market, setMarket] = useState(customer.market ?? "")
@@ -59,7 +61,7 @@ export function CustomerPriceForm({ customer, settings, save, close, leave, busy
       <Button>Save prices</Button>
       {close && <Button type="button" variant="ghost" onClick={close}>Cancel</Button>}
     </fieldset>
-    {problem ? <p className="field-error-text" role="alert">{problem}</p>
+    {problem || error ? <p className="field-error-text" role="alert">{problem || error}</p>
       : <p className="field-helper-text">Leave a field empty to use the default. 0 % means no markup.</p>}
   </form>
 }
@@ -72,28 +74,31 @@ function useBillingAction(preview?: boolean) {
   useBusy(busy)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
+  // The error of a form belongs to that form, not to the page.
+  const [formError, setFormError] = useState("")
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, atForm = false) {
     setBusy(true)
     setError("")
+    setFormError("")
     setMessage("")
     try { await action() }
-    catch (e) { setError((e as Error).message) }
+    catch (e) { (atForm ? setFormError : setError)((e as Error).message) }
     finally { setBusy(false) }
   }
-  function save(action: () => Promise<unknown>, text: string, onSaved?: () => void) {
+  function save(action: () => Promise<unknown>, text: string, onSaved?: () => void, atForm = false) {
     return run(async () => {
       if (!preview) await action()
       onSaved?.()
       setMessage(preview ? "Preview only. No settings were changed." : text)
       startRefresh(() => router.refresh())
-    })
+    }, atForm)
   }
   const notice = <>
     {message && <p className="notice-banner notice-banner-success" role="status">{message}</p>}
     {error && <p className="notice-banner notice-banner-error" role="alert">{error}</p>}
   </>
-  return { busy, run, save, notice, error }
+  return { busy, run, save, notice, formError }
 }
 
 function DefaultMarkupForm({ settings, busy, save }: { settings: Settings; busy: boolean; save: (submit: () => Promise<unknown>) => void }) {
@@ -119,7 +124,7 @@ export function CustomerPricing({ settings, customers, preview }: { settings: Se
   const azure = (c: Customer) => percent(c.effectiveAzureMarkup ?? null) + (c.azureMarkupPercent != null ? ""
     : settings.azureMarkupPercent == null ? " (same as licenses)" : " (default)")
   const page = (customerId: string) => buildConsoleLinks({ variant: "admin", roles: [], customerId, preview }).customer
-  const { busy, save, notice, error } = useBillingAction(preview)
+  const { busy, save, notice, formError } = useBillingAction(preview)
   return <section className="billing-page">
     <h1 className="page-heading">Markup and customers</h1>
     <SettingsNav active="customerPricing" preview={preview} />
@@ -149,11 +154,11 @@ export function CustomerPricing({ settings, customers, preview }: { settings: Se
           <p>Prices in store · {c.showPrices ? "Shown" : "Hidden"}</p>
           <h3>Edit prices</h3>
           <CustomerPriceForm key={pricesKey(c)} customer={c} settings={settings} busy={busy} close={close} leave={() => setSubmittedCustomer(undefined)}
+            error={submittedCustomer === c.id ? formError : ""}
             save={(_, submit) => {
               setSubmittedCustomer(c.id)
-              void save(submit, `Prices saved for ${c.name}.`, close)
+              void save(submit, `Prices saved for ${c.name}.`, close, true)
             }} />
-          {submittedCustomer === c.id && error && <p role="alert" className="field-error-text">{error}</p>}
         </>} />}
   </section>
 }

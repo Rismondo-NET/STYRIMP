@@ -7,6 +7,7 @@ import { Match } from "@/components/ui/search"
 import { Search, X } from "lucide-react"
 import { useAnyBusy } from "@/lib/busy"
 import { commandIcons } from "@/components/nav-icons"
+import { rememberOpener, returnFocus } from "@/lib/opener"
 import { useCustomerPicker } from "./useCustomerPicker"
 import { buildLinks, COMMAND_GROUPS, filterCommands, withoutDeviceChanges, type Command } from "@/lib/navigation"
 import type { AutopilotCapabilitiesResponse } from "@/types/autopilot"
@@ -27,12 +28,15 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
   const [allowedPath, setAllowedPath] = useState<string>()
   const deviceChanges = preview || (deviceCapabilitiesPath !== undefined && allowedPath === deviceCapabilitiesPath)
   const [opened, setOpened] = useState(false)
+  const opener = useRef<HTMLElement | null>(null)
+  const fallback = useRef<HTMLElement | null>(null)
   const picker = useCustomerPicker(opened && !!searchCustomers, query, undefined, "commands")
   const choices: Command[] = searchCustomers ? picker.items.map(item => ({
     label: item.name, hint: "Customer", icon: "customer", href: buildLinks({ variant: "admin", roles: [], customerId: item.id }).overview,
   })) : []
   const results = filterCommands([...(deviceChanges ? commands : withoutDeviceChanges(commands)), ...choices], query)
 
+  const awaiting = !!searchCustomers && picker.loading
   const updateQuery = useCallback((value: string) => {
     setQuery(value)
     setActive(0)
@@ -41,6 +45,9 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
 
   const open = useCallback(() => {
     updateQuery("")
+    opener.current = rememberOpener()
+    // The customer menu closes when it loses the focus, and its search field goes with it.
+    fallback.current = opener.current?.closest(".customer-switcher")?.querySelector<HTMLElement>("[data-customer-switcher-trigger]") ?? null
     setOpened(true)
     dialogRef.current?.showModal()
     input.current?.focus()
@@ -84,9 +91,10 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
       const next = (active + (event.key === "ArrowDown" ? 1 : results.length - 1)) % results.length
       setActive(next)
       document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" })
-    } else if (event.key === "Enter" && results[active]) {
+    } else if (event.key === "Enter") {
       event.preventDefault()
-      run(results[active])
+      // The list may still be about an earlier text. Enter does nothing until the customers of this one are there.
+      if (results[active] && !awaiting) run(results[active])
     }
   }
 
@@ -94,7 +102,12 @@ export default function CommandPalette({ commands, deviceCapabilitiesPath, previ
     <button type="button" className="command-trigger" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" disabled={busy} onClick={open}>
       <Search aria-hidden="true" /><span className="command-trigger-label">Search or run an action</span><kbd>Ctrl K</kbd>
     </button>
-    <dialog ref={dialogRef} onClose={() => setOpened(false)} className="command-dialog" aria-label="Search or run an action" {...dismiss}>
+    <dialog ref={dialogRef} onClose={event => {
+      // The browser reports a close late. The search may be open again by then.
+      if (event.currentTarget.open) return
+      setOpened(false)
+      returnFocus(opener.current, fallback.current)
+    }} className="command-dialog" aria-label="Search or run an action" {...dismiss}>
       <div>
         <div className="command-search">
           <Search aria-hidden="true" />

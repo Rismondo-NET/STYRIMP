@@ -8,9 +8,10 @@ const customers = [
   { id: "three", name: "Woodgrove Bank", tenantId: "00000000-0000-0000-0000-000000000003", status: "deleted" },
 ]
 
-test("search appears only above six customers", () => {
-  assert.equal(customerSearchEnabled(Array(6).fill(customers[0])), false)
-  assert.equal(customerSearchEnabled(Array(7).fill(customers[0])), true)
+test("search is offered at once, and for a known list only above six customers", () => {
+  assert.equal(customerSearchEnabled(undefined), true)
+  assert.equal(customerSearchEnabled(6), false)
+  assert.equal(customerSearchEnabled(7), true)
 })
 
 test("search matches names and tenant IDs case-insensitively without hiding inactive customers", () => {

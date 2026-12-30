@@ -65,7 +65,7 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const price = created ? { ...pricing[0], id: created.id, name: created.name } : pricing.find(item => item.id === customer?.id)
   return <PortalShell preview variant="admin" active="customers" me={me} {...scope} customers={state === "inventory" && !single ? rows : scope.customers}>
     {discovery && !created ? <PartnerCenterCustomers preview userId={me.userId} request={send} onAdded={setCreated} />
-      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
+      : (single || created) && customer ? <CustomerPage key={customer.id} added={!!created} preview failPriceSave={state === "price-error" ? "The prices could not be saved. Try again in a few minutes." : undefined} request={send} detail={{ customer: { ...customer, disabledModules: ["licenses"] }, users: people }}
       pricing={state === "no-prices" || !price ? null : { settings, customer: price }}
       schedule={{ jobsEnabled: state !== "jobs-off", nextRunAt: "2026-04-21T02:30:00Z" }} />
       : single ? <p role="status">{customerId ? "This customer is no longer available." : "Choose a customer."}{" "}

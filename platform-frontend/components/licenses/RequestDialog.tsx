@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
+import { rememberOpener, returnFocus } from "@/lib/opener"
 import styles from "./Requests.module.css"
 
 type Props = {
@@ -20,9 +21,9 @@ export default function RequestDialog({ title, submit, busy, disabled, destructi
   const id = useId()
   useEffect(() => {
     const dialog = ref.current
-    const trigger = document.activeElement as HTMLElement | null
+    const trigger = rememberOpener()
     dialog?.showModal()
-    return () => { dialog?.close(); trigger?.focus() }
+    return () => { dialog?.close(); returnFocus(trigger) }
   }, [])
 
   return <dialog ref={ref} className={`modal-card ${styles.dialog}`} aria-labelledby={id}

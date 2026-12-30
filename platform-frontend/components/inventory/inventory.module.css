@@ -73,7 +73,8 @@
 .identity button:first-of-type:hover { text-decoration: underline; }
 .root [data-active]::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--muted-foreground); }
 .root [data-active=true]::before { background: var(--success-foreground); }
-.folded { margin-top: 4px; }
+/* Values that do not fit a column follow the name. Side by side, so a row does not grow by one line per value. */
+.folded { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 4px; margin: 4px 16px 0 0; }
 .folded [role=switch] { vertical-align: middle; }
 button.copy { position: relative; min-width: 26px; min-height: 32px; display: grid; place-items: center; color: var(--muted-foreground); }
 button.copy:hover { color: var(--primary-strong); }

@@ -195,6 +195,23 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
     }
   }
 
+  // --- Safari gives a pressed button no focus. The overlay still returns to it.
+  await scheme("light")
+  await resize(1440, 900)
+  await show()
+  for (const [id, ready] of [["open-details", 'document.querySelector("dialog[open] h2")'], ["open-plain", 'document.querySelector("#plain-field")']]) {
+    await evaluate(`document.querySelector("#${id}").addEventListener("mousedown", event => event.preventDefault())`)
+    await evaluate("document.activeElement.blur()")
+    const [x, y] = await centre("#" + id)
+    await press(x, y)
+    assert.ok(await evaluate("document.activeElement === document.body"), id + " takes no focus when pressed")
+    await release(x, y)
+    await wait(ready)
+    await closeAll()
+    await wait('!document.querySelector("dialog[open], .modal-backdrop")')
+    await wait(`document.activeElement === document.querySelector("#${id}")`)
+  }
+
   // --- The real pages use the same behaviour
   await scheme("light")
   await resize(1440, 900)

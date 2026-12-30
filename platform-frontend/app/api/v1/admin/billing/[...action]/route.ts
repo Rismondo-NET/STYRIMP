@@ -15,6 +15,8 @@ async function proxy(request: NextRequest, context: Context) {
   const options = action.endsWith("/estimate-options") || action.startsWith("azure-costs/")
   if (request.method === "GET" && !options) return proxyToPlatformApi(request, path)
   const session = await safeAuth()
+  // An ended session is not a missing right. The 401 opens the sign-in dialog and nothing is repeated.
+  if (!session) return NextResponse.json({ message: "You are not signed in." }, { status: 401, headers: { "Cache-Control": "no-store" } })
   if (!hasPartnerAdminRole(session?.user?.roles))
     return NextResponse.json({ message: "Only a signed-in partner administrator can use this billing function." }, { status: 403 })
   if (request.method === "GET") {

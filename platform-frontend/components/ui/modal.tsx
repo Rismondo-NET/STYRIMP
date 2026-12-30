@@ -4,6 +4,7 @@ import { useEffect, useId, useRef } from "react"
 import { X } from "lucide-react"
 import { OverlayGuardContext } from "./overlay-guard"
 import { useBackdropDismiss } from "./useBackdropDismiss"
+import { rememberOpener, returnFocus } from "@/lib/opener"
 
 type ModalProps = {
   title: string
@@ -27,13 +28,16 @@ export default function Modal({ title, description, children, footer, onClose, i
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   const busyRef = useRef(isBusy)
+  const openerRef = useRef<HTMLElement | null>(null)
   const titleId = useId()
   const { props: dismiss, registry } = useBackdropDismiss({ close: onClose, busy: isBusy, dirty, panel: () => dialogRef.current })
   useEffect(() => { closeRef.current = onClose; busyRef.current = isBusy }, [onClose, isBusy])
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // React runs this twice in development. The second time the focus is already in this dialog.
+    openerRef.current ??= rememberOpener()
+    const opener = openerRef.current
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
     const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')).filter((element) => element.getClientRects().length > 0)
@@ -57,7 +61,7 @@ export default function Modal({ title, description, children, footer, onClose, i
     return () => {
       document.removeEventListener("keydown", handleKeyDown)
       document.body.style.overflow = previousOverflow
-      if (previousFocus?.isConnected) previousFocus.focus()
+      returnFocus(opener)
     }
   }, [])
   return (
