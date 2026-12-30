@@ -1353,6 +1353,8 @@ namespace Platform.Core.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_notification_recipient");
 
+                    b.HasIndex("RequestId");
+
                     b.HasIndex("RequestId", "Reminder", "Recipient")
                         .IsUnique()
                         .HasDatabaseName("ux_notification_reminder")

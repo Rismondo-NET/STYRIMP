@@ -91,10 +91,10 @@ public static class AttentionRoutes
                                 RawPayload = s.Status!.Trim().ToLower() == "suspended" ? null : s.RawPayload
                             }).ToList(),
                         NewestWaitingAt = requests.Where(a => a.CustomerId == c.Id && waiting.Contains(a.Status)).Max(a => (DateTimeOffset?)a.CreatedAt),
-                        NewestApprovedAt = partner ? requests.Where(a => a.CustomerId == c.Id && a.Status == "approved").Max(a => (DateTimeOffset?)a.UpdatedAt) : null,
+                        NewestApprovedAt = partner ? requests.Where(a => a.CustomerId == c.Id && (a.Status == "approved" || a.Status == "renewal_approved")).Max(a => (DateTimeOffset?)a.UpdatedAt) : null,
                         Waiting = requests.Count(a => a.CustomerId == c.Id && waiting.Contains(a.Status)),
                         // Only administrators can complete one.
-                        Approved = partner ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0,
+                        Approved = partner ? requests.Count(a => a.CustomerId == c.Id && (a.Status == "approved" || a.Status == "renewal_approved")) : 0,
                         ToOrder = admin ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0
                     },
                     // Orders already includes Azure when licenses are available.

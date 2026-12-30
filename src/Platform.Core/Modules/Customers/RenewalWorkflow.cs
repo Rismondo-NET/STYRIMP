@@ -31,9 +31,9 @@ public static class RenewalWorkflow
         if (!Fresh(sync, now)) return null;
         if (item == null || LicenseRequestPolicy.IsNoLongerListed(item.Status)) return "missing";
         if (!string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase)) return "inactive";
-        if (item.AutoRenewEnabled == false) return "disabled";
+        if (item.AutoRenewEnabled == false && action.ActionType != "cancel") return "disabled";
         if (item.Quantity != null && action.RenewalSeats != item.Quantity) return "seats";
-        var snapshot = RenewalSnapshot.Read(item);
+        var snapshot = RenewalSnapshot.Read(item, action.ActionType == "cancel");
         if (snapshot == null) return null;
         if (action.RenewalCommitmentStart != snapshot.CommitmentStart) return "start";
         return action.RenewalDate != snapshot.RenewalDate ? "date" : null;

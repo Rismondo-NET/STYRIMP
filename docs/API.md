@@ -901,7 +901,8 @@ plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon`
 seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
 review. Refresh before approving or completing an unconfirmed request. A changed term,
 seat count, automatic renewal switched off, inactive or missing subscription or passed
-date requires review even if inventory later matches. A partner administrator can reject
+date requires review even if inventory later matches. For a cancellation, automatic renewal
+switched off is the expected result and needs no review. A partner administrator can reject
 or withdraw a request in review, or complete it with a note. Approval is unavailable.
 Completion records manual scheduling in Partner Center and returns `executed` with state
 `completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
@@ -1811,6 +1812,8 @@ your computer. On the next round pass that time minus five minutes. A change can
 shortly after its recorded time, so expect an `id` again and compare it with what you have.
 Read the lists once a day without `since`. A request you know that is missing from the
 complete list was deleted.
+A request for the next renewal has a `renewalDate` and the open statuses `renewal_pending` and
+`renewal_approved`. New statuses can be added, so treat an unknown one as open.
 
 | Path | Permission | Response or list item fields |
 | --- | --- | --- |

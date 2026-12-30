@@ -197,7 +197,7 @@ public sealed partial class LicenseCommerceService
             // Project the same result between hourly runs. Sync and the job persist the first difference.
             action.RenewalReviewReason ??= RenewalWorkflow.Difference(action, row.Item, row.LicensesLastSyncSuccessAt, now);
             if (action.RenewalReviewReason != null) action.RenewalReviewAt ??= now;
-            else if (!RenewalWorkflow.Fresh(row.LicensesLastSyncSuccessAt, now) || RenewalSnapshot.Read(row.Item) == null)
+            else if (!RenewalWorkflow.Fresh(row.LicensesLastSyncSuccessAt, now) || RenewalSnapshot.Read(row.Item, action.ActionType == "cancel") == null)
                 unconfirmed.Add(action.Id);
         }
         return unconfirmed;
@@ -285,12 +285,13 @@ public sealed partial class LicenseCommerceService
                 s.CustomerId == customerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId, cancellationToken);
             await RenewalWorkflow.ReviewAsync(action, RenewalWorkflow.Difference(action, item, sync, now), now, auditService, cancellationToken);
             if (decision is "approve" or "complete" && action.RenewalReviewAt == null &&
-                (!RenewalWorkflow.Fresh(sync, now) || RenewalSnapshot.Read(item) == null))
+                (!RenewalWorkflow.Fresh(sync, now) || RenewalSnapshot.Read(item, action.ActionType == "cancel") == null))
                 throw new LicenseRequestRejectedException("Sync licenses to confirm the renewal details before continuing.");
-            if (decision == "approve" && action.RenewalReviewAt != null)
+            // Keep the review that was just found, although the decision is refused.
+            if (action.RenewalReviewAt != null && (decision == "approve" || (decision == "complete" && string.IsNullOrWhiteSpace(note))))
             {
                 await tx.CommitAsync(cancellationToken);
-                throw new LicenseRequestRejectedException("This renewal needs review. Check the subscription in Partner Center.");
+                if (decision == "approve") throw new LicenseRequestRejectedException("This renewal needs review. Check the subscription in Partner Center.");
             }
         }
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();

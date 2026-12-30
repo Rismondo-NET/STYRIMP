@@ -19,6 +19,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAsync(CancellationToken token)
     {
+        // A mail whose request is in use waits for the next run. It must not hold up the others.
+        var skipped = new List<Guid>();
         for (var i = 0; i < 50; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -32,7 +34,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 var held = await db.Access.IsHeldAsync(token);
                 var due = await db.NotificationOutbox.FromSql($"""
                     SELECT * FROM notification_outbox
-                    WHERE due_at <= {now} AND status IN ('waiting', 'sending', 'typed_waiting', 'typed_sending')
+                    WHERE due_at <= {now} AND NOT (id = ANY({skipped.ToArray()})) AND status IN ('waiting', 'sending', 'typed_waiting', 'typed_sending')
                     AND (kind IS NULL OR kind IN ('renewal_request','renewal_decision','renewal_reminder'))
                     AND (decision IS NULL OR (NOT {held} AND EXISTS (
                         SELECT FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id
@@ -55,11 +57,11 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                         SELECT * FROM customers WHERE id = (SELECT customer_id FROM license_commerce_actions WHERE id = {row.RequestId})
                         FOR SHARE SKIP LOCKED
                         """).AsNoTracking().SingleOrDefaultAsync(token);
-                    if (customer == null || (row.Decision != null && customer.AccessHold)) return;
+                    if (customer == null || (row.Decision != null && customer.AccessHold)) { skipped.Add(row.Id); continue; }
                     var request = await db.LicenseCommerceActions.FromSql($"""
                         SELECT * FROM license_commerce_actions WHERE id = {row.RequestId} FOR SHARE SKIP LOCKED
                         """).AsNoTracking().SingleOrDefaultAsync(token);
-                    if (request == null) return;
+                    if (request == null) { skipped.Add(row.Id); continue; }
                     now = DateTimeOffset.UtcNow;
                     if (customer.Status != "active") problem = "Delivery stopped because the customer is suspended.";
                     else if (row.Decision != null && !settings.CustomerEnabled)

@@ -11,10 +11,6 @@ namespace Platform.Core.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_notification_outbox_request_id",
-                table: "notification_outbox");
-
             migrationBuilder.DropCheckConstraint(
                 name: "ck_notification_batch",
                 table: "notification_outbox");
@@ -177,11 +173,6 @@ namespace Platform.Core.Migrations
             migrationBuilder.DropColumn(
                 name: "renewal_seats",
                 table: "license_commerce_actions");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_notification_outbox_request_id",
-                table: "notification_outbox",
-                column: "request_id");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_notification_batch",

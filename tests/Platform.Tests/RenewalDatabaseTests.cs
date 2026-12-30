@@ -245,6 +245,58 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
         Assert.True((await partner.PostAsJsonAsync(url, new { decision = "complete", note = "Checked the scheduled total" }, Token)).IsSuccessStatusCode);
     }
 
+    // Staff schedule a cancellation by turning automatic renewal off. That is the expected result.
+    [Fact]
+    public async Task Turning_automatic_renewal_off_confirms_a_cancellation_and_only_questions_a_seat_change()
+    {
+        foreach (var (type, reason) in new[] { ("cancel", (string?)null), ("change_quantity", "disabled") })
+        {
+            var date = Today.AddDays(21);
+            var user = await Seed(date, "self_service");
+            var id = user.Customer.Id;
+            var partner = await host.AddPartnerAsync();
+            object request = type == "cancel"
+                ? new { actionType = type, partnerCenterSubscriptionId = "item", atRenewal = true, renewalDate = date } : Request(date);
+            var created = await user.Client.PostAsJsonAsync(Path(id), request, Token);
+            Assert.True(created.IsSuccessStatusCode);
+            var key = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+            await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id).ExecuteUpdateAsync(
+                set => set.SetProperty(s => s.AutoRenewEnabled, false), Token));
+            await RunAsync();
+            var row = Assert.Single((await user.Client.GetFromJsonAsync<JsonElement[]>(Path(id), Token))!).GetProperty("renewal");
+            Assert.Equal(reason == null ? "approved" : "needs_review", row.GetProperty("state").GetString());
+            Assert.Equal(reason, await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == key)
+                .Select(a => a.RenewalReviewReason).SingleAsync(Token)));
+            var done = await partner.PostAsJsonAsync($"/api/v1/admin/customers/{id}/licenses/actions/{key}/decision", new { decision = "complete" }, Token);
+            Assert.Equal(reason == null, done.IsSuccessStatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_request_in_use_does_not_hold_up_other_mail()
+    {
+        var keys = new List<Guid>();
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var user = await Seed(Today.AddDays(12));
+            var created = await user.Client.PostAsJsonAsync(Path(user.Customer.Id), Request(Today.AddDays(12)), Token);
+            keys.Add((await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid());
+        }
+        await host.UseDatabaseAsync(async db =>
+        {
+            await db.NotificationOutbox.Where(n => n.RequestId == keys[0]).ExecuteUpdateAsync(
+                set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddHours(-1)), Token);
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SELECT FROM license_commerce_actions WHERE id = {keys[0]} FOR UPDATE", Token);
+            var sender = await DeliverAsync();
+            Assert.DoesNotContain(sender.Messages, m => m.Body.Contains(keys[0].ToString()));
+            Assert.Contains(sender.Messages, m => m.Body.Contains(keys[1].ToString()));
+            await tx.RollbackAsync(Token);
+            return true;
+        });
+        Assert.Contains((await DeliverAsync()).Messages, m => m.Body.Contains(keys[0].ToString()));
+    }
+
     [Fact]
     public async Task Deleting_a_rejected_request_removes_its_mail()
     {

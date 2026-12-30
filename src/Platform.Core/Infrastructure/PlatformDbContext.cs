@@ -178,6 +178,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         modelBuilder.Entity<NotificationDelivery>(entity =>
         {
             entity.HasOne<LicenseCommerceAction>().WithMany().HasForeignKey(e => e.RequestId).OnDelete(DeleteBehavior.Cascade);
+            // The partial index below cannot serve cascades and lookups by request alone.
+            entity.HasIndex(e => e.RequestId);
             entity.HasIndex(e => new { e.RequestId, e.Reminder, e.Recipient }).IsUnique()
                 .HasFilter("reminder IS NOT NULL").HasDatabaseName("ux_notification_reminder");
             entity.HasIndex(e => new { e.BatchId, e.Recipient }).IsUnique().HasDatabaseName("ux_notification_recipient");
