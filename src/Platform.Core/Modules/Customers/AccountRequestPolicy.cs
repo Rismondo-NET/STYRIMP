@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 namespace Platform.Core.Modules.Customers;
 
 public sealed record ChangeCheck(string Code, string Label);
@@ -43,6 +45,9 @@ public static class AccountRequestPolicy
     }
 
     // Intentionally narrow subset shared by user principal names and Exchange addresses.
+    public static bool ValidName(string? value) => value?.Trim().Length is > 0 and <= 120 && !value.EnumerateRunes().Any(r =>
+        Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format);
+
     public static bool ValidAddress(string? value)
     {
         if (value is null or { Length: > 113 } || value.Split('@') is not [var name, var domain]) return false;

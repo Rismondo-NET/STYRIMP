@@ -82,7 +82,7 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
         if (request.Kind == "create_user")
         {
             if (string.IsNullOrEmpty(name)) state.Refuse("display_name_missing", "Enter a display name for the new user.");
-            else if (name.Any(char.IsControl)) state.Refuse("display_name_invalid", "The display name contains characters that are not allowed.");
+            else if (!AccountRequestPolicy.ValidName(name)) state.Refuse("display_name_invalid", "The display name is too long or contains characters that are not allowed. Use up to 120 characters.");
         }
 
         if (state.Refusals.Count == 0)
@@ -195,7 +195,7 @@ public sealed class M365PreviewService(IM365Provider provider, TimeProvider? clo
         var userId = await s.Read(t => provider.FindUserAsync(s.Tenant, address, t));
         if (s.Failed) return;
         if (userId == Guid.Empty) { s.Unusable(); return; }
-        s.Impact = $"{address} cannot sign in afterwards. Open sessions end within minutes, at most about an hour. Mailbox, files and licenses stay. Undo: unblock.";
+        s.Impact = $"{address} cannot sign in to this customer's tenant afterwards. Apps that are already open can keep working for a while. Mailbox, files and licenses stay. Undo: unblock.";
         if (userId is not { } user)
         {
             s.Refuse("user_not_found", "This address is not a user of the customer's Microsoft 365 tenant.");

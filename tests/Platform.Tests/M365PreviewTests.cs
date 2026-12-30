@@ -269,7 +269,7 @@ public sealed class M365PreviewTests
     {
         var snapshot = await Preview(Tenant(), Disable());
         Assert.True(snapshot.Allowed);
-        Assert.Equal("ada@example.test cannot sign in afterwards. Open sessions end within minutes, at most about an hour. Mailbox, files and licenses stay. Undo: unblock.", snapshot.Impact);
+        Assert.Equal("ada@example.test cannot sign in to this customer's tenant afterwards. Apps that are already open can keep working for a while. Mailbox, files and licenses stay. Undo: unblock.", snapshot.Impact);
     }
 
     [Fact]
@@ -434,6 +434,8 @@ public sealed class M365PreviewTests
     [InlineData("   ", "display_name_missing")]
     [InlineData("Line\nBreak", "display_name_invalid")]
     [InlineData("Tab\tName", "display_name_invalid")]
+    [InlineData("Hidden\u202EName", "display_name_invalid")]
+    [InlineData("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "display_name_invalid")]
     public async Task A_new_user_needs_a_usable_display_name(string? name, string code)
     {
         var provider = Tenant();
