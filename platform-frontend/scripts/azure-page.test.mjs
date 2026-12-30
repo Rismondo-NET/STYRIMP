@@ -1,4 +1,7 @@
 import { statusCategories } from "../lib/inventory-table.ts"
+import * as azureSync from "../lib/azure-sync.ts"
+import * as billing from "../lib/billing.ts"
+import * as source from "../lib/source.ts"
 import * as navigation from "../lib/navigation.ts"
 import * as roles from "../lib/roles.ts"
 import assert from "node:assert/strict"
@@ -22,7 +25,7 @@ function component(path, modules) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   })
   const exports = {}
-  vm.runInNewContext(outputText, { exports, fetch: () => { throw new Error("Unexpected browser request") }, require: name => modules[name] ?? require(name) }, { filename: filename.pathname })
+  vm.runInNewContext(outputText, { exports, process: { env: {} }, URLSearchParams, fetch: () => { throw new Error("Unexpected browser request") }, require: name => modules[name] ?? require(name) }, { filename: filename.pathname })
   return exports
 }
 
@@ -366,4 +369,25 @@ test("customer mail links open finished Azure requests for Azure-only customers"
       updatedAt: "2026-12-19T08:13:00Z", decisionNote: "Finished the request" }],
   }))).text()
   assert.match(html, /<dialog>.*Finished the request/)
+})
+
+test("the Azure sync page shows stored failures in every state and nothing stray without one", async () => {
+  const page = component("billing/AzureUsage", {
+    "next/navigation": { useSearchParams: () => new URLSearchParams("tab=usage") },
+    "@/components/ui/button": component("ui/button", ui),
+    "@/lib/billing": billing, "@/lib/navigation": navigation, "@/lib/source": source, "@/lib/azure-sync": azureSync,
+    "../azure/Costs.module.css": {},
+  }).default
+  const draw = async initial => new Response(await renderToReadableStream(createElement(page, { initial, preview: true }))).text()
+  const base = { enabled: true, stale: false, problem: null, message: null, lastAttemptAt: "2026-12-26T03:00:00Z", lastSuccessAt: "2026-12-26T03:00:00Z", nextAttemptAt: "2026-12-27T03:00:00Z", months: [], failedPeriods: [] }
+  const healthy = await draw({ ...base, state: "ok" })
+  assert.doesNotMatch(healthy, />0<|role="alert"/)
+  assert.doesNotMatch(healthy, /<\/div>0/)
+  const failed = { period: "current", problem: "invalid", stage: "manifest", reason: null, message: "Fixed text.", nextAttemptAt: null, failedAt: "2026-12-26T03:08:00Z", failedVersion: "0.4.20" }
+  for (const [state, alert] of [["failed", true], ["running", false], ["waiting", false]]) {
+    const html = await draw({ ...base, state, failedPeriods: [failed] })
+    assert.match(html, /Fixed text\..*with version 0\.4\.20/s)
+    assert.equal(html.includes('role="alert"'), alert)
+  }
+  assert.match(await draw({ ...base, state: "running", backgroundJobs: false }), /Next attempt<strong>Not scheduled/)
 })

@@ -2048,9 +2048,11 @@ job continues that period: `retryAt`, but not later than the next daily run at 0
 before Microsoft's waiting time. Optional additions, all fixed texts or numbers: `category` (`access`, `unavailable`,
 `verify`, `local` or `unknown`), `needsAction`, `nextStep` (one step for the administrator), `link`
 (`permission-guide`, `app-registrations`, `region-settings` or `failure-guide`; the console maps it to a page or
-guide section), `failureCount` (this period, in a row) and `diagnostic` (one line for support: version, period,
-stage, fixed code, time of the newest sync attempt in UTC, failure count; the version only in the form `1.2.3` with
+guide section), `failureCount` (this period, in a row), nullable `failedAt` and
+`failedVersion` (time and STYRIMP version of this failure, null when 0.4.19 or older stored it) and `diagnostic` (one line for support: version, period,
+stage, fixed code, time of this failure in UTC or `unknown`, failure count; the version only in the form `1.2.3` with
 an optional short suffix, otherwise `unknown`). The same fixed codes appear in the log and the failure event.
+A refused download address has a code for its kind, such as `manifest-storage-national` or `manifest-storage-lookalike`.
 Provider answers, addresses and identifiers never do, and never appear in `diagnostic`.
 `backgroundJobs` is false while the background jobs of this installation are off. Nothing is retried then.
 While a manual request is queued, `nextAttemptAt` is its time.
