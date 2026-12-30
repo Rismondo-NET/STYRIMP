@@ -82,6 +82,8 @@ compose_in() (
     trap 'rm -f "$config"' EXIT
     sed '/^UPDATE_/d' "$STYRIMP_ENV_FILE" > "$config" || exit 1
   fi
+  # The trial must use the installation identity checked by the updater.
+  unset AZURE_AD_CLIENT_ID AZURE_AD_TENANT_ID
   unset AZURE_AD_CLIENT_SECRET_EXPIRY PARTNER_CENTER_CLIENT_SECRET_EXPIRY CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY
   unset DEVICES_PROVIDER_WRITES_ENABLED BACKGROUND_JOBS_ENABLED CUSTOMER_PORTAL_CLIENT_ID CUSTOMER_PORTAL_CLIENT_SECRET
   local suffix
@@ -406,22 +408,26 @@ SQL
   if [ "$staff" = "$foreign" ]; then warn "No staff record belongs to the partner tenant. Check administrator access before updating."; fi
 }
 
-check_staff_cutover() {
+staff_confirmed() {
   local proof
-  sign_in_inventory || warn "Customer and staff sign-in counts could not be checked."
-  proof="$(staff_query <<'SQL'
+  proof="$(staff_query -v mode="$1" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
 SELECT EXISTS (
-  SELECT FROM audit_events WHERE result = 'success' AND action = 'staff_membership.confirmed'
-    AND created_at BETWEEN now() - interval '7 days' AND now()
+  SELECT FROM audit_events WHERE result = 'success'
+    AND ((action = 'staff_membership.confirmed' AND created_at BETWEEN now() - interval '168 hours' AND now())
+      OR (:'mode' = 'later' AND action = 'staff_membership.cutover'
+          AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)))
+    AND :'client'::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+    AND :'tenant'::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
     AND lower(detail->>'clientId') = :'client'::uuid::text AND lower(detail->>'tenantId') = :'tenant'::uuid::text
 );
 COMMIT;
 SQL
-)" || proof=
-  if [ "$proof" != t ]; then
-    warn "Staff membership could not be confirmed. From 0.4.18 or earlier, install 0.4.19 first from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Add acct to access tokens in STYRIMP - MSP, sign in again as a Partner.Admin member and retry the update within seven days."
-    exit 42
-  fi
+)" || return 1
+  [ "$proof" = t ]
+}
+
+staff_hold() {
+  warn "Staff membership could not be confirmed. The installed version is still running. In STYRIMP - MSP, add acct under Token configuration > Add optional claim > Access. Sign in again as a Partner.Admin who is a member of the partner directory. Check Settings > App registrations and retry within seven days."
 }

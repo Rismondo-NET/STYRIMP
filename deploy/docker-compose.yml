@@ -56,7 +56,9 @@ services:
     volumes:
       - access_record:/var/lib/styrimp/access-record
       - client_secrets:/var/lib/styrimp/client-secrets
-    environment: *api-environment
+    environment:
+      <<: *api-environment
+      STYRIMP_VERSION: ${STYRIMP_VERSION:-${SKYE_VERSION:-}}
     restart: "no"
     deploy:
       resources:

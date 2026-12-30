@@ -36,7 +36,10 @@ case "$action $*" in
     printf '%s\n' "$text" | "$@" ;;
   "exec -T postgres"*) shift 2; exec "$@" ;;
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
-  "run "*" migrate --migrate --stage-restore") echo "migration details $TEST_SECRET"; [ -z "${DELAY:-}" ] || { /usr/bin/sleep "$DELAY"; echo "late details"; }; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
+  "run "*" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore")
+    [ "$POSTGRES_DB" = styrimp_restore_new ] || exit 1
+    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "ALTER DATABASE styrimp_restore_new SET styrimp.restored_msp = 'fixture'" || exit 1
+    echo "migration details $TEST_SECRET"; [ -z "${DELAY:-}" ] || { /usr/bin/sleep "$DELAY"; echo "late details"; }; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
     ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" ;;
@@ -175,6 +178,51 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory"'), ["first", "installed"])
         self.assertEqual((site.t / "secrets/client-secrets.lock").stat().st_ino, inode)
         self.assertEqual([(site.t / "secrets" / name).stat().st_mode & 0o7777 for name in (".", "new", "sub")], [0o2750, 0o640, 0o2750])
+
+    def test_pre_cutover_database_restores_without_proving_staff_for_the_next_update(self):
+        site = self.site
+        root = site.root
+        env = root / "styrimp.env"
+        env.write_text(env.read_text() + """STYRIMP_VERSION='0.4.20'
+AZURE_AD_CLIENT_ID='00000000-0000-0000-0000-000000000001'
+AZURE_AD_TENANT_ID='00000000-0000-0000-0000-000000000002'
+""")
+        # A legacy database with both April baseline IDs and no staff confirmation.
+        site.sql("styrimp", """TRUNCATE "__EFMigrationsHistory";
+            INSERT INTO "__EFMigrationsHistory" VALUES ('20260414214951_AddBaselineTables'), ('20260416064336_AddBaselineTables');
+            CREATE TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz);""")
+        subprocess.run([BIN / "pg_dump", "-U", "styrimp", "-Fc", "-f", site.dump, "styrimp"], check=True, env=site.environment)
+        site.note_checksums()
+        site.reset()
+        result = site.run(site.dump, "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("acct", result.stderr)
+        self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory" ORDER BY id'),
+                         ["20260414214951_AddBaselineTables", "20260416064336_AddBaselineTables", "installed"])
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), ["fixture"])
+        self.assertEqual(site.sql("styrimp", "SELECT count(*) FROM audit_events"), ["0"])
+        self.assertEqual((site.t / "calls").read_text().count("STYRIMP_STAGED_RESTORE=1"), 1)
+
+        # Exercise the actual backup command and restore it into an existing database, as restore.sh does.
+        subprocess.run(["bash", "-ec", '. "$1"; write_backup_set "$2" 20260101-040000', "test",
+                        root / "current/deploy/lib.sh", root / "backups"], env=site.environment, check=True, capture_output=True)
+        dump = root / "backups/styrimp-db-20260101-040000.dump"
+        # A custom dump retains database properties for --create. Never use it to replay a backup.
+        create_sql = subprocess.check_output([BIN / "pg_restore", "--create", "--file=-", dump], env=site.environment)
+        self.assertIn(b"styrimp.restored_msp", create_sql)
+        site.sql("postgres", "CREATE DATABASE replay")
+        subprocess.run([BIN / "pg_restore", "-U", "styrimp", "-d", "replay", "--no-owner", "--no-privileges",
+                        "--exit-on-error", dump], env=site.environment, check=True)
+        self.assertEqual(site.sql("replay", "SELECT current_setting('styrimp.restored_msp', true) IS NULL"), ["t"])
+
+        release = site.t / "release"
+        shutil.copytree(root / "current/deploy", release / "deploy")
+        (release / "VERSION").write_text("0.4.21")
+        (site.t / "calls").write_text("")
+        result = subprocess.run(["bash", release / "deploy/update.sh"], env=site.environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertIn("Partner.Admin", result.stderr)
+        self.assertNotRegex((site.t / "calls").read_text(), "stop -t|pg_dump|--exit-code-from|build --pull")
 
     def test_private_output_is_redacted_and_shown_only_on_failure(self):
         key = base64.b64encode(bytes(32)).decode()

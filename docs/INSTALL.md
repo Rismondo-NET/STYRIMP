@@ -134,6 +134,7 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 1. Download **styrimp-X.Y.Z.tgz** and its **.sha256** asset from the
    [GitHub releases](https://github.com/Rismondo-NET/STYRIMP/releases). Skip
    GitHub’s automatic source archives. Replace X.Y.Z with the release version.
+   For 0.4.19 and earlier, use `.tar.gz` in place of `.tgz`.
    Verify the digest before extracting. Stop on any mismatch and obtain a fresh
    copy from the trusted release. Keep this directory until installation succeeds.
 
@@ -339,6 +340,8 @@ your private fork, replace `X.Y.Z` with the release version and set `repo` to th
 directory. Download the two installation files from each tag, keeping their original names.
 From 0.4.2 on, the companion tag also provides `styrimp-sources-X.Y.Z-amd64.tar` and its checksum for the matching
 source packages, recipes, image digests and license texts. Installation does not require these two files.
+For 0.4.19 and earlier, replace `.tgz` with `.tar.gz` in the source archive commands below.
+The image bundle keeps its `.tar.gz` name.
 
 ```bash
 version=X.Y.Z
@@ -624,7 +627,15 @@ the private output and its path. Keep it private.
 
 Startup and migration stop if the database contains a migration unknown to this release.
 Install the release that created the backup or a newer release and retry the restore.
-Keep the migration history intact. Older releases may lack this check.
+Keep the migration history intact. An April 2026 installation can have two entries for
+the first migration. Keep both. The earlier entry is accepted only alongside the final one.
+Older releases may lack this check.
+
+**Restoring into 0.4.20 or later** works even if the backup predates the staff check.
+The restored database can restart with the same MSP app and tenant. A restore gives
+no proof of staff membership for an update. If the backup lacks a matching cutover
+record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
+Staff need the `acct` access token claim even on the first sign-in after restore.
 
 Restoring an older backup loses renewal requests and decisions recorded after that backup.
 It can also reopen requests that staff have already scheduled. Microsoft keeps its own
@@ -647,15 +658,10 @@ sudo "$ROOT/current/deploy/access.sh" use-record /path/to/styrimp-access-2026010
 
 Customer sign-in, existing sessions and customer mail pause during the review. Staff can
 still sign in. STYRIMP keeps the stricter restrictions from the database and the access
-record. A missing customer returns suspended. Review the tenant IDs, people, roles and
-modules before opening access. Former guests remain blocked. A recorded guest
-suspension in either copy still prevents continuing that record. Check any
-differences by object ID and home tenant. Approve a new organisation account
-separately where appropriate. Lifting a pause cannot enable guest sign-in.
-
-Restoring an older backup skips the update proof check during staging. Staff must
-still be partner directory members with `acct` in the MSP access token. If sign-in
-fails, restore the claim in Entra and sign in again.
+record. A missing customer returns suspended. Review the tenant IDs, people, roles
+and modules before opening access. Former guests cannot sign in as guests, even
+after a pause is lifted. They need organisation sign-in and an approved role.
+Check any differences in object IDs and home tenants against your records.
 
 Every pause removes **May request changes** from everybody. Give it again after opening access.
 An older version cannot read an access record containing a **May request changes** grant
@@ -666,7 +672,7 @@ downgrading drops closed change request history.
 
 Sign in as a partner administrator and open **Settings → Customer sign-in → Access recovery**.
 If prompted, check the record first. Compare each customer with your current records,
-including former guest links. Resolve differences, then confirm each review. Lift
+including organisation sign-in and role assignments. Resolve differences, then confirm each review. Lift
 one pause at a time or mark every customer reviewed and choose **Lift all pauses**
 when available. Refresh and review again if access changes. If a record write fails,
 check free space and permissions on the server and retry. Customers remain paused
@@ -694,7 +700,7 @@ takes more than six hours, customers are paused as after a restore. Check and op
 
 After restoring a **whole-machine snapshot**, keep the server isolated and run
 `sudo ./access.sh pause` before reconnecting it. A snapshot can roll back the database
-and the live record together. STYRIMP cannot detect this. Check later changes, including customer sign-in decisions, against
+and the live record together. STYRIMP cannot detect this. Check later access changes against
 a newer copy or your own records. A database loss just after a change can also lose
 that decision if the record had not yet been written. The same applies as long as a full disk prevents
 writing, so free the space soon. Customers stay out until then. `restore.sh` always pauses access, a
@@ -812,16 +818,39 @@ of archive retention. Check free space and the host service, then use
 
 ### Before updating to 0.4.20 or later
 
-1. On 0.4.18 or earlier install [0.4.19](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19) first. Older browser updaters offer that release because they recognise only `styrimp-X.Y.Z.tar.gz`. For a manual update use the commands below with `styrimp-0.4.19.tar.gz` and its matching `.sha256` file.
-2. On 0.4.19 add the optional `acct` claim to **Access** tokens in [STYRIMP - MSP](APP-MSP.md). Sign in again at `/msp` as a member of the partner directory with `Partner.Admin`. Check staff confirmation under **Settings > App registrations**. Update within seven days using the same MSP app and tenant. If confirmation expires, sign in again. Check each staff member’s directory and role before proceeding.
-3. [Move customers off guest accounts](GUEST-ISOLATION.md). After the update a former guest cannot sign in until they use their organisation account and receive a role. Already approved people keep their links, roles and permissions.
-4. The 0.4.19 updater accepts both archive names and offers the newest release. Starting with 0.4.20 download `styrimp-X.Y.Z.tgz` and its matching checksum. The image bundle name is unchanged.
+Guest sign-in ends in 0.4.20. Customers who relied on it lose access until they
+sign in through their organisation and receive a role. People already approved
+with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md)
+and set up the Customer Portal app before the maintenance window.
 
-Before copying or stopping services, the manual update script and the 0.4.19 browser updater check for a recent successful administrator confirmation on installations with staff records. Missing, stale, mismatched or unreadable proof stops the update without downtime. The script also reports the number of customers relying on guests, those accounts, staff outside the partner directory and customer app configuration. A failed count is only a warning.
+1. **On 0.4.18 or earlier, install 0.4.19 first.** In **Settings > Platform updates**,
+   check for updates, install 0.4.19 and reload the console. Older helpers select
+   the newest compatible `.tar.gz` release. Later releases use `.tgz`, so 0.4.19
+   remains available even when a newer version is published.
+2. In the **STYRIMP - MSP** app registration, choose **Token configuration >
+   Add optional claim > Access**, select `acct` and choose **Add**. Sign out
+   and sign in again at `/msp/login` as a **Partner.Admin** who is a member of the
+   partner directory. A guest cannot complete this check.
+3. In **Settings > App registrations**, check the confirmation date under
+   **Staff check**. Check for updates again and install the new version within
+   seven days. Changing the MSP app ID or tenant requires a new confirmation.
 
-The new version checks proof again before the first database migration. At this point services have stopped. If the check fails, the updater restores the backup and restarts the previous release. Both portals are unavailable during this recovery. If an older updater reports a migration failure, verify staff confirmation on 0.4.19 before retrying.
+Both update methods check the confirmation before downtime. If it is missing,
+unreadable, expired, dated in the future or for another app or tenant, the installed
+version keeps running. Check the server clock and database access, repeat steps
+2 and 3, then retry. The manual update also reports sign-in counts when available.
 
-This change requires no schema migration. The existing access record format and stored `new_guests` value survive the upgrade. **Rolling back to 0.4.18 reopens guest sign-in** with the saved setting. Check directory assignments before rollback. Follow the normal recovery procedure with the matching backup and release. A restore can apply stricter access restrictions.
+If the console cannot offer 0.4.19, download **styrimp-0.4.19.tar.gz** and
+**styrimp-0.4.19.tar.gz.sha256** from the
+[0.4.19 release](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19).
+In a new directory containing both files, run the following, then continue at step 2.
+
+```bash
+sha256sum -c styrimp-0.4.19.tar.gz.sha256 &&
+  tar -xzf styrimp-0.4.19.tar.gz &&
+  cd styrimp-0.4.19 &&
+  sudo ./deploy/update.sh
+```
 
 ### Configure the release source
 
@@ -916,12 +945,13 @@ upgrade from a release without the work lock, pause users and confirm no device
 operations are active before starting. Keep the extracted directory until success.
 
 ```bash
-sha256sum -c styrimp-X.Y.Z.tgz.sha256
-tar -xzf styrimp-X.Y.Z.tgz && cd styrimp-X.Y.Z
-sudo ./deploy/update.sh
+sha256sum -c styrimp-X.Y.Z.tgz.sha256 &&
+  tar -xzf styrimp-X.Y.Z.tgz &&
+  cd styrimp-X.Y.Z &&
+  sudo ./deploy/update.sh
 ```
 
-If the release file ends in `.tgz`, use that name instead. The steps stay the same.
+For 0.4.19 and earlier, use `.tar.gz` in place of `.tgz`.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -969,6 +999,13 @@ it. It removes the release folders and images of older versions and build cache
 that was not used for 24 hours. Backups and data volumes are never touched.
 
 ### Recover an interrupted update
+
+A failure at **migrate** happens after services stop and the backup finishes.
+The candidate checks staff membership again as a fallback before applying migrations.
+If that check fails, the updater restores the backup and restarts the previous
+version. A rollback to 0.4.19 restores guest sign-in under the previous settings,
+including the stored **New guests** choice. Verify access, repeat the staff check
+and retry. Do not use a downgrade to recover after commit.
 
 The service resumes on boot even with the daily timer disabled. To inspect an
 interruption, use the commands below. The private journal contains the current
