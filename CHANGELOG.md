@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.19 · unreleased
+
+### New
+
+- **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
+
 ## 0.4.18 · 30.12.2026
 
 ### New
