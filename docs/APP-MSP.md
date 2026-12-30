@@ -173,7 +173,7 @@ Keep the working registration and a protected backup of the installation setting
 
 1. Prepare the replacement in the same partner directory as Partner Center. Check the redirect addresses, `acct` access token claim, consent and `Partner.Admin` assignment to a directory member.
 2. Check for a saved MSP secret in **Settings > App registrations**. It takes precedence over the installation secret. If one is saved, choose **Use installation secret** while the original app is still configured. If that check fails, set a valid installation secret for the original app, reload the services as in step 4 and try again. Confirm the original sign-in works before proceeding.
-3. Find the [installation path and environment file](INSTALL.md#start-here). Use `sudoedit` to set `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` and `AZURE_AD_CLIENT_SECRET_EXPIRY` for the new app. Check that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` both name the partner directory where the apps are registered. Correct any mismatch before continuing.
+3. Find the [installation path and environment file](INSTALL.md#start-here). Use `sudoedit` to set `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` and `AZURE_AD_CLIENT_SECRET_EXPIRY` for the new app. Keep the single quotes around each value. Check that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` both name the partner directory where the apps are registered. Correct any mismatch before continuing.
 4. With PostgreSQL running, reload the two services from the **installed** release.
 
    ```bash
