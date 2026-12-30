@@ -17,6 +17,22 @@ public sealed class StaffMembershipTests
     private const string Home = "https://sts.windows.net/" + Partner + "/";
     private const string Foreign = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000003/v2.0";
 
+    [Fact]
+    public async Task Older_restore_script_cannot_start_an_ordinary_migration()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { typeof(Program).Assembly.Location, "--migrate", "--stage-restore" },
+            RedirectStandardError = true
+        };
+        start.Environment.Remove("STYRIMP_STAGED_RESTORE");
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains("Use restore.sh from the installed version", error);
+    }
+
     [Theory]
     [InlineData("", "", StaffMembershipClass.Unknown)]
     [InlineData("0", "", StaffMembershipClass.Member)]
@@ -26,6 +42,8 @@ public sealed class StaffMembershipTests
     [InlineData("0,0", Home, StaffMembershipClass.Unknown)]
     [InlineData("0,1", "", StaffMembershipClass.Guest)]
     [InlineData("00", "", StaffMembershipClass.Unknown)]
+    [InlineData("2", "", StaffMembershipClass.Unknown)]
+    [InlineData("0", "google.com", StaffMembershipClass.Guest)]
     [InlineData("0", "live.com", StaffMembershipClass.Guest)]
     [InlineData("", "mail", StaffMembershipClass.Guest)]
     [InlineData("1", Foreign, StaffMembershipClass.Guest)]
@@ -56,6 +74,33 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
             Attempts++;
             throw new InvalidOperationException();
         }
+    }
+
+    [Fact]
+    public async Task Future_confirmation_neither_counts_nor_prevents_a_new_check()
+    {
+        await using var isolated = new DatabaseFactory();
+        await isolated.InitializeAsync();
+        using var admin = await isolated.AddPartnerAsync();
+        var user = await isolated.UseDatabaseAsync(d => d.Users.Select(u => u.Id).SingleAsync(Token));
+        var future = DateTimeOffset.UtcNow.AddMinutes(5);
+        Assert.False(StaffMembershipProof.Current(future));
+        await isolated.UseDatabaseAsync(async context =>
+        {
+            var audit = new AuditService(context);
+            var config = new ConfigurationManager { ["AzureAd:ClientId"] = portal, ["AzureAd:TenantId"] = Partner };
+            var proof = new StaffMembershipProof(context, audit, config, NullLogger<StaffMembershipProof>.Instance);
+            await audit.WriteAsync(null, null, Action, "application", null, "success", new { clientId = portal, tenantId = Partner }, Token);
+            await context.AuditEvents.Where(e => e.Action == Action && e.UserId == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, future), Token);
+            Assert.Null(await proof.ConfirmedAtAsync(Token));
+            await proof.TryRecordAsync(new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("roles", "Partner.Admin"), new Claim("tid", Partner), new Claim("acct", "0"),
+                new Claim("iat", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString())
+            ])), user, Token);
+            Assert.True(StaffMembershipProof.Current(await proof.ConfirmedAtAsync(Token)));
+            return true;
+        });
     }
 
     [Fact]
@@ -99,11 +144,14 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
         using var old = StaffClient(c => c["iat"] = DateTimeOffset.UtcNow.AddMinutes(-11).ToUnixTimeSeconds());
         using var future = StaffClient(c => c["iat"] = DateTimeOffset.UtcNow.AddMinutes(6).ToUnixTimeSeconds());
         using var device = StaffClient(c => c["roles"] = new[] { "Partner.DeviceOperator" });
-        foreach (var client in new[] { guest, unknown, foreign, old, future, device })
+        foreach (var client in new[] { guest, unknown, foreign })
+        {
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await client.PostAsync(Login, null, Token)).StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await client.GetAsync(Metadata, Token)).StatusCode);
+        }
+        foreach (var client in new[] { old, future, device })
             (await client.PostAsync(Login, null, Token)).EnsureSuccessStatusCode();
 
-        Assert.Equal("Guest", (await Access(guest)).GetProperty("staffMembership").GetString());
-        Assert.Equal("Unknown", (await Access(unknown)).GetProperty("staffMembership").GetString());
         Assert.Equal("Member", (await Access(member)).GetProperty("staffMembership").GetString());
         Assert.Equal(JsonValueKind.Null, (await Access(member)).GetProperty("staffConfirmedAt").ValueKind);
         Assert.Contains("staffCheckRequired", await member.GetStringAsync(Attention, Token));
@@ -117,7 +165,8 @@ public sealed class StaffMembershipProofTests(DatabaseFactory database) : LocalC
         var detail = JsonSerializer.Deserialize<Dictionary<string, string>>(proof.Detail!);
         Assert.Equal(new Dictionary<string, string> { ["clientId"] = Staff, ["tenantId"] = Partner }, detail);
         Assert.True((await Access(member)).GetProperty("staffConfirmationCurrent").GetBoolean());
-        Assert.Equal(proof.CreatedAt, (await Access(guest)).GetProperty("staffConfirmedAt").GetDateTimeOffset());
+        Assert.Equal(proof.CreatedAt, (await Access(member)).GetProperty("staffConfirmedAt").GetDateTimeOffset());
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await guest.GetAsync(Metadata, Token)).StatusCode);
         Assert.DoesNotContain("staffCheckRequired", await member.GetStringAsync(Attention, Token));
         await db.UseDatabaseAsync(async context =>
         {

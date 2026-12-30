@@ -53,7 +53,7 @@ for (const [name, mutate] of [
   ["Microsoft Graph · email", m => m.requiredResourceAccess[0].resourceAppId = scope],
   ["Partner.Admin", m => m.appRoles[0].value = "partner.Admin"],
   ["Partner.Admin", m => m.appRoles[0].isEnabled = false],
-  ["Customer.Admin", m => m.appRoles.at(-1).allowedMemberTypes.push("Application")],
+  ["Partner.DeviceOperator", m => m.appRoles.at(-1).allowedMemberTypes.push("Application")],
   ["Public client flows", m => m.isFallbackPublicClient = true],
   ["Implicit grant", m => m.web.implicitGrantSettings.enableIdTokenIssuance = true],
   ["Implicit grant", m => m.web.implicitGrantSettings.enableAccessTokenIssuance = true],
@@ -61,6 +61,12 @@ for (const [name, mutate] of [
   const m = good()
   mutate(m)
   assert.ok(changes(run(m)).includes(name))
+})
+
+test("the MSP guide and manifest require only the two staff roles", () => {
+  assert.deepEqual(roles, ["Partner.Admin", "Partner.DeviceOperator"])
+  assert.deepEqual(changes(run(good())), [])
+  assert.deepEqual(changes(run({ ...good(), appRoles: [] })), roles)
 })
 
 test("customer claims and token version", () => {

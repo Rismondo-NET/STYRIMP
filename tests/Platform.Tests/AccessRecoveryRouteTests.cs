@@ -52,8 +52,8 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Confirmation_is_bound_to_customer_action_and_revision()
     {
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         Assert.True(await Run("stage"));
         var staged = await Read(admin);
         await Conflict(await Post(admin, staged, "check", staged.Customers[0].Fingerprint), "REVIEW_CHANGED");
@@ -76,7 +76,7 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Foreign_or_newer_record_requires_a_check_before_opening(bool foreign)
     {
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         await host.UseDatabaseAsync(db => foreign
             ? db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Installation, Guid.NewGuid()), Token)
             : db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token));
@@ -94,7 +94,7 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Staff_suspension_invalidates_a_review()
     {
         var admin = await host.AddPartnerAsync();
-        var customer = (await host.AddCustomerAsync()).Customer;
+        var customer = (await host.AddLegacyCustomerAsync()).Customer;
         Assert.True(await Run("pause"));
         var review = await Read(admin);
         (await admin.PostAsync($"/api/admin/customers/{customer.Id}/suspend", null, Token)).EnsureSuccessStatusCode();
@@ -108,7 +108,7 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
         var admin = await host.AddPartnerAsync();
         var clients = new List<HttpClient>();
         foreach (var role in new[] { "Customer.Admin", "Customer.Viewer", "Customer.DeviceOperator", "Customer.BillingReader", "Customer.LicenseManager" })
-            clients.Add((await host.AddCustomerAsync(role)).Client);
+            clients.Add((await host.AddLegacyCustomerAsync(role)).Client);
         clients.Add(await host.AddPartnerAsync("partner.admin"));
         var devices = await host.AddPartnerAsync("Partner.DeviceOperator");
         clients.Add(devices);
@@ -130,8 +130,8 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Explicit_check_then_complete_review_preserves_restrictions_and_records_actor()
     {
         var admin = await host.AddPartnerAsync();
-        var a = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
-        await host.AddCustomerAsync(configure: c => c.Status = "suspended");
+        var a = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.AddLegacyCustomerAsync(configure: c => c.Status = "suspended");
         var actor = await host.UseDatabaseAsync(async db =>
         {
             var id = await db.Users.Where(u => u.CustomerId == null).Select(u => u.Id).SingleAsync(Token);
@@ -170,8 +170,8 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Only_individual_recovery_when_evidence_is_incomplete(string problem)
     {
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         if (problem == "missing") File.Delete(System.IO.Path.Combine(host.AccessDirectory, "current.json"));
         Assert.True(await Run("pause"));
         if (problem == "unmatched") await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(
@@ -194,10 +194,10 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Changed_evidence_invalidates_the_whole_review(string change)
     {
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         Assert.True(await Run("pause"));
         var review = await Read(admin);
-        if (change == "added") await host.AddCustomerAsync();
+        if (change == "added") await host.AddLegacyCustomerAsync();
         if (change == "record") File.Delete(System.IO.Path.Combine(host.AccessDirectory, "current.json"));
         await host.UseDatabaseAsync(async db =>
         {
@@ -215,7 +215,7 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     public async Task Concurrent_confirmations_open_once()
     {
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         Assert.True(await Run("pause"));
         var review = await Read(admin);
         var responses = await Task.WhenAll(Post(admin, review), Post(admin, review));
@@ -228,7 +228,7 @@ public sealed class AccessRecoveryRouteTests : IAsyncLifetime
     {
         if (OperatingSystem.IsWindows()) return;
         var admin = await host.AddPartnerAsync();
-        await host.AddCustomerAsync();
+        await host.AddLegacyCustomerAsync();
         Assert.True(await Run("pause"));
         var review = await Read(admin);
         var mode = File.GetUnixFileMode(host.AccessDirectory);

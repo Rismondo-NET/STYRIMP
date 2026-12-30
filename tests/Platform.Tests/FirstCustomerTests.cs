@@ -18,14 +18,12 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal(count, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(e => e.Action == action && e.Result == "success", Token)));
 
     [Fact]
-    public async Task From_empty_installation_to_access_review_and_guest_rollback()
+    public async Task From_empty_installation_to_access_review_without_a_guest_fallback()
     {
         var connection = await db.UseDatabaseAsync(async d =>
         {
             Assert.False(await d.Users.AnyAsync(Token));
             Assert.False(await d.Customers.AnyAsync(Token));
-            // DatabaseFactory enables guests for older tests. Restore the installation default.
-            await d.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(a => a.NewGuests, false), Token);
             return d.Database.GetConnectionString();
         });
         using var storage = new RotationFixture();
@@ -148,9 +146,7 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
         await Audit("access.opened");
         await Profile("Customer.Viewer");
 
-        // Rollback requires a previous guest, separate from the first customer-native user.
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(Settings + "/new-guests", new { enabled = true, expectedEnabled = false }, Token)).StatusCode);
-        await Audit("new_guests.changed");
+        Assert.Equal(Gone, (await staff.PostAsJsonAsync(Settings + "/new-guests", new { enabled = true, expectedEnabled = false }, Token)).StatusCode);
         var guestKey = Guid.NewGuid().ToString();
         using var guest = Client(app, Jwt(Partner, c =>
         {
@@ -160,9 +156,13 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
             c["roles"] = new[] { "Customer.Viewer" };
             c["email"] = "guest@contoso.test";
         }));
-        var guestId = (await (await guest.PostAsync(Login, null, Token)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token))
-            .GetProperty("userId").GetGuid();
-        await Audit("user.provisioned", 2);
+        Assert.Equal(Forbidden, (await guest.PostAsync(Login, null, Token)).StatusCode);
+        var guestId = Guid.NewGuid();
+        await db.UseDatabaseAsync(d =>
+        {
+            d.Users.Add(new() { Id = guestId, CustomerId = customer.Id, HomeTenantId = tenant, EntraOid = guestKey });
+            return d.SaveChangesAsync(Token);
+        });
         using var linked = Client(app, Jwt(tenant, c =>
         {
             c["oid"] = Guid.NewGuid().ToString();
@@ -177,10 +177,8 @@ public sealed class FirstCustomerTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal("native@contoso.test", await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == guestId).Select(u => u.ContactEmail).SingleAsync(Token)));
         Assert.Equal(Forbidden, (await guest.PostAsync(Login, null, Token)).StatusCode);
         Assert.Equal(guestId, (await linked.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid());
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{path}/{identity.Id}/return-to-guest", new { expectedState = "Approved" }, Token)).StatusCode);
-        await Audit("customer_identity.returned");
-        Assert.Equal(Forbidden, (await linked.GetAsync(Me, Token)).StatusCode);
-        (await guest.PostAsync(Login, null, Token)).EnsureSuccessStatusCode();
-        Assert.Equal(guestId, (await guest.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid());
+        Assert.Equal(Gone, (await staff.PostAsJsonAsync($"{path}/{identity.Id}/return-to-guest", new { expectedState = "Approved" }, Token)).StatusCode);
+        Assert.Equal(OK, (await linked.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Forbidden, (await guest.GetAsync(Me, Token)).StatusCode);
     }
 }

@@ -254,13 +254,18 @@ export function recoveryAttention(links: { recovery: string }, paused: boolean |
 
 export type AttentionSnapshot = { items: AttentionItem[]; readAt?: string; stored?: boolean; missingInventory?: boolean }
 
-export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean }, scope: NavigationInput, readAt?: string): AttentionItem[] {
+export function accessAttention(customer: { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean; formerGuestsOnly?: boolean }, scope: NavigationInput, readAt?: string): AttentionItem[] {
   if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin")) return []
   const issues: AttentionItem[] = customer.signInUnavailable ? [{
     id: customer.id + ":customer-app", state: "error", customer: customer.name,
     text: "Customer sign-in is on but STYRIMP - Customer Portal is missing or unreadable.",
     action: "Check app registration", href: buildLinks(scope).customerSignIn,
   }] : []
+  if (customer.formerGuestsOnly) issues.push({
+    id: customer.id + ":former-guests", state: "attention", customer: customer.name,
+    text: "Guest sign-in has ended. This customer needs organisation sign-in and an approved account.",
+    action: "Review former guest accounts", href: buildLinks({ ...scope, customerId: customer.id }).guests,
+  })
   if (!customer.oldestPendingAt) return issues
   const time = Date.parse(customer.oldestPendingAt)
   const minutes = Math.max(0, Math.floor(((readAt ? Date.parse(readAt) : Date.now()) - time) / 60000))
@@ -270,7 +275,7 @@ export function accessAttention(customer: { id: string; name: string; oldestPend
     href: buildLinks({ ...scope, customerId: customer.id }).accessRequests }]
 }
 
-export function storedAttention(data: { readAt: string; staffCheckRequired?: boolean; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
+export function storedAttention(data: { readAt: string; staffCheckRequired?: boolean; accessPaused?: boolean | null; updateVersion?: string | null; customers: (Facts & { id: string; name: string; oldestPendingAt?: string | null; signInUnavailable?: boolean; formerGuestsOnly?: boolean })[] }, scope: NavigationInput): AttentionSnapshot {
   if (!Number.isFinite(Date.parse(data.readAt)) || !Array.isArray(data.customers) ||
       (scope.customerId && (data.customers.length !== 1 || data.customers[0].id !== scope.customerId)) ||
       (scope.variant === "customer" && !scope.customerId)) throw new Error("Invalid alert scope.")
@@ -286,7 +291,7 @@ export function storedAttention(data: { readAt: string; staffCheckRequired?: boo
     return [...items, ...accessAttention(customer, scope, data.readAt)]
   })
   if (data.staffCheckRequired && scope.variant === "admin" && scope.roles.includes("Partner.Admin"))
-    items.push({ id: "staff-check", state: "attention", transient: true, text: "Confirm staff membership before the next update.", href: buildLinks(scope).clientSecrets, action: "Open app registrations" })
+    items.push({ id: "staff-check", state: "attention", transient: true, text: "Sign in again to confirm staff membership.", href: buildLinks(scope).clientSecrets, action: "Open app registrations" })
   if (data.accessPaused !== undefined && data.accessPaused !== false && scope.variant === "admin" && scope.roles.includes("Partner.Admin")) items.unshift(recoveryAttention(buildLinks(scope), data.accessPaused))
   if (data.updateVersion && scope.variant === "admin") items.push(updateAttention(data.updateVersion, buildLinks(scope)))
   return { items, readAt: data.readAt, stored: true, missingInventory }

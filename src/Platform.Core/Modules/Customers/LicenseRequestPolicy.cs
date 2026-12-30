@@ -73,10 +73,12 @@ public static class LicenseRequestPolicy
 
     public static readonly TimeSpan ReopenWindow = TimeSpan.FromDays(30);
 
-    public static string? ReopenBlock(LicenseCommerceAction request, DateTimeOffset now, bool azureSubscription, bool confirmed)
+    public static string? ReopenBlock(LicenseCommerceAction request, DateTimeOffset now, bool azureSubscription, bool confirmed, long? expectedTotal = null)
     {
         if (request.Status != "executed" || !IsLicense(request, azureSubscription))
             return "Only completed license requests can be reopened. Check the current status in Orders.";
+        if (request.RequestedSeatDelta != null && expectedTotal == null)
+            return "The target total was not recorded. Check the seat count in Partner Center before requesting another change.";
         if (request.ExecutedAt is not { } completed || completed > now || now - completed > ReopenWindow)
             return "You can reopen a request only within 30 days of completion. Check the completion date in Orders.";
         if (confirmed)

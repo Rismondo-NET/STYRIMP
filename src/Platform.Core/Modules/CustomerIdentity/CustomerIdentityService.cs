@@ -126,12 +126,18 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
             return false;
 
         // Only a change that opens access has conditions. Suspend, revoke and reject work even when the linked data no longer fits.
-        var grants = change is IdentityChange.Approve or IdentityChange.ChangeRole or IdentityChange.Reactivate or IdentityChange.ReturnToGuest;
+        var grants = change is IdentityChange.Approve or IdentityChange.ChangeRole or IdentityChange.Reactivate;
         if (grants && (customer.AccessHold || customer.Status != "active" || !SameTenant(customer.TenantId, identity.TenantId) || await hold.IsHeldAsync(token)))
             return false;
         var assignsRole = change is IdentityChange.Approve or IdentityChange.ChangeRole;
         if (mayRequestChanges.HasValue && (!assignsRole || expectedRevision == null)) return false;
         if (assignsRole ? !IdentityStates.IsAssignable(role) : role != null) return false;
+        // A pre-upgrade return left the former record attached. Continuing it now requires an explicit choice.
+        if (change == IdentityChange.Approve && identity.GuestKey != null && !identity.GuestBlocked && guestId == null)
+        {
+            identity.UserId = null;
+            identity.GuestKey = identity.GuestHomeTenant = null;
+        }
         if (guestId != null && (change != IdentityChange.Approve || identity.UserId != null && identity.UserId != guestId))
             return false;
         if (next == IdentityState.Pending && await FullAsync(customerId, token)) return false;
@@ -142,13 +148,14 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         User? user = null;
         if (grants && (identity.UserId ?? guestId) is { } userId)
         {
+            // Staff sign-in takes this same lock before removing a former customer link.
+            await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE id = {userId} FOR NO KEY UPDATE", token);
             await RefreshAsync(db.Users.Local.SingleOrDefault(u => u.Id == userId), token);
             user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId && u.CustomerId == customerId, token);
             if (user == null || !SameTenant(user.HomeTenantId, identity.TenantId)) return false;
         }
 
         if (change == IdentityChange.Approve && !await ApproveAsync(identity, user, now, token)) return false;
-        if (change == IdentityChange.ReturnToGuest && (!identity.GuestBlocked || user == null)) return false;
 
         identity.Status = next;
         identity.Role = next is IdentityState.Approved or IdentityState.Suspended ? role ?? previousRole : null;
@@ -156,18 +163,8 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
             (mayRequestChanges ?? (change != IdentityChange.Approve && previousGrant));
         identity.DecidedAt = identity.UpdatedAt = now;
         identity.DecidedBy = actorId;
-        if (change == IdentityChange.ReturnToGuest)
-        {
-            identity.GuestBlocked = false;
-            // The trigger must see the explicit unblock before the original key is written back.
-            await db.SaveChangesAsync(token);
-            user!.EntraOid = identity.GuestKey!;
-            user.HomeTenantId = identity.GuestHomeTenant!;
-            user.UpdatedAt = now;
-        }
 
-        await audit.WriteAsync(customerId, actorId,
-            change == IdentityChange.ReturnToGuest ? "customer_identity.returned" : "customer_identity.changed",
+        await audit.WriteAsync(customerId, actorId, "customer_identity.changed",
             "customer_identity", identity.Id, "success", new
             {
                 change = change.ToString(), before = expected.ToString(), after = next.ToString(),

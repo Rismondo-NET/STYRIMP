@@ -58,7 +58,7 @@ public sealed class CustomerIdentityMigrationTests : IAsyncLifetime
     [Fact]
     public async Task Dump_and_restore_preserve_the_block_and_trigger()
     {
-        var customer = (await host.AddCustomerAsync()).Customer;
+        var customer = (await host.AddLegacyCustomerAsync()).Customer;
         await host.UseDatabaseAsync(async db =>
         {
             var user = await db.Users.SingleAsync(u => u.CustomerId == customer.Id, Token);

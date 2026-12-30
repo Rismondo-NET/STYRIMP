@@ -15,6 +15,7 @@ type DebugClaims = {
 
 declare module "next-auth" {
   interface Session {
+    staffSynced?: boolean
     kind?: "partner" | "customer"
     accessToken?: string
     error?: unknown

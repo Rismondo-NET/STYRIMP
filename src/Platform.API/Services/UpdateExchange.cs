@@ -45,9 +45,7 @@ internal sealed record UpdateStatus(string State, string? InstalledVersion, Upda
         "archive" => "The package contents failed validation. Ask the publisher to check the release.",
         "changed" => "The selected release has changed. Check for updates again.",
         "version" => "The installed version could not be compared. Ask the host administrator to check the release.",
-        "staff_membership" => "The staff check did not pass. Nothing was changed. Open Settings > App registrations and look at Staff check. " +
-            "If the date is missing or older than seven days, add acct to access tokens in STYRIMP - MSP, sign out and sign in again as a Partner.Admin who is a directory member. " +
-            "If the date is recent, ask the host administrator to run the update over SSH. It names the cause: a changed app that is not loaded yet, different directories for STYRIMP - MSP and Partner Center, or an unreadable database.",
+        "staff_membership" => StaffCutover.Hold,
         "interrupted" => "The request was interrupted. Check the update status before trying again.",
         "build" => "The new images could not be built. Check disk space and network access on the host.",
         "drain" => "Device work or background jobs may still be running. Wait for them to finish and try again.",

@@ -79,10 +79,10 @@ public sealed partial class LicenseCommerceService
         var item = rows.SingleOrDefault(s => s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId);
         if (!TryGetExpectedTotal(action, metadata, out var expected))
             throw new RequestConflictException(action.Status, "The original request details do not agree. Check the subscription history in Partner Center.");
-        // A completion can trigger a sync before the hourly job records its verdict.
-        // Check all spellings returned by that sync, including a confirmed deletion.
+        // Completion skips its follow-up read when inventory is recent. A match
+        // in that last complete sync still makes repeating the change unsafe.
         if (action.RenewalDate == null && action.ExecutedAt is { } completed &&
-            customer.LicensesLastSyncSuccessAt is { } sync && sync > completed)
+            customer.LicensesLastSyncSuccessAt is { } sync)
         {
             if (rows.Any(s => s.LastSeenAt == sync &&
                 ImmediateOutcome(action.ActionType, expected, s, completed, sync).State == "confirmed"))

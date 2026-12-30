@@ -148,8 +148,7 @@ public sealed class QuotationTests(DatabaseFactory host) : IClassFixture<Databas
     {
         var s = await Setup();
         var other = await host.AddCustomerAsync(role, c => c.AllowedModules = ["licenses", "prices"]);
-        var oid = s.Owner.Client.DefaultRequestHeaders.Authorization!.Parameter!.Split(';')[0];
-        var client = host.CreateClient(oid, s.Owner.Customer.TenantId, role);
+        using var client = await host.AddPortalUserAsync(s.Owner.Customer, role);
         var draft = await s.Create();
         var pdf = $"/{draft.GetProperty("id")}/pdf";
         Assert.Empty((await s.List()).GetProperty("items").EnumerateArray());
@@ -222,11 +221,10 @@ public sealed class QuotationTests(DatabaseFactory host) : IClassFixture<Databas
         var draft = await s.Change(sent, "revise");
         var activity = $"/api/v1/admin/activity?customerId={s.Id}&area=billing";
         Assert.Equal(3, (await Ok(s.Admin.GetAsync(activity, Token))).GetProperty("items").GetArrayLength());
-        foreach (var role in new[] { "Partner.DeviceOperator", "partner.admin" })
-        {
-            var client = await host.AddPartnerAsync(role);
-            Assert.Empty((await Ok(client.GetAsync(activity, Token))).GetProperty("items").EnumerateArray());
-        }
+        using var device = await host.AddPartnerAsync("Partner.DeviceOperator");
+        Assert.Empty((await Ok(device.GetAsync(activity, Token))).GetProperty("items").EnumerateArray());
+        using var unknown = await host.AddPartnerAsync("partner.admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await unknown.GetAsync(activity, Token)).StatusCode);
         Assert.Single((await Ok(s.Owner.Client.GetAsync(s.Activity, Token))).GetProperty("items").EnumerateArray());
         await Ok(s.Click(sent, "delete", confirm: true));
         Assert.Empty((await Ok(s.Owner.Client.GetAsync(s.Activity, Token))).GetProperty("items").EnumerateArray());

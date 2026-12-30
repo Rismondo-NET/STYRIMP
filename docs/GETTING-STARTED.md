@@ -10,7 +10,7 @@ flowchart LR
   B --> C[Install<br>Guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
-  E --> F[Optional STYRIMP - Customer Portal<br>turn on sign-in, then send consent link]
+  E --> F[STYRIMP - Customer Portal for customer access<br>turn on sign-in, then send consent link]
   F --> G[Review each request<br>assign a role in STYRIMP]
 ```
 
@@ -35,10 +35,10 @@ apt-get update && apt-get install -y sudo python3 openssl tzdata curl ca-certifi
 Download the archive and checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Replace X.Y.Z with the version. Stop if the checksum command does not say `OK`.
 
 ```bash
-curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz
-curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz.sha256
-sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
-  tar -xzf styrimp-X.Y.Z.tar.gz &&
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tgz
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tgz.sha256
+sha256sum --check styrimp-X.Y.Z.tgz.sha256 &&
+  tar -xzf styrimp-X.Y.Z.tgz &&
   cd styrimp-X.Y.Z &&
   sudo ./deploy/install.sh --prepare
 ```
@@ -82,7 +82,7 @@ If setup stops, run the same command again. During the questions, setup saves yo
 
 ## 4. Sign in
 
-Open the console address printed by setup at `/msp/login` and choose **Sign in with Microsoft**. If the customer sign-in page offers **Partner staff**, that button takes you to the same staff page.
+Open the console address printed by setup at `/msp/login` and choose **Sign in with Microsoft**. If the customer sign-in page offers **Partner staff**, that link takes you to the same staff page.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/sign-in-dark.png">
@@ -222,7 +222,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ## 8. Let customer staff in
 
-### Recommended customer sign-in
+### Organisation sign-in
 
 1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
 2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. They then see **Pending approval** with their account and organisation, which they can pass to you. STYRIMP emails you about a request only when **Settings > Notifications** has a mail server and a recipient. It never emails the person about your decision, so tell them to choose **Check again** or sign in again after you approve them. A person of a customer whose sign-in is off, or of an unknown organisation, sees **Access refused** and creates no request.
@@ -232,41 +232,9 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 The switch, the pending total, request lists and activity dates include only accounts of this customer's own tenant. In **People**, a provisioned account with a conflicting tenant appears as **Unknown**. Check the tenant and account link before changing access.
 
-**People** lists provisioned accounts separately, even when they share an email address. **MSP guest** uses your directory and **Customer account** uses the customer’s own organisation. **Suspended in STYRIMP** means the portal blocks that guest locally. The customer drawer lists only sources with approved customer accounts or unsuspended guests. **Unknown** means STYRIMP cannot establish the source. Check pending requests under **Manage access**. The account menu shows how the current session signed in when known.
+**People** lists accounts separately even when they share an email address. Former guest accounts show **No access**. Use **Settings > Customer sign-in > Former guest accounts** to [move each person](GUEST-ISOLATION.md). They cannot sign in until they use their organisation account and a partner administrator approves their role. Already approved organisation accounts keep their existing access.
 
 If Overview reports a missing or unreadable app, check **Settings > Customer sign-in**. You can still turn off sign-in for a customer while you resolve the problem.
-
-### Older guest option
-
-For existing guest access, customer staff sign in to the staff app as guests of your partner directory. [Restrict guest access to STYRIMP](GUEST-ISOLATION.md) governs this. Follow it in its order, and do not invite anyone before the first step is done:
-
-1. Do the directory checks and create the three policies and the guest group ([Check the whole directory](GUEST-ISOLATION.md#check-the-whole-directory), [Create three policies](GUEST-ISOLATION.md#create-three-policies)).
-2. For each guest, work through [Prepare the guest before sending the invitation](GUEST-ISOLATION.md#prepare-the-guest-before-sending-the-invitation). It covers MFA, the invitation without a message, the group and the direct assignment of one customer role (`Customer.Viewer`, `Customer.DeviceOperator`, `Customer.LicenseManager`, `Customer.BillingReader` or `Customer.Admin`), and the direct link.
-3. Run [Test, then enforce](GUEST-ISOLATION.md#test-then-enforce) before you repeat this for further customers.
-
-**Settings > Customer sign-in > New guests** must be on before a new guest signs in for the first time. It is off in a new installation. While it is off, a customer role in Entra alone gives no new guest access. Turn it off again once your guests have signed in. They keep their access.
-
-To stop one guest, open the customer and choose **Guests** under **Customer sign-in**.
-Check the guest’s object ID, choose **Suspend guest** and confirm. Their next request is refused, even in
-an open session. Open requests stay in place and request emails stop. Device operations the guest already started continue. Nothing changes in Entra, for the
-customer or for other people. **Reinstate guest** lifts only this suspension once the customer is active
-and no longer paused. The Entra role and enabled modules still apply.
-
-To link a suspended guest to a customer sign-in request, reinstate the guest first. Approving a new
-person without a link leaves the guest suspended. Returning a linked person to guest sign-in preserves
-any guest suspension recovered from a backup.
-
-A first sign-in can create the customer, so use a test customer with no real data for the first guest. At the first sign-in STYRIMP takes the customer's tenant from the guest's home organisation, not from the e-mail domain. Then:
-
-| Situation | What happens |
-| --- | --- |
-| **New guests** is off and STYRIMP does not know the guest | The guest sees "Your account is not set up in this portal. Ask your partner for access." Nothing is created |
-| The tenant is not in STYRIMP and Partner Center confirms it | STYRIMP creates the customer with **Devices** only and records it in the activity log. Adding the customer first is optional. Do step 4 of section 7 for it |
-| Partner Center says it is not your customer | The guest sees "Your organisation is not registered. Please contact your partner." Nothing is created |
-| Partner Center could not be reached | The guest sees "Sign-in not finished". Nothing is created. Try again later |
-| The customer is suspended | Every request is rejected |
-
-The guest sees only their own tenant, only the services you switched on, and only the areas of their role ([roles](API.md#request-context-and-role-model)). The partner console and other customers are blocked. Test with one guest holding `Customer.LicenseManager`: **Licenses** should show your products with prices. Not confirmed on a live tenant: that a guest's token carries the claims STYRIMP reads (tenant, object ID, e-mail).
 
 ## 9. Handle a request
 
@@ -378,7 +346,7 @@ and reads the scheduled action for changes at renewal.
 
 A partner administrator can enable **Change requests** for one customer and explicitly grant
 **May request changes** to a person with an approved customer sign-in and a customer role.
-Both switches start off. Guest sign-in cannot use this permission. If customer access is
+Both switches start off. If customer access is
 paused, for example after a restore, everybody loses the permission. Give it again after opening access. Anyone with access can read
 all requests for that customer. Requests are under **Change requests** in the customer portal and the partner console.
 

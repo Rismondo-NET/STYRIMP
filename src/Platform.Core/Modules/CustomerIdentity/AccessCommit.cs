@@ -7,7 +7,7 @@ using Platform.Core.Infrastructure;
 
 namespace Platform.Core.Modules.CustomerIdentity;
 
-// One interceptor per context. Count once, even if a command saves several times (returning a guest).
+// One interceptor per context. Count once, even if a command saves several times.
 internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInterceptor
 {
     internal const long LockId = 8241775201;

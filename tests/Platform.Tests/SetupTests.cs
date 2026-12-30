@@ -12,7 +12,6 @@ using Platform.API.Routes;
 using Platform.Core.Services;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
-using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.Tests;
 
@@ -72,7 +71,7 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
         async Task<JsonElement> Access() => (await client.GetFromJsonAsync<JsonElement>(
             "/api/v1/admin/client-secrets?access=true", Token)).GetProperty("access");
         var access = await Access();
-        Assert.Equal("Unknown", access.GetProperty("staffMembership").GetString());
+        Assert.Equal("Member", access.GetProperty("staffMembership").GetString());
         Assert.False(access.GetProperty("staffConfirmationCurrent").GetBoolean());
         Assert.All(access.EnumerateObject().Where(f => f.Name is not ("staffMembership" or "staffConfirmationCurrent")), field => Assert.Equal(JsonValueKind.Null, field.Value.ValueKind));
         var first = await Read();
@@ -105,9 +104,8 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
             (await db.Set<AzureCostSync>().SingleAsync(Token)).LastSuccessAt = now.AddHours(-1);
             c.PortalSignInEnabled = true;
             db.PriceListUploads.Add(new PriceListUpload { Active = true, Status = "completed", RowCount = 1, Market = "AT", FileName = "prices.csv", Sha256 = new string('a', 64) });
-            var user = await db.Users.SingleAsync(u => u.CustomerId == id, Token);
-            db.CustomerIdentities.Add(new CustomerIdentity { CustomerId = id, TenantId = Guid.Parse(c.TenantId), ObjectId = Guid.NewGuid(),
-                LastSignInAt = now.AddHours(-3), UserId = user.Id, Status = IdentityState.Approved, Role = "Customer.Viewer", CreatedAt = now, UpdatedAt = now, RequestedAt = now });
+            var identity = await db.CustomerIdentities.SingleAsync(i => i.CustomerId == id, Token);
+            identity.LastSignInAt = now.AddHours(-3);
             return await db.SaveChangesAsync(Token);
         });
         var history = await Access();

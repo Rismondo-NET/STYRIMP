@@ -28,7 +28,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
 
     private async Task<Scenario> Setup()
     {
-        var customer = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         return await host.UseDatabaseAsync(async db =>
         {
             var guest = await db.Users.SingleAsync(u => u.CustomerId == customer.Id, Token);
@@ -68,11 +68,27 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.NotEqual(s.Guest.Id, (await Get(id)).UserId);
         }
         Assert.Equal(CustomerRoles.Viewer, IdentityStates.RoleOf((await host.UseDatabaseAsync(db => Service(db).ReadAsync(s.Person, Token)))!));
-        if (alreadyLinked) Assert.True(await Change(s, id, Approved, ReturnToGuest));
         using var client = host.CreateClient(s.Guest.EntraOid, s.Guest.HomeTenantId, CustomerRoles.Viewer);
         var response = await client.PostAsync("/api/auth/sync-login", null, Token);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains("Your access has been suspended", await response.Content.ReadAsStringAsync(Token));
+        Assert.Contains("Customers must sign in", await response.Content.ReadAsStringAsync(Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_returned_before_upgrade_requires_an_explicit_choice(bool keep)
+    {
+        var s = await Setup();
+        var id = (await Request(s.Person))!.Id;
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.Id == id).ExecuteUpdateAsync(set => set
+            .SetProperty(i => i.UserId, s.Guest.Id).SetProperty(i => i.GuestKey, s.Guest.EntraOid)
+            .SetProperty(i => i.GuestHomeTenant, s.Guest.HomeTenantId), Token));
+        Assert.True(await Change(s, id, Pending, Approve, keep ? s.Guest.Id : null));
+        var approved = await Get(id);
+        Assert.Equal(keep, approved.UserId == s.Guest.Id);
+        Assert.Equal(keep, approved.GuestBlocked);
+        Assert.Equal(keep ? s.Guest.EntraOid : null, approved.GuestKey);
     }
 
     private async Task<HttpStatusCode> GuestLogin(User guest)
@@ -80,7 +96,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         using var client = host.CreateClient(guest.EntraOid, guest.HomeTenantId, CustomerRoles.Viewer);
         using var response = await client.PostAsync("/api/auth/sync-login", null, Token);
         if (response.StatusCode == HttpStatusCode.Forbidden)
-            Assert.Contains("Guest sign-in is disabled", await response.Content.ReadAsStringAsync(Token));
+            Assert.Contains("Customers must sign in", await response.Content.ReadAsStringAsync(Token));
         return response.StatusCode;
     }
 
@@ -93,7 +109,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         Assert.False(await Change(s, id, Pending, Approve, role: "Partner.Admin"));
         var state = Pending;
         foreach (var change in new[] { Reject, AllowRequest, Approve, ChangeRole, Suspend, Reactivate,
-                     Revoke, AllowRequest, Reject, AllowRequest, Approve, Suspend, Revoke, AllowRequest, Approve, ReturnToGuest })
+                     Revoke, AllowRequest, Reject, AllowRequest, Approve, Suspend, Revoke, AllowRequest, Approve })
         {
             foreach (var invalid in Enum.GetValues<IdentityChange>().Where(c => IdentityStates.After(state, c) == null))
                 Assert.False(await Change(s, id, state, invalid));
@@ -101,7 +117,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.Equal(id, (await Request(s.Person))!.Id);
             var before = await Get(id);
             Assert.Equal(state, before.Status);
-            if (change is Approve or ChangeRole or Reactivate or ReturnToGuest)
+            if (change is Approve or ChangeRole or Reactivate)
                 Assert.False(await Change(s, id, state, change, held: true));
             Assert.True(await Change(s, id, state, change, change == Approve ? s.Guest.Id : null,
                 held: change is Suspend or Reject or Revoke, role: change == ChangeRole ? CustomerRoles.Admin : null));
@@ -111,16 +127,10 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.Equal(s.Actor, saved.DecidedBy);
             Assert.Equal(before.LastSignInAt, saved.LastSignInAt);
             if (before.UserId != null || change == Approve) Assert.Equal(s.Guest.Id, saved.UserId);
-            Assert.Equal(saved.GuestBlocked ? HttpStatusCode.Forbidden : HttpStatusCode.OK, await GuestLogin(s.Guest));
+            Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
         }
-        var returned = await Get(id);
-        Assert.False(returned.GuestBlocked);
-        Assert.Equal(s.Guest.EntraOid, returned.GuestKey);
-        Assert.True(await Change(s, id, Revoked, AllowRequest));
-        Assert.True(await Change(s, id, Pending, Approve));
-        Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
-        Assert.True(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e =>
-            e.TargetId == id && e.Action == "customer_identity.returned" && e.UserId == s.Actor, Token)));
+        Assert.True((await Get(id)).GuestBlocked);
+        Assert.Equal(s.Guest.EntraOid, (await Get(id)).GuestKey);
     }
 
     [Fact]
@@ -157,16 +167,15 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         Assert.True(await Change(s, first, Pending, Approve, s.Guest.Id));
         Assert.False(await Change(s, second, Pending, Approve, s.Guest.Id));
         Assert.True(await Change(s, second, Pending, Approve));
-        Assert.False(await Change(s, second, Approved, ReturnToGuest));
         Assert.True(await Change(s, second, Approved, Revoke));
         Assert.True(await Change(s, second, Revoked, AllowRequest));
         Assert.False(await Change(s, second, Pending, Approve, s.Guest.Id));
 
         // The guest became partner staff. Their next sign-in takes the row out of the customer.
-        var home = Guid.NewGuid().ToString();
+        var home = other.Guest.HomeTenantId;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection([new("PartnerCenter:TenantId", home)]).Build();
-        await host.UseDatabaseAsync(db => new IdentityAccessService(db, null!, new AuditService(db), configuration, NullLogger<IdentityAccessService>.Instance)
-            .GetCurrentUserAsync(new() { EntraOid = other.Guest.EntraOid, TenantId = other.Guest.HomeTenantId, LoginTenantId = home, TokenRoles = ["Partner.DeviceOperator"] }, Token));
+        await host.UseDatabaseAsync(db => new IdentityAccessService(db, new AuditService(db), configuration, NullLogger<IdentityAccessService>.Instance)
+            .GetCurrentUserAsync(new() { EntraOid = other.Guest.EntraOid, TenantId = other.Guest.HomeTenantId, LoginTenantId = home, AccountClaims = ["0"], TokenRoles = ["Partner.DeviceOperator"], FreshStaffSignIn = true }, Token));
         Assert.False(await Change(other, (await Request(other.Person))!.Id, Pending, Approve, other.Guest.Id));
     }
 
@@ -188,7 +197,6 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             await db.Customers.Where(c => c.Id == s.Customer.Id).ExecuteUpdateAsync(b =>
                 b.SetProperty(c => c.PortalSignInEnabled, false).SetProperty(c => c.Status, "suspended"), Token);
             Assert.Null(IdentityStates.RoleOf((await service.ReadAsync(s.Person, Token))!));
-            Assert.False(await Change(s, id, Approved, ReturnToGuest));
             Assert.True(await Change(s, id, Approved, Suspend));
             Assert.False(await service.ChangeAsync(s.Customer.Id, id, s.Actor, Approved, Revoke, token: Token));
             Assert.False(await Change(s, id, Suspended, Reactivate));
@@ -217,16 +225,14 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
     }
 
     [Fact]
-    public async Task Failed_audit_rolls_back_the_unblock_and_both_user_keys()
+    public async Task Failed_audit_rolls_back_the_link_and_both_user_keys()
     {
         var s = await Setup();
         var id = (await Request(s.Person))!.Id;
-        Assert.True(await Change(s, id, Pending, Approve, s.Guest.Id));
         await host.RejectAuditEventsAsync(s.Customer.Id);
-        await Assert.ThrowsAsync<DbUpdateException>(() => Change(s, id, Approved, ReturnToGuest));
-        Assert.True((await Get(id)).GuestBlocked);
-        Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
-        Assert.Equal(s.Person.ObjectId.ToString(), await host.UseDatabaseAsync(db =>
+        await Assert.ThrowsAsync<DbUpdateException>(() => Change(s, id, Pending, Approve, s.Guest.Id));
+        Assert.False((await Get(id)).GuestBlocked);
+        Assert.Equal(s.Guest.EntraOid, await host.UseDatabaseAsync(db =>
             db.Users.Where(u => u.Id == s.Guest.Id).Select(u => u.EntraOid).SingleAsync(Token)));
     }
 
@@ -273,7 +279,6 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         var s = await Setup();
         var id = (await Request(s.Person))!.Id;
         Task<int>? oldInsert = null, staffInsert = null;
-        Task<HttpStatusCode>? login = null;
         await host.UseDatabaseAsync(async db =>
         {
             var audit = new DuringAudit(db, async () =>
@@ -281,13 +286,13 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
                 oldInsert = host.UseDatabaseAsync(other => InsertGuest(other, s.Guest));
                 staffInsert = host.UseDatabaseAsync(other => InsertGuest(other, new User
                     { EntraOid = s.Guest.EntraOid, HomeTenantId = s.Guest.HomeTenantId, CustomerId = null }));
-                login = GuestLogin(s.Guest);
-                // Both earlier INSERTs and today's lookup must be waiting on this transaction.
+                // Both historical INSERTs wait. The retired login is refused before a database lookup.
+                Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(60));
                 while (await db.Database.SqlQueryRaw<int>("""
                     SELECT count(DISTINCT pid)::int AS "Value" FROM pg_locks WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
-                    """).SingleAsync(timeout.Token) < 3)
+                    """).SingleAsync(timeout.Token) < 2)
                     await Task.Delay(20, timeout.Token);
             });
             var service = new CustomerIdentityService(db, audit, new Hold(false));
@@ -296,7 +301,6 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         });
         foreach (var insert in new[] { oldInsert!, staffInsert! })
             Assert.Equal("ck_users_guest_key", (await Assert.ThrowsAsync<PostgresException>(() => insert)).ConstraintName);
-        Assert.Equal(HttpStatusCode.Forbidden, await login!);
         Assert.Equal(1, await host.UseDatabaseAsync(db => db.Users.CountAsync(u => u.CustomerId == s.Customer.Id, Token)));
 
         var update = await Assert.ThrowsAsync<PostgresException>(() => host.UseDatabaseAsync(db =>
@@ -327,7 +331,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         s.Guest.EntraOid = key;
         s.Guest.HomeTenantId = Guid.NewGuid().ToString();
         Assert.Equal(1, await host.UseDatabaseAsync(db => InsertGuest(db, s.Guest)));
-        await host.AddCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.TenantId = s.Customer.TenantId; });
+        await host.AddLegacyCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.TenantId = s.Customer.TenantId; });
         Assert.Null(await Request(s.Person));
         Assert.Null(IdentityStates.RoleOf((await host.UseDatabaseAsync(db => Service(db).ReadAsync(s.Person, Token)))!));
     }

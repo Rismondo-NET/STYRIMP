@@ -3,6 +3,19 @@ import { ADMIN_PREFIX, buildLinks, type NavigationInput } from "./navigation.ts"
 type Side = NavigationInput["variant"]
 export const staffLogin = ADMIN_PREFIX + "/login"
 
+// Auth.js passes the address of a refused sign-in through its redirect callback. Only these exact ones survive.
+const staffRefusals = new Set(["StaffMembership", "StaffGuest", "StaffAccess"].map(code => `${staffLogin}?error=${code}`))
+
+export function isStaffRefusal(location: string | null) {
+  if (!location) return false
+  try {
+    const { pathname, search } = new URL(location, "http://localhost")
+    return staffRefusals.has(pathname + search)
+  } catch {
+    return false
+  }
+}
+
 function destinations(variant: Side) {
   return new Set(Object.values(buildLinks({ variant, roles: [] }))
     .map(link => link.split(/[?#]/, 1)[0])
@@ -38,12 +51,12 @@ export function completionAddress(side: Side, address: unknown) {
 }
 
 // Auth.js supplies a relative URL on submission and an absolute cookie on callback.
-export function authDestination(baseUrl: string, url: string, kind: "shared" | "guest" | "organisation") {
+export function authDestination(baseUrl: string, url: string, kind: "staff" | "organisation") {
   const path = url.startsWith(baseUrl + "/") ? url.slice(baseUrl.length) : url
   if (path === "/login") return path
   if (kind === "organisation") return returnAddress(path, "customer") ?? "/dashboard"
-  if (path.split("?", 1)[0] !== "/signed-in") return "/signed-in"
+  if (path === staffLogin || staffRefusals.has(path)) return path
+  if (path.split("?", 1)[0] !== "/signed-in") return completionAddress("admin", undefined)
   const params = new URLSearchParams(path.slice("/signed-in".length))
-  const staff = kind === "shared" && params.get("staff") === "1"
-  return completionAddress(staff ? "admin" : "customer", params.get("returnTo"))
+  return completionAddress("admin", params.get("returnTo"))
 }

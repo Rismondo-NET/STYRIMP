@@ -70,18 +70,6 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
     private async Task<SignedInCustomer> Shop(string market, string role = "Customer.Viewer", Action<Customer>? configure = null) =>
         await host.AddCustomerAsync(role, c => { c.AllowedModules = ["licenses"]; c.BillingMarket = market; configure?.Invoke(c); });
 
-    // A second person of the same customer. First sign-ins of strangers wait for approval, so the row is added directly.
-    private async Task<HttpClient> Colleague(Customer customer, string role = "Customer.Viewer")
-    {
-        var user = new User
-        {
-            Id = Guid.NewGuid(), EntraOid = Guid.NewGuid().ToString("D"), HomeTenantId = customer.TenantId!, CustomerId = customer.Id,
-            DisplayName = "Colleague", Email = "colleague@example.test", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
-        };
-        await host.UseDatabaseAsync(async db => { db.Users.Add(user); return await db.SaveChangesAsync(Token); });
-        return host.CreateClient(user.EntraOid, customer.TenantId!, role);
-    }
-
     private Task<string[]> Audit(Guid customer, string action) => host.UseDatabaseAsync(db =>
         db.AuditEvents.Where(e => e.CustomerId == customer && e.Action == action).Select(e => e.Detail).ToArrayAsync(Token));
 
@@ -92,8 +80,8 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         await publish(["P1:1", "P1:2", "P2:7"]);
         var first = await Shop(market);
         var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == first.Customer.Id, Token));
-        var second = host.CreateClient(user.EntraOid, first.Customer.TenantId!, "Customer.Viewer");
-        var colleague = await Colleague(first.Customer);
+        var second = host.CreateClient(user.EntraOid, first.Customer.TenantId!, "portal");
+        var colleague = await host.AddPortalUserAsync(first.Customer, "Customer.Viewer");
         var path = Customers(first.Customer.Id);
 
         Assert.Empty(await List(first.Client, path));
@@ -120,9 +108,9 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         var (market, publish) = await NewMarket();
         await publish(["P1:1"]);
         var customer = await Shop(market);
-        var other = await Colleague(customer.Customer);
+        var someone = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token));
+        var other = await host.AddPortalUserAsync(customer.Customer, "Customer.Viewer");
         Assert.Empty(await List(other, Customers(customer.Customer.Id)));
-        var someone = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id && u.DisplayName == "Test user", Token));
         foreach (var body in new object[] { new { productId = "P1", skuId = "1", userId = someone.Id }, new { productId = "P1", skuId = "1", customerId = Guid.NewGuid() } })
             Assert.Equal(HttpStatusCode.BadRequest, (await Send(other, HttpMethod.Put, Customers(customer.Customer.Id), body)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Send(other, HttpMethod.Put, Customers(customer.Customer.Id), Offer("P1", "1"))).StatusCode);
@@ -262,7 +250,7 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         Assert.Equal(["P1:1"], await List(customer.Client, path));
         Assert.Equal(["P2:3"], await List(customer.Client, path + "?view=unavailable"));
         // Another person never sees it.
-        var colleague = await Colleague(customer.Customer);
+        var colleague = await host.AddPortalUserAsync(customer.Customer, "Customer.Viewer");
         Assert.Empty(await List(colleague, path + "?view=unavailable"));
 
         Assert.Equal(HttpStatusCode.BadRequest, (await customer.Client.GetAsync(path + "?view=everything", Token)).StatusCode);
@@ -333,7 +321,7 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         var offers = Enumerable.Range(1, 215).Select(i => $"P{i % 5}:{i}").ToArray();
         await publish(offers);
         var customer = await Shop(market);
-        var other = await Colleague(customer.Customer);
+        var other = await host.AddPortalUserAsync(customer.Customer, "Customer.Viewer");
         var path = Customers(customer.Customer.Id);
         var results = new System.Collections.Concurrent.ConcurrentBag<(string Offer, HttpStatusCode Status)>();
         await Parallel.ForEachAsync(offers, new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = Token }, async (offer, token) =>
@@ -379,7 +367,9 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
         {
             Task<int> Count(Guid customer) => db.LicenseFavourites.CountAsync(f => f.CustomerId == customer, Token);
             Assert.Equal(2, await Count(one.Customer.Id));
-            // The customer's own person goes: only the partner's mark remains.
+            // Remove the organisation link first. Only the partner's mark remains after deleting the user.
+            await db.CustomerIdentities.Where(i => i.CustomerId == one.Customer.Id).ExecuteDeleteAsync(Token);
+            Assert.Equal(2, await Count(one.Customer.Id));
             await db.Database.ExecuteSqlAsync($"DELETE FROM users WHERE customer_id = {one.Customer.Id}", Token);
             Assert.Equal(1, await Count(one.Customer.Id));
             Assert.Equal(1, await db.LicenseFavourites.CountAsync(f => f.CustomerId == one.Customer.Id && f.UserId == partnerUser, Token));

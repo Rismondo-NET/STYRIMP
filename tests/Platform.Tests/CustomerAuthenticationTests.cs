@@ -133,7 +133,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task Admin_can_turn_off_without_an_app_but_cannot_enable_it()
     {
-        var customer = await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true);
+        var customer = await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true);
         using var admin = await db.AddPartnerAsync();
         using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
         var path = $"{Settings}/{customer.Customer.Id}";
@@ -159,8 +159,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task Account_sources_and_observed_activity_follow_identity_and_tenant_even_with_the_same_address()
     {
-        var first = (await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
-        var second = (await db.AddCustomerAsync()).Customer;
+        var first = (await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var second = (await db.AddLegacyCustomerAsync()).Customer;
         var connection = await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString()));
         using var factory = new ApiFactory();
         using var storage = new RotationFixture();
@@ -205,11 +205,11 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.Equal("guest", Assert.Single(await People(second.Id)).GetProperty("accountSource").GetString());
         var guest = rows.Single(u => u.GetProperty("accountSource").GetString() == "guest");
         Assert.False(guest.GetProperty("guestSuspended").GetBoolean());
-        Assert.Equal(NoContent, (await admin.PostAsJsonAsync($"{Settings}/{first.Id}/guests/{guest.GetProperty("userId").GetGuid()}",
+        Assert.Equal(Gone, (await admin.PostAsJsonAsync($"{Settings}/{first.Id}/guests/{guest.GetProperty("userId").GetGuid()}",
             new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
-        Assert.True((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
+        Assert.False((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
         settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
-        Assert.False(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
+        Assert.True(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
         await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
@@ -234,7 +234,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             var mismatch = format == "mismatch";
             // Leading zeros can be missing in the hexadecimal notation.
             var tenant = format == "short" ? Guid.Parse("0a0b0c0d-0e0f-0001-0203-040506070809") : Guid.NewGuid();
-            var customer = (await isolated.AddCustomerAsync(configure: c =>
+            var customer = (await isolated.AddLegacyCustomerAsync(configure: c =>
             {
                 c.TenantId = format switch
                 {
@@ -339,7 +339,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             Assert.False(await Alert(devices, all, id));
             Assert.True(await Alert(admin, all, id));
         }
-        var suspended = (await db.AddCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Status = "suspended"; })).Customer;
+        var suspended = (await db.AddLegacyCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Status = "suspended"; })).Customer;
         Assert.False(await Alert(admin, all, suspended.Id));
         Assert.False((await admin.GetFromJsonAsync<JsonElement>($"/api/v1/admin/customers/{suspended.Id}/pending-access", Token))
             .GetProperty("signInUnavailable").GetBoolean());
@@ -348,7 +348,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task Switch_checks_holds_suspension_and_approvals_and_preserves_a_guest_transfer()
     {
-        var customer = (await db.AddCustomerAsync()).Customer;
+        var customer = (await db.AddLegacyCustomerAsync()).Customer;
         var connection = await db.UseDatabaseAsync(async database =>
         {
             database.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
@@ -388,15 +388,10 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         var id = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(admin, Token))!).GetProperty("id").GetGuid();
         var guestPath = $"{path}/guests/{guest}";
         var suspend = new { expectedSuspendedAt = (string?)null, suspended = true };
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
+        Assert.Equal(Gone, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
         var decision = new { expectedState = "Pending", role = "Customer.Viewer", guestId = guest };
-        var refused = await staff.PostAsJsonAsync($"{admin}/{id}/approve", decision, Token);
-        Assert.Equal(Conflict, refused.StatusCode);
-        Assert.Contains("Reinstate the guest first", await refused.Content.ReadAsStringAsync(Token));
-        var at = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(path + "/guests", Token))!).GetProperty("suspendedAt").GetDateTimeOffset();
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(guestPath, new { expectedSuspendedAt = at, suspended = false }, Token)).StatusCode);
         Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{admin}/{id}/approve", decision, Token)).StatusCode);
-        Assert.Equal(Conflict, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
+        Assert.Equal(Gone, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
         Assert.Equal(Forbidden, (await client.GetAsync(Settings + "/guests", Token)).StatusCode);
         Assert.Equal(Forbidden, (await client.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
         Assert.Equal(Conflict, (await staff.PostAsJsonAsync($"{admin}/{id}/suspend",
@@ -429,7 +424,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task Paging_survives_tied_times_and_new_arrivals_and_only_admin_sees_pending_attention()
     {
-        var customer = await db.AddCustomerAsync();
+        var customer = await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true);
         using var admin = await db.AddPartnerAsync();
         using var devices = await db.AddPartnerAsync("Partner.DeviceOperator");
         var now = DateTimeOffset.UtcNow;
@@ -458,9 +453,16 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             if (n == 0) await Add(1, now.AddMinutes(1));
         }
         Assert.Equal(ids.Order(), seen.Order());
-        foreach (var client in new[] { admin, devices, customer.Client })
+        var attention = $"/api/v1/customers/{customer.Customer.Id}/attention";
+        foreach (var client in new[] { admin, devices })
         {
-            var result = await client.GetFromJsonAsync<JsonElement>($"/api/v1/customers/{customer.Customer.Id}/attention", Token);
+            var result = await client.GetFromJsonAsync<JsonElement>(attention, Token);
+            Assert.Equal(client == admin, result.GetProperty("customers")[0].GetProperty("formerGuestsOnly").GetBoolean());
+        }
+        using var portal = await db.AddPortalUserAsync(customer.Customer, "Customer.Admin");
+        foreach (var client in new[] { admin, devices, portal })
+        {
+            var result = await client.GetFromJsonAsync<JsonElement>(attention, Token);
             var row = result.GetProperty("customers")[0];
             Assert.Equal(client == admin, row.TryGetProperty("oldestPendingAt", out var date) && date.ValueKind == JsonValueKind.String);
         }
@@ -554,7 +556,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task The_pause_after_a_restore_applies_to_the_customer_sign_in()
     {
-        var customer = (await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var connection = await db.UseDatabaseAsync(async database =>
         {
             database.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
@@ -585,7 +587,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     [Fact]
     public async Task Customer_access_is_rechecked_for_each_request()
     {
-        var customer = (await db.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        var customer = (await db.AddLegacyCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
         var connection = await db.UseDatabaseAsync(async database =>
         {
             database.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
@@ -668,11 +670,11 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.Equal(NoContent, await Change("allow-request", "Revoked"));
         Assert.Equal(NoContent, await Change("reject", "Pending"));
 
-        // An explicitly linked guest keeps their user history and goes back to the guest role workflow on return.
+        // An explicitly linked guest keeps their user history and cannot return to guest sign-in.
         await Update(c => c.PortalSignInEnabled = true);
         var guest = await db.UseDatabaseAsync(database => database.Users.SingleAsync(u => u.CustomerId == customer.Id && u.Id != user, Token));
         var guestRole = $"/api/admin/customers/{customer.Id}/users/{guest.Id}/role";
-        Assert.Equal(OK, (await staff.PostAsJsonAsync(guestRole, new { role = "Customer.Viewer" }, Token)).StatusCode);
+        Assert.Equal(Conflict, (await staff.PostAsJsonAsync(guestRole, new { role = "Customer.Viewer" }, Token)).StatusCode);
         using var linked = Client(app, Jwt(customer.TenantId, c => c["oid"] = Guid.NewGuid().ToString()));
         Assert.Contains("pending", await (await linked.PostAsync(SignIn, null, Token)).Content.ReadAsStringAsync(Token));
         id = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(admin, Token))!,
@@ -680,8 +682,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{admin}/{id}/approve",
             new { expectedState = "Pending", guestId = guest.Id, role = "Customer.Admin" }, Token)).StatusCode);
         Assert.Equal(guest.Id, (await linked.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid());
-        Assert.Equal(NoContent, await Change("return-to-guest", "Approved"));
-        Assert.Equal(Forbidden, (await linked.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Gone, await Change("return-to-guest", "Approved"));
+        Assert.Equal(OK, (await linked.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(OK, (await staff.PostAsJsonAsync(guestRole, new { role = "Customer.Admin" }, Token)).StatusCode);
     }
 

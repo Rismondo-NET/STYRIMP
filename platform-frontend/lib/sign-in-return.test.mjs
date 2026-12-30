@@ -12,8 +12,7 @@ test("bookmarks keep the literal query on their own side through Auth.js", () =>
     const login = new URL(loginAddress(side, path), origin)
     const callback = completionAddress(side, login.searchParams.get("returnTo"))
     for (const url of [callback, origin + callback]) {
-      assert.equal(authDestination(origin, url, "shared"), callback)
-      assert.equal(authDestination(origin, url, "guest"), side === "admin" ? "/signed-in" : callback)
+      assert.equal(authDestination(origin, url, "staff"), side === "admin" ? callback : "/signed-in?staff=1")
     }
     assert.equal(authDestination(origin, origin + path, "organisation"), side === "customer" ? path : "/dashboard")
   }

@@ -64,7 +64,11 @@ public sealed class ActivityActionTests
         }
 
         Assert.NotEmpty(actions);
-        Assert.Equal(actions.Order(), ActivityActions.All.Keys.Order());
+        // Old audit entries still need their original descriptions and audiences.
+        string[] historical = ["customer.verified", "guest.suspended", "guest.reinstated", "new_guests.changed",
+            "customer_identity.returned", "user.login.rejected", "user.role.changed"];
+        Assert.Empty(actions.Intersect(historical));
+        Assert.Equal(actions.Concat(historical).Order(), ActivityActions.All.Keys.Order());
         Assert.All(ActivityActions.All.Values, action => Assert.EndsWith(".", action.Message));
     }
 }

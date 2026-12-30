@@ -49,7 +49,7 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
     private static RotationFixture Fixture()
     {
         var f = new RotationFixture();
-        f.Configuration["AzureAd:TenantId"] = f.Configuration["PartnerCenter:TenantId"] = Guid.NewGuid().ToString();
+        f.Configuration["AzureAd:TenantId"] = f.Configuration["PartnerCenter:TenantId"] = DatabaseFactory.Partner;
         f.Configuration["AzureAd:ClientId"] = Guid.NewGuid().ToString();
         f.Configuration["PartnerCenter:ClientId"] = Guid.NewGuid().ToString();
         f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = Guid.NewGuid().ToString();

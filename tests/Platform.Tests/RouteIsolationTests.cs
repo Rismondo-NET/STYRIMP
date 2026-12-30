@@ -40,6 +40,19 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public void Staff_and_customer_routes_always_resolve_the_request_context()
+    {
+        foreach (var endpoint in _endpoints)
+        {
+            var path = RoutePattern(endpoint);
+            if (path.StartsWith("/api/v1/admin/", StringComparison.Ordinal) ||
+                path.StartsWith("/api/admin/", StringComparison.Ordinal) ||
+                path.StartsWith(CustomerRoutePrefix, StringComparison.Ordinal))
+                Assert.Null(endpoint.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
+        }
+    }
+
+    [Fact]
     public void Partner_invoice_endpoints_require_a_resolved_administrator_session()
     {
         var endpoints = _endpoints.Where(e => RoutePattern(e).StartsWith("/api/v1/admin/billing/partner-invoices", StringComparison.Ordinal)).ToArray();

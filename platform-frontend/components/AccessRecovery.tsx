@@ -44,12 +44,12 @@ function Evidence({ customer: c, unmatched }: { customer: RecoveryCustomer; unma
     <div>Customer sign-in <strong>{c.portalSignInEnabled ? "On" : "Off"}</strong></div>
     <div>Allowed services <span>{c.allowedModules.map(serviceTitle).join(", ") || "None"}</span></div>
     <div>Turned off by customer <span>{c.disabledModules.map(serviceTitle).join(", ") || "None"}</span></div>
-    <h3>Guest accounts ({c.guests.length})</h3>
-    {c.guests.map(g => <p key={g.id}>{g.displayName} {g.email}<small>Object {g.entraOid} · Home tenant {g.homeTenantId}</small>{g.suspendedAt && <strong>Suspended since {formatDateTime(g.suspendedAt)} (Vienna) · </strong>}Role set in Entra</p>)}
+    {c.guests.length > 0 && <h3>Former guest accounts · No access ({c.guests.length})</h3>}
+    {c.guests.map(g => <p key={g.id}>{g.displayName} {g.email}<small>Object {g.entraOid} · Home tenant {g.homeTenantId}</small>{g.suspendedAt && <strong>Suspended since {formatDateTime(g.suspendedAt)} (Vienna)</strong>}</p>)}
     <h3>People ({c.people.length})</h3>
     {c.people.map(p => <p key={p.id}>{p.displayName} {p.email}<small>Object {p.objectId} · Tenant {p.tenantId}</small>
       {p.status} · {roleTitle(p.role)}{p.mayRequestChanges && " · May request changes (removed when access opens)"}{!p.userId && " · No linked account"}
-      {p.guestKey && <small>Earlier guest {p.guestKey} · Home tenant {p.guestHomeTenant} · {p.guestBlocked ? "Blocked" : "Not blocked"}</small>}</p>)}
+      {p.guestKey && <small>Earlier guest {p.guestKey} · Home tenant {p.guestHomeTenant} · No guest access</small>}</p>)}
   </section>
 }
 
@@ -206,7 +206,7 @@ export default function AccessRecovery({ preview }: { preview?: Preview }) {
     </Modal>}
     {help && <Modal title="Check the access record" description="A backup may predate a role change or revocation." dismissible onClose={() => setHelp(false)}
       footer={<Button onClick={() => setHelp(false)}>Close</Button>}>
-      Compare tenant IDs, guests, people, roles and services with your latest trusted records. Check guest roles in Entra.
+      Compare tenant IDs, guests, people, roles and services with your latest trusted records. Former guest accounts cannot sign in.
       If the record is missing or damaged, ask the server administrator to apply the newest trusted copy in the deployment directory
       with <code>sudo ./access.sh use-record &lt;file&gt;</code>. Refresh the list after changes.
     </Modal>}

@@ -87,13 +87,16 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                         if (parent.Status != "executed" || parent.ExecutedAt != row.CreatedAt)
                             problem = "This completion is no longer current. Check Orders for the latest decision.";
                     }
-                    // Serialize the claim with suspension. Read the committed state after both locks.
+                    // Serialize the claim with identity changes. Read the committed state after both locks.
                     var request = await db.LicenseCommerceActions.Where(a => a.Id == row.RequestId)
                         .Select(a => new { a.CustomerId, a.CreatedByUserId }).SingleAsync(token);
                     await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {request.CustomerId} FOR SHARE", token);
                     await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE id = {request.CreatedByUserId} FOR SHARE", token);
-                    if (await db.GuestUsers().AnyAsync(u => u.Id == request.CreatedByUserId && u.GuestSuspendedAt != null, token))
-                        problem = "Guest access was suspended. Delivery stopped.";
+                    // A queued decision can predate the change from a guest to an organisation account.
+                    if (!await db.PortalRecipients().AnyAsync(u => u.Id == request.CreatedByUserId &&
+                        u.CustomerId == request.CustomerId && (u.ContactEmail == row.Recipient ||
+                            !db.CustomerIdentities.Any(i => i.UserId == u.Id && i.GuestKey != null)), token))
+                        problem = "The recipient no longer has this approved account and address. Delivery stopped.";
                 }
                 var expired = row.Status is "sending" or "typed_sending";
                 handled++;
@@ -187,6 +190,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             _ => "License request"
         };
         var kind = request.IsAzure ? "Azure request" : "License request";
+        var details = delivery.Decision == null ? default :
+            LicenseCommerceService.DecisionMailDetails(request.Metadata, delivery.Decision, delivery.CreatedAt);
         var renewal = "";
         if (request.RenewalDate is { } date)
         {
@@ -198,7 +203,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 "due_soon" => "Renewal due soon",
                 _ => "License renewal request"
             };
-            renewal = $" Renewal date {date:dd.MM.yyyy}. Nothing changes at Microsoft until a person schedules the change in Partner Center.";
+            renewal = $" Renewal date {date:dd.MM.yyyy}.";
+            if (!details.CouldNotComplete) renewal += " Nothing changes at Microsoft until a person schedules the change in Partner Center.";
             action += " at renewal";
         }
         var product = request.IsAzure ? request.TargetAzureSubscriptionName ?? request.PartnerCenterSubscriptionId
@@ -211,7 +217,6 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         var time = TimeZoneInfo.ConvertTime(request.CreatedAt, TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
         if (delivery.Decision is string decision)
         {
-            var details = LicenseCommerceService.DecisionMailDetails(request.Metadata, decision, delivery.CreatedAt);
             var title = details.CouldNotComplete ? "Your partner could not complete your approved license request"
                 : $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
             var intro = decision switch

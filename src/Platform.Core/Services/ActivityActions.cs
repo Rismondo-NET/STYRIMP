@@ -9,6 +9,7 @@ public static class ActivityActions
     // What the partner does to the customer's account and settings stays with the partner.
     // Only explicitly customer-visible actions can appear in the portal. Never use stored
     // action names, target types or detail JSON as a fallback for display text.
+    public const string CouldNotComplete = "Your partner could not complete an approved request.";
     public static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
 
     public static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
@@ -33,6 +34,7 @@ public static class ActivityActions
         ["access.opened"] = new("users", ActivityAudience.Administrator, "Confirmed customer access after review."),
         ["customer_sign_in.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in setting."),
         ["staff_membership.confirmed"] = new("users", ActivityAudience.Administrator, "Confirmed staff membership for the MSP app."),
+        ["staff_membership.cutover"] = new("users", ActivityAudience.Administrator, "Required directory membership for staff sign-in."),
         ["guest.suspended"] = new("users", ActivityAudience.Administrator, "Suspended guest access."),
         ["guest.reinstated"] = new("users", ActivityAudience.Administrator, "Reinstated guest access."),
         ["new_guests.changed"] = new("users", ActivityAudience.Administrator, "Changed whether new guests are set up."),

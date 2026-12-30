@@ -8,7 +8,15 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **License requests in Orders.** Partner administrators can reopen an unconfirmed completion within 30 days with a note, or choose **Could not complete** on an approved request and explain why to the customer. Orders keeps the previous completion and check. Only one request can be open per license subscription.
 
-## 0.4.19 · unreleased
+### Changed
+
+- **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.
+- **Staff must be partner directory members.** From 0.4.18 or earlier, first install [0.4.19](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19). Add the `acct` claim to access tokens in STYRIMP - MSP, then sign in again as a member with `Partner.Admin`. Update within seven days. The early check stops the update without interrupting service if proof is missing. A failed check during migration interrupts service while the previous version is restored. If you see a generic migration failure, check staff confirmation before retrying.
+- **Before updating**, check that MSP and Partner Center use the same partner directory. If you changed the MSP app, [reload the installed services](docs/APP-MSP.md#change-the-msp-app-on-the-installed-version) before signing in again. Existing sessions must prove membership. Removing an old customer link requires a new staff sign-in.
+- **Restore and rollback.** Use the installed restore script. A restored database can still restart after a failed update with the same MSP app and tenant. It still needs a staff check for the next update if the backup predates the switch.
+- **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0420-or-later). Going back to 0.4.18 reopens guest sign-in.
+
+## 0.4.19 · 30.12.2026
 
 ### New
 

@@ -1,6 +1,6 @@
 namespace Platform.Core.Models;
 
-/// <summary>App roles of customer users. They come from the Entra token. Each role opens only its own areas; the viewer reads all of them except Billing.</summary>
+/// <summary>Customer roles assigned on approved organisation accounts. Each role opens only its own areas; the viewer reads all of them except Billing.</summary>
 public static class CustomerRoles
 {
     public const string ChangeRequester = "Customer.ChangeRequester"; // Additional right, never an assignable role.

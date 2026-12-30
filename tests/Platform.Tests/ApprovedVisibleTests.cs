@@ -85,6 +85,30 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Fact]
+    public async Task A_visible_delta_cannot_be_reopened_when_completion_skips_the_recent_inventory()
+    {
+        var test = await Start();
+        var key = await test.Request(seats: null, delta: 5);
+        await Sync(test, Item(13));
+        var seen = (await test.Read(key)).GetProperty("alreadyVisible").GetProperty("readAt").GetDateTimeOffset();
+        var complete = await test.Admin.PostAsJsonAsync(test.Decision(key), new { decision = "complete", hintReadAt = seen }, Token);
+        var row = await complete.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.True(seen < row.GetProperty("executedAt").GetDateTimeOffset());
+        // Join the completion read or repeat its freshness check if it already finished.
+        var refresh = host.Factory.Services.GetRequiredService<InventoryRefresh>();
+        var result = await refresh.RunAsync(test.Id, false, RefreshReason.Completion, Token);
+        Assert.Equal("current", result.Outcome);
+        Assert.Equal(seen, result.LastSyncedAt);
+        lock (host.PartnerCenter.Calls)
+            Assert.Equal(2, host.PartnerCenter.Calls.Count(c => c.CustomerId == test.Owner.Customer.PartnerCenterId &&
+                c.Method == nameof(IPartnerCenterAdapter.GetSubscriptionsAsync)));
+        var reopen = await test.Admin.PostAsJsonAsync(test.Decision(key), new { decision = "reopen", note = "Check seats." }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, reopen.StatusCode);
+        Assert.Contains("Partner Center already shows", await reopen.Content.ReadAsStringAsync(Token));
+        Assert.Equal("executed", (await test.Read(key)).GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task Same_subscription_id_in_another_tenant_and_customer_or_device_roles_get_no_hint()
     {
         var test = await Start();

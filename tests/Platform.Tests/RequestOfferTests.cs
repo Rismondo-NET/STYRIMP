@@ -70,7 +70,13 @@ public sealed class RequestOfferTests(DatabaseFactory host) : IClassFixture<Data
     public async Task A_market_change_while_waiting_for_the_customer_lock_invalidates_the_preloaded_list()
     {
         await Publish("PT");
-        var owner = await host.AddCustomerAsync(configure: c => { c.BillingMarket = "PT"; c.LicensesCommerceMode = "self_service"; });
+        // Only the reopen should wait for this lock, not a completion-triggered inventory sync.
+        var owner = await host.AddCustomerAsync(configure: c =>
+        {
+            c.BillingMarket = "PT";
+            c.LicensesCommerceMode = "self_service";
+            c.LicensesSyncEnabled = false;
+        });
         var admin = await host.AddPartnerAsync();
         var request = await Read(await owner.Client.PostAsJsonAsync(Path(owner), Buy(), Token));
         var url = $"{Path(owner, true)}/{request.GetProperty("id")}/decision";

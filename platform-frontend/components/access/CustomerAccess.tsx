@@ -22,10 +22,9 @@ export function DrawerAccess({ id, request }: { id: string; request: typeof fetc
   const c = data?.customers.find(row => row.id === id)
   if (error) return <ReadProblem error={error} retry={refetch} />
   if (!c) return <p>Customer sign-in · {data ? "Unknown" : "Checking access…"}</p>
-  const methods = [c.hasGuestAccounts && "MSP guest", c.hasCustomerAccounts && "Customer account"].filter(Boolean)
   return <>
     <div><span>Customer sign-in</span>{c.enabled ? "On" : "Off"} · {c.pending} pending</div>
-    <div><span>Account sources in use</span>{methods.join(", ") || "Unknown"}</div>
+    <div><span>Approved accounts</span>{c.approved}</div>
     <Activity customer={c} />
   </>
 }
@@ -58,7 +57,7 @@ export function CustomerAccess({ id, tenant, request, preview }: {
     </div>
     <div className={styles.actions}>
       <a className="summary-link" href={links.accessRequests}>Manage access</a>
-      <a className="summary-link" href={links.guests}>Guests ({c.guests})</a>
+      {c.guests > 0 && <a className="summary-link" href={links.guests}>Former guest accounts ({c.guests})</a>}
       {consent && <CopyValue value={consent} label="consent link" showLabel />}
     </div>
     {!c.enabled ? <p className="table-secondary-text">Turn on sign-in first to copy the consent link.</p>

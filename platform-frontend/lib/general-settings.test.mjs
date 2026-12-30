@@ -67,10 +67,10 @@ test("certificate size checks precede file reads and PEM submissions omit the pa
   assert.deepEqual(await uploadFiles(file(2), file(3), "unrelated"), { chain: "aa", key: "aaa" })
 })
 
-test("customer app redirects include each configured Web host and the console port", () => {
+test("only the customer app includes the customer-only host and both apps keep the console port", () => {
   const callback = "/api/customer-auth/callback/customer"
   const status = { consoleAddress: origin + ":8443/", values: { externalHostname: "access.example.test", customerHostname: "customers.example.test" } }
-  assert.deepEqual(customerRedirects(status, true), [origin + ":8443", "https://access.example.test", "https://customers.example.test"].map(x => x + "/api/auth/callback/azure-ad"))
+  assert.deepEqual(customerRedirects(status, true), [origin + ":8443", "https://access.example.test"].map(x => x + "/api/auth/callback/azure-ad"))
   assert.deepEqual(customerRedirects(status), [origin + ":8443", "https://access.example.test", "https://customers.example.test"].map(x => x + callback))
   assert.deepEqual(customerRedirects({ ...status, values: {} }), [origin + ":8443" + callback])
   assert.deepEqual(customerRedirects(null), [])

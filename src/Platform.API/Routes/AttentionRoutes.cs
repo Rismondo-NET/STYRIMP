@@ -60,6 +60,7 @@ public static class AttentionRoutes
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
             var identities = await SignInAccounts.IdentitiesAsync(db, token);
+            var dependent = admin ? await SignInAccounts.DependentCustomersAsync(db, identities, missingApp, token) : [];
             // Exact Partner.Admin only. Customers, device operators and other spellings of the role get no return windows.
             // One statement reads the windows together with the sync they belong to.
             var windows = !admin || !partner || !seesLicenses ? null
@@ -141,7 +142,7 @@ public static class AttentionRoutes
                     .Select(s => (s.AutoRenew, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
-                    row.Id, row.Name, row.Status, row.SignInUnavailable, row.OldestPendingAt, row.AzureRequests, row.Devices,
+                    row.Id, row.Name, row.Status, row.SignInUnavailable, formerGuestsOnly = dependent.Contains(row.Id), row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,

@@ -106,7 +106,7 @@ public sealed partial class LicenseCommerceService
                           where customer.Status == "active" && ids.Contains(action.Id)
                           select new
                           {
-                              action, customer.Name, customer.LicensesLastSyncSuccessAt, Enabled = customer.AllowedModules.Contains("licenses"),
+                              action, customer.Name, customer.LicensesLastSyncSuccessAt, customer.AllowedModules,
                               title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == action.CustomerId &&
                                   s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
@@ -115,9 +115,9 @@ public sealed partial class LicenseCommerceService
         var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
-            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title,
+            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.AllowedModules, r.title,
                 !checks.Unconfirmed.Contains(r.action.Id), r.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(r.action.Id),
-                checks.Visible.GetValueOrDefault(r.action.Id), r.Enabled);
+                checks.Visible.GetValueOrDefault(r.action.Id));
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });
@@ -161,6 +161,8 @@ public sealed partial class LicenseCommerceService
             hasActions = await LicenseRequestPolicy.AzureRequests(visible, false).AnyAsync(a =>
                 matches.Contains(a.Id) && a.ExecutedAt >= oldest && a.ExecutedAt <= now &&
                 (a.RenewalDate == null || a.RenewalDate > today) &&
+                (a.RequestedSeatDelta == null || a.Metadata != null && EF.Functions.JsonExists(a.Metadata, "expectedTotal") &&
+                    !EF.Functions.JsonContains(a.Metadata, """{"expectedTotal":null}""")) &&
                 (a.Metadata == null || !EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"confirmed"}}""")) &&
                 dbContext.Customers.Any(c => c.Id == a.CustomerId && c.AllowedModules.Contains("licenses")), token);
         }

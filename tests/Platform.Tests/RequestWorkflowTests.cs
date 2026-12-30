@@ -133,14 +133,14 @@ public sealed class RequestWorkflowTests(DatabaseFactory host) : IClassFixture<D
             Assert.Equal(HttpStatusCode.BadRequest, (await Decide(partner, path, invalid)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await partner.PostAsJsonAsync($"{path}/decision", new { }, Token)).StatusCode);
         // After a downgrade the same person reads the request, but no longer withdraws it.
-        var viewer = await host.UseDatabaseAsync(async db =>
-        {
-            var user = await db.Users.SingleAsync(u => u.CustomerId == owner.Customer.Id, Token);
-            return host.CreateClient(user.EntraOid, user.HomeTenantId, "Customer.Viewer");
-        });
+        async Task SetRole(string role) => await host.UseDatabaseAsync(db => db.CustomerIdentities
+            .Where(i => i.CustomerId == owner.Customer.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.Role, role), Token));
+        await SetRole("Customer.Viewer");
+        var viewer = owner.Client;
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync($"{Path(owner)}/{id}/cancel", null, Token)).StatusCode);
         var read = (await viewer.GetFromJsonAsync<JsonElement>(Path(owner), Token)).EnumerateArray().Single();
         Assert.False(read.GetProperty("canCancel").GetBoolean());
+        await SetRole("Customer.LicenseManager");
         await ReadAsync(await owner.Client.PostAsync($"{Path(owner)}/{id}/cancel", null, Token));
 
         var another = await ReadAsync(await partner.PostAsJsonAsync(Path(owner, true), Buy, Token));

@@ -358,6 +358,18 @@ Path.lstat = different_owner
         self.assertIn("AZURE_AD_CLIENT_SECRET_EXPIRY='29.02.2032'", self.env.read_text())
         self.assertIn("PARTNER_CENTER_CLIENT_SECRET_EXPIRY='01.10.2031'", self.env.read_text())
 
+    def test_staff_setup_uses_one_partner_directory_and_only_staff_roles(self):
+        answers = self.base / "answers"
+        base = answers.read_text()
+        answers.write_text(base + f"PARTNER_CENTER_TENANT_ID={PARTNER}\n")
+        self.assertIn("same partner directory", self.invoke(args=AUTO, ok=False))
+        self.assertFalse(self.env.exists())
+        answers.write_text(base)
+        instructions = self.invoke(args=AUTO).split("Installed. Local API")[-1]
+        for text in ("Partner.Admin", "Partner.DeviceOperator", "Access, add acct", "STYRIMP - Customer Portal"):
+            self.assertIn(text, instructions)
+        self.assertNotIn("Customer.", instructions)
+
     def test_customer_app(self):
         portal = "10000000-0000-0000-0000-000000000004"
         with (self.base / "answers").open("a") as file:
@@ -381,8 +393,9 @@ Path.lstat = different_owner
                            + f"CUSTOMER_PORTAL_CLIENT_SECRET={SECRET}\n")
         result = self.invoke(args=AUTO)
         self.assertIn("STYRIMP_CUSTOMER_HOSTNAME='customers.example.test'", self.env.read_text())
-        for path in ("auth/callback/azure-ad", "customer-auth/callback/customer"):
-            self.assertIn("https://customers.example.test/api/" + path, result)
+        self.assertIn("https://customers.example.test/api/customer-auth/callback/customer", result)
+        # Staff never sign in on the customer host.
+        self.assertNotIn("https://customers.example.test/api/auth/callback/azure-ad", result)
 
     def test_customer_secret_cannot_be_spaces(self):
         with (self.base / "answers").open("a") as file:
@@ -478,7 +491,8 @@ Path.lstat = different_owner
         self.invoke(args=AUTO, block="build", ok=False)
         corrected = "20000000-0000-0000-0000-000000000001"
         out = self.invoke(lines=["tenant", corrected], block="700016")
-        self.assertIn("Saved tenant ID " + TENANT, out)
+        self.assertIn("STYRIMP - Partner Center now uses the same tenant ID.", out)
+        self.assertNotIn("Saved tenant ID", out)
         self.assertIn(f"AZURE_AD_TENANT_ID='{corrected}'", self.env.read_text())
         self.assertIn(f"PARTNER_CENTER_TENANT_ID='{corrected}'", self.env.read_text())
 

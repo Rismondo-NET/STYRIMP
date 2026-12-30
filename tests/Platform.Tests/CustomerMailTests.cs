@@ -124,15 +124,15 @@ public sealed class CustomerMailTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Suspension_stops_waiting_mail_and_new_decision_mail_without_closing_requests()
+    public async Task Former_guest_status_stops_waiting_mail_and_new_decision_mail_without_closing_requests()
     {
         var (admin, customer) = await Configure();
         var id = await Request(customer);
         var path = $"{Actions(customer, true)}/{id}/decision";
         await Post(admin, path, new { decision = "approve", note = "Approved" });
         var user = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token));
-        (await admin.PostAsJsonAsync($"/api/v1/admin/customer-sign-in/{user.CustomerId}/guests/{user.Id}",
-            new { suspended = true, expectedSuspendedAt = (string?)null }, Token)).EnsureSuccessStatusCode();
+        // Recreate a pre-upgrade request with an unsuspended legacy creator.
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.UserId == user.Id).ExecuteDeleteAsync(Token));
         await Post(admin, path, new { decision = "complete", note = "Completed" });
         var sender = new Sender();
         await Run(sender);
@@ -141,7 +141,7 @@ public sealed class CustomerMailTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_mail_claim_waits_for_a_suspension_before_checking_the_guest()
+    public async Task A_mail_claim_rechecks_the_identity_after_waiting_for_the_user()
     {
         var (admin, customer) = await Configure();
         var id = await Request(customer);
@@ -153,7 +153,7 @@ public sealed class CustomerMailTests : IAsyncLifetime
             await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE customer_id = {customer.Customer.Id} FOR NO KEY UPDATE", Token);
             var job = Run(sender);
             await GuestSuspensionTests.WaitForLock(db, job);
-            (await db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token)).GuestSuspendedAt = DateTimeOffset.UtcNow;
+            await db.CustomerIdentities.Where(i => i.CustomerId == customer.Customer.Id).ExecuteDeleteAsync(Token);
             await db.SaveChangesAsync(Token);
             await tx.CommitAsync(Token);
             return job;
@@ -321,7 +321,7 @@ public sealed class CustomerMailTests : IAsyncLifetime
         await Post(admin, $"{actions}/{await Request(customer, partner: admin)}/decision", new { decision = "approve" });
         var linked = await host.UseDatabaseAsync(db => db.Users.SingleAsync(u => u.CustomerId == customer.Customer.Id, Token));
         using var linkedPartner = host.CreateClient(linked.EntraOid, linked.HomeTenantId, "Partner.Admin");
-        await Post(admin, $"{actions}/{await Request(customer, partner: linkedPartner)}/decision", new { decision = "approve" });
+        Assert.Equal(HttpStatusCode.Forbidden, (await linkedPartner.GetAsync("/api/v1/me", Token)).StatusCode);
         await Post(customer.Client, $"{Actions(customer, false)}/{await Request(customer)}/cancel", new { });
         (await admin.DeleteAsync($"{actions}/{await Request(customer)}", Token)).EnsureSuccessStatusCode();
         var other = await host.AddCustomerAsync();
@@ -412,7 +412,7 @@ public sealed class CustomerMailTests : IAsyncLifetime
     public async Task Only_a_new_access_request_queues_partner_mail_and_delivery_failure_leaves_it_pending()
     {
         using var admin = await host.AddPartnerAsync();
-        var customer = (await host.AddCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Name = "Contoso"; })).Customer;
+        var customer = (await host.AddLegacyCustomerAsync(configure: c => { c.PortalSignInEnabled = true; c.Name = "Contoso"; })).Customer;
         var name = "Fabrikam <Member>".PadRight(79, 'a');
         var person = new CustomerPerson(Guid.Parse(customer.TenantId), Guid.NewGuid(), name + "😀hidden", Inbox);
         Task<CustomerIdentity?> RequestAccess(CustomerPerson who) => host.UseDatabaseAsync(db =>
