@@ -28,6 +28,7 @@ import type { LicenseSubscriptionSummaryItem } from "@/types/customers"
 import { draftPriceKey, offerId, type LicenseCatalog } from "./catalog"
 import { DEFAULT_SUBSCRIPTION_FILTER, isDeletedStatus, isHistoricalStatus, matchesSubscriptionStatus, exportPath, subscriptionChanges } from "./subscription-status"
 import { ADMIN_PREFIX } from "@/lib/navigation"
+import { rememberOpener, returnFocus } from "@/lib/opener"
 
 type CommerceMode = "view_only" | "approval_required" | "self_service"
 type NoticeTone = "success" | "info" | "error"
@@ -260,14 +261,13 @@ function BasketEditor({ draft, price, timing, isSubmitting, onUpdate, onRemove }
 function RequestReviewDialog({ children, isSubmitting, onClose }: { children: ReactNode; isSubmitting: boolean; onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    const returnFocus = document.activeElement as HTMLElement | null
+    const opener = rememberOpener()
     const dialog = dialogRef.current
     dialog?.showModal()
     return () => {
       dialog?.close()
-      returnFocus?.focus()
       // The review button is disabled once the cart is empty.
-      if (document.activeElement !== returnFocus) document.getElementById("request-cart")?.focus()
+      returnFocus(opener, document.getElementById("request-cart"))
     }
   }, [])
   return <dialog ref={dialogRef} className="modal-card license-review-dialog" aria-labelledby="license-review-title"

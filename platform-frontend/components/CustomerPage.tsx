@@ -14,6 +14,7 @@ import { count, percent, type Customer as Pricing, type Settings } from "@/lib/b
 import { useBusy } from "@/lib/busy"
 import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, portalAvailability, switchModule, visibleModules, type ModuleKey } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
+import { endedMessage } from "@/lib/session-ended"
 import { buildConsoleLinks } from "@/lib/navigation"
 import { CUSTOMER_ROLES } from "@/lib/roles"
 import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, CustomerLicenseSubscriptionsSummary, CustomerSummary } from "@/types/customers"
@@ -32,6 +33,8 @@ type Props = {
   schedule: SyncSchedule | null
   request?: typeof fetch
   preview?: boolean
+  /** Preview only: saving the prices fails with this text. */
+  failPriceSave?: string
   added?: boolean
 }
 
@@ -65,7 +68,7 @@ function Sync({ title, at, failed, facts, on, next, busy, running, blocked, togg
 }
 
 /** Everything that is set for one customer. */
-export default function CustomerPage({ detail: initial, pricing: initialPricing, schedule, request = fetch, preview, added }: Props) {
+export default function CustomerPage({ detail: initial, pricing: initialPricing, schedule, request = fetch, preview, failPriceSave, added }: Props) {
   const router = useRouter()
   const [{ customer, users }, setDetail] = useState(initial)
   const [priceRevision, resetPrices] = useState(0)
@@ -80,6 +83,8 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const [working, setWorking] = useState<string | null>(null)
   const [refreshing, startRefresh] = useTransition()
   const [notice, setNotice] = useState<Notice | null>(null)
+  // Why saving the prices failed. It is shown at the prices form, not in the notice for the page.
+  const [priceError, setPriceError] = useState("")
   const [confirming, setConfirming] = useState(false)
   const busy = working !== null || refreshing
   useBusy(busy)
@@ -109,7 +114,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
 
   async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
     const response = await request(path, { method, cache: "no-store", ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
-      .catch(() => { throw new Error("Could not reach STYRIMP. Reload the page before trying again.") })
+      .catch(error => { throw error?.message === endedMessage ? error : new Error("Could not reach STYRIMP. Reload the page before trying again.") })
     const data = await response.json().catch(() => null)
     if (response.status === 409 && path === `${base}/modules`) throw new Error("Someone changed these settings. Refresh this customer and review the saved values before trying again.")
     if (!response.ok || !data) throw new Error(data?.message || (path === `${base}/modules`
@@ -121,12 +126,14 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   async function run(name: string, action: () => Promise<Notice | string>) {
     setWorking(name)
     setNotice(null)
+    setPriceError("")
     try {
       const result = await action()
       setNotice(typeof result === "string" ? { tone: "success", message: result } : result)
     } catch (error) {
       const message = (error as Error).message
-      setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message })
+      if (name === "prices") setPriceError(message)
+      else setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message })
     } finally {
       setWorking(null)
       // The top bar and the other pages show these values too.
@@ -232,6 +239,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
           </label>
           {pricing ? <>
             <CustomerPriceForm key={pricesKey(pricing.customer) + ":" + priceRevision} close={() => {
+              setPriceError("")
               if (priceConflict) {
                 setPricing(initialPricing)
                 setPriceConflict(false)
@@ -239,7 +247,8 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
               }
               resetPrices(value => value + 1)
             }} settings={pricing.settings} customer={pricing.customer} busy={busy}
-              save={(values, submit) => void run("save", async () => {
+              error={priceError} save={(values, submit) => void run("prices", async () => {
+                if (failPriceSave) throw new Error(failPriceSave)
                 if (!preview) {
                   try { await submit() }
                   catch (error) {

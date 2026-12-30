@@ -1,15 +1,16 @@
 import assert from "node:assert/strict"
 import { writeFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { withPreview } from "./console-browser.mjs"
 
-await withPreview(async open => {
-  const { visit, resize, evaluate, wait, send, scheme } = await open()
+// Runs in a tab of the console check. Run on its own with an optional state: node scripts/check-seat-comparison.mjs unknown
+export async function checkSeatComparison({ visit, resize, evaluate, wait, send, scheme }, only = "") {
   await send("Emulation.setScrollbarsHidden", { hidden: true })
   const key = async (key, windowsVirtualKeyCode) => {
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode, text: key === "Enter" && type === "keyDown" ? "\r" : "" })
   }
   for (const [state, expected] of [["normal", "+5"], ["first", "One month recorded"], ["unknown", "3 rows have unknown seats"], ["empty", "No seat history yet"]]) {
-    if (process.argv[2] && state !== process.argv[2]) continue
+    if (only && state !== only) continue
     const audience = ["normal", "first"].includes(state) ? "admin" : "customer"
     await visit(audience + "-licenses?tab=subscriptions&state=" + state)
     const button = '[...document.querySelectorAll("button")].find(b => b.innerText === "Compare months")'
@@ -46,4 +47,11 @@ await withPreview(async open => {
     }
     console.log("Checked", audience, state)
   }
-})
+  await send("Emulation.setScrollbarsHidden", { hidden: false })
+  await scheme("light")
+  await resize(1440, 900)
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await withPreview(async open => { await checkSeatComparison(await open(), process.argv[2]) })
+}

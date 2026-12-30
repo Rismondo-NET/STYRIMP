@@ -20,5 +20,7 @@ export function useCustomerPicker(open: boolean, search: string, preview?: reado
     if (server.page?.nextCursor && !server.loading && !server.failure && node.scrollHeight - node.clientHeight - node.scrollTop < 120)
       server.more()
   }
-  return { items, scroll, retry: server.retry, failure: server.failure, loading: !local && server.loading }
+  // Undefined until the customers of this search have arrived.
+  const total = local ? preview.length : server.page?.total
+  return { items, total, scroll, retry: server.retry, failure: server.failure, loading: !local && server.loading }
 }

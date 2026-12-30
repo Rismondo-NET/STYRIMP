@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
+import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -282,6 +283,7 @@ await withPreview(async newTab => {
   await checkCustomerRequests(other)
   await checkCustomers(other)
   await checkBackdrop(other)
+  await checkSeatComparison(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)
@@ -319,5 +321,9 @@ await withPreview(async newTab => {
     await wait('document.querySelector(".session-ended[open]")')
     assert.equal(await evaluate('document.querySelector(".session-ended button").innerText'), "Reload page")
   }
+  // A change after the session has ended is answered like a read: the sign-in dialog opens and nothing is sent again.
+  await visit(overview)
+  await evaluate('fetch("/api/v1/admin/certificate/credentials", { method: "POST" }).catch(() => false)')
+  await wait('document.querySelector(".session-ended[open]")')
   console.log("Console " + reference.version + " passed in Chrome")
 })

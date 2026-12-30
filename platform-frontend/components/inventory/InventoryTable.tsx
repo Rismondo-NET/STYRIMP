@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
 import { OverlayGuardContext } from "@/components/ui/overlay-guard"
 import { useBackdropDismiss } from "@/components/ui/useBackdropDismiss"
+import { rememberOpener, returnFocus } from "@/lib/opener"
 import { fitColumns, moveColumn, pageSize, parseLayout, rowHeights, sortRows, type ColumnSize, type Layout, type SortValue } from "@/lib/inventory-table"
 import { InventoryBody } from "./InventoryBody"
 import styles from "./inventory.module.css"
@@ -88,8 +89,9 @@ export function Drawer({ title, children, footer, close, busy, dirty }: { busy?:
   const { props: dismiss, registry } = useBackdropDismiss({ close, busy, dirty })
   useLayoutEffect(() => {
     const dialog = ref.current!
+    const opener = rememberOpener()
     dialog.showModal()
-    return () => dialog.close()
+    return () => { dialog.close(); returnFocus(opener) }
   }, [])
   return <dialog ref={ref} className={styles.drawer} aria-label={title} tabIndex={-1} {...dismiss} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <header role="none"><h2>{title}</h2><Button variant="ghost" aria-label="Close" disabled={busy} onClick={close}><X size={20} /></Button></header>

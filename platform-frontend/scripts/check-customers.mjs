@@ -40,5 +40,21 @@ export async function checkCustomers({ visit, resize, evaluate, wait }) {
     assert.equal(picker.length, 3)
     assert.match(picker[1], /cursor=/)
     assert.match(picker[2], /search=Company\+124/)
+    // The search field is there before the first customers arrive, and what is typed meanwhile stays.
+    await evaluate('document.querySelector(".customer-switcher-trigger").click()')
+    await wait('!document.querySelector(".customer-switcher-popover")')
+    assert.ok(await evaluate(`(async () => {
+      document.querySelector(".customer-switcher-trigger").click()
+      await new Promise(done => requestAnimationFrame(done))
+      return document.activeElement === document.querySelector(".customer-switcher-search input") && !document.querySelector(".customer-switcher-option")
+    })()`), "search before the first page")
+    await change(".customer-switcher-search input", "Company 117")
+    await wait(options + '.length === 1 && ' + options + '[0].innerText.includes("117")')
+    assert.equal(await evaluate('document.activeElement.value'), "Company 117")
+    // Ctrl K closes the customer menu. Closing the search then returns to the button that opens the menu.
+    await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }))')
+    await wait('document.querySelector(".command-dialog").open && !document.querySelector(".customer-switcher-popover")')
+    await evaluate('document.querySelector(".command-dismiss").click()')
+    await wait('!document.querySelector(".command-dialog").open && document.activeElement === document.querySelector(".customer-switcher-trigger")')
   }
 }

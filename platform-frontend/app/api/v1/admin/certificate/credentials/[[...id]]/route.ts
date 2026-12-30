@@ -7,6 +7,8 @@ const path = "/api/v1/admin/certificate/credentials"
 
 export async function POST(request: NextRequest) {
   const session = await safeAuth()
+  // An ended session is not a missing right. The 401 opens the sign-in dialog and nothing is repeated.
+  if (!session) return NextResponse.json({ message: "You are not signed in." }, { status: 401, headers: { "Cache-Control": "no-store" } })
   if (!hasPartnerAdminRole(session?.user?.roles) || (request.method !== "GET" && !isSameOriginMutation(request)))
     return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." }, { status: 403 })
   const url = request.nextUrl.pathname

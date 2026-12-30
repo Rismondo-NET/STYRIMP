@@ -18,8 +18,9 @@ export function switchedAddress(pathname: string, params: Pick<URLSearchParams, 
   return `${pathname.replace(/\/customers$/, "/customer")}?${next}`
 }
 
-export function customerSearchEnabled(customers: readonly SwitcherCustomer[]) {
-  return customers.length > 6
+/** The search field is offered while the number of customers is not known yet, and for more than six. */
+export function customerSearchEnabled(total: number | undefined) {
+  return total === undefined || total > 6
 }
 
 export function filterSwitcherCustomers(customers: readonly SwitcherCustomer[], query: string) {

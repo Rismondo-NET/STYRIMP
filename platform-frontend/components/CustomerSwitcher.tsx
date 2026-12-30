@@ -33,9 +33,9 @@ export default function CustomerSwitcher({ customers, preview, customerId, onSel
   const name = customer?.name || (everyone ? "All customers" : "Choose customer")
   const picker = useCustomerPicker(open, search, preview ? customers : undefined)
   const visibleCustomers = picker.items
-  // Keep the search field mounted while the query changes, including when clearing it.
+  // The field is there unless the list is known to be short. It then stays while the menu is open, so it never takes the focus away.
   const [searchable, setSearchable] = useState(false)
-  if (open && !searchable && customerSearchEnabled(visibleCustomers)) setSearchable(true)
+  if (open && !searchable && customerSearchEnabled(picker.total)) setSearchable(true)
   const ready = visibleCustomers.length > 0 || !!picker.failure
   const tabStopId = visibleCustomers.some((item) => item.id === focusedId) ? focusedId : visibleCustomers[0]?.id
 
@@ -58,7 +58,7 @@ export default function CustomerSwitcher({ customers, preview, customerId, onSel
     positionMenu()
     if (!rootRef.current?.contains(document.activeElement) || document.activeElement === triggerRef.current) {
       const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="option"][tabindex="0"], button[data-retry]')
-      if (ready) (searchRef.current ?? first)?.focus()
+      if (searchRef.current || ready) (searchRef.current ?? first)?.focus()
     }
     function closeOutside(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
