@@ -134,7 +134,10 @@ public sealed partial class LicenseCommerceService
     {
         if (other.Id == action.Id) return false;
         if (other.Status != "executed" || other.RenewalDate != null && other.RenewalDate == action.RenewalDate) return true;
-        return VerificationData(other, started).Check is not { State: "confirmed", ReadAt: { } read } || read >= started;
+        var check = VerificationData(other, started).Check;
+        // A change made long before the starting inventory is in it, even when nobody could check it.
+        if (other.RenewalDate == null && check?.State is null or "uncheckable" && other.ExecutedAt < started.AddDays(-7)) return false;
+        return check is not { State: "confirmed", ReadAt: { } read } || read > started;
     }
 
     private async Task<List<Evidence>> EvidenceForAsync(IReadOnlyCollection<LicenseCommerceAction> requests,
@@ -146,9 +149,15 @@ public sealed partial class LicenseCommerceService
         var customers = synced == null
             ? await dbContext.Customers.AsNoTracking().Where(c => ids.Contains(c.Id)).ToListAsync(token)
             : [synced];
-        inventory ??= await dbContext.LicenseSubscriptions.AsNoTracking().Where(s => ids.Contains(s.CustomerId)).ToListAsync(token);
+        // Read only the subscriptions in question. This also finds other spellings of a GUID, and the exact comparison follows below.
+        static string Bare(string id) => id.ToLowerInvariant().Replace("-", "").Replace("{", "").Replace("}", "").Replace("(", "").Replace(")", "");
+        var keys = requests.Where(a => a.PartnerCenterSubscriptionId != null).Select(a => Bare(a.PartnerCenterSubscriptionId!)).Distinct().ToArray();
+        inventory ??= await dbContext.LicenseSubscriptions.AsNoTracking().Where(s => ids.Contains(s.CustomerId) &&
+            keys.Contains(s.PartnerCenterSubscriptionId.ToLower().Replace("-", "").Replace("{", "").Replace("}", "").Replace("(", "").Replace(")", "")))
+            .ToListAsync(token);
         var others = await LicenseRequestPolicy.AzureRequests(dbContext.LicenseCommerceActions.AsNoTracking(), false)
             .Where(a => ids.Contains(a.CustomerId) && a.PartnerCenterSubscriptionId != null &&
+                keys.Contains(a.PartnerCenterSubscriptionId.ToLower().Replace("-", "").Replace("{", "").Replace("}", "").Replace("(", "").Replace(")", "")) &&
                 a.Status != "cancelled" && a.Status != "rejected" && a.Status != "failed")
             .Select(a => new LicenseCommerceAction
             {
@@ -189,19 +198,21 @@ public sealed partial class LicenseCommerceService
         {
             var requests = await OpenLicenseRequests(customer.Id)
                 .Where(a => a.Metadata != null && EF.Functions.JsonExists(a.Metadata, "requestedChange")).ToListAsync(token);
-            var changes = new List<Guid>();
+            var changes = new List<(Guid Id, string? Observed)>();
             foreach (var row in await EvidenceForAsync(requests, token, customer, inventory))
             {
-                var (change, _) = row.Evaluate(now, previousSync);
+                var (change, hint) = row.Evaluate(now, previousSync);
+                // Every sync moves the read time on. Activity only records a first match and a request that is ruled out.
+                if (row.Data.RequestedChange!.MatchedSince != change?.MatchedSince || change == null) changes.Add((row.Action.Id, hint?.Observed));
                 row.Data.RequestedChange = change;
                 row.Action.Metadata = JsonSerializer.Serialize(row.Data, JsonSerializerOptions.Web);
-                changes.Add(row.Action.Id);
             }
-            if (changes.Count > 0)
-                await auditService.WriteAsync(customer.Id, null, "licenses.commerce_action.observed", "customer",
-                    customer.Id, "success", new { readAt = now, requests = changes }, token);
+            await dbContext.SaveChangesAsync(token);
+            foreach (var (id, observed) in changes)
+                await auditService.WriteAsync(customer.Id, null, "licenses.commerce_action.observed", "license_commerce_action",
+                    id, "success", new { readAt = now, observed }, token);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !token.IsCancellationRequested)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
             await transaction.RollbackToSavepointAsync(point, token);
             foreach (var entry in dbContext.ChangeTracker.Entries().Where(e => e.Entity is LicenseCommerceAction or AuditEvent).ToArray())

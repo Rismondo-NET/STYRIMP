@@ -348,7 +348,7 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
             a.TargetId == key && a.Action == "licenses.commerce_action.completed", Token)));
     }
 
-    private sealed class FailAfterHint(IAuditService inner) : IAuditService
+    private sealed class FailAfterHint(IAuditService inner, bool cancelled) : IAuditService
     {
         public bool Injected { get; private set; }
         public async Task WriteAsync(Guid? customerId, Guid? userId, string action, string type, Guid? id,
@@ -357,19 +357,37 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
             await inner.WriteAsync(customerId, userId, action, type, id, result, detail, token);
             if (action != "licenses.commerce_action.observed") return;
             Injected = true;
-            throw new InvalidOperationException("private test detail");
+            throw cancelled ? new OperationCanceledException() : new InvalidOperationException("private test detail");
         }
     }
 
     [Fact]
-    public async Task A_failed_hint_save_keeps_the_inventory_and_breaks_the_chain()
+    public async Task Unchanged_syncs_write_no_activity_and_a_match_writes_one_entry()
     {
         var test = await Start();
         var key = await test.Request();
-        await Sync(test, Item(4));
-        var read = (await test.Read(key)).GetProperty("alreadyVisible").GetProperty("readAt").GetDateTimeOffset();
+        Task<int> Entries() => host.UseDatabaseAsync(db => db.AuditEvents.CountAsync(e => e.TargetId == key &&
+            e.Action == "licenses.commerce_action.observed", Token));
+        for (var i = 0; i < 3; i++) await Sync(test, Item());
+        Assert.Equal(0, await Entries());
+        for (var i = 0; i < 3; i++) await Sync(test, Item(4));
+        Assert.Equal(1, await Entries());
+        Assert.True(await test.Visible(key));
+        for (var i = 0; i < 3; i++) await Sync(test, Item());
+        Assert.Equal(2, await Entries());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_hint_save_keeps_the_inventory_and_breaks_the_chain(bool cancelled)
+    {
+        var test = await Start();
+        var key = await test.Request();
+        host.PartnerCenter.Subscriptions[test.Owner.Customer.PartnerCenterId] = [Item(4)];
+        var read = DateTimeOffset.UtcNow;
         await using var scope = host.Factory.Services.CreateAsyncScope();
-        var audit = new FailAfterHint(scope.ServiceProvider.GetRequiredService<IAuditService>());
+        var audit = new FailAfterHint(scope.ServiceProvider.GetRequiredService<IAuditService>(), cancelled);
         var service = ActivatorUtilities.CreateInstance<LicenseCommerceService>(scope.ServiceProvider, audit);
         await service.SyncSubscriptionsAsync(test.Id, null, Token);
         Assert.True(audit.Injected);
@@ -435,11 +453,15 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
     }
 
     [Theory]
-    [InlineData("pending", false)]
-    [InlineData("differs", false)]
-    [InlineData("confirmed", false)]
-    [InlineData("confirmed", true)]
-    public async Task Only_a_confirmation_before_the_starting_sync_settles_a_previous_GUID_alias(string state, bool earlier)
+    [InlineData("pending", 0, false)]
+    [InlineData("differs", 0, false)]
+    [InlineData("confirmed", -1, false)]
+    [InlineData("confirmed", 0, true)]
+    [InlineData("confirmed", 1, true)]
+    [InlineData("uncheckable", 1, false)]
+    [InlineData("uncheckable", 1, true, 8)]
+    [InlineData("differs", 1, false, 8)]
+    public async Task Only_a_settled_completion_leaves_room_for_the_next_hint(string state, int hoursEarlier, bool visible, int daysAgo = 0)
     {
         var guid = Guid.NewGuid();
         var test = await Start(Item(id: guid.ToString()));
@@ -451,19 +473,19 @@ public sealed class ApprovedVisibleTests(DatabaseFactory host) : IClassFixture<D
         await host.UseDatabaseAsync(async db =>
         {
             var sync = (await db.Customers.SingleAsync(c => c.Id == test.Id, Token)).LicensesLastSyncSuccessAt!.Value;
-            var completed = sync.AddHours(-2);
+            var completed = sync.AddDays(-daysAgo).AddHours(-2);
             db.LicenseCommerceActions.Add(new()
             {
                 CustomerId = test.Id, PartnerCenterSubscriptionId = guid.ToString("N"), ActionType = "change_quantity",
                 Status = "executed", RequestedQuantity = 8, ExecutedAt = completed, UpdatedAt = completed, CreatedAt = completed,
                 Metadata = JsonSerializer.Serialize(new { expectedTotal = 8, verification = new
-                    { state, readAt = earlier ? sync.AddHours(-1) : sync, observed = "8 seats", expectedTotal = 8 } })
+                    { state, readAt = sync.AddHours(-hoursEarlier), observed = "8 seats", expectedTotal = 8 } })
             });
             return await db.SaveChangesAsync(Token);
         });
         await test.Approve(key);
         await Sync(test, Item(4, id: guid.ToString("B")));
-        Assert.Equal(earlier, await test.Visible(key));
+        Assert.Equal(visible, await test.Visible(key));
     }
 
     [Theory]

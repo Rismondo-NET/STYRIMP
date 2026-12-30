@@ -1095,7 +1095,9 @@ sync, after 48 hours, or while the customer, licenses or sync is off. Ambiguous 
 competing requests and a value that was reached and lost also rule out a hint.
 There is no hint for purchases, Azure or older requests without a starting value.
 Every successful sync since creation must have checked the request. An earlier completion
-on the subscription must have been confirmed before the starting sync. Two requests
+on the subscription must have been confirmed no later than the starting sync. An
+immediate change that could not be checked no longer counts when it was completed more
+than seven days before that sync. Two requests
 for the same renewal cannot both claim its outcome.
 
 The `complete` decision still requires `Partner.Admin`. Orders sends the optional
