@@ -406,7 +406,7 @@ class Source(Temporary):
                 self.end_headers()
                 self.wfile.write(data)
 
-        server = HTTPServer(("127.0.0.1", 3534), Handler)
+        server = HTTPServer(("127.0.0.1", 0), Handler)
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
@@ -1230,6 +1230,33 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         fixture.write_text(setup + marker)
         self.invoke(PROOF_FIXTURE=str(fixture))
         self.assert_version("0.4.22")
+
+    def released_0419_console(self, proof):
+        # The installed 0.4.19 script still expects the switch in 0.4.20. A release cannot change that.
+        self.cutover_from("0.4.19")
+        (self.source / "VERSION").write_text("0.4.20")
+        for script in ("updater.py", "update.sh", "update-steps.sh", "lib.sh", "backup.sh", "restore.sh"):
+            (self.current / "deploy" / script).write_bytes(tagged_script(self.old, script))
+        shutil.copytree(self.current / "deploy", self.private, dirs_exist_ok=True)
+        host = driver((self.private / "updater.py").read_bytes())["Updater"](self.root)
+        host.reset()
+        with (self.private / "lock").open("a") as lock, patch.dict(os.environ, dict(self.environment, PROOF=proof)):
+            host.lock_fd = lock.fileno()
+            host.run_script(self.private / "update.sh", tree=self.source)
+        return u.read(host.status)
+
+    def test_released_0419_console_holds_0420_and_manual_update_does_not(self):
+        self.assertEqual(self.released_0419_console("f")["cause"], "staff_membership")
+        self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
+        self.assert_version("0.4.19")
+        self.trace.write_text("")
+        self.assertNotIn("mode=", self.invoke(PROOF="f"))
+        self.assert_version("0.4.20")
+
+    def test_released_0419_console_installs_0420_after_the_staff_check(self):
+        self.released_0419_console("t")
+        self.assertIn("mode=check", self.trace.read_text())
+        self.assert_version("0.4.20")
 
     def cutover_from(self, version):
         self.old = version

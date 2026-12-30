@@ -227,6 +227,8 @@ class ReleaseCheck(unittest.TestCase):
         # The group must not contain the tag, or two releases could publish at the same time.
         self.assertIn("    concurrency:\n      group: publish-release\n      queue: max\n", release.split("\n  publish:\n")[1])
         self.assertIn("needs: [repository, backend, frontend, installer, images]", (folder / "repository.yml").read_text())
+        # publish.py imports deploy/updater.py. The publishing job must check out both folders.
+        self.assertIn("sparse-checkout: |\n            tools\n            deploy\n", release.split("\n  publish:\n")[1])
 
     def test_backend_parts_cover_each_method_once(self):
         listing = "A.Z\nA.C\nA.B\nA.Z\n\nA.D\nA.A\n"
@@ -436,8 +438,9 @@ class Publication(unittest.TestCase):
     def reset(self):
         self.refs = {self.tag: self.commit}
         self.releases = {"v0.4.20": dict(id=45, tag_name="v0.4.20", draft=False, prerelease=False,
-                                          assets=[dict(name="styrimp-0.4.20.tar.gz" + suffix, state="uploaded")
-                                                  for suffix in ("", ".sha256")])}
+                                          assets=[dict(name="styrimp-0.4.20.tar.gz" + suffix, state="uploaded", id=number, size=100,
+                                                       digest="sha256:" + "a" * 64)
+                                                  for number, suffix in ((46, ""), (47, ".sha256"))])}
         self.writes = []
         self.stop = None
 
@@ -492,7 +495,9 @@ class Publication(unittest.TestCase):
                 preparation = self.releases.pop("v0.4.20")
                 if suffix == "tgz":
                     for previous in (None, dict(preparation, draft=True), dict(preparation, prerelease=True),
-                                     dict(preparation, assets=preparation["assets"][:1])):
+                                     dict(preparation, assets=preparation["assets"][:1]),
+                                     *(dict(preparation, assets=[dict(preparation["assets"][0], **{field: None}), preparation["assets"][1]])
+                                       for field in ("id", "size", "digest"))):
                         if previous:
                             self.releases["v0.4.20"] = previous
                         with self.assertRaisesRegex(SystemExit, "Publish v0.4.20"):
