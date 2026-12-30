@@ -7,6 +7,18 @@ type Subscription = Pick<LicenseSubscriptionSummaryItem, "quantity" | "renewalRe
 /** A renewal date is a calendar day, so it reads the same in every time zone. */
 export const renewalDay = (date?: string | null) => date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? formatDate(`${date}T12:00:00Z`) : "—"
 
+export function verificationLabel(row: LicenseCommerceActionSummary, admin: boolean) {
+  if (row.status !== "executed") return null
+  if (!admin) return row.confirmedByMicrosoft ? "Confirmed by Microsoft" : null
+  switch (row.verification?.state) {
+    case "confirmed": return "Confirmed by Partner Center"
+    case "pending": return row.verification.matchesAtLastCheck && row.verification.readAt ? "Matches at last check" : "Not visible yet"
+    case "differs": return "Differs"
+    case "uncheckable": return "Cannot be checked"
+    default: return null
+  }
+}
+
 export const renewalStateLabels: Record<RenewalState, string> = {
   waiting: "Waiting for approval", approved: "Approved", due_soon: "Due soon", due: "Due", needs_review: "Check needed",
   unconfirmed: "Cannot be confirmed", completed: "Completed", closed: "Closed",
@@ -21,13 +33,14 @@ export function renewalTone(state: RenewalState) {
 export const isRenewalStatus = (status: string) => status.trim().toLowerCase().startsWith("renewal_")
 
 /** One sentence for the person, in the words of the audience. The stored status says whether it is approved, whatever the date says. */
-export function renewalNextStep({ state, status, admin, canComplete = true }: { state: RenewalState; status: string; admin: boolean; canComplete?: boolean }) {
+export function renewalNextStep({ state, status, admin, canComplete = true, confirmCancellation }: { state: RenewalState; status: string; admin: boolean; canComplete?: boolean; confirmCancellation?: boolean }) {
   const waiting = status.trim().toLowerCase() !== "renewal_approved"
-  if (state === "completed") return admin ? "Scheduled in Partner Center. Nothing else is needed." : "Your partner has scheduled this change. Contact them if the subscription does not change on the renewal date."
+  if (state === "completed") return admin ? "Marked as scheduled by staff. Check the result in Partner Center." : "Your partner marked this change as scheduled. Contact them if the subscription does not change on the renewal date."
   if (state === "closed") return "No further action is needed."
   if (admin) {
     if (state === "needs_review") return `Check the subscription in Partner Center, then reject or withdraw the request.${canComplete ? " If you scheduled it anyway, mark it as scheduled with a note." : ""}`
     if (state === "unconfirmed") return "Sync licenses to confirm the details."
+    if (!waiting && confirmCancellation) return "Auto-renew is off. Confirm in Partner Center that the end of term is set to Cancel, then choose Mark as scheduled and add a note."
     return waiting ? "Approve or reject this request. Nothing changes at Microsoft before a person schedules it."
       : "Schedule this in Partner Center, then mark it as scheduled."
   }
@@ -44,7 +57,8 @@ export const renewalPromise = (admin: boolean) => admin
 
 /** Fewer seats go to the renewal by default. More seats and a request without a number never do. */
 export function renewalChoice(action: string, quantity: string, item: Subscription | undefined, timing?: "now" | "renewal") {
-  const possible = item?.renewalRequest?.possible === true && Boolean(item.renewalRequest.date)
+  const option = item?.renewalRequest
+  const possible = Boolean(option?.date) && (option?.possible === true || (action === "cancel" && option?.cancellationPossible === true))
   const seats = Number(quantity)
   const fewer = action === "change_quantity" && item?.quantity != null && Number.isInteger(seats) && seats >= 1 && seats < item.quantity
   const offered = possible && (fewer || action === "cancel")

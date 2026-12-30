@@ -20,6 +20,7 @@ export type AttentionItem = {
 
 /** The newest times tell a new request from the one it replaced, although the count is the same. */
 export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null
+  differingRequestIds?: string[] | null
   /** Open requests at renewal that staff have to schedule or check. Only partner administrators receive them. */
   renewals?: { dueSoon: number; due: number; needsReview: number; newestAt?: string | null; nextDate?: string | null } }
 
@@ -67,6 +68,13 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     const href = links.orders
     if (waiting == null) issue("requests-unavailable", "Requests could not be loaded. Open the request list to try again.", href, "Open requests", "error", true)
     else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
+    const differences = partnerAdmin && requests.differingRequestIds
+    if (differences && differences.length) {
+      const ids = [...differences].sort()
+      const link = `${href}${href.includes("?") ? "&" : "?"}status=executed`
+      issue(`verification:${ids.join()}`, `${ids.length} completed ${ids.length === 1 ? "request differs" : "requests differ"} from Partner Center. Check Orders.`,
+        ids.length === 1 ? `${link}&requestId=${encodeURIComponent(ids[0])}` : link, "Check completed requests")
+    }
     const renewals = partnerAdmin ? requests.renewals : undefined
     if (renewals?.needsReview) issue(`renewal-review:${renewals.needsReview}:${time(renewals.newestAt)}`,
       `${renewals.needsReview} ${renewals.needsReview === 1 ? "renewal request needs" : "renewal requests need"} a check. Review ${renewals.needsReview === 1 ? "it" : "them"} in Orders.`, href, "Check renewal requests")
@@ -85,11 +93,12 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
       issue(`suspended:${suspended}:${[...suspendedIds ?? []].sort().join()}`, `${suspended} ${suspended === 1 ? "subscription is" : "subscriptions are"} suspended${products}.`,
         `${links.subscriptions}&status=suspended`, "Review suspended subscriptions")
     }
-    for (const [filter, verb, keys] of [["ending", "end", licenses.endingKeys], ["renewing", "renew", licenses.renewingKeys]] as const) {
+    for (const [filter, keys] of [["ending", licenses.endingKeys], ["renewing", licenses.renewingKeys]] as const) {
       if (!keys?.length) continue
-      const subject = keys.length === 1 ? `1 subscription ${verb}s` : `${keys.length} subscriptions ${verb}`
-      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} within 30 days.`,
-        href: `${links.subscriptions}&renewal=${filter}`, action: `Review ${filter} subscriptions`, state: "attention",
+      const subject = keys.length === 1 ? "1 subscription is" : `${keys.length} subscriptions are`
+      const setting = filter === "ending" ? "off. Check what happens at term end" : "on"
+      items.push({ id: `${filter}:${keys.length}:${[...keys].sort().join()}`, text: `${subject} due within 30 days with auto-renew ${setting}.`,
+        href: `${links.subscriptions}&renewal=${filter}`, action: "Review subscriptions", state: "attention",
         due: keys.map(key => key.slice(-10)).sort()[0] })
     }
     // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.

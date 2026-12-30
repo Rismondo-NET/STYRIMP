@@ -1,9 +1,24 @@
 import { formatDate } from "./datetime.ts"
 
 export type SeatReport = {
+  endOfTerm?: { state: string; quantity?: number | null }
+  readAt?: string
+  renewalInProgress?: boolean
   reported: boolean
   total: number | null
   windows: { quantity: number; until: string }[]
+}
+
+export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
+  switch (term?.state) {
+    case "cancel": return "Cancels at term end"
+    case "extended": return "Extended service term"
+    case "renew": return "Renews"
+    case "change":
+      if (term.quantity && Number.isInteger(term.quantity) && term.quantity > 0)
+        return `Renews with changes (${term.quantity} ${term.quantity === 1 ? "seat" : "seats"})`
+  }
+  return "Unknown"
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
@@ -100,6 +115,7 @@ export function reductionSize(action: string, quantity: string, current?: number
 export function seatNotice(report: SeatReport | null | undefined, requested: number, termEnd: string | null, now: number, renews: boolean | null = true) {
   if (report === undefined) return "Checking how many seats can be returned…"
   if (!report) return "Seat availability is temporarily unavailable."
+  if (report.renewalInProgress) return "Renewal is in progress. Check again tomorrow."
   if (!report.reported || report.total == null) return "Microsoft does not report how many seats can be returned."
 
   const windows = report.windows.filter(w => Date.parse(w.until) > now)
@@ -107,7 +123,7 @@ export function seatNotice(report: SeatReport | null | undefined, requested: num
   const deadlines = windows.map(w => `${w.quantity} until ${formatDate(w.until)}`).join(", ")
   if (total < requested) {
     const when = termEnd && Date.parse(termEnd) > now ? ` on ${formatDate(termEnd)}` : ""
-    if (!renews) return `${total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.` : "No seats can be returned now."}${renews === null ? when && ` The current term ends${when}.` : ` The subscription ends${when || " without renewal"}.`}`
+    if (!renews) return `${total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.` : "No seats can be returned now."}${renews === null ? when && ` The current term ends${when}.` : " Auto-renew is off. Check what happens at term end."}`
     if (!total) return `No seats can be returned now. Try again at renewal${when}.`
     return `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}. The rest is possible at renewal${when}.`
   }

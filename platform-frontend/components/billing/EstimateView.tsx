@@ -32,7 +32,7 @@ export default function EstimateView({ estimate, customerId, admin = false }: { 
     <TableWrap><Table aria-label="Subscription estimates excl. VAT">
       <thead><tr><th>Subscription</th><th className="billing-number">Quantity</th><th>Cycle</th>
         {admin && <><th className="billing-number">Unit cost</th><th className="billing-number">Markup</th><th className="billing-number">ERP</th></>}
-        <th className="billing-number">Unit estimate</th><th className="billing-number">Total estimate</th><th>Renewal or end</th>
+        <th className="billing-number">Unit estimate</th><th className="billing-number">Total estimate</th><th>Current term</th>
       </tr></thead>
       <tbody>{rows.map(({ subscription: s, pricing: p }) => <tr key={s.id}>
         <td>{s.name}</td><td data-label="Quantity" className="billing-number">{s.quantity === null ? "—" : count(s.quantity)}</td><td data-label="Cycle">{cycle(s.billingCycle)}</td>
@@ -42,7 +42,7 @@ export default function EstimateView({ estimate, customerId, admin = false }: { 
         <td data-label="Unit estimate" className="billing-number">{s.unitPrice === null ? "Price on request" : money(s.unitPrice, s.currency)}
           {admin && p?.aboveErp && <small>Above ERP</small>}</td>
         <td data-label="Total estimate" className="billing-number">{s.total === null ? "—" : money(s.total, s.currency)}</td>
-        <td data-label="Renewal or end">{s.noEndDate ? "No end date" : <>{formatDate(s.termEnd, "Unknown")}<small>{s.autoRenew === true ? "Renews" : s.autoRenew === false ? "Ends" : "Term end"}</small></>}</td>
+        <td data-label="Current term">{s.noEndDate ? "No end date" : <>{formatDate(s.termEnd, "Unknown")}<small>{s.autoRenew === true ? "Auto-renew on" : s.autoRenew === false ? "Auto-renew off. Check what happens at term end." : "Term end"}</small></>}</td>
       </tr>)}</tbody>
     </Table></TableWrap>
     {admin && <p className="billing-note">All amounts are per billing cycle, excl. VAT. Markup cannot be negative, so the selling price cannot fall below cost. ERP is the estimated retail price.</p>}

@@ -1,0 +1,221 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Hangfire;
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Models;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+
+namespace Platform.API.Services;
+
+internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService audit,
+    Lazy<IPartnerCenterAdapter> adapter, InventoryRefresh refresh, TimeProvider? clock = null)
+{
+    private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
+
+    [DisableConcurrentExecution(timeoutInSeconds: 1)]
+    [AutomaticRetry(Attempts = 0)]
+    public async Task RunAsync(CancellationToken token)
+    {
+        var now = Now;
+        var oldest = now.AddHours(-48);
+        var today = Day(now);
+        var completedLicenses = LicenseRequestPolicy.AzureRequests(db.LicenseCommerceActions, false)
+            .Where(a => a.Status == "executed" && a.ExecutedAt != null && a.PartnerCenterSubscriptionId != null);
+        var candidates = await (from a in completedLicenses
+            join c in db.Customers on a.CustomerId equals c.Id
+            where (a.ActionType == "change_quantity" || a.ActionType == "cancel" || a.ActionType == "suspend" || a.ActionType == "reactivate") &&
+                c.Status == "active" && c.LicensesSyncEnabled && c.AllowedModules.Contains("licenses") &&
+                c.LicensesLastSyncSuccessAt >= oldest && c.LicensesLastSyncSuccessAt <= now && c.LicensesLastSyncSuccessAt > a.ExecutedAt &&
+                (a.Metadata == null || !EF.Functions.JsonExists(a.Metadata, "verification") ||
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":null}""") ||
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"pending"}}""") ||
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}"""))
+            select new { a.Id, a.CustomerId, a.RenewalDate, a.PartnerCenterSubscriptionId, a.ExecutedAt, a.Metadata,
+                c.PartnerCenterId, c.LicensesLastSyncSuccessAt,
+                Superseded = completedLicenses.Any(later => later.CustomerId == a.CustomerId && later.Id != a.Id &&
+                    later.PartnerCenterSubscriptionId!.ToLower() == a.PartnerCenterSubscriptionId!.ToLower() && later.ExecutedAt >= a.ExecutedAt)
+            }).ToArrayAsync(token);
+
+        var reads = 0;
+        // A failed attempt also takes a turn. New completions join behind older outstanding reads.
+        var queue = candidates.OrderBy(a => LicenseCommerceService.LastAttempt(a.Metadata) ?? a.ExecutedAt).ThenBy(a => a.Id);
+        foreach (var key in queue)
+        {
+            // Keep the provider call and pacing outside the transaction. Recheck the target and
+            // the sync under lock before using the answer, even when suspension raced the read.
+            SubscriptionDetails? details = null;
+            string? failure = null;
+            var readAt = now;
+            if (!key.Superseded && key.RenewalDate > today &&
+                Guid.TryParse(key.PartnerCenterSubscriptionId, out var id) && id != Guid.Empty)
+            {
+                if (reads >= 50) continue;
+                if (reads++ > 0) await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                try
+                {
+                    readAt = Now;
+                    details = await refresh.ReadForVerificationAsync(key.CustomerId, adapter.Value, key.PartnerCenterId, id, token);
+                    if (details == null) continue;
+                }
+                catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { return; }
+                catch (Exception ex) when (ex is InvalidOperationException || PartnerCenterFailure.Is(ex, token))
+                {
+                    failure = ex is PartnerCenterApiException { StatusCode: HttpStatusCode.Conflict }
+                        ? "Renewal is in progress. Check again tomorrow." : "The end of term could not be read. Check Partner Center.";
+                }
+            }
+
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(token);
+            var customer = await db.Customers.FromSql($"SELECT * FROM customers WHERE id = {key.CustomerId} FOR NO KEY UPDATE")
+                .AsNoTracking().SingleOrDefaultAsync(token);
+            if (customer?.Status != "active" || !customer.LicensesSyncEnabled || !customer.AllowedModules.Contains("licenses") ||
+                customer.LicensesLastSyncSuccessAt is not { } sync || !RenewalWorkflow.Fresh(sync, Now)) continue;
+            var action = await db.LicenseCommerceActions.FromSql($"""
+                SELECT * FROM license_commerce_actions WHERE id = {key.Id} AND customer_id = {key.CustomerId}
+                AND status = 'executed' FOR UPDATE SKIP LOCKED
+                """).SingleOrDefaultAsync(token);
+            if (action?.ExecutedAt is not { } completed || sync <= completed || completed != key.ExecutedAt ||
+                customer.PartnerCenterId != key.PartnerCenterId || action.PartnerCenterSubscriptionId != key.PartnerCenterSubscriptionId ||
+                action.RenewalDate != key.RenewalDate || (action.RenewalDate != null && sync != key.LicensesLastSyncSuccessAt)) continue;
+            var (expected, offer, check) = LicenseCommerceService.VerificationData(action, now);
+            var previous = check?.State;
+            if (previous is not (null or "pending" or "differs")) continue;
+            // Completion holds FOR SHARE on the customer. Recheck after taking the conflicting
+            // lock, so another request cannot finish between this check and the audit.
+            var superseded = await completedLicenses.AnyAsync(later => later.CustomerId == key.CustomerId && later.Id != key.Id &&
+                later.PartnerCenterSubscriptionId!.ToLower() == action.PartnerCenterSubscriptionId!.ToLower() &&
+                later.ExecutedAt >= completed, token);
+            var item = await db.LicenseSubscriptions.AsNoTracking().SingleOrDefaultAsync(s =>
+                s.CustomerId == key.CustomerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId, token);
+            LicenseVerification result;
+            if (superseded)
+                result = new("uncheckable", sync, Reason: "Another request was completed for this subscription. Check its history in Partner Center.");
+            else if (action.RenewalDate == null)
+                result = Immediate(action.ActionType, expected, item, completed, sync);
+            else if (action.RenewalDate <= today)
+            {
+                if (Day(sync) < action.RenewalDate) continue;
+                result = Outcome(action, expected, offer, item, sync);
+            }
+            else
+                result = Scheduled(action, expected, offer, item, details, readAt, failure);
+
+            if (result == check || JsonNode.Parse(action.Metadata ?? "{}") is not JsonObject metadata) continue;
+            // Keep the evidence and its date. Rotate failed detail attempts behind other reads.
+            if (previous == "differs" && result.State is ("pending" or "uncheckable") && !result.MatchesAtLastCheck)
+            {
+                if (superseded || action.RenewalDate is null || action.RenewalDate <= today) continue;
+                metadata["attemptedAt"] = readAt;
+                result = check!;
+            }
+            else
+            {
+                metadata.Remove("attemptedAt");
+                metadata["verification"] = JsonSerializer.SerializeToNode(result, JsonSerializerOptions.Web);
+            }
+            action.Metadata = metadata.ToJsonString();
+            if (result.State == previous)
+                await db.SaveChangesAsync(token);
+            else
+                await audit.WriteAsync(key.CustomerId, null, "licenses.commerce_action.verified", "license_commerce_action",
+                    key.Id, "success", new { previous, result.State, result.ReadAt }, token);
+            await tx.CommitAsync(token);
+        }
+    }
+
+    internal static LicenseVerification Immediate(string type, long? expected, LicenseSubscription? item,
+        DateTimeOffset completed, DateTimeOffset sync)
+    {
+        var status = item?.Status?.Trim().ToLowerInvariant();
+        var matches = type switch
+        {
+            "cancel" => status == "deleted",
+            "suspend" => status == "suspended",
+            "reactivate" => status == "active",
+            "change_quantity" => expected > 0 && item?.Quantity == expected && !LicenseRequestPolicy.IsNoLongerListed(status),
+            _ => false
+        };
+        var observed = status switch
+        {
+            "not_returned" => "No longer listed",
+            "deleted" => "Deleted",
+            _ when type == "change_quantity" && item?.Quantity is int seats => $"{seats} seats",
+            "active" => "Active",
+            "suspended" => "Suspended",
+            _ => "Unknown"
+        };
+        if (type == "cancel" && status == "not_returned")
+            return new(sync >= completed.AddHours(26) ? "uncheckable" : "pending", sync, observed,
+                "The subscription is missing from the list. Check for deletion in Partner Center.");
+        var state = matches ? "confirmed" : sync - completed >= TimeSpan.FromHours(26) ? "differs" : "pending";
+        return new(state, sync, observed, state switch
+        {
+            "confirmed" => "Partner Center reported the requested change.",
+            "differs" => "Check the change in Partner Center.",
+            _ => "The requested change has not appeared yet."
+        }, expected);
+    }
+
+    private static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.UtcDateTime);
+
+    internal static LicenseVerification Scheduled(LicenseCommerceAction action, long? expected, RenewalOffer? offer,
+        LicenseSubscription? item, SubscriptionDetails? details, DateTimeOffset readAt, string? failure = null)
+    {
+        var target = action.RenewalDate!.Value;
+        var lastDay = target.AddDays(-1);
+        var unclear = new LicenseVerification("pending", readAt, Reason: failure ?? "Check the scheduled action in Partner Center.", ExpectedTotal: expected);
+        if (details == null || item == null || Day(readAt) >= target ||
+            !string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
+            !SubscriptionDates.TryCommitment(item, out var start, out var end) || end == null || Day(end.Value) != lastDay ||
+            start != null && start != action.RenewalCommitmentStart ||
+            details.CommitmentStart != null && details.CommitmentStart != action.RenewalCommitmentStart ||
+            details.CommitmentEnd is { } until && Day(until) != lastDay ||
+            (details.EndOfTerm.EffectiveDate is { } date ? Day(date) != lastDay && Day(date) != target : details.CommitmentEnd == null))
+            return unclear;
+
+        var cancel = action.ActionType == "cancel";
+        var term = details.EndOfTerm;
+        var observed = term.State switch
+        {
+            "cancel" => "Cancels at term end",
+            "renew" => "Renews",
+            "extended" => "Extended service term",
+            "change" when term.Offer != null && (cancel || offer != null) => $"Renews with {term.Quantity} seats",
+            "unknown" when details.AutoRenewOff == true => "Auto-renew off without a scheduled action",
+            "unknown" when details.AutoRenewOff == false => "Auto-renew on without a scheduled action",
+            _ => null
+        };
+        if (observed == null) return unclear;
+        if (term.State == "unknown" && details.AutoRenewOff == false && readAt - action.ExecutedAt < TimeSpan.FromHours(26))
+            return unclear with { Observed = observed };
+        var matches = cancel ? term.State == "cancel" : term.State == "change" && term.Quantity == expected && term.Offer == offer;
+        return matches
+            ? new("pending", readAt, observed, "STYRIMP will check again until renewal.", expected, MatchesAtLastCheck: true)
+            : new("differs", readAt, observed, "Check the scheduled action and offer in Partner Center.", expected);
+    }
+
+    internal static LicenseVerification Outcome(LicenseCommerceAction action, long? expected, RenewalOffer? offer,
+        LicenseSubscription? item, DateTimeOffset sync)
+    {
+        var target = action.RenewalDate!.Value;
+        var unclear = new LicenseVerification(Day(sync) <= target ? "pending" : "uncheckable", sync,
+            Reason: "Check the subscription history in Partner Center.", ExpectedTotal: expected);
+        if (Day(sync) < target || item == null || item.LastSeenAt != sync ||
+            !SubscriptionDates.TryCommitment(item, out var start, out var end) || end == null) return unclear;
+        var cancel = action.ActionType == "cancel";
+        if (cancel && string.Equals(item.Status?.Trim(), "deleted", StringComparison.OrdinalIgnoreCase) &&
+            Day(end.Value) == target.AddDays(-1) && (start == null || start == action.RenewalCommitmentStart))
+            return new("confirmed", sync, "Deleted");
+        if (start == null || Day(start.Value) != target || start > sync || Day(end.Value) < Day(sync) ||
+            !string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase)) return unclear;
+        if (cancel) return new("differs", sync, "Renewed", "Check the renewal in Partner Center.");
+        if (offer == null || RenewalOffer.From(item) is not { } actual || item.Quantity is not > 0) return unclear;
+        return new(offer == actual && item.Quantity == expected ? "confirmed" : "differs", sync,
+            $"{item.Quantity} seats", offer == actual ? null : "Check the product, term and billing cycle in Partner Center.", expected);
+    }
+}

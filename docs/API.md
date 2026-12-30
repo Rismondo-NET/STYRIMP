@@ -1050,9 +1050,12 @@ requests open to decisions and withdrawal. Waiting includes `pending_approval`,
 Subscription summaries include `renewalRequest` with `possible`, nullable `date` (YYYY-MM-DD)
 and nullable `reason` explaining an unavailable choice. The renewal date is the day after the
 inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
-seat subscription with automatic renewal on, a product, SKU and availability in the offer ID,
-license billing, a known commitment start and end, a future renewal date and a successful
-license sync within 48 hours. The last stored end alone cannot confirm a term.
+seat subscription with a known auto-renew setting, a product, SKU and availability in
+the offer ID, license billing, a known commitment start and end, a future renewal date
+and a successful license sync within 48 hours. The last stored end alone cannot confirm
+a term. With auto-renew off, only cancellation is available. In that case
+`renewalRequest` has `possible: false`, the date and optional `cancellationPossible: true`.
+Seat reductions require `possible: true`.
 
 For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
@@ -1066,14 +1069,58 @@ Request summaries add nullable `renewal` with `date`, original `seats`, `state` 
 plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon` (one to
 seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
 review. Refresh before approving or completing an unconfirmed request. A changed term,
-seat count, automatic renewal switched off, inactive or missing subscription or passed
-date requires review even if inventory later matches. For a cancellation, automatic renewal
-switched off is the expected result and needs no review. A partner administrator can reject
+seat count, inactive or missing subscription or passed date requires review even if
+inventory later matches. Auto-renew off requires review for a seat reduction. For an
+approved cancellation it is expected and sends no review reminder. Staff then receive
+`renewal.confirmCancellation: true` and must include a note confirming the end of term
+is set to Cancel. Completed requests have no review reason. A partner administrator can reject
 or withdraw a request in review, or complete it with a note. Approval is unavailable.
 Completion records manual scheduling in Partner Center and returns `executed` with state
 `completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
 No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
 key, includes it automatically when exporting renewals and preserves their stored statuses.
+
+**Checking completed license changes**
+
+Completion stays manual. On completed seat, cancellation, suspension and reactivation
+requests for an existing license subscription, partner administrators receive optional
+`verification` with `state` (`pending`, `confirmed`, `differs` or `uncheckable`),
+nullable `readAt` (UTC), `observed`, `reason`, `expectedTotal` and boolean
+`waitingForSync`. Customer users receive only `confirmedByMicrosoft: true` for a
+confirmed result. A seat request records its expected total at creation. A delta
+without a known original total cannot be checked.
+
+At minute 45 each hour, the job checks for a successful license sync after completion
+and within the last 48 hours. A stale sync leaves the stored result unchanged. Inactive
+customers and those with licenses or license sync off are skipped, including for renewal
+reminders. Immediate changes use the synced seat count or status. Immediate cancellation
+requires `deleted`. A status of `not_returned` leaves the check pending and becomes
+`uncheckable` on a sync at least 26 hours after completion.
+
+Before renewal, the job reads the subscription by ID. A match stays `pending` with
+optional `matchesAtLastCheck: true` and `readAt`. Staff see the observation. The job
+keeps checking. An effective date may fall on the last UTC day of the term or the
+renewal day. An undated instruction needs the same commitment end in the detail.
+A conflicting schedule gives `differs`. With auto-renew on and no instruction, the
+job waits 26 hours after completion before reporting a difference.
+
+From midnight UTC on the renewal date, only a new sync can confirm the result.
+For cancellation, the status must be `deleted` and the commitment must end on the
+requested last UTC day. Any time on that day counts. For fewer seats, the new active
+commitment must start on the renewal date with the requested seats and the original
+product, SKU, term and billing cycle. A later term cannot confirm either request.
+Missing evidence stays pending on renewal day, then gives `uncheckable`.
+
+A difference stays in Overview until a matching read. A failed read, a missing
+subscription or a later completed request cannot clear it. A later completion makes
+other unresolved checks `uncheckable`. Conflicting totals and invalid confirmation
+dates also give `uncheckable`. Duplicate subscription IDs across any pages fail the
+sync and leave the last inventory in place.
+
+The job checks the oldest outstanding reads first, makes at most 50 detail reads per run
+and stops on 429, respecting `Retry-After`. It records state transitions in
+`licenses.commerce_action.verified` without changing the decision or sending mail.
+Refreshing the read time alone creates no audit event.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters.
@@ -1286,9 +1333,11 @@ at the displayed times and cannot establish billed charges.
 
 Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
 
+Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. Neither the subscription list nor the auto-renew flag establishes the end-of-term action. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
+
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
 
-An inactive subscription or visible Azure plan returns 400, a suspended customer 403 and a missing subscription (including a hidden Azure plan or a row belonging to another customer) 404. Partner Center throttling returns 429 with `Retry-After` when available, a missing provider subscription 404 and other provider failures 502.
+An inactive subscription or visible Azure plan returns 400, a suspended customer 403 and a missing subscription (including a hidden Azure plan or a row belonging to another customer) 404. Partner Center throttling returns 429 with `Retry-After` when available, renewal in progress 409, a missing provider subscription 404 and other provider failures 502.
 
 ## Azure subscriptions and requests
 
@@ -1609,10 +1658,11 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
 
 - `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
+- `licenses.differingRequestIds` lists completed requests that differ from Partner Center for partner administrators. It is null for customer users.
 - `licenses.renewals` is null for customer users. For partner administrators it contains `dueSoon`, `due`, `needsReview`,
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
-- `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
 

@@ -93,13 +93,22 @@ public sealed partial class PartnerCenterAdapter(
             everyItemRequired: true);
     }
 
-    public Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default)
     {
-        return GetPagedCollectionAsync(
+        var subscriptions = await GetPagedCollectionAsync(
             $"/customers/{Uri.EscapeDataString(customerId)}/subscriptions",
             ParseSubscription,
             cancellationToken,
-            everyItemRequired: true);
+            everyItemRequired: true, rejectDuplicates: true);
+        SubscriptionIds(subscriptions);
+        return subscriptions;
+    }
+
+    internal static HashSet<string> SubscriptionIds(IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions)
+    {
+        var ids = subscriptions.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (ids.Count != subscriptions.Count) throw new PartnerCenterApiException("Partner Center returned duplicate subscriptions.", null);
+        return ids;
     }
 
     public Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default)
@@ -170,7 +179,7 @@ public sealed partial class PartnerCenterAdapter(
         string relativePath,
         Func<JsonElement, T?> map,
         CancellationToken cancellationToken,
-        bool everyItemRequired = false)
+        bool everyItemRequired = false, bool rejectDuplicates = false)
         where T : class
     {
         var items = new List<T>();
@@ -182,7 +191,7 @@ public sealed partial class PartnerCenterAdapter(
             var response = await SendGetAsync(relativePath, continuationToken, seekNext, cancellationToken);
             try
             {
-                using var document = JsonDocument.Parse(response.Body);
+                using var document = JsonDocument.Parse(response.Body, new JsonDocumentOptions { AllowDuplicateProperties = !rejectDuplicates });
                 foreach (var item in document.RootElement.GetProperty("items").EnumerateArray())
                 {
                     var mapped = map(item);
@@ -511,7 +520,7 @@ public sealed partial class PartnerCenterAdapter(
 
     private static PartnerCenterSubscriptionResult? ParseSubscription(JsonElement element)
     {
-        var id = ReadId(element, "id");
+        var id = ReadId(element, "id")?.Trim();
         if (string.IsNullOrWhiteSpace(id))
         {
             return null;

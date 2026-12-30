@@ -66,6 +66,10 @@ public static class AttentionRoutes
                     (a.RenewalReviewAt != null || a.RenewalDate <= today.AddDays(7)))
                 .Select(a => new { a.CustomerId, Date = a.RenewalDate!.Value, Review = a.RenewalReviewAt != null || a.RenewalDate < today, a.UpdatedAt })
                 .ToListAsync(token)).ToLookup(r => r.CustomerId);
+            var differences = !admin || !partner || !seesLicenses ? null : (await requests.Where(a => a.Status == "executed" &&
+                    (customerId == null || a.CustomerId == customerId) && a.Metadata != null &&
+                    EF.Functions.JsonContains(a.Metadata, """{"verification":{"state":"differs"}}"""))
+                .Select(a => new { a.CustomerId, a.Id }).ToListAsync(token)).ToLookup(a => a.CustomerId, a => a.Id);
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -128,9 +132,9 @@ public static class AttentionRoutes
                 var suspendedIds = licenses?.Subscriptions.Where(s => s.Suspended).Select(s => s.Id).ToArray();
                 // The end day is part of the key, so an alert silenced this year returns for the next term.
                 var due = licenses?.Subscriptions.Where(s => !s.Suspended)
-                    .Select(s => (s.Id, Renews: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
-                    .Where(s => s.Dates.Matches(s.Renews ? "renewing" : "ending", s.Renews, s.TermDuration, today))
-                    .Select(s => (s.Renews, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
+                    .Select(s => (s.Id, AutoRenew: s.AutoRenewEnabled == true, s.TermDuration, Dates: SubscriptionDates.Read(s.RawPayload, s.CommitmentEndAt)))
+                    .Where(s => s.Dates.Matches(s.AutoRenew ? "renewing" : "ending", s.AutoRenew, s.TermDuration, today))
+                    .Select(s => (s.AutoRenew, Key: $"{s.Id}:{SubscriptionDates.LocalDate(s.Dates.TermEnd!.Value):yyyy-MM-dd}")).ToArray();
                 return new
                 {
                     row.Id, row.Name, row.Status, row.SignInUnavailable, row.OldestPendingAt, row.AzureRequests, row.Devices,
@@ -138,6 +142,7 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
+                        DifferingRequestIds = differences?[row.Id].ToArray(),
                         Renewals = renewals == null ? null : new
                         {
                             DueSoon = renewals[row.Id].Count(r => !r.Review && r.Date > today),
@@ -148,8 +153,8 @@ public static class AttentionRoutes
                         },
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
-                        EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),
-                        RenewingKeys = due!.Where(s => s.Renews).Select(s => s.Key)
+                        EndingKeys = due!.Where(s => !s.AutoRenew).Select(s => s.Key),
+                        RenewingKeys = due!.Where(s => s.AutoRenew).Select(s => s.Key)
                     }
                 };
             }).ToArray();

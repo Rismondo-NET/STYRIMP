@@ -652,7 +652,7 @@ export default function LicenseWorkbench({
     if (!base && error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
     const hasSubscriptions = base ? page?.counts.all : subscriptions.length
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : hasSubscriptions ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : hasSubscriptions ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
-    return <SubscriptionInventory userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
+    return <SubscriptionInventory staff={audience === "admin"} seatBase={seatBase} previewSeats={previewSeats} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
       status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
       canRequest={effectiveCanManageActions} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
   }

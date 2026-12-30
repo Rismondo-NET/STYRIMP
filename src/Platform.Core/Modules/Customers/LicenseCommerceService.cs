@@ -85,9 +85,11 @@ public sealed partial class LicenseCommerceService(
         var now = DateTimeOffset.UtcNow;
 
         IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions;
+        HashSet<string> returnedIds;
         try
         {
             subscriptions = await partnerCenterAdapter.Value.GetSubscriptionsAsync(customer.PartnerCenterId, cancellationToken);
+            returnedIds = PartnerCenterAdapter.SubscriptionIds(subscriptions);
         }
         catch (Exception ex) when (PartnerCenterFailure.Is(ex, cancellationToken))
         {
@@ -176,7 +178,6 @@ public sealed partial class LicenseCommerceService(
         }
 
         // The answer is complete, so a stored subscription that is not in it is no longer current.
-        var returnedIds = subscriptions.Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing = existing.Values
             .Where(item => !returnedIds.Contains(item.PartnerCenterSubscriptionId) && !LicenseRequestPolicy.IsNoLongerListed(item.Status))
             .ToArray();

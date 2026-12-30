@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
+import { endOfTermLabel, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
 const renewal = "2027-03-14T00:00:00Z"
@@ -21,9 +21,18 @@ test("seat deadlines use Vienna dates and expire while the cart remains open", (
   assert.match(seatNotice({ ...report, windows }, 3, null, now), /3 seats.*2 until 03.01.2027, 1 until 04.01.2027/)
 })
 
-test("a subscription that does not renew points to its end", () => {
-  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, false), "No seats can be returned now. The subscription ends on 14.03.2027.")
-  assert.match(seatNotice(report, 5, renewal, now, false), /^Only 2 of these 5 .*The subscription ends on 14.03.2027\.$/)
+test("only explicit instructions have an end-of-term label", () => {
+  assert.equal(endOfTermLabel({ state: "renew" }), "Renews")
+  assert.equal(endOfTermLabel({ state: "change", quantity: 3 }), "Renews with changes (3 seats)")
+  assert.equal(endOfTermLabel({ state: "extended" }), "Extended service term")
+  assert.equal(endOfTermLabel({ state: "cancel" }), "Cancels at term end")
+  for (const input of [undefined, null, {}, { state: "other" }, { state: "change", quantity: -1 }, { state: "change" }])
+    assert.equal(endOfTermLabel(input), "Unknown")
+})
+
+test("auto-renew off alone does not mean a subscription ends", () => {
+  assert.equal(seatNotice({ ...report, total: 0, windows: [] }, 1, renewal, now, false), "No seats can be returned now. Auto-renew is off. Check what happens at term end.")
+  assert.match(seatNotice(report, 5, renewal, now, false), /^Only 2 of these 5 .*Auto-renew is off. Check what happens at term end\.$/)
 })
 
 test("an unknown renewal setting promises no renewal", () => {
@@ -35,6 +44,7 @@ test("totals without dates, missing reports and failed reads are distinct", () =
   assert.equal(seatNotice({ ...report, windows: [] }, 1, null, now), "Up to 2 seats can be returned now.")
   assert.match(seatNotice({ reported: false, total: null, windows: [] }, 1, null, now), /does not report/)
   assert.match(seatNotice(null, 1, null, now), /unavailable/)
+  assert.match(seatNotice({ renewalInProgress: true }, 1, null, now), /Check again tomorrow/)
 })
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
