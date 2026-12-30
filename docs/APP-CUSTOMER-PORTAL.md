@@ -206,7 +206,7 @@ Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRE
 3. **The administrator accepts.** They sign in, compare the app name and the client ID, check every requested permission and accept only if all are approved. Microsoft marks an app without a verified publisher as unverified, so the client ID is what they compare. Afterwards the app appears in their **Enterprise apps** with your client ID.
 4. **Approve the first person.** Ask one member to sign in with their own account. They see that their request is waiting. Then open **Access requests**, check the person and the organisation, choose a role and approve. The person then chooses **Check again**, or signs in again.
 
-With **Admins only**, members without consent see **Administrator approval needed** and cannot send a request. The scope is **Admins only**, so a member cannot consent, even where the customer's directory allows user consent. After consent, approval in STYRIMP is still required.
+With **Admins only**, members without consent see **Administrator approval needed** and cannot send a request. This applies even where the customer's directory allows user consent. After consent, approval in STYRIMP is still required.
 
 ## Check that it works
 
