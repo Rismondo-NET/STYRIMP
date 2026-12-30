@@ -1,0 +1,62 @@
+namespace Platform.Core.Modules.M365;
+
+/// <summary>
+/// What STYRIMP may read in a customer's Microsoft 365 tenant before a change. Reads only: this interface has no
+/// write method and must never get one. Every method names the tenant it reads, and every answer says which tenant it
+/// came from so the caller can refuse an answer that belongs to another customer.
+/// </summary>
+/// <remarks>
+/// An implementation throws <see cref="M365ProviderException"/> when it cannot give a complete answer, including a
+/// paged read that stopped early. A null field or list means the provider could not say; the preview treats that as
+/// unknown and refuses. Never put raw provider text in an exception.
+/// </remarks>
+public interface IM365Provider
+{
+    /// <summary>The object ID of the user that holds the address, or null when no user does.</summary>
+    Task<M365Read<Guid?>> FindUserAsync(string tenantId, string address, CancellationToken cancellationToken);
+
+    Task<M365Read<M365UserState>> GetUserStateAsync(string tenantId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Names of the directory roles assigned directly to the user (not through a group).</summary>
+    Task<M365Read<IReadOnlyList<string>?>> GetDirectRolesAsync(string tenantId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Names of the role-assignable groups the user belongs to.</summary>
+    Task<M365Read<IReadOnlyList<string>?>> GetRoleAssignableGroupsAsync(string tenantId, Guid userId, CancellationToken cancellationToken);
+
+    Task<M365Read<IReadOnlyList<M365Sku>?>> GetSkusAsync(string tenantId, CancellationToken cancellationToken);
+
+    Task<M365Read<IReadOnlyList<M365LicenseAssignment>?>> GetLicenseAssignmentsAsync(string tenantId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Names of the domains of the tenant that Microsoft lists as verified.</summary>
+    Task<M365Read<IReadOnlyList<string>?>> GetVerifiedDomainsAsync(string tenantId, CancellationToken cancellationToken);
+}
+
+/// <summary>An answer together with the tenant it was read from.</summary>
+public sealed record M365Read<T>(string TenantId, T Value);
+
+/// <summary>Null means that the provider could not say. A user without a usage location has an empty or null one.</summary>
+public sealed record M365UserState(bool? AccountEnabled, string? UsageLocation, bool? OnPremisesSynced);
+
+/// <summary>One subscribed SKU as the tenant reports it. Warning and suspended units are read but never count as free.</summary>
+public sealed record M365Sku(Guid SkuId, string PartNumber, string? DisplayName, string? CapabilityStatus,
+    int? Enabled, int? Warning, int? Suspended, int? Consumed)
+{
+    public string Label => string.IsNullOrWhiteSpace(DisplayName) ? PartNumber : DisplayName;
+}
+
+/// <summary>A license of the user. It is direct when no group assigned it.</summary>
+public sealed record M365LicenseAssignment(Guid SkuId, Guid? AssignedByGroup, string? State, string? Error)
+{
+    public bool Direct => AssignedByGroup is null;
+}
+
+public enum M365FaultKind { Timeout, Throttled, Forbidden, ConsentMissing }
+
+public sealed class M365ProviderException(M365FaultKind kind, TimeSpan? retryAfter = null)
+    : Exception($"Microsoft 365 read failed: {kind}.")
+{
+    public M365FaultKind Kind { get; } = kind;
+
+    /// <summary>The wait Microsoft asked for, when Kind is Throttled.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
