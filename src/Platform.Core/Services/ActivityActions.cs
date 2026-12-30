@@ -22,6 +22,8 @@ public static class ActivityActions
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),
         ["customer.reactivated"] = new("customers", ActivityAudience.Partner, "Reactivated the customer account.", "overview"),
         ["customer.allowed_modules.updated"] = new("customers", ActivityAudience.Partner, "Changed access to services.", "overview"),
+        ["customer.tags.changed"] = new("customers", ActivityAudience.Administrator, "Changed the customer’s tags."),
+        ["customers.exported"] = new("customers", ActivityAudience.Administrator, "Exported customers."),
         ["customer.disabled_modules.changed"] = new("customers", ActivityAudience.Partner, "Changed which modules the customer’s users can open.", "overview"),
         ["attention.silenced"] = new("users", ActivityAudience.Administrator, "Silenced personal alerts."),
         ["attention.restored"] = new("users", ActivityAudience.Administrator, "Restored a personal alert."),

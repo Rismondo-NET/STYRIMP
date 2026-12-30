@@ -22,6 +22,8 @@ export type Column<T> = ColumnSize & {
 
 export type InventorySort = { key: string; descending: boolean }
 type Choice = { label: string; value: string; change: (value: string) => void; options: Record<string, string> }
+/** A filter with several values at once, any of which matches. Checkboxes in the filter menu, one removable label per value. */
+type Multi = { label: string; values: string[]; change: (values: string[]) => void; options: [value: string, label: string][]; chip: (value: string) => string }
 type Props<T> = {
   noun: string
   label: string
@@ -44,6 +46,7 @@ type Props<T> = {
   identity: (row: T) => { icon: ReactNode; secondary: ReactNode; copy?: string }
   category: Choice & { counts: Record<string, number>; initial: string }
   filters: Choice[]
+  multi?: Multi[]
   search: string
   placeholder: string
   onSearch: (value: string) => void
@@ -147,11 +150,13 @@ function Editor({ columns, layout, defaults, apply, close }: {
 
 function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void; count: number }) {
   const { category, filters, search, noun, placeholder, onSearch, clear, columns } = props
+  const multi = props.multi ?? []
   const chips = [
     ...(search ? [{ label: search, remove: () => onSearch("") }] : []),
     ...[category, ...filters].filter(f => f.value !== (f === category ? category.initial : "")).map(f => ({
       label: f.options[f.value], remove: () => f.change(f === category ? category.initial : ""),
     })),
+    ...multi.flatMap(m => m.values.map(value => ({ label: m.chip(value), remove: () => m.change(m.values.filter(entry => entry !== value)) }))),
   ]
   return <>
     <div className={styles.toolbar}>
@@ -161,7 +166,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
       </div>
       <div className={styles.controls}>
         <SearchField className={styles.search} label={`Search ${noun}`} placeholder={placeholder} value={search} onChange={onSearch} />
-        {filters.length > 0 && <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
+        {filters.length + multi.length > 0 && <details onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false }}
           onKeyDown={event => {
             if (event.key === "Escape") {
               event.currentTarget.open = false
@@ -178,7 +183,12 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
             }}>
               {Object.entries(filter.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
-          </label>)}</div>
+          </label>)}
+          {multi.map(m => <fieldset key={m.label}><legend>{m.label}</legend>
+            <div>{m.options.map(([key, label]) => <label key={key}>
+              <input type="checkbox" checked={m.values.includes(key)} onChange={event => m.change(event.target.checked ? [...m.values, key] : m.values.filter(entry => entry !== key))} />{label}
+            </label>)}</div>
+          </fieldset>)}</div>
         </details>}
         <Button variant="outline" onClick={edit}><Columns3 size={16} /> Columns {count}/{columns.length}</Button>
       </div>
@@ -220,7 +230,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const surface = useRef<HTMLDivElement>(null)
   const [launched, setLaunched] = useState<string>()
   const end = useRef<HTMLDivElement>(null)
-  const query = JSON.stringify([category.value, filters.map(f => f.value), search, sort])
+  const query = JSON.stringify([category.value, filters.map(f => f.value), props.multi?.map(m => m.values), search, sort])
   const [previous, setPrevious] = useState(query)
   const inView = rows.filter(row => selected.has(row.id))
   const selectedRows = selection?.rows ?? inView

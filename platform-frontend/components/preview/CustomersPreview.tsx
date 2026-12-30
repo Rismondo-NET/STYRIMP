@@ -35,7 +35,7 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const send: typeof fetch = async (input, init) => {
     if (String(input).startsWith(signInPath)) return access(input, init)
     if (state === "error" && String(input).startsWith("/api/v1/admin/customers/page?")) return Response.json({}, { status: 503 })
-    if (init?.method === "PATCH" && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
+    if ((init?.method === "PATCH" || init?.method === "PUT") && (state === "unconfirmed" || state === "stale")) return Response.json({}, { status: state === "stale" ? 409 : 503 })
     if (String(input).startsWith("/api/v1/admin/customers/partner-center")) {
       performance.mark(String(input))
       if (state === "error" || state === "down" || state === "denied") return Response.json({}, { status: state === "denied" ? 403 : 502 })

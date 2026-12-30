@@ -1,0 +1,36 @@
+.tags, .chosen { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.tag {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 22px; padding: 1px 8px;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--group-tag-surface); color: var(--group-tag-foreground);
+  font-size: var(--font-size-caption); line-height: 1.4; overflow-wrap: anywhere; white-space: normal;
+}
+.none { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.editor { display: grid; gap: 8px; margin-top: 8px; }
+.editor > label { font-weight: var(--weight-semibold); }
+.entry { display: flex; gap: 8px; }
+.entry input { flex: 1; min-width: 0; }
+.hint { margin: 0; color: var(--muted-foreground); font-size: var(--font-size-label); }
+.suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--font-size-label); }
+.suggestions > span { margin-right: 4px; }
+.suggestion {
+  min-height: 28px; padding: 1px 8px; border: 1px dashed var(--border); border-radius: 4px; background: none;
+  color: var(--foreground); font-size: var(--font-size-caption); cursor: pointer; overflow-wrap: anywhere;
+}
+.suggestion:hover:not(:disabled) { background: var(--table-row-hover); }
+.chosen .tag button {
+  display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; margin-right: -6px; padding: 0;
+  border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer;
+}
+.chosen .tag button:hover:not(:disabled) { background: var(--table-row-hover); color: var(--foreground); }
+.editor :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (pointer: coarse), (max-width: 700px) {
+  .suggestion, .chosen .tag button { min-height: 44px; min-width: 44px; }
+  .chosen .tag { padding-block: 0; }
+}
+.row { flex-wrap: wrap; }
+.row > ul { flex: 1 1 120px; }
+.editor { flex: 1 1 100%; }
+.done { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.done:empty { display: none; }
+.export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 8px; font-size: var(--font-size-label); color: var(--muted-foreground); }

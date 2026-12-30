@@ -189,14 +189,31 @@ public static class ActivityRoutes
 
         var page = await visibleRows.OrderByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id)
             .Take(limit + 1).ToListAsync(token);
+        // Names of added and removed tags are for partner administrators only.
+        var tagEvents = audience != ActivityAudience.Administrator ? [] : page.Take(limit).Where(row => row.Action == "customer.tags.changed").Select(row => row.Id).ToArray();
+        var tagDetails = tagEvents.Length == 0 ? [] : await db.AuditEvents.AsNoTracking().Where(e => tagEvents.Contains(e.Id))
+            .Select(e => new { e.Id, e.Detail }).ToDictionaryAsync(e => e.Id, e => e.Detail, token);
         var items = page.Take(limit).Select(row =>
         {
             var action = ActivityActions.All.GetValueOrDefault(row.Action, ActivityActions.Unknown);
             return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, action.Message, row.Result!,
-                row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
+                tagDetails.TryGetValue(row.Id, out var detail) ? TagChange(detail) : row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
         }).ToArray();
         var nextCursor = page.Count > limit ? $"{items[^1].CreatedAt.UtcTicks:D19}-{items[^1].Id:N}" : null;
         return Results.Ok(new { items, nextCursor });
+    }
+
+    private static string? TagChange(string? detail)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(detail ?? "{}");
+            string Names(string key) => json.RootElement.TryGetProperty(key, out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? string.Join(", ", list.EnumerateArray().Where(v => v.ValueKind == System.Text.Json.JsonValueKind.String).Select(v => v.GetString())) : "";
+            var parts = new[] { ("Added", Names("added")), ("Removed", Names("removed")) }.Where(p => p.Item2 != "").Select(p => $"{p.Item1}: {p.Item2}");
+            return string.Join(" · ", parts) is { Length: > 0 } text ? text : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     private sealed record RequestTarget(Guid CustomerId, Guid Id, bool Live, bool Azure, string Label);

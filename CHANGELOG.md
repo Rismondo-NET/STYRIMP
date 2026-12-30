@@ -6,6 +6,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
 - **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. Microsoft invoices stay separate.
 - **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
