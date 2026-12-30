@@ -216,6 +216,8 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
     [InlineData("upload", "inventory-limit")]
     [InlineData("remove", "inventory-secret")]
     [InlineData("create", "inventory-limit")]
+    [InlineData("upload", "inventory-limit-unnamed")]
+    [InlineData("create", "inventory-limit-unnamed")]
     public async Task Inventory_failure_is_definitely_unsent(string command, string failure)
     {
         var (customer, partner, root) = await StartAsync(["autopilot"], "active");
@@ -227,9 +229,9 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
             _ => await partner.PostAsJsonAsync(root + "/device-groups", Group("One"), Token)
         };
         Assert.Empty(provider.Writes);
-        var limited = failure == "inventory-limit";
+        var limited = failure.StartsWith("inventory-limit", StringComparison.Ordinal);
         Assert.Equal(limited ? HttpStatusCode.TooManyRequests : HttpStatusCode.BadGateway, response.StatusCode);
-        if (limited) Assert.Equal("245", response.Headers.RetryAfter?.ToString());
+        if (limited) Assert.Equal(failure == "inventory-limit" ? "245" : "60", response.Headers.RetryAfter?.ToString());
         var error = (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("error");
         Assert.Equal(limited ? "PARTNER_CENTER_NOT_SENT" : "PARTNER_CENTER_AUTHORIZATION_FAILED", error.GetProperty("code").GetString());
         Assert.Contains("not sent", error.GetProperty("message").GetString());

@@ -142,7 +142,7 @@ if [ "$1" = step ]; then step "$2"; exit; fi
 abort_update() {
   printf '%s\n' "$1" > "$operation/failure"
   case "$1" in
-    build|drain) record_phase failed ;;
+    build|drain|staff_membership) record_phase failed ;;
     stop|backup) record_phase restart ;;
     migrate|trial|ready) record_phase restore ;;
     *) die "The update needs recovery. Run deploy/update.sh --resume after correcting the problem." ;;
@@ -166,6 +166,11 @@ while :; do
     complete|failed) break ;;
     build) next=drain ;;
     drain)
+      # Building can take hours. Recheck before the drain marks the database for migration.
+      if [ -f "$operation/check-staff" ] && ! staff_confirmed "$(cat "$operation/check-staff")"; then
+        abort_update staff_membership
+        continue
+      fi
       # All device mutations and executing jobs share this Linux file lock.
       # Hold it exclusively through the last database check and shutdown.
       exec 8<"$STYRIMP_INSTALL_ROOT/update/work.lock"
@@ -196,6 +201,8 @@ if [ "${STYRIMP_CONSOLE_UPDATE:-}" != 1 ]; then
   sync -f "$STYRIMP_PRIVATE"
 fi
 if [ "$phase" = failed ]; then
-  die "The update failed during $(cat "$operation/failure"). The previous version is still active."
+  failure="$(cat "$operation/failure")"
+  if [ "$failure" = staff_membership ]; then warn "The update stopped at the staff check. The previous version is still active."; exit 42; fi
+  die "The update failed during $failure. The previous version is still active."
 fi
 log "STYRIMP $version is running at $(env_value STYRIMP_PUBLIC_URL)"
