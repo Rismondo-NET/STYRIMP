@@ -197,8 +197,8 @@ administrator is refused. The token check cannot verify this claim, staff roles,
 consent or Partner Center access.
 
 If Microsoft rejects a secret, the client ID may belong to another app.
-Type **client** to correct the ID, **tenant** to correct the shared directory,
-or **secret** to enter a replacement at a hidden prompt. If both client IDs
+Paste the replacement at the prompt, which hides what you enter. Type **client**
+to correct the ID or **tenant** to correct the shared directory. If both client IDs
 are already saved in reverse, type **swap** when offered. For MSP, use the
 secret **Value**. For Partner Center, use the **Key** from App management.
 If you supplied an expiry date, setup asks for the new secret’s date.

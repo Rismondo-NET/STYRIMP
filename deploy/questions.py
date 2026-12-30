@@ -437,7 +437,8 @@ def correction_field(a, prefix, result, draft, ask_expiry=True):
         if can_swap:
             print("If the two client IDs are reversed, type swap to switch them.")
         print("To correct another value, type client or tenant. Type retry to check again or later to pause.")
-        prompt = "Paste the new secret Value or type one of these words (input stays hidden): "
+        name = "Key" if prefix == "PARTNER_CENTER_" else "secret Value"
+        prompt = f"Paste the new {name} or type one of these words (input stays hidden): "
     else:
         print("If you just registered the app, Microsoft may need time to recognise it.")
         print("Press Enter to retry, type later to pause, or back to correct a field.")
@@ -463,8 +464,9 @@ def correction_field(a, prefix, result, draft, ask_expiry=True):
             return prefix + "CLIENT_SECRET"
         if read is hidden and choice not in ("back", "swap"):
             print("Checking the entered value as the new secret.")
-            ask(prefix + "CLIENT_SECRET", a, False, edit=True, correcting=True, draft=draft,
-                ask_expiry=ask_expiry, typed=value)
+            if ask(prefix + "CLIENT_SECRET", a, False, edit=True, correcting=True, draft=draft,
+                   ask_expiry=ask_expiry, typed=value) is False:
+                raise ContinueLater
             return None
         if result == REFUSALS[700016]:
             # A pasted ID goes through the same validation and draft handling as the original.
