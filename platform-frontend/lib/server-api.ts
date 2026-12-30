@@ -56,7 +56,7 @@ function buildResponseHeaders(response: Response) {
   if (response.headers.get("cache-control")?.split(",").some(value => value.trim().toLowerCase() === "no-store"))
     headers.set("Cache-Control", "no-store")
 
-  for (const name of ["content-type", "content-disposition", "retry-after"]) {
+  for (const name of ["content-type", "content-disposition", "retry-after", "x-content-type-options"]) {
     const value = response.headers.get(name)
     if (value) {
       headers.set(name, value)
@@ -126,7 +126,10 @@ export async function proxyToPlatformApi(
     return NextResponse.json({ message: "Reload the console and sign in as a partner administrator." },
       { status: 403, headers: { "Cache-Control": "no-store" } })
   const software = isFlytimpPath(options?.path ?? path) || /\/(software|flytimp(?:\/(?:refresh|test))?)\/?$/i.test(new URL(url).pathname)
-  const bodyLimit = (software ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
+  const accounting = /^\/api\/v1\/admin\/accounting(?:\/|$)/i.test(pathname)
+  if (accounting && !session?.user?.roles?.includes("Partner.Admin"))
+    return NextResponse.json({ message: "Sign in as a partner administrator." }, { status: 403, headers: { "Cache-Control": "no-store" } })
+  const bodyLimit = (software || accounting ? 8192 : 0) || limit || notifications || (modules ? 4096 : 0) || (silenced ? 128 * 1024 : 0)
   const body = bodyLimit && method !== "GET" ? await readSettingsBody(request, bodyLimit)
     : await readRequestBody(request, options?.body)
   if (bodyLimit && body === null)

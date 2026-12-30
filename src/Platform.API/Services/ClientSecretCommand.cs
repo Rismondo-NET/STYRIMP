@@ -19,6 +19,7 @@ public static class ClientSecretCommand
                 candidate.Read(true);
                 candidate.ReadPending(true);
                 candidate.CheckApps();
+                services.GetRequiredService<AccountingTokenStore>().CheckArchive();
                 Console.WriteLine("The encrypted client secrets can be read.");
                 return 0;
             }
@@ -90,7 +91,8 @@ public static class ClientSecretCommand
                 }
                 await ReportRecoveryAsync(services);
                 if (command == "clear-app") await service.ClearAppAsync(key, reason.Trim(), cancellation.Token);
-                else await service.ClearAsync(key, reason.Trim(), cancellation.Token);
+                else await service.ClearAsync(key, reason.Trim(), cancellation.Token,
+                    () => Console.WriteLine("Removed the unreadable accounting token. Save a replacement in Settings > Accounting."));
             }
             else
             {

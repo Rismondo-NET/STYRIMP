@@ -22,7 +22,7 @@ public static class CustomerRoles
     {
         "autopilot" => HasExact(roles, Viewer) || CanChangeDevices(roles),
         "licenses" or "azure" or "prices" => HasExact(roles, Viewer) || CanRequestLicenses(roles),
-        "costs" or "azure-costs" => CanReadBilling(roles),
+        "costs" or "azure-costs" or "invoices" => CanReadBilling(roles),
         _ => false
     };
 

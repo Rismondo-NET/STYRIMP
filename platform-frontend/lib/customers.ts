@@ -6,6 +6,7 @@ export const moduleLabels = {
   licenses: "Licenses",
   azure: "Azure",
   costs: "License billing",
+  invoices: "Invoices",
   "azure-costs": "Azure billing",
   prices: "Store prices",
   "change-requests": "Change requests",

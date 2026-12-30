@@ -28,6 +28,9 @@ public class Customer
     [System.Text.Json.Serialization.JsonIgnore, Column("portal_sign_in_enabled")]
     public bool PortalSignInEnabled { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore, Column("accounting_number")]
+    public string? AccountingNumber { get; set; }
+
     [Column("allowed_modules")]
     public string[] AllowedModules { get; set; } = ["autopilot"];
 

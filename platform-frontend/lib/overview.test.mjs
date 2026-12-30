@@ -254,6 +254,9 @@ test("a customer role sees only its own areas, without a hint that something is 
   assert.deepEqual(topics(manager), ["Licenses", "Azure", "Orders"])
   const billing = build({ licensesEnabled: false, autopilotEnabled: false, billingEnabled: true, canOrder: false, canRequest: false, views: { licenses: false, devices: false } })
   assert.deepEqual(topics(billing), ["Billing"])
+  const invoices = build({ billingEnabled: true, invoices: true, views: { licenses: false, devices: false } })
+  assert.equal(invoices.standing[0].proof, "Invoices and open balances")
+  assert.equal(billing.standing[0].proof, "Estimated recurring charges")
   assert.deepEqual(billing.show, { services: false, activity: false })
   // Reading the modules failed, so Autopilot is unknown. The role still decides.
   const unknown = build({ licensesEnabled: false, autopilotEnabled: undefined, moduleError: "Not available", canOrder: false, canRequest: false, views: { licenses: false, devices: false } })

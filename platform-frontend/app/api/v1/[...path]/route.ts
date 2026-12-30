@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { isCustomerModulesPath, isFavouritesPath, isFlytimpPath, platformPath } from "@/lib/proxy-path"
+import { isAccountingSettingsPath, isCustomerModulesPath, isFavouritesPath, isFlytimpPath, platformPath } from "@/lib/proxy-path"
 import { proxyToPlatformApi } from "@/lib/server-api"
 
 export const dynamic = "force-dynamic"
@@ -10,7 +10,7 @@ async function proxy(request: NextRequest, context: RouteContext) {
   const pathname = platformPath((await context.params).path)
   if (!pathname) return Response.json({ message: "Use the original console link and try again." }, { status: 403 })
   const path = pathname + request.nextUrl.search
-  if (request.method === "PUT" && path !== "/api/v1/attention/silenced" && !isCustomerModulesPath(pathname) && !isFlytimpPath(pathname) && !isFavouritesPath(pathname)) return new Response(null, { status: 405 })
+  if (request.method === "PUT" && path !== "/api/v1/attention/silenced" && !isCustomerModulesPath(pathname) && !isFlytimpPath(pathname) && !isAccountingSettingsPath(pathname) && !isFavouritesPath(pathname)) return new Response(null, { status: 405 })
   return proxyToPlatformApi(request, path)
 }
 

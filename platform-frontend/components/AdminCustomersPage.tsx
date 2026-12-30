@@ -48,7 +48,7 @@ export default function AdminCustomersPage({ userId, customerId, request = fetch
     }
   }
 
-  async function toggleBilling(customer: Customer, key: "costs" | "azure-costs", on: boolean) {
+  async function toggleBilling(customer: Customer, key: "costs" | "azure-costs" | "invoices", on: boolean) {
     setChanges(previous => ({ ...previous, [customer.id]: "saving" }))
     const originalAllowedModules = access[customer.id] ?? customer.allowedModules
     const allowedModules = switchModule(originalAllowedModules, key, on)

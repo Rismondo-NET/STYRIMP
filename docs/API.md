@@ -289,7 +289,7 @@ Both responses use `Cache-Control: no-store`. The console checks the origin on P
 - PUT requires the original GET result and the complete new selection, for example
   `{"original":[{"key":"licenses","enabled":false}],"enabledModules":["licenses"]}`.
   An empty `enabledModules` array turns everything off. Use the keys returned by GET (`autopilot`, `licenses`, `azure`,
-  `costs`, `azure-costs`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
+  `costs`, `azure-costs`, `invoices`, `prices`, `change-requests`). Unknown or unpermitted keys return 400 without changes.
   Under a row lock the API checks active status again (403 for suspension), then compares the
   original keys and switches with current settings. A difference returns 409 and changes nothing.
   Reload the page before editing again. Success returns the updated GET representation.
@@ -2484,4 +2484,75 @@ before tax in the currency of the invoice. Currencies are never added or compare
   assigned to the requested customer. Open the invoice lines to see them.
 
 Both reads happen in one repeatable-read transaction and the answer is marked `no-store`.
+
+## Customer invoices and accounting settings
+
+These routes use `Cache-Control: no-store`. The [accounting bridge](ACCOUNTING.md)
+has a separate [OpenAPI contract](accounting-interface.openapi.yaml). No route
+places orders, takes payments or changes the accounting system.
+
+### Settings and customer numbers
+
+Only exact `Partner.Admin` may use `/api/v1/admin/accounting`. The console checks
+the origin of writes. Send JSON up to 8 KiB. All edits and checks take the
+current integer `revision`. Stale requests return 409. Every successful edit
+advances the shared revision, returns `{revision}`, cancels pending reads, clears cached invoice reads and provider pauses
+and writes an audit event without the token or customer number.
+
+| Method | Path under the settings route | Request and result |
+| --- | --- | --- |
+| GET | base | `{address, allowPrivateAddress, enabled, revision, updatedAt, tokenState, customers}` |
+| PUT | base | `{revision, address, allowPrivateAddress, enabled, token?, removeToken?}` |
+| POST | `/check` | `{revision}` reads only `/v1/info` and returns `{message}`. Once per minute. A wait returns 429 with `Retry-After`. An invalid service reply returns 502. |
+| PUT | `/customers/{customerId}` | `{revision, number}` links a number or unlinks it with explicit null. |
+
+`address` is an HTTPS origin or null. Both switches default to false.
+`updatedAt` is UTC or null before the first change. `tokenState` is `missing`,
+`saved`, `unreadable` or `unavailable` (storage is unconfigured). The API never
+returns the token. Omitting it keeps the saved value only for the exact same
+address. Send a new bearer token of up to 4,096 characters to replace it.
+To remove it send `removeToken:true` and `enabled:false`. Enabling without
+an address and a usable token for it returns 400. Checks require an enabled
+connection.
+
+Each customer has `{id, name, tenantId, status, number}`. The number is null
+until linked. Use 1–128 printable ASCII characters without outer spaces,
+excluding `.` and `..`. Matching is exact. Unlink an existing number before
+assigning a new one. Conflicting links return 409. A suspended customer may
+only be unlinked.
+
+### Reading invoices
+
+Use `/api/v1/customers/{customerId}/accounting` with customer scope, the
+`invoices` module and `Customer.BillingReader` or `Customer.Admin`. The module
+starts off independently of license and Azure billing. Staff use
+`/api/v1/admin/customers/{customerId}/accounting` with exact `Partner.Admin`.
+Portal choices affect customer access only. Both require an active customer.
+Access and the link are checked again after a read and before a download.
+
+- `GET /invoices` returns `{state:"ready", revision, lastGoodRead, balances, invoices}`.
+  `balances` maps each currency code to its open amount. Amounts and versions
+  are decimal strings. Times are UTC. A confirmed empty list is `[]`.
+- Each invoice has `{id, version, number, kind, date, due, currency, total, open,
+  disputed, hasDocument, payment, timing}`. Dates are ISO calendar dates.
+  Kind is `Invoice` (nonnegative total) or `CreditNote`
+  (nonpositive amounts). Payment is `Open`, `PartPaid`, `Paid`, `Overpaid` (negative
+  open amount), `CreditNote` or `Cancelled`. Timing is `Upcoming`, `Today`,
+  `Overdue` or `NotApplicable`.
+- `GET /balances` returns the same complete read without the invoice array.
+- When data cannot be shown, either list route returns `{state, message,
+  lastGoodRead, invoices:null, balances:null}`. State is `disabled`, `unlinked`,
+  `unreadable` or `changed` (reload the page). The last good time may be null.
+  Only 429 and 503 can set a provider pause, capped at 15 minutes. A read
+  has 60 seconds including pagination and download. The last good time is
+  the earlier snapshot capped at server time, allowing 60 seconds of clock skew
+  ahead. Never treat an unknown amount as zero.
+- `GET /document?id=…&version=…&revision=…` takes the URL-encoded ID, listed
+  version and settings revision from the invoice response. It rereads the
+  list and verifies the PDF against the customer, ID and version. A mismatch
+  or unavailable file returns 409. Success records an audit event and sends
+  `application/pdf` as attachment `document.pdf` with `X-Content-Type-Options:
+  nosniff`. PDFs are never cached. The `accounting.download` audit contains
+  `revision`, `version` and `documentIdSha256`, the lowercase SHA-256 hex digest
+  of the exact UTF-8 document ID. See [matching downloads](ACCOUNTING.md).
 
