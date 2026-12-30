@@ -24,9 +24,9 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
         public string Url => $"{Staff}/{Id}/decision";
         public Task<HttpResponseMessage> Decide(string decision = "reopen", string? note = Note, HttpClient? client = null) =>
             (client ?? Admin).PostAsJsonAsync(Url, new { decision, note }, Token);
-        public Task<HttpResponseMessage> Create(bool staff) =>
+        public Task<HttpResponseMessage> Create(bool staff, string? spelling = null) =>
             (staff ? Admin : Owner.Client).PostAsJsonAsync(staff ? Staff : Actions,
-                new { actionType = "suspend", partnerCenterSubscriptionId = Subscription.ToString() }, Token);
+                new { actionType = "suspend", partnerCenterSubscriptionId = spelling ?? Subscription.ToString() }, Token);
     }
 
     private async Task<Scenario> Seed(bool renewal = false)
@@ -58,7 +58,7 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
                 {
                     expectedTotal = 4, attemptedAt = now, preserved = true,
                     verification = new { state = "differs", readAt = now, observed = "10 seats", expectedTotal = 4 },
-                    decisions = new[] { new { decisionType = "complete", at = completed, displayName = "Staff", partner = true, note = "First reference" } }
+                    decisions = new[] { new { decisionType = "complete", at = completed, userId = Guid.NewGuid(), displayName = "Staff", partner = true, note = "First reference" } }
                 })
             });
             return await db.SaveChangesAsync(Token);
@@ -129,6 +129,14 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
         Assert.Equal("licenses.commerce_action.reopened", audit.Action);
         Assert.Equal(audit.UserId, entry.GetProperty("userId").GetGuid());
         Assert.DoesNotContain("private-response", audit.Detail);
+        var detail = JsonSerializer.Deserialize<JsonElement>(audit.Detail!);
+        Assert.Equal(before.ExecutedAt, detail.GetProperty("previousExecutedAt").GetDateTimeOffset());
+        Assert.Equal(history[0].GetProperty("userId").GetGuid(), detail.GetProperty("previousCompletedByUserId").GetGuid());
+        Assert.Equal("differs", detail.GetProperty("previousVerificationState").GetString());
+        Assert.Equal(entry.GetProperty("previousVerification").GetProperty("readAt").GetDateTimeOffset(),
+            detail.GetProperty("previousVerificationReadAt").GetDateTimeOffset());
+        Assert.DoesNotContain("10 seats", audit.Detail);
+        Assert.DoesNotContain("First reference", audit.Detail);
         var customer = await test.Owner.Client.GetStringAsync(test.Actions, Token);
         Assert.Contains(Note, customer);
         Assert.Equal("Your partner", JsonSerializer.Deserialize<JsonElement>(customer)[0].GetProperty("decidedByDisplayName").GetString());
@@ -171,9 +179,117 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
         Assert.Equal("rejected", result.GetProperty("status").GetString());
         var customer = await test.Owner.Client.GetStringAsync(test.Actions, Token);
         Assert.Contains(reason, customer);
-        Assert.DoesNotContain("couldNotComplete", customer);
+        Assert.Contains("couldNotComplete", customer);
         Assert.Contains("couldNotComplete", await test.Admin.GetStringAsync(test.Staff, Token));
         Assert.Null((await Stored(test)).FailureReason);
+    }
+
+    [Theory]
+    [InlineData("change_quantity", "active", 4, false)]
+    [InlineData("change_quantity", "active", 4, true)]
+    [InlineData("suspend", "suspended", 10, false)]
+    [InlineData("reactivate", "active", 10, false)]
+    [InlineData("cancel", "deleted", 10, false)]
+    public async Task Matching_inventory_blocks_a_repeat_before_the_hourly_job(string type, string status, int quantity, bool delta)
+    {
+        var test = await Seed();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var action = await db.LicenseCommerceActions.SingleAsync(a => a.Id == test.Id, Token);
+            action.ActionType = type;
+            action.Metadata = type == "change_quantity" ? """{"expectedTotal":4}""" : "{}";
+            if (type != "change_quantity" || delta) action.RequestedQuantity = null;
+            if (delta) action.RequestedSeatDelta = -6;
+            var item = await db.LicenseSubscriptions.SingleAsync(a => a.CustomerId == test.CustomerId, Token);
+            item.Status = status;
+            item.Quantity = quantity;
+            return await db.SaveChangesAsync(Token);
+        });
+        var result = await test.Decide();
+        Assert.Equal(HttpStatusCode.Conflict, result.StatusCode);
+        Assert.Contains("Partner Center already shows", await result.Content.ReadAsStringAsync(Token));
+        Assert.Equal("executed", (await Stored(test)).Status);
+        Assert.False(await host.UseDatabaseAsync(db => db.AuditEvents.AnyAsync(e => e.TargetId == test.Id, Token)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Older_or_nonmatching_inventory_allows_reopening_with_the_original_target(bool older)
+    {
+        var test = await Seed();
+        await host.UseDatabaseAsync(async db =>
+        {
+            var action = await db.LicenseCommerceActions.SingleAsync(a => a.Id == test.Id, Token);
+            action.RequestedQuantity = null;
+            action.RequestedSeatDelta = -6;
+            action.Metadata = """{"expectedTotal":4}""";
+            if (older)
+            {
+                var item = await db.LicenseSubscriptions.SingleAsync(a => a.CustomerId == test.CustomerId, Token);
+                item.Quantity = 4;
+                action.ExecutedAt = DateTimeOffset.UtcNow;
+            }
+            return await db.SaveChangesAsync(Token);
+        });
+        var result = await (await test.Decide()).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal(4, result.GetProperty("expectedTotal").GetInt32());
+        Assert.False(result.TryGetProperty("verification", out _));
+        var page = await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff + "/page", Token);
+        Assert.Equal(4, page.GetProperty("items")[0].GetProperty("expectedTotal").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("executing", "{}")]
+    [InlineData("executing", "[]")]
+    [InlineData("pending_approval", """{"decisions":null}""")]
+    [InlineData("approved", """{"decisions":[null]}""")]
+    [InlineData("approved", """{"decisions":"legacy"}""")]
+    public async Task Only_an_exact_admin_can_withdraw_a_legacy_blocker_and_preserve_its_history(string status, string history)
+    {
+        var test = await Seed();
+        await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == test.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.Status, status).SetProperty(a => a.ExecutedAt, (DateTimeOffset?)null)
+            .SetProperty(a => a.Metadata, history), Token));
+        var original = (await Stored(test)).Metadata;
+        Assert.Equal(HttpStatusCode.BadRequest, (await test.Create(false)).StatusCode);
+        var page = await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff + "/page?status=open", Token);
+        Assert.True(page.GetProperty("hasActions").GetBoolean());
+        var row = Assert.Single(page.GetProperty("items").EnumerateArray());
+        Assert.True(row.GetProperty("canCancel").GetBoolean());
+        Assert.False(row.GetProperty("canComplete").GetBoolean());
+        Assert.False(row.GetProperty("canDecide").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await test.Decide("cancel", client: await host.AddPartnerAsync("partner.admin"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await test.Owner.Client.PostAsync($"{test.Actions}/{test.Id}/cancel", null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await test.Decide("complete")).StatusCode);
+        var result = await (await test.Decide("cancel")).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal("cancelled", result.GetProperty("status").GetString());
+        Assert.False(result.TryGetProperty("originalMetadata", out _));
+        if (history != "{}")
+        {
+            var record = JsonSerializer.Deserialize<JsonElement>((await Stored(test)).Metadata!);
+            var audit = await host.UseDatabaseAsync(db => db.AuditEvents.SingleAsync(e => e.TargetId == test.Id, Token));
+            Assert.Equal(original, record.GetProperty("originalMetadata").GetString());
+            Assert.Equal(original, JsonSerializer.Deserialize<JsonElement>(audit.Detail!).GetProperty("originalMetadata").GetString());
+            Assert.DoesNotContain("private-response", audit.Detail);
+        }
+        (await test.Create(false)).EnsureSuccessStatusCode();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Turning_off_licenses_hides_and_refuses_both_actions(bool approved)
+    {
+        var test = await Seed();
+        if (approved) (await test.Decide()).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == test.CustomerId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.AllowedModules, Array.Empty<string>()), Token));
+        var row = (await test.Admin.GetFromJsonAsync<JsonElement>(test.Staff, Token))[0];
+        Assert.False(row.TryGetProperty("canReopen", out _));
+        Assert.False(row.TryGetProperty("canReportIncomplete", out _));
+        Assert.Equal(HttpStatusCode.Forbidden, (await test.Decide(approved ? "reject" : "reopen")).StatusCode);
+        Assert.Equal(approved ? "approved" : "executed", (await Stored(test)).Status);
     }
 
     [Fact]
@@ -194,6 +310,7 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
     }
 
     [Theory]
+    [InlineData("target", "do not agree")]
     [InlineData("missing", "inventory")]
     [InlineData("offer", "offer")]
     [InlineData("old", "30 days")]
@@ -210,6 +327,7 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
             var item = await db.LicenseSubscriptions.SingleAsync(a => a.CustomerId == test.CustomerId, Token);
             switch (reason)
             {
+                case "target": action.RequestedQuantity = 10; break;
                 case "missing": item.Status = "not_returned"; break;
                 case "offer": action.TargetOfferId = "OLD:1:A"; break;
                 case "old": action.ExecutedAt = DateTimeOffset.UtcNow.AddDays(-31); break;
@@ -308,6 +426,42 @@ public sealed class ReopenRequestTests(DatabaseFactory host) : IClassFixture<Dat
             await Task.Delay(50, Token);
         }
         Assert.Fail("Expected both writers to wait for locks.");
+    }
+
+    [Fact]
+    public async Task Two_stored_spellings_serialize_parallel_creations_and_explain_the_block_to_each_audience()
+    {
+        var test = await Seed();
+        var alias = test.Subscription.ToString("N").ToUpperInvariant();
+        var answers = await host.UseDatabaseAsync(async db =>
+        {
+            var item = await db.LicenseSubscriptions.AsNoTracking().SingleAsync(s => s.CustomerId == test.CustomerId, Token);
+            item.Id = Guid.NewGuid();
+            item.PartnerCenterSubscriptionId = alias;
+            db.LicenseSubscriptions.Add(item);
+            await db.SaveChangesAsync(Token);
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Database.ExecuteSqlAsync($"SELECT id FROM license_subscriptions WHERE customer_id = {test.CustomerId} FOR UPDATE", Token);
+            var first = test.Create(false);
+            await GuestSuspensionTests.WaitForLock(db, first);
+            var second = test.Create(true, alias);
+            await WaitForBoth(db);
+            await tx.CommitAsync(Token);
+            return await Task.WhenAll(first, second);
+        });
+        var id = (await answers[0].EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.BadRequest, answers[1].StatusCode);
+        Assert.Contains(id.ToString(), await answers[1].Content.ReadAsStringAsync(Token));
+        var customer = await test.Create(false, alias);
+        Assert.Equal(HttpStatusCode.BadRequest, customer.StatusCode);
+        var refusal = await customer.Content.ReadAsStringAsync(Token);
+        Assert.Contains("withdraw a waiting request", refusal);
+        Assert.Contains("ask your partner to close an approved one", refusal);
+        Assert.DoesNotContain(id.ToString(), refusal);
+        (await test.Admin.PostAsJsonAsync($"{test.Staff}/{id}/decision", new { decision = "approve" }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await test.Owner.Client.PostAsync($"{test.Actions}/{id}/cancel", null, Token)).StatusCode);
+        Assert.Equal(1, await host.UseDatabaseAsync(db => db.LicenseCommerceActions.CountAsync(a =>
+            a.CustomerId == test.CustomerId && a.Status != "executed", Token)));
     }
 
     [Fact]

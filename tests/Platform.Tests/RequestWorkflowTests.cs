@@ -34,7 +34,7 @@ public sealed class RequestWorkflowTests(DatabaseFactory host) : IClassFixture<D
     [InlineData("approved", "complete reject cancel")]
     [InlineData("rejected", "delete")]
     [InlineData("cancelled", "delete")]
-    [InlineData("executing", "")]
+    [InlineData("executing", "cancel")]
     [InlineData("executed", "")]
     [InlineData("failed", "")]
     public async Task Admin_transitions_are_local_audited_and_preserve_metadata_even_in_view_only(string state, string permitted)

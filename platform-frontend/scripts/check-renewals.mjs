@@ -468,5 +468,21 @@ export async function checkReopen({ visit, resize, scheme, evaluate, wait, send 
       await wait(`${row}?.innerText.includes("Could not complete")`)
     }
   }
+  // Purchases have no subscription outcome to verify.
+  await visit("admin-orders?customerId=cust-1")
+  const purchase = `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("Microsoft Teams Premium"))`
+  await wait(purchase)
+  await evaluate(`[...${purchase}.querySelectorAll('button')].find(b => b.innerText === "Approve").click()`)
+  await wait('document.body.innerText.includes("Request approved.")')
+  await evaluate(`[...${purchase}.querySelectorAll('button')].find(b => b.innerText === "Mark completed...").click()`)
+  await wait(field)
+  await evaluate(submit + ".click()")
+  await wait('document.body.innerText.includes("Request marked as completed.")')
+  await choose("Completed")
+  const reopenBuy = `${purchase}?.querySelector('[aria-label="Reopen request for Microsoft Teams Premium"]')`
+  await wait(reopenBuy)
+  await evaluate(reopenBuy + ".click()")
+  await wait(field)
+  assert.match(await evaluate(drawer + ".innerText"), /First check in Partner Center that this order does not already exist/)
   await scheme("light")
 }

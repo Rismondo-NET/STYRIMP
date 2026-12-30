@@ -239,6 +239,8 @@ public class LicenseCommerceActionSummary
     public bool CouldNotComplete { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Reopened { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpectedTotal { get; init; }
     public bool CanCancel { get; init; }
     public bool CanDecide { get; init; }
     public bool CanComplete { get; init; }

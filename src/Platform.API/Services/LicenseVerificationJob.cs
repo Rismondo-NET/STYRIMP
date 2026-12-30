@@ -143,7 +143,7 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
             else if (action.RenewalDate == null && previous == null && now - completed > TimeSpan.FromDays(7))
                 result = new("uncheckable", sync, Reason: "The request was completed too long before the first check. Check its history in Partner Center.");
             else if (action.RenewalDate == null)
-                result = Immediate(action.ActionType, expected, item, completed, sync);
+                result = LicenseCommerceService.ImmediateOutcome(action.ActionType, expected, item, completed, sync);
             else if (action.RenewalDate <= today)
             {
                 if (Day(sync) < action.RenewalDate) continue;
@@ -178,42 +178,6 @@ internal sealed class LicenseVerificationJob(PlatformDbContext db, IAuditService
                     key.Id, "success", new { previous, result.State, result.ReadAt }, token);
             await tx.CommitAsync(token);
         }
-    }
-
-    internal static LicenseVerification Immediate(string type, long? expected, LicenseSubscription? item,
-        DateTimeOffset completed, DateTimeOffset sync)
-    {
-        var status = item?.Status?.Trim().ToLowerInvariant();
-        // The inventory retains old deleted rows when Microsoft stops returning them.
-        if (status == "deleted" && item!.LastSeenAt != sync) status = "not_returned";
-        var matches = type switch
-        {
-            "cancel" => status == "deleted",
-            "suspend" => status == "suspended",
-            "reactivate" => status == "active",
-            "change_quantity" => expected > 0 && item?.Quantity == expected && !LicenseRequestPolicy.IsNoLongerListed(status),
-            _ => false
-        };
-        var observed = status switch
-        {
-            "not_returned" => "No longer listed",
-            "deleted" => "Deleted",
-            _ when type == "change_quantity" && item?.Quantity is int seats => $"{seats} seats",
-            "active" => "Active",
-            "suspended" => "Suspended",
-            _ => "Unknown"
-        };
-        if (type == "cancel" && status == "not_returned")
-            return new(sync >= completed.AddHours(26) ? "uncheckable" : "pending", sync, observed,
-                "The subscription is missing from the list. Check for deletion in Partner Center.",
-                ChecksAgain: sync >= completed.AddHours(26));
-        var state = matches ? "confirmed" : sync - completed >= TimeSpan.FromHours(26) ? "differs" : "pending";
-        return new(state, sync, observed, state switch
-        {
-            "confirmed" => "Partner Center reported the requested change.",
-            "differs" => "Check the change in Partner Center.",
-            _ => "The requested change has not appeared yet."
-        }, expected);
     }
 
     private static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.UtcDateTime);

@@ -212,10 +212,12 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         if (delivery.Decision is string decision)
         {
             var details = LicenseCommerceService.DecisionMailDetails(request.Metadata, decision, delivery.CreatedAt);
-            var title = $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
+            var title = details.CouldNotComplete ? "Your partner could not complete your approved license request"
+                : $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
             var intro = decision switch
             {
                 "approved" => "Your partner approved your request. Approval alone does not place an order.",
+                "rejected" when details.CouldNotComplete => "Your partner could not complete your approved request. Check the reason below.",
                 "rejected" => "Your partner rejected your request. Contact your partner if you have questions.",
                 _ => "Your partner marked your request as completed."
             };
@@ -226,7 +228,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             if (quantity is { } count) customerFacts.Add(count);
             customerFacts.Add(("Requested at", $"{time:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
             customerFacts.Add(("Decided at", $"{decided:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
-            if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add(("Partner note", OneLine(details.Note)));
+            if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add((details.CouldNotComplete ? "Reason" : "Partner note", OneLine(details.Note)));
             return new NotificationMessage(title, new NotificationContent(kind, title, intro + renewal, customerFacts, "Open request",
                 new Uri(ConsoleAddress(customer: true), $"/orders?requestId={id}"),
                 "Sent by STYRIMP because you submitted this request."));

@@ -83,7 +83,7 @@ public sealed partial class LicenseCommerceService
         query = filter.Status switch
         {
             "all" => query,
-            "open" => query.Where(r => r.Category == "pending_approval" || r.Category == "approved"),
+            "open" => query.Where(r => r.Category == "pending_approval" || r.Category == "approved" || r.Category == "executing"),
             _ => query.Where(r => r.Category == filter.Status)
         };
         if (after != null)
@@ -132,7 +132,7 @@ public sealed partial class LicenseCommerceService
         var counts = new Dictionary<string, int> { ["all"] = groups.Sum(g => g.Count) };
         foreach (var key in new[] { "pending_approval", "approved", "executed", "rejected", "cancelled", "failed" })
             counts[key] = groups.FirstOrDefault(g => g.Key == key)?.Count ?? 0;
-        counts["open"] = counts["pending_approval"] + counts["approved"];
+        counts["open"] = counts["pending_approval"] + counts["approved"] + (groups.FirstOrDefault(g => g.Key == "executing")?.Count ?? 0);
         var visible = filter.Scope is { } target ? ScopedActions(target, actor)
             : dbContext.LicenseCommerceActions.Where(a => dbContext.Customers.Any(c => c.Id == a.CustomerId && c.Status == "active"));
         var standing = filter is { Search: "", Type: "" } ? new RequestStanding(counts["pending_approval"], counts["approved"])

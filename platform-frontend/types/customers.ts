@@ -148,6 +148,7 @@ export type LicenseCommerceActionSummary = {
   canReportIncomplete?: boolean
   couldNotComplete?: boolean
   reopened?: boolean
+  expectedTotal?: number
   canDecide?: boolean
   canComplete?: boolean
   canDelete?: boolean

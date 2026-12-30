@@ -1063,8 +1063,10 @@ For license `change_quantity` (reduce the total to at least one) or `cancel`, su
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
 an immediate request. Only one license request may be open for a subscription, including
 immediate changes and changes at renewal. Creation and reopening lock the same
-subscription, including older spellings of its ID, before checking for open requests. Conflicts, mismatched dates,
-increases at renewal and unsupported actions return 400. Under the subscription lock the
+subscription, including older spellings of its ID, before checking for open requests.
+A creation conflict identifies the blocking request to staff. Customers can withdraw
+a waiting request they control or ask their partner to close an approved one.
+Conflicts, mismatched dates, increases at renewal and unsupported actions return 400. Under the subscription lock the
 server rechecks freshness and consistency of the subscription, customer, offer, product
 and SKU identifiers. Supplied target offer, SKU, term and billing cycle must match the
 current subscription. A mismatch returns 400.
@@ -1185,32 +1187,45 @@ lock gives 409, including after a reopen and a second completion.
 | `reject` | Approved license request | `rejected`, requires a nonblank reason. Staff see **Could not complete** and the customer sees the reason |
 | `reopen` | Completed license request | `approved`, or `renewal_approved` for a renewal. Requires a nonblank note |
 | `complete` | Approved | `executed` (completed), sets `executedAt`. Order reference or note is optional |
-| `cancel` | Waiting or approved | `cancelled` (withdrawn) |
+| `cancel` | Waiting or approved, or a legacy license request in `executing` | `cancelled` (withdrawn) |
 
 Only exact `Partner.Admin` can reopen or report an incomplete approved request.
 Use the licenses decision route. Neither action applies to Azure, including in
-the combined inbox. Rejection uses the usual decision email settings.
+the combined inbox. Rejection uses the usual decision email settings. For an
+approved request the customer portal and decision email explain that the partner
+could not complete the request and give the reason.
+
+Only an exact `Partner.Admin` can withdraw an approved request or a
+legacy license request in `executing` or with unreadable history. Legacy requests
+remain in Open until withdrawn. Check Partner Center first. Withdrawal leaves
+any actual order untouched and preserves unreadable metadata verbatim in the
+record and the withdrawal audit event.
 
 Reopening is available through 30 elapsed days after `executedAt`. It clears
 `executedAt`, verification and the previous approval hint. The history retains
 the original completion and check, who reopened it, when and why. The event is
-`licenses.commerce_action.reopened`. No email is queued. A waiting email for
-the old completion stops before delivery. Mail already in transit may arrive.
+`licenses.commerce_action.reopened`. Its audit details include `previousExecutedAt`,
+`previousCompletedByUserId`, `previousVerificationState` and `previousVerificationReadAt` when available.
+No email is queued. A waiting email for the old completion stops before delivery. Mail already in transit may arrive.
 Verification waits for another manual completion and a subsequent sync.
 
 Reopening returns 409 and leaves the completion intact in these cases.
 
 - A different open request or a completion at the same time or later on this
   customer's subscription blocks reopening. The message identifies that request.
-- Partner Center already confirmed the result. Check the subscription before
-  requesting another change to avoid repeating an order.
+- Partner Center already confirmed the result. For immediate changes this includes
+  a match in the last successful sync after completion, even before the hourly job
+  records the result. The locked check uses the same outcome rules as the job.
+  A seat change by a delta also requires the recorded target total.
 - The renewal day has arrived in Europe/Vienna, or the current subscription can
   no longer confirm the original term and seats. A previous term cannot be scheduled again.
 - The subscription is missing from the last successful sync, deleted, or its
   recorded offer or term no longer matches. Sync licenses and check the current subscription.
 - A readable active price list no longer offers the requested purchase and terms.
   Reopening preserves the original product and never fixes a price. As at creation,
-  with no readable list staff check the offer and price manually.
+  with no readable list staff check the offer and price manually. Changing the
+  active list, market or effective day while reopening requires a retry. Purchases
+  are never verified automatically. First check for an existing order in Partner Center.
 
 DELETE permanently removes only waiting, rejected or withdrawn requests.
 Withdraw an approved request first. The audit event keeps the local request
@@ -1229,8 +1244,10 @@ the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
 `canDecide` means that rejecting is possible. A renewal in state `needs_review` or `unconfirmed` cannot be approved.
 Optional staff flags `canReopen` and `canReportIncomplete` offer the corresponding
 actions. Reopening rechecks inventory and conflicts on submission. A rejection
-after approval adds `couldNotComplete: true` for staff. Both audiences see
-`reopened: true` when reopening is the latest decision.
+after approval adds `couldNotComplete: true` for both audiences. Both see
+`reopened: true` when reopening is the latest decision. Staff also receive
+`expectedTotal` on approved seat changes requested as a delta when the recorded
+target is available. The target stays the same after reopening.
 Customer users see partner staff as “Your partner” with no employee email.
 Rejection reasons are separate from `failureReason`.
 
@@ -2593,6 +2610,8 @@ The body is UTF-8 JSON. For example,
 Only listed customer or partner Activity actions are eligible. Select `requests`
 (license requests), `azure` (Azure requests), `licenses` (other license activity),
 `devices` or `customers`. User and administrator events are excluded.
+The `requests` area includes `licenses.commerce_action.reopened` with the message
+“Reopened a completed license request.” The webhook omits the reason and previous verification.
 The type is the action, the message is fixed, and the result is `success`, `requested`, `unknown` or
 `failure` (including partial failures). `requested` means the change was
 started and a later event carries its outcome. `unknown` means STYRIMP could not confirm the outcome. The customer ID is null for unscoped

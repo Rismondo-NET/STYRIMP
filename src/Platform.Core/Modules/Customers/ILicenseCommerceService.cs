@@ -2,8 +2,15 @@ using Platform.Core.Models;
 
 namespace Platform.Core.Modules.Customers;
 
+public interface ILicenseOfferList
+{
+    Task<bool> IsCurrentAsync(CancellationToken token);
+    string? Check(CreateLicenseCommerceActionInput input);
+}
+
 public interface ILicenseOfferChecker
 {
+    Task<ILicenseOfferList> LoadAsync(Guid customerId, CancellationToken token);
     // Returns the catalogue title, or null when no list could be read. Unavailable offers are rejected.
     Task<string?> CheckAsync(Guid customerId,
         CreateLicenseCommerceActionInput input, CancellationToken token);

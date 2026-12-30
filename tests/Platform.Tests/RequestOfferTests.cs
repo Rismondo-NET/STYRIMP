@@ -67,6 +67,28 @@ public sealed class RequestOfferTests(DatabaseFactory host) : IClassFixture<Data
     }
 
     [Fact]
+    public async Task A_market_change_while_waiting_for_the_customer_lock_invalidates_the_preloaded_list()
+    {
+        await Publish("PT");
+        var owner = await host.AddCustomerAsync(configure: c => { c.BillingMarket = "PT"; c.LicensesCommerceMode = "self_service"; });
+        var admin = await host.AddPartnerAsync();
+        var request = await Read(await owner.Client.PostAsJsonAsync(Path(owner), Buy(), Token));
+        var url = $"{Path(owner, true)}/{request.GetProperty("id")}/decision";
+        await Read(await admin.PostAsJsonAsync(url, new { decision = "complete" }, Token));
+        var response = await host.UseDatabaseAsync(async db =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(Token);
+            await db.Customers.Where(c => c.Id == owner.Customer.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.BillingMarket, "FI"), Token);
+            var pending = admin.PostAsJsonAsync(url, new { decision = "reopen", note = "Check again." }, Token);
+            await GuestSuspensionTests.WaitForLock(db, pending);
+            await tx.CommitAsync(Token);
+            return await pending;
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("price list changed", await response.Content.ReadAsStringAsync(Token));
+    }
+
+    [Fact]
     public async Task Verified_title_replaces_the_submitted_label_and_only_partners_see_the_check()
     {
         await Publish("AT");

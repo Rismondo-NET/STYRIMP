@@ -98,7 +98,8 @@ public static class LicenseRequestPolicy
             "reject" => (waiting || approved && IsLicense(request, azureSubscription)) && IsAdmin(actor),
             "reopen" => request.Status == "executed" && IsLicense(request, azureSubscription) && IsAdmin(actor),
             "complete" => (approved || review) && IsAdmin(actor),
-            "cancel" => (waiting && CanWithdraw(request, actor)) || (approved && IsAdmin(actor)),
+            "cancel" => (waiting && CanWithdraw(request, actor)) ||
+                (approved || request.Status == "executing" && IsLicense(request, azureSubscription)) && IsAdmin(actor),
             "delete" => (waiting || request.Status is "rejected" or "cancelled") && IsAdmin(actor),
             _ => false
         };

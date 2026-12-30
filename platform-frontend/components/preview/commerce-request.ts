@@ -29,7 +29,7 @@ export function previewRights(row: Row, admin: boolean, viewer: boolean) {
     decidedByDisplayName: !admin && row.decidedByDisplayName === "Robin Admin" ? "Your partner" : row.decidedByDisplayName,
     canReopen: admin && license && row.status === "executed" && row.verification?.state !== "confirmed" &&
       Boolean(row.executedAt && Date.parse(row.executedAt) >= Date.now() - 30 * 86400000),
-    canReportIncomplete: admin && license && isApprovedRequest(row), couldNotComplete: admin && row.couldNotComplete,
+    canReportIncomplete: admin && license && isApprovedRequest(row),
     canDecide: admin && (waiting || review), canCancel: (!viewer && waiting) || (admin && isApprovedRequest(row)),
     canComplete: admin && ((isApprovedRequest(row) && row.renewal?.state !== "unconfirmed") || review), canDelete: admin && (waiting || ["cancelled", "rejected"].includes(row.status)) }
 }
@@ -73,6 +73,7 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
     const updated = previewRights(row ? {
       ...row, status: states[decision], updatedAt: now, decidedAt: now,
       reopened: decision === "reopen", couldNotComplete: decision === "reject" && isApprovedRequest(row),
+      expectedTotal: decision === "reopen" && row.requestedSeatDelta ? row.verification?.expectedTotal : undefined,
       verification: undefined, confirmedByMicrosoft: undefined, alreadyVisible: undefined,
       decisionNote: data.note, decidedByDisplayName: user, executedAt: decision === "complete" ? now : null,
       renewal: row.renewal && { ...row.renewal, state: renewalStates[decision] },

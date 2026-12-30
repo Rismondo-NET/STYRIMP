@@ -78,7 +78,7 @@ const date = formatDateTime
 const status = (row: RequestItem) => awaitsApproval(row) ? "pending_approval" : isApprovedRequest(row) ? "approved" : row.status
 const isOpen = (row: RequestItem) => awaitsApproval(row) || isApprovedRequest(row)
 /** The status the person reads. A request at renewal has its own states. */
-const stateLabel = (row: RequestItem, wording: Record<string, string>) => row.couldNotComplete && wording === labels ? incomplete
+const stateLabel = (row: RequestItem, wording: Record<string, string>) => row.couldNotComplete ? incomplete
   : row.renewal ? renewalStateLabels[row.renewal.state] ?? "Unknown"
   : row.alreadyVisible && row.status === "approved" ? "Approved" : wording[status(row)] || "Unknown"
 const timing = (row: RequestItem) => row.renewal ? `At renewal, ${renewalDay(row.renewal.date)}` : null
@@ -90,7 +90,8 @@ const needsNote = (row: RequestItem, decision: Decision) => decision === "reject
 const creator = (row: RequestItem) => row.createdByDisplayName || row.createdByEmail || "Not recorded"
 const terms: Record<string, string> = { P1M: "1 month", P1Y: "1 year", P3Y: "3 years" }
 
-const amount = (row: RequestItem) => row.requestedQuantity != null ? String(row.requestedQuantity)
+const amount = (row: RequestItem) => row.expectedTotal != null ? `${row.expectedTotal} total`
+  : row.requestedQuantity != null ? String(row.requestedQuantity)
   : row.requestedSeatDelta ? `${row.requestedSeatDelta > 0 ? "+" : ""}${row.requestedSeatDelta}` : ""
 
 export function requestView(view?: Partial<Record<keyof View, string | null>>, initial = "open"): View {
@@ -112,7 +113,7 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
     ["Customer", admin && row.customerName], ["Status", stateLabel(row, admin ? labels : customerLabels)], ["When", timing(row)], ["Quantity", amount(row)],
     ["Partner Center check", visible ? visibleLabel : check && verificationLabel(row, admin)],
     ["Confirmation", !admin && verificationLabel(row, admin)],
-    ["Expected seats", check?.expectedTotal],
+    ["Expected seats", check?.expectedTotal ?? row.expectedTotal],
     ["Observed", visible ? visible.observed : check?.observed],
     ["Checked", visible ? date(visible.readAt) : check?.readAt && date(check.readAt)],
     ["Reason for check", row.renewal?.reviewReason], ["Seats at request", row.renewal && String(row.renewal.seats)],
@@ -121,11 +122,12 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
     ["Term", row.termDuration && terms[row.termDuration]], ["Billing plan", row.billingPlan],
     ["Offer check", admin && row.offerChecked === false && "The catalogue was unavailable. Check the offer before ordering."],
     ["Request note", row.confirmationNote], ["Decision", admin && row.decidedAt && latest],
-    ["Decided by", row.decidedByDisplayName], [admin ? "Decision date" : row.reopened ? "Reopened" : isApprovedRequest(row) ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
+    ["Decided by", row.decidedByDisplayName], [admin || row.couldNotComplete ? "Decision date" : row.reopened ? "Reopened" : isApprovedRequest(row) ? "Approved" : customerLabels[state] ?? "Decision", decision && date(decision)],
+    ["Outcome", !admin && row.couldNotComplete && "Your partner could not complete your approved request."],
     [row.status === "rejected" ? "Reason" : "Decision note", row.decisionNote],
     ["Failure reason", row.status === "failed" && row.failureReason],
     ["Cancellation", admin && !visible && row.renewal && row.actionType === "cancel" && !row.renewal.confirmCancellation && isOpen(row) && cancellationAdvice],
-    ["Next step", visible ? "Check the change, then choose Mark completed." : check ? check.waitingForSync ? "Waiting for the next license sync." : check.reason :
+    ["Next step", row.couldNotComplete ? !admin && "Check the reason before submitting another request." : visible ? "Check the change, then choose Mark completed." : check ? check.waitingForSync ? "Waiting for the next license sync." : check.reason :
       row.renewal ? renewalNextStep({ state: row.renewal.state, status: row.status, admin, canComplete: row.canComplete, confirmCancellation: row.renewal.confirmCancellation }) : !admin && (nextSteps[state] ?? "Contact your partner for an update.")],
   ]
   return facts.map(([label, value, copy]) => value ? <div key={label}><span>{label}</span><span className={styles.value}>{value}</span>
@@ -372,10 +374,12 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           ? "The subscription no longer matches this request. Check it in Partner Center first. Say in the note what you checked and scheduled."
           : dialog.row.renewal.confirmCancellation ? "Auto-renew is off. Check that the end of term is set to Cancel in Partner Center and confirm it in the note."
           : `Confirm that you scheduled this change in Partner Center for ${renewalDay(dialog.row.renewal.date)}. STYRIMP changes nothing at Microsoft.`}</p>}
+        {dialog.decision === "complete" && dialog.row.expectedTotal != null && <p>Check that the subscription has {dialog.row.expectedTotal} seats in total. Do not apply the seat change twice.</p>}
+        {dialog.decision === "reopen" && dialog.row.actionType === "buy" && <p>First check in Partner Center that this order does not already exist. STYRIMP cannot verify purchases.</p>}
         {dialog.decision === "reopen" && <p>This returns the request to Approved. Nothing changes at Microsoft and no email is sent. Check the current {dialog.row.actionType === "buy" ? "offer and price" : "subscription"} before taking further action.</p>}
         {dialog.decision === "reject" && dialog.row.canReportIncomplete && <p>This closes the approved request. Explain what prevented completion and what the customer can do next.</p>}
         {dialog.decision === "delete" ? <p>This permanently removes the request and its notifications. The audit record will remain.</p>
-          : dialog.decision === "cancel" ? <p>Withdraw this request? Its history will remain visible.</p>
+          : dialog.decision === "cancel" ? <p>{admin && "Check in Partner Center first. Withdrawing does not undo an order. "}Withdraw this request? Its history will remain visible.</p>
           : <label><span className="field-label">{dialog.decision === "reopen" ? "Reason for reopening"
             : dialog.decision === "reject" ? dialog.row.canReportIncomplete ? "Reason the request could not be completed" : "Reason for rejection"
             : dialog.row.renewal ? needsNote(dialog.row, dialog.decision) ? "Note on the check" : "Note (optional)" : "Order reference or note (optional)"}</span>
