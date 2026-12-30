@@ -26,7 +26,7 @@ def rehearse(name, interruption=None):
         entered = [GUIDED[0]]
         if name == "Wrong secret":
             block = "7000215"
-            lines.insert(7, "corrected_secret")
+            lines[7:7] = ["secret", "corrected_secret"]
         elif name == "Wrong client ID":
             block = "partner,700016"
             lines.append(client)

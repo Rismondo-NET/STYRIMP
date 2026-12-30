@@ -360,12 +360,11 @@ def ask(key, a, unattended, edit=False, correcting=False, draft=None, ask_expiry
                 draft.remember(key, value)
             if changed:
                 date = key + "_EXPIRY"
-                if date in a:
+                supplied = a.pop(date, None)
+                if value and (ask_expiry or supplied):
+                    ask(date, a, False, draft=draft)
+                elif supplied is not None:
                     a[date] = ""
-                    if draft:
-                        draft.remember(date, "")
-                if value and ask_expiry:
-                    ask(date, a, False, edit=True, draft=draft)
             return True
         if unattended:
             raise Problem(f"{key} — {error}")
@@ -381,7 +380,7 @@ REFUSALS = {
     900023: ("TENANT_ID", "Invalid tenant. Copy the Directory (tenant) ID from Overview."),
     700016: ("CLIENT_ID", "Application not found. Check the Application (client) ID and Directory (tenant) ID."),
     7000112: ("CLIENT_ID", "Application disabled. Ask an administrator to enable it or correct the client ID."),
-    7000215: ("CLIENT_SECRET", "Invalid secret. Copy the secret Value from Certificates & secrets, not the Secret ID."),
+    7000215: ("CLIENT_SECRET", "Invalid secret. The client ID may belong to another app."),
     7000222: ("CLIENT_SECRET", "This client secret has expired in Entra. Create a new secret and paste its Value."),
 }
 
@@ -391,6 +390,7 @@ APPS = {
     "PARTNER_CENTER_": ("STYRIMP - Partner Center", "https://api.partnercenter.microsoft.com/.default"),
 }
 CONSENT = "consent"
+RESOURCE = "resource"
 
 
 def token_check(a, prefix, scope):
@@ -411,10 +411,12 @@ def token_check(a, prefix, scope):
                 return True
             codes = data.get("error_codes")
             if response.status in (400, 401, 403):
-                if data.get("error") == "consent_required":
+                code = codes[0] if isinstance(codes, list) and codes and type(codes[0]) is int else None
+                if code == 500011:
+                    return RESOURCE
+                if data.get("error") == "consent_required" or code in (65001, 90094, 900941):
                     return CONSENT
-                if isinstance(codes, list) and codes and type(codes[0]) is int:
-                    return CONSENT if codes[0] in (65001, 90094, 900941) else REFUSALS.get(codes[0])
+                return REFUSALS.get(code)
     except (OSError, HTTPException, ValueError, RecursionError):
         pass
     finally:
@@ -423,9 +425,13 @@ def token_check(a, prefix, scope):
 
 
 def correction_field(a, prefix, result, draft):
-    if result == CONSENT:
-        print("Microsoft needs consent or a recent change may still be taking effect. Check admin consent.")
-        prompt = "Enter to retry, later to continue later, or back to correct a field: "
+    can_swap = result == REFUSALS[7000215] and all(a.get(k) and not validate(k, a[k], a) for k in (CLIENT, PARTNER))
+    if result in (CONSENT, RESOURCE):
+        prompt = "Press Enter to retry, type later to pause or back to correct a value: "
+    elif result == REFUSALS[7000215]:
+        if can_swap:
+            print("If the two client IDs are reversed, type swap to switch them.")
+        prompt = "Type secret, client or tenant to correct a value, retry to check again or later to pause: "
     else:
         print("If you just registered the app, Microsoft may need time to recognise it.")
         print("Press Enter to retry, type later to pause, or back to correct a field.")
@@ -441,6 +447,8 @@ def correction_field(a, prefix, result, draft):
             choice = input("Which value should change? Type tenant, client or secret: ").strip().lower()
             if choice not in ("tenant", "client", "secret"):
                 continue
+        if can_swap and choice == "swap":
+            return "swap"
         if choice == "client":
             return prefix + "CLIENT_ID"
         if choice == "tenant":
@@ -455,7 +463,12 @@ def correction_field(a, prefix, result, draft):
             return None
 
 
-def check_credentials(a, unattended, *, resume=False, retained=False, draft=None, apps=APPS, ask_expiry=True):
+def check_credentials(a, unattended, *, resume=False, retained=False, draft=None, apps=APPS, ask_expiry=True,
+                      checked=None):
+    # Only track apps that have reached their secret question. A config file may
+    # already contain other fields which have not yet been validated.
+    if checked is None:
+        checked = {}
     pending = list(apps)
     while pending:
         prefix = pending.pop(0)
@@ -472,20 +485,31 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                 if not ask(PARTNER_TENANT, a, False, edit=True, correcting=True, draft=draft):
                     return False
             result = token_check(a, prefix, scope)
+            checked[prefix] = result is True
             if result is True:
                 print(f"passed     {app} received a token.")
                 break
-            if not result or (unattended and result == CONSENT):
-                print(f"attention  Credentials were not checked. {app}.")
+            if not result:
+                print(f"attention  {app} credentials were not checked.")
                 if guest.proxy_configured():
                     print("A configured proxy is not used for this check.")
                 break
-            if result == CONSENT:
-                print(app)
+            if result in (CONSENT, RESOURCE):
+                if result == RESOURCE:
+                    print(f"attention  {app} could not find the requested service. Check the tenant ID and admin consent.")
+                else:
+                    print(f"attention  {app} needs consent or a recent change is still taking effect. Check admin consent.")
+                if unattended or resume:
+                    print(f"{app} credentials were not checked. Continuing with the supplied settings.")
+                    break
                 key = correction_field(a, prefix, result, draft)
             else:
                 field, reason = result
                 key = prefix + field
+                if result == REFUSALS[7000215]:
+                    reason += " " + FIELDS[key][1]
+                elif result == REFUSALS[7000222] and prefix == "PARTNER_CENTER_":
+                    reason = "This key has expired. Add a new Key in Partner Center App management."
                 if retained and field == "CLIENT_SECRET":
                     print(f"attention  Microsoft rejected the {app} bootstrap secret. The console may hold a newer secret.")
                     break
@@ -496,15 +520,20 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                 if field == "TENANT_ID":
                     key = TENANT
                 print(FIELDS[key][0], "—", reason)
-                if result == REFUSALS[700016]:
+                if result in (REFUSALS[700016], REFUSALS[7000215]):
                     key = correction_field(a, prefix, result, draft)
             if key is None:
                 continue
-            if not ask(key, a, False, edit=True, correcting=True, draft=draft, ask_expiry=ask_expiry):
+            if key == "swap":
+                a[CLIENT], a[PARTNER] = a[PARTNER], a[CLIENT]
+                if draft:
+                    for name in (CLIENT, PARTNER):
+                        draft.remember(name, a[name])
+            elif not ask(key, a, False, edit=True, correcting=True, draft=draft, ask_expiry=ask_expiry):
                 return False
-            # A correction to the shared directory invalidates the first check too.
-            if prefix == "PARTNER_CENTER_" and key == TENANT:
-                pending = list(APPS)
+            # Recheck both affected apps, even during a single-app review edit.
+            if key in (TENANT, "swap"):
+                pending = [p for p in APPS if p in checked or p in pending]
                 break
     return True
 
@@ -559,7 +588,13 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None, advanc
     if unattended and not a.get(MODE):
         print("attention  No certificate mode supplied. Using internal TLS for labs. Browsers will warn.")
         a[MODE] = "internal"
+    checked = {}
+    # In a guided answers file the two IDs may be swapped. Correct the first
+    # before checking that the second is distinct.
+    partner_id = None if unattended else a.pop(PARTNER, None)
     for key in FIELDS:
+        if key == PARTNER and partner_id is not None:
+            a[key] = partner_id
         if unattended and key == CUSTOMER and key not in a:
             continue  # Preserve older unattended configurations without this optional entry.
         if relevant(key, a):
@@ -573,7 +608,8 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None, advanc
                 print(FIELDS[key][0], a[key])
             ask(key, a, unattended, draft=draft)
             if not unattended and key in ("AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET"):
-                if not check_credentials(a, False, apps=(key.removesuffix("CLIENT_SECRET"),), draft=draft, ask_expiry=False):
+                if not check_credentials(a, False, apps=(key.removesuffix("CLIENT_SECRET"),), draft=draft,
+                                         ask_expiry=False, checked=checked):
                     raise ContinueLater
     guest.check_dns(a[HOST])
     while True:
@@ -598,14 +634,26 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None, advanc
         if action == "install" and not invalid:
             if adding and not unattended and input("Install Docker as shown? Type yes, or Enter to go back: ").strip().lower() != "yes":
                 continue
-            return not unattended or check_credentials(a, True)
+            if unattended:
+                return check_credentials(a, True)
+            unchecked = [p for p in APPS if checked.get(p) is False]
+            if unchecked:
+                print("Retrying the app checks that could not finish.")
+                reviewed = a.copy()
+                if not check_credentials(a, False, apps=unchecked, draft=draft, ask_expiry=advanced, checked=checked):
+                    raise ContinueLater
+                if False in checked.values():
+                    print("After installation, sign in and open Overview > Find customers to check Microsoft access.")
+                if a != reviewed:
+                    continue  # Corrections need fresh approval.
+            return True
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
             previous = a[key]
             ask(key, a, False, True, draft=draft, ask_expiry=advanced)
             if previous != a[key] and key.endswith(("_ID", "_SECRET")):
                 apps = [prefix for prefix in APPS if key == TENANT or key.startswith(prefix)]
-                if apps and not check_credentials(a, False, apps=apps, draft=draft, ask_expiry=advanced):
+                if apps and not check_credentials(a, False, apps=apps, draft=draft, ask_expiry=advanced, checked=checked):
                     raise ContinueLater
             if key == PORTAL and a[PORTAL] and not a[PORTAL_SECRET]:
                 ask(PORTAL_SECRET, a, False, True, draft=draft)

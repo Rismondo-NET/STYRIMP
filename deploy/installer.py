@@ -595,7 +595,7 @@ def status(diagnostics):
                 print("  Caddy renews the internal certificate automatically.")
         if report["readiness"] == "local API and web ready" and not report["unfinished"] and not REMOVED.exists():
             print("Machine installed")
-            show_connection()
+            show_connection(a.get("STYRIMP_PUBLIC_URL", ""))
         return
     if not PRIVATE.is_dir():
         raise Problem(f"Missing {PRIVATE}. Run {INSTALL} --check.")

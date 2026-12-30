@@ -196,13 +196,25 @@ make sure **acct** is in the MSP app’s **access tokens**. Without it every
 administrator is refused. The token check cannot verify this claim, staff roles,
 consent or Partner Center access.
 
-If Microsoft rejects a value, correct the named field. When an app cannot be
-found, check the client ID and tenant ID. A new registration or consent change
-may take time to reach Microsoft. Press Enter to retry, type **later** to pause
-or **back** to correct the app. Type **tenant** to correct the shared directory.
-A directory change rechecks both apps. The check connects directly and ignores
-proxy settings. If Microsoft is unreachable or the response is inconclusive,
-setup reports **Credentials were not checked** and continues.
+If Microsoft rejects a secret, the client ID may belong to another app.
+Type **client** to correct the ID, **tenant** to correct the shared directory,
+or **secret** to enter a replacement at a hidden prompt. If both client IDs
+are already saved in reverse, type **swap** when offered. For MSP, use the
+secret **Value**. For Partner Center, use the **Key** from App management.
+If you supplied an expiry date, setup asks for the new secret’s date.
+Changing the directory rechecks both apps once you have entered their secrets.
+
+A new registration or consent change may take time to reach Microsoft.
+If Microsoft cannot find the requested service, check the tenant ID and
+admin consent. Press Enter to retry, type **later** to pause or **back** to
+correct a value.
+
+The check connects directly and ignores proxy settings. If Microsoft is
+unreachable or the response is inconclusive, guided setup retries only the
+unchecked apps when you type **install**. If you correct a value at this
+point, review the summary again. If a check still cannot finish, setup
+warns you and continues. Sign in and open **Overview > Find customers**
+to check access after installation.
 
 ### Unattended installation
 
@@ -281,11 +293,14 @@ resume and reuses the saved configuration, keys and database. It rechecks
 both saved app credentials. If Microsoft rejects one, rerun without
 `--non-interactive` to correct the rejected field. For an unknown application,
 check both the tenant ID and the client ID. Type **cancel** to keep the saved
-answers and resume later. When reinstalling over retained data, an invalid or
-expired bootstrap secret produces a warning because the console may hold a
-newer secret. Tenant and app errors still stop installation. After building,
-low build space and unavailable build hosts are warnings. A configured proxy
-or registry mirror may satisfy a download even when the direct check fails.
+answers and resume later. If Microsoft reports a consent or service lookup
+problem during resume, setup warns you and continues with the saved settings.
+Check the directory and consent before using the apps. When reinstalling over
+retained data, an invalid or expired bootstrap secret produces a warning
+because the console may hold a newer secret. Tenant and app errors still stop
+installation. After building, low build space and unavailable build hosts are
+warnings. A configured proxy or registry mirror may satisfy a download even
+when the direct check fails.
 
 For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
@@ -315,9 +330,11 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 Status reports version, service states, local readiness, served certificate
 expiry, latest backup dump timestamp and unfinished journals. On a ready
 installation it also checks saved Microsoft results without contacting Microsoft.
-After an administrator signs in, status shows the UTC date and waits for a
-saved Partner Center result. **Microsoft apps connected** shows both UTC dates
-once the database holds a matching administrator sign-in and a successful
+While waiting for the first sign-in, status prints the full staff sign-in address.
+The address stays out of the diagnostics file. After an administrator signs in,
+status shows the UTC date and waits for a saved Partner Center result.
+**Microsoft apps connected** shows both UTC dates once the database holds
+a matching administrator sign-in and a successful
 customer verification, license sync or device sync. Just viewing the customer
 list can update Overview in memory, so status may still be waiting. The dates
 describe past successes. They do not guarantee that credentials still work.

@@ -104,11 +104,22 @@ class HTTPSConnection:
         scope = fields["scope"][0]
         with open(os.getenv("CALLS", os.devnull), "a") as calls:
             print("token", path, scope, file=calls)
+        partner = "partnercenter" in scope
         if guest.failed("unreachable"):
             raise TimeoutError("fixture_hidden_value")
+        if guest.failed("offline-first") and guest.failed("partner") == partner:
+            marker = Path(os.environ["CALLS"] + ".offline")
+            if not marker.exists():
+                marker.touch()
+                raise TimeoutError("fixture_hidden_value")
         self.code = next((int(item) for item in os.getenv("BLOCK", "").split(",") if item.isdigit()), 0)
         if guest.failed("partner") != ("partnercenter" in scope) or fields["client_secret"] == ["corrected_secret"]:
             self.code = 0
+        if guest.failed("swapped"):
+            expected = "10000000-0000-0000-0000-000000000003" if partner else "10000000-0000-0000-0000-000000000002"
+            self.code = 0 if fields["client_id"] == [expected] else 7000215
+        if guest.failed("review-client") and fields["client_id"] == ["30000000-0000-0000-0000-000000000002"]:
+            self.code = 700016
         if self.code == 700016 and fields["client_id"] == ["20000000-0000-0000-0000-000000000002"]:
             self.code = 0
         if self.code and guest.failed("once"):
