@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { secretProblem } from "@/lib/client-secrets/presentation"
 import { formatDate } from "@/lib/datetime"
 import { CLIENT_SECRET_LABELS, type ClientSecretsResponse } from "@/types/client-secrets"
@@ -14,31 +14,7 @@ export default function ClientSecretExpiryWarning({ initialStatus, preview = fal
 }
 
 function ExpiryWarning({ initialStatus, preview }: { initialStatus?: ClientSecretsResponse; preview: boolean }) {
-  const [status, setStatus] = useState<ClientSecretsResponse | null>(initialStatus ?? null)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    if (preview) return
-    const controller = new AbortController()
-    async function loadStatus() {
-      try {
-        const response = await fetch("/api/v1/admin/client-secrets", { cache: "no-store", signal: controller.signal })
-        if (!response.ok) throw new Error("Could not check client secret expiry.")
-        setStatus(await response.json())
-        setFailed(false)
-      } catch {
-        if (!controller.signal.aborted) setFailed(true)
-      }
-    }
-    void loadStatus()
-    const interval = window.setInterval(() => void loadStatus(), 5 * 60 * 1000)
-    return () => {
-      controller.abort()
-      window.clearInterval(interval)
-    }
-  }, [preview])
-
-  const warnings = status?.credentials.filter(secretProblem) ?? []
+  const { warnings, failed } = useSecretWarnings(!preview, initialStatus)
   if (!failed && warnings.length === 0) return null
 
   return (
@@ -52,4 +28,20 @@ function ExpiryWarning({ initialStatus, preview }: { initialStatus?: ClientSecre
       <a className="summary-link" href={`${ADMIN_PREFIX}/settings/client-secrets`}>Review client secrets</a>
     </div>
   )
+}
+
+export function useSecretWarnings(enabled: boolean, initialStatus?: ClientSecretsResponse) {
+  const { data, isError } = useQuery<ClientSecretsResponse>({
+    queryKey: ["app-registrations"],
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: 5 * 60 * 1000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/v1/admin/client-secrets", { cache: "no-store", signal })
+      if (!response.ok) throw new Error("Could not check client secret expiry.")
+      return response.json()
+    },
+  })
+  return { warnings: (enabled ? data : initialStatus)?.credentials.filter(secretProblem) ?? [], failed: enabled && isError }
 }

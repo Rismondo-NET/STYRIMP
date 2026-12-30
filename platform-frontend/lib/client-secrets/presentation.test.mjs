@@ -88,3 +88,19 @@ test("correcting expiry preserves the saved value change time and the installati
   assert.equal(switched.credentials[1].expiresAt, null)
   assert.equal(switched.credentials[1].expiresSoon, false)
 })
+
+test("Entra links accept only full, nonempty application GUIDs and actions use risk order", async () => {
+  const { nextStep, entraLink } = await import("./presentation.ts")
+  const item = buildClientSecretsFixture().credentials[0]
+  assert.ok(entraLink(item.clientId).endsWith("/" + item.clientId))
+  for (const id of [null, "", "../", "00000000-0000-0000-0000-000000000000", item.clientId + "?x"])
+    assert.equal(entraLink(id), null)
+  assert.match(nextStep({ ...item, unreadable: true, expired: true }), /storage/)
+  assert.match(nextStep({ ...item, expired: true, configured: false }), /expired/)
+  assert.match(nextStep({ ...item, configured: false, expiresSoon: true }), /installation/)
+  assert.match(nextStep({ ...item, expiresSoon: true }), /before/)
+  assert.match(nextStep(item), /Record/)
+  item.expiresAt = "2032-01-01"
+  assert.match(nextStep(item), /Check/)
+  assert.equal(nextStep({ ...item, checkedAt: "2026-01-01" }), null)
+})

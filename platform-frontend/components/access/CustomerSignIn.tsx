@@ -99,15 +99,15 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
     {error ? <ReadProblem error={error} retry={refetch} /> : !data ? <p role="status">Checking customer sign-in…</p> : <>
       {data.paused && <p className="notice-banner notice-banner-warning">Customer access is paused after a restore. <a className="summary-link" href={links.recovery}>Open access recovery</a></p>}
       <section className={styles.panel}>
-        <h2>{configured ? "Customer app configured" : "Set up customer sign-in"}</h2>
+        <h2>{configured ? "STYRIMP - Customer Portal configured" : "Set up customer sign-in"}</h2>
         <div className={styles.section}>
           {!app || app.unreadable ? <p role="alert" className="notice-banner notice-banner-warning">{app?.unreadable
-            ? <>The encrypted customer app cannot be read. Check the original encryption key, restore the credential backup, or <a className="summary-link" href={links.clientSecrets + (preview ? "?state=unreadable" : "") + "#customer-app-entry"}>remove the app</a> and set it up again.</>
-            : "Could not read the app settings. Reload this page or check Client secrets."}</p>
+            ? <>STYRIMP - Customer Portal settings cannot be read. Check the original encryption key, restore the credential backup, or <a className="summary-link" href={links.clientSecrets + (preview ? "?state=unreadable" : "") + "#customer-app-entry"}>remove the app</a> and set it up again.</>
+            : "Could not read the app settings. Reload this page or check App registrations."}</p>
           : app.configured !== data.configured ? <p role="alert">App settings changed. Reload this page before continuing.</p>
           : <>
             {configured ? <>
-              <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="customer app client ID" />}</div>
+              <div className={appStyles.address}><span>Client ID <code>{app.clientId}</code></span> {app.clientId && <CopyValue value={app.clientId} label="STYRIMP - Customer Portal client ID" />}</div>
               <p>Expiry date · {formatDate(app.expiresAt, "Not recorded")}</p>
               <p>First turn on sign-in for the customer below. Then send the consent link to their administrator. Review each request and assign a role in STYRIMP.</p>
             </> : <p>Register a separate Microsoft Entra app, then check and save its details here. Guest access stays unchanged.</p>}
@@ -137,7 +137,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       <section className={styles.panel}>
         <h2>Sign-in by customer</h2>
         <div className={styles.section}>
-          <p>{configured ? "Turning sign-in off keeps decisions and does not restore guest access automatically." : "You can turn sign-in on once the customer app is configured. Turning it off always works."}</p>
+          <p>{configured ? "Turning sign-in off keeps decisions and does not restore guest access automatically." : "You can turn sign-in on once STYRIMP - Customer Portal is configured. Turning it off always works."}</p>
           <a className="summary-link" href={links.accessRequests}>Review access requests ({data.pending} pending)</a>
         </div>
         {!data.customers.length && <p className={styles.note}>Add a customer before enabling sign-in.</p>}
@@ -173,7 +173,7 @@ export default function CustomerSignIn({ request = fetch, preview = false, initi
       saved={status => {
         setSecrets(status)
         edit(false)
-        setNotice({ text: "Customer sign-in app saved." })
+        setNotice({ text: "STYRIMP - Customer Portal saved." })
         void refetch()
       }} />}
     {guests !== undefined && <Modal title={`Turn ${guests ? "on" : "off"} new guests?`}

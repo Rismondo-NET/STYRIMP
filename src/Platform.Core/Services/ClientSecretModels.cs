@@ -26,10 +26,18 @@ public sealed class ClientSecretValue
     public override string ToString() => "[redacted client secret]";
 }
 
+public sealed class InstallationExpiry
+{
+    public byte[] Binding { get; init; } = [];
+    public DateTimeOffset ExpiresAt { get; init; }
+}
+
 public sealed class ClientSecretPayload
 {
     public Guid Revision { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
+    // Separate from credentials so older readers never treat a reminder as an override.
+    public Dictionary<string, InstallationExpiry> InstallationDates { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, ClientSecretValue> Credentials { get; init; } = new(StringComparer.Ordinal);
 }
 
@@ -43,7 +51,7 @@ public sealed class CurrentClientSecret(string value, Guid revision)
 public sealed record ClientSecretMetadata(
     string Key, bool Configured, string Source, DateTimeOffset? ExpiresAt,
     DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired,
-    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false);
+    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false, DateTimeOffset? CheckedAt = null);
 
 public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, IReadOnlyList<ClientSecretMetadata> Credentials);
 

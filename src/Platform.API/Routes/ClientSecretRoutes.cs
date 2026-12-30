@@ -1,3 +1,6 @@
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Platform.Core.Services;
@@ -30,7 +33,11 @@ public static class ClientSecretRoutes
             context.Response.Headers.CacheControl = "no-store";
             try
             {
-                return Results.Ok(MetadataResponse(await service.GetMetadataAsync(cancellationToken), configuration));
+                var metadata = await service.GetMetadataAsync(cancellationToken);
+                var access = context.Request.Query["access"] == "true"
+                    ? await ReadAccess(context.RequestServices.GetRequiredService<PlatformDbContext>(), cancellationToken)
+                    : null;
+                return Results.Ok(MetadataResponse(metadata, configuration, access));
             }
             catch (ClientSecretException exception)
             {
@@ -113,7 +120,7 @@ public static class ClientSecretRoutes
                 return Error(503, "CREDENTIAL_ROTATION_UNAVAILABLE", "The replacement could not be confirmed. Reload the settings before trying again.");
             }
         }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
-        foreach (var action in new[] { "installation", "expiry" })
+        foreach (var action in new[] { "installation", "expiry", "check" })
         {
             app.MapPost("/api/v1/admin/client-secrets/{key}/" + action, async (string key, HttpContext context,
                 ClientSecretRotationService service, IConfiguration configuration, CancellationToken token) =>
@@ -137,7 +144,9 @@ public static class ClientSecretRoutes
                         expiry = change.ExpiresAt;
                     }
                     else revision = JsonSerializer.Deserialize<Installation>(bytes.AsSpan(0, n), Strict)?.ExpectedRevision ?? throw new JsonException();
-                    var metadata = await service.ChangeOverrideAsync(key, revision, actor, expiry, token);
+                    var metadata = action == "check"
+                        ? await service.CheckAsync(key, revision, actor, token)
+                        : await service.ChangeOverrideAsync(key, revision, actor, expiry, token);
                     return Results.Ok(MetadataResponse(metadata, configuration));
                 }
                 catch (JsonException)
@@ -158,8 +167,22 @@ public static class ClientSecretRoutes
     private static bool IsPartnerAdmin(HttpContext context) =>
         context.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal);
 
-    private static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration) => new
+    private sealed record Access(DateTimeOffset? Inventory, DateTimeOffset? Costs, DateTimeOffset? Customer);
+
+    private static async Task<Access> ReadAccess(PlatformDbContext db, CancellationToken token)
     {
+        var licenses = await db.Customers.MaxAsync(c => c.LicensesLastSyncSuccessAt, token);
+        var devices = await db.AuditEvents
+            .Where(e => e.Action == "autopilot.partner_center_sync.completed" && e.Result == "success")
+            .MaxAsync(e => (DateTimeOffset?)e.CreatedAt, token);
+        var costs = await db.Set<AzureCostSync>().MaxAsync(s => s.LastSuccessAt, token);
+        var customer = await db.CustomerIdentities.MaxAsync(i => i.LastSignInAt, token);
+        return new(licenses > devices ? licenses : devices ?? licenses, costs, customer);
+    }
+
+    private static object MetadataResponse(ClientSecretsMetadata metadata, IConfiguration configuration, Access? access = null) => new
+    {
+        access,
         metadata.Revision,
         metadata.RotationEnabled,
         Credentials = metadata.Credentials.Select(credential =>
@@ -177,6 +200,7 @@ public static class ClientSecretRoutes
                 credential.Source,
                 credential.ExpiresAt,
                 credential.ChangedAt,
+                credential.CheckedAt,
                 credential.ExpiresSoon,
                 credential.Expired
             };

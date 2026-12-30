@@ -13,7 +13,7 @@ export const settingGroups: readonly { label: string; items: readonly Setting[] 
   ] },
   { label: "Access", items: [
     { key: "customerSignIn", label: "Customer sign-in", detail: "Entra accounts and access requests" },
-    { key: "clientSecrets", label: "Client secrets", detail: "Microsoft Entra and Partner Center, with expiry dates" },
+    { key: "clientSecrets", label: "App registrations", detail: "Microsoft Entra client secrets, expiry dates and access" },
     { key: "api", label: "API access", detail: "Credentials for other services" },
   ] },
   { label: "Integrations", items: [

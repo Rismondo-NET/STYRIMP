@@ -18,19 +18,21 @@ function descendants(element) {
   return [element, ...[element.props?.children, element.props?.footer].flat(Infinity).flatMap(descendants)]
 }
 
-function pageHarness(request, button = "Replace secret for Entra sign-in", state) {
+function pageHarness(request, button = "Replace secret for STYRIMP - MSP", state) {
   const states = []
   let hook = 0
   const exports = {}
   vm.runInNewContext(outputText, {
-    exports, fetch: request, Date,
+    exports, fetch: request, Date, process: { env: {} },
     FormData: class {
       constructor(form) { this.form = form }
       get(name) { return this.form.fields[name] }
     },
     require(name) {
+      if (name === "@/lib/source") return require("../lib/source.ts")
       if (name === "@/lib/navigation") return require("../lib/navigation.ts")
       if (name === "./CustomerAppDialog") return { __esModule: true, default: () => null }
+      if (name === "@tanstack/react-query") return { useQueryClient: () => ({}) }
       if (name === "react") return {
         useState(initial) {
           const index = hook++
@@ -132,12 +134,38 @@ test("customer app links to setup and removal uses the independent revision", as
   const configured = pageHarness(async (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) })
     return Response.json(buildClientSecretsFixture())
-  }, "Remove app for Customer sign-in app", "configured")
+  }, "Remove app for STYRIMP - Customer Portal", "configured")
   assert.ok(configured.render().some(item => String(item.props?.children).includes("approvals and roles")))
   await configured.submit()
   assert.deepEqual(calls, [{ url: "/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET/installation",
     body: { expectedRevision: "preview-customer-1" } }])
-  const damaged = pageHarness(async () => Response.json(buildClientSecretsFixture()), "Remove app for Customer sign-in app", "unreadable")
+  const damaged = pageHarness(async () => Response.json(buildClientSecretsFixture()), "Remove app for STYRIMP - Customer Portal", "unreadable")
   assert.ok(damaged.render().some(item => String(item.props?.children).includes("Staff and Partner Center secrets stay unchanged")))
-  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Replace app for Customer sign-in app"), false)
+  assert.equal(damaged.render().some(item => item.props?.["aria-label"] === "Use another app for STYRIMP - Customer Portal"), false)
+})
+
+test("customer rotation retains its client ID and never sends an editable replacement ID", async () => {
+  const initial = buildClientSecretsFixture("configured")
+  let id
+  const page = pageHarness(async (_, init) => {
+    id = JSON.parse(init.body).clientId
+    return Response.json(initial)
+  }, "Replace secret for STYRIMP - Customer Portal", "configured")
+  assert.equal(page.render().some(item => item.props?.name === "clientId"), false)
+  page.input("synthetic-value")
+  await page.submit()
+  assert.equal(id, initial.credentials[2].clientId)
+})
+
+test("manual checks and installation expiry records send only their allowed fields", async () => {
+  for (const [action, fields] of [["Check secret", ["expectedRevision"]], ["Record expiry date", ["expectedRevision", "expiresAt"]]]) {
+    let keys
+    const page = pageHarness(async (_, init) => {
+      keys = Object.keys(JSON.parse(init.body))
+      return Response.json(buildClientSecretsFixture())
+    }, action + " for STYRIMP - MSP")
+    page.form.fields.expiry = "01.01.2020"
+    await page.submit()
+    assert.deepEqual(keys, fields)
+  }
 })

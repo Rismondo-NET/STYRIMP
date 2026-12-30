@@ -33,7 +33,7 @@ public static class CustomerVerification
 
         if (result.IsCredentialRejected)
         {
-            throw new CustomerVerificationUnavailableException("Partner Center rejected the integration app. Check the app, its secret and its access under Settings > Account settings > App management in Partner Center, then try again. The customer was not created.");
+            throw new CustomerVerificationUnavailableException("Partner Center rejected the integration app. Check STYRIMP - Partner Center, its secret and its access under Settings > Account settings > App management in Partner Center, then try again. The customer was not created.");
         }
 
         if (result.IsCustomer || result.IsTransientError || result.ProviderErrorRaw is not null)
