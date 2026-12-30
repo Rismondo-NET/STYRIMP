@@ -23,7 +23,7 @@ export function previewRights(row: Row, admin: boolean, viewer: boolean) {
   // Rejecting is allowed for every waiting request and for a renewal in review. Completing is not allowed while the details cannot be confirmed.
   const review = (isApprovedRequest(row) || waiting) && row.renewal?.state === "needs_review"
   const partner = !admin && row.createdByDisplayName === "Robin Admin"
-  return { ...row, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
+  return { ...row, alreadyVisible: admin && isApprovedRequest(row) ? row.alreadyVisible : undefined, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
     createdByEmail: partner ? null : row.createdByEmail,
     decidedByDisplayName: !admin && row.decidedByDisplayName === "Robin Admin" ? "Your partner" : row.decidedByDisplayName,
     canDecide: admin && (waiting || review), canCancel: (!viewer && waiting) || (admin && isApprovedRequest(row)),

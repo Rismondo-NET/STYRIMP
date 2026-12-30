@@ -1080,6 +1080,22 @@ Completion records manual scheduling in Partner Center and returns `executed` wi
 No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
 key, includes it automatically when exporting renewals and preserves their stored statuses.
 
+**Approved license changes**
+
+Partner administrators may receive `alreadyVisible` with `observed` (seat count or status)
+and `readAt` (UTC) on an approved request to change seats, cancel, suspend or reactivate.
+The request must record the starting and expected values. The subscription must still
+have its starting value at approval. A complete license sync after approval must show
+the change on that subscription within the same commitment. At renewal, only the outcome
+described below counts. A scheduled action is insufficient.
+
+The server checks the latest inventory on each read. It omits the field after a failed
+sync, after 48 hours, or while the customer, licenses or sync is off. Ambiguous matches,
+competing requests and a value that was reached and lost also rule out a hint.
+There is no hint for purchases, Azure or older requests without a starting value.
+The existing `complete` decision still requires `Partner.Admin`. A second completion
+returns 409. The hint never completes a request or sends mail.
+
 **Checking completed license changes**
 
 Completion stays manual. On completed seat, cancellation, suspension and reactivation

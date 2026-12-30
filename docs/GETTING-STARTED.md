@@ -307,6 +307,16 @@ to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carrie
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
 
+### Check an approved license change
+
+In **Orders**, open a request marked **Already visible**. **Partner Center already shows
+this change** means a sync after approval found the requested seat count or status.
+Check the value and time before you choose **Mark completed**. For a renewal, the hint
+appears only after the term ends. Add a note if the request needs review.
+
+STYRIMP never marks a request completed for you. If the hint is missing, check Partner
+Center before making a change. The last sync may be too old or the evidence unclear.
+
 ### Check a completed license change
 
 In **Orders**, choose **Completed** and open the request. Staff see the **Partner Center check**

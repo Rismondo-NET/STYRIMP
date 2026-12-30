@@ -110,6 +110,7 @@ export type RenewalState = "waiting" | "approved" | "due_soon" | "due" | "needs_
 export type RenewalRequestSummary = { confirmCancellation?: boolean; date: string; seats: number; state: RenewalState; reviewReason: string | null }
 
 export type LicenseCommerceActionSummary = {
+  alreadyVisible?: { observed: string; readAt: string }
   confirmedByMicrosoft?: boolean
   verification?: {
     state: "confirmed" | "pending" | "differs" | "uncheckable"
