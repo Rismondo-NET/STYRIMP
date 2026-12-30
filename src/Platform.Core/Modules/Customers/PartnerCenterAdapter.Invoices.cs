@@ -40,11 +40,13 @@ public sealed partial class PartnerCenterAdapter
             var number = Text("id");
             if (!DateOnly.TryParseExact(Text("invoiceDate"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                 date = DateOnly.FromDateTime(item.GetProperty("invoiceDate").GetDateTimeOffset().UtcDateTime);
-            var kind = (Text("documentType").ToLowerInvariant(), Text("invoiceType").ToLowerInvariant()) switch
+            // Microsoft's reference and its samples spell these values differently ("Credit Note", "credit_note").
+            string Word(string key) => Text(key).Replace(" ", "").Replace("_", "").ToLowerInvariant();
+            var kind = (Word("documentType"), Word("invoiceType")) switch
             {
-                ("void_note", _) => InvoiceKind.Void,
-                ("invoice", "recurring") => InvoiceKind.Legacy,
-                ("invoice" or "credit_note" or "adjustment_note", "onetime") => InvoiceKind.Billable,
+                ("voidnote", _) => InvoiceKind.Void,
+                ("invoice" or "creditnote" or "adjustmentnote", "recurring") => InvoiceKind.Legacy,
+                ("invoice" or "creditnote" or "adjustmentnote", "onetime") => InvoiceKind.Billable,
                 _ => InvoiceKind.Unknown
             };
             var currency = Text("currencyCode");

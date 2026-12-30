@@ -199,6 +199,21 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         });
     }
 
+    [Theory]
+    [InlineData("Invoice", "one_time", InvoiceKind.Billable)]
+    [InlineData("Credit Note", "OneTime", InvoiceKind.Billable)]
+    [InlineData("adjustment_note", "Recurring", InvoiceKind.Legacy)]
+    [InlineData("Void Note", "one_time", InvoiceKind.Void)]
+    [InlineData("new_kind", "Recurring", InvoiceKind.Unknown)]
+    public async Task Both_documented_spellings_of_a_document_are_read(string document, string type, InvoiceKind kind)
+    {
+        var body = new { totalCount = 1, items = new[] { new { id = "ONE", invoiceDate = Regions.Month, totalCharges = 1m,
+            currencyCode = "EUR", documentType = document, invoiceType = type } } };
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+            ? Json(new { access_token = "fake", expires_in = 3600 }) : Json(body));
+        Assert.Equal(kind, Assert.Single(await adapter.GetInvoicesAsync(Token)).Kind);
+    }
+
     [Fact]
     public async Task Unknown_document_blocks_only_its_month_and_a_credit_note_is_a_separate_bill()
     {
