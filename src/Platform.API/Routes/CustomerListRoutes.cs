@@ -28,7 +28,7 @@ public static class CustomerListRoutes
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal)) return Forbidden();
             if (http.Request.Query.Count != 0) return Invalid();
             var missingApp = !http.CustomerConfigured();
-            var identities = SignInAccounts.Identities(db);
+            var identities = await SignInAccounts.IdentitiesAsync(db, token);
             var row = await db.Customers.Where(c => c.Id == customerId).Select(c => new
             {
                 c.Id, c.Name, signInUnavailable = missingApp && c.Status == "active" && c.PortalSignInEnabled,
