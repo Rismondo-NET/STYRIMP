@@ -726,6 +726,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/billing/estimate",
             "GET /api/v1/customers/{customerId:guid}/billing/price",
             "GET /api/v1/customers/{customerId:guid}/billing/prices",
+            "GET /api/v1/customers/{customerId:guid}/change-requests/",
+            "GET /api/v1/customers/{customerId:guid}/change-requests/products",
             "GET /api/v1/customers/{customerId:guid}/devices/autopilot/batches/{batchId:guid}",
             "GET /api/v1/customers/{customerId:guid}/devices/autopilot/capabilities",
             "GET /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups",
@@ -755,6 +757,8 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "POST /api/v1/customer-sign-in/",
             "POST /api/v1/customers/{customerId:guid}/azure/actions",
             "POST /api/v1/customers/{customerId:guid}/azure/actions/{actionId:guid}/cancel",
+            "POST /api/v1/customers/{customerId:guid}/change-requests/",
+            "POST /api/v1/customers/{customerId:guid}/change-requests/{id:guid}/withdraw",
             "POST /api/v1/customers/{customerId:guid}/devices/autopilot/batches",
             "POST /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups",
             "POST /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices/upload",
@@ -771,6 +775,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         ];
         Assert.Equal(expected, paths);
         var marked = endpoints.First(e => e.Metadata.GetMetadata<OpenToCustomersMetadata>() != null);
+        Assert.False(CustomerAuthentication.Allows("/api/v1/admin/billing/partner-invoices", marked));
         Assert.False(CustomerAuthentication.Allows("/API/admin/example", marked));
         Assert.False(CustomerAuthentication.Allows("/API/v1/admin/example", marked));
         Assert.False(CustomerAuthentication.Allows("/api/v1/new", new Endpoint(null, EndpointMetadataCollection.Empty, "new")));

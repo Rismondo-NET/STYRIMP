@@ -7,7 +7,7 @@ const target = ({ label, hint, href }) => ({ label, hint, href })
 const linked = (input) => items(input).filter((item) => item.href).map((item) => item.key)
 
 test("each role gets only the pages it can open", () => {
-  assert.deepEqual(linked({ variant: "admin", roles: ["Partner.Admin"] }), ["overview", "licenses", "azure", "devices", "orders", "activity", "customers", "billing", "settings"])
+  assert.deepEqual(linked({ variant: "admin", roles: ["Partner.Admin"] }), ["overview", "licenses", "azure", "devices", "orders", "changes", "activity", "customers", "billing", "settings"])
   assert.deepEqual(linked({ variant: "admin", roles: ["Partner.DeviceOperator"] }), ["overview", "devices", "activity"])
   assert.deepEqual(linked({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: true }), ["overview", "licenses", "devices", "orders", "activity"])
   assert.deepEqual(linked({ variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: false, autopilotEnabled: true }), ["overview", "devices", "activity"])
@@ -182,4 +182,16 @@ test("only customer administrators can reopen portal modules with all services o
   assert.deepEqual(links("Customer.Admin"), ["/dashboard", "/activity", "/settings/modules"])
   for (const role of ["Customer.Viewer", "Customer.DeviceOperator", "Customer.LicenseManager", "Customer.BillingReader", "Partner.Admin"])
     assert.ok(!links(role).includes("/settings/modules"))
+})
+
+test("Change requests are for partner administrators and for customers that turned it on for a person with the right", () => {
+  const customer = { variant: "customer", roles: ["Customer.Viewer"], licensesEnabled: true }
+  for (const changesEnabled of [undefined, false]) assert.ok(!linked({ ...customer, changesEnabled }).includes("changes"))
+  assert.deepEqual(linked({ ...customer, changesEnabled: true }), ["overview", "licenses", "devices", "orders", "changes", "activity"])
+  assert.equal(items({ ...customer, changesEnabled: true }).find((item) => item.key === "changes").href, "/change-requests")
+  assert.ok(!linked({ variant: "admin", roles: ["Partner.DeviceOperator"], changesEnabled: true }).includes("changes"))
+  assert.equal(buildLinks({ variant: "admin", roles: ["Partner.Admin"], customerId: "a&b" }).changes, "/msp/change-requests?customerId=a%26b")
+  assert.equal(buildLinks({ variant: "customer", roles: [], preview: true }).changes, "/preview/customer-change-requests")
+  const page = buildCommands({ ...customer, changesEnabled: true }).find((command) => command.label === "Change requests")
+  assert.deepEqual(target(page), { label: "Change requests", hint: "Page", href: "/change-requests" })
 })

@@ -66,7 +66,6 @@
 .root tbody tr:hover { background: var(--table-row-hover); }
 .root tr[data-selected=true] { background: var(--surface-selected); }
 .root table label { display: grid; place-items: center; height: 44px; }
-.root table input[type=checkbox]:not([role=switch]) { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 .root small { display: block; line-height: 1.4; }
 .root small:empty { display: none; }
 .identity button:first-of-type { scroll-margin-top: var(--header); font-weight: 600; min-width: 0; flex: 1; user-select: text; }

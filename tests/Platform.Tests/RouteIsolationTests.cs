@@ -1,3 +1,4 @@
+using Platform.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -36,6 +37,34 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
         Assert.NotNull(route.Metadata.GetMetadata<IAuthorizeData>());
         Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
         Assert.Null(route.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
+    }
+
+    [Fact]
+    public void Partner_invoice_endpoints_require_a_resolved_administrator_session()
+    {
+        var endpoints = _endpoints.Where(e => RoutePattern(e).StartsWith("/api/v1/admin/billing/partner-invoices", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(8, endpoints.Length);
+        Assert.All(endpoints, e =>
+        {
+            Assert.NotNull(e.Metadata.GetMetadata<IAuthorizeData>());
+            Assert.Null(e.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+            Assert.Null(e.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
+            Assert.Null(e.Metadata.GetMetadata<OpenToCustomersMetadata>());
+        });
+    }
+
+    [Fact]
+    public void Change_requests_require_the_dedicated_module_and_separate_staff_routes()
+    {
+        var routes = _endpoints.Where(e => RoutePattern(e).Contains("/change-requests")).ToArray();
+        Assert.Equal(8, routes.Length);
+        foreach (var route in routes)
+        {
+            Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+            if (RoutePattern(route).StartsWith(CustomerRoutePrefix, StringComparison.Ordinal))
+                Assert.Equal("change-requests", route.Metadata.GetMetadata<RequireModuleMetadata>()?.ModuleId);
+            else Assert.Null(route.Metadata.GetMetadata<OpenToCustomersMetadata>());
+        }
     }
 
     private const string CustomerRoutePrefix = "/api/v1/customers/";

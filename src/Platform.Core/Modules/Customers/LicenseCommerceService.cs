@@ -436,7 +436,7 @@ public sealed partial class LicenseCommerceService(
         return normalized;
     }
 
-    private static string EscapeCsv(string? value)
+    public static string EscapeCsv(string? value)
     {
         if (string.IsNullOrEmpty(value))
         {

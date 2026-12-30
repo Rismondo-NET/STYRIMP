@@ -263,6 +263,72 @@ Approval alone changes nothing at Microsoft. STYRIMP never carries out the chang
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
 
+### Request Microsoft 365 changes
+
+A partner administrator can enable **Change requests** for one customer and explicitly grant
+**May request changes** to a person with an approved customer sign-in and a customer role.
+Both switches start off. Guest sign-in cannot use this permission. If customer access is
+paused, for example after a restore, everybody loses the permission. Give it again after opening access. Anyone with access can read
+all requests for that customer. Requests are under **Change requests** in the customer portal and the partner console.
+
+Enter the address and the requested change. Never include a password or other secret in a name,
+note or decision. A new request waits for partner review. Its author can withdraw it while pending.
+A rejection includes a reason. Approval alone changes nothing at Microsoft.
+If a check shows that an approved change cannot be made safely, reject the request and
+explain why. This frees the address or target for another request. Only confirm completion
+after verifying the result in Microsoft 365.
+
+Partner administrators should verify the tenant and addresses in Microsoft 365, check every
+safeguard for the requested change, make the change manually and verify the result before
+marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.
+The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
+For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
+blocked and check licensing for storage, archive and hold. Leave at least one group owner.
+
+## 10. Register Windows Autopilot devices
+
+Open **Devices** for the customer and choose **Register devices**. If registration is unavailable,
+check the customer’s module access, your role and the installation’s device write setting.
+Choose a device group, or use **Device groups > Add devices** to start with a particular group.
+**Create device group** creates a group with its first devices. Choose the name carefully because
+you cannot rename it later.
+
+- Use the exact serial number, manufacturer and model from the OEM, or choose hardware hash or
+  Windows product ID under **Identify new rows by**. Different rows can use different methods.
+- Press Tab to move across and Enter to scan the next device. Turn off **Reuse manufacturer and model**
+  when new devices have different hardware.
+- Paste cells from Excel or drop a CSV with column headings. A paste with headings appends new devices.
+  Without headings, paste within a single identification method. The editor ignores Assigned User and shows a notice. **Templates** offers a CSV and a text-formatted
+  Excel workbook. Copy cells from the workbook to the grid. CSV files can use commas, semicolons or tabs.
+  Use UTF-8 for reliable import. Check leading zeros and exact spelling before submitting.
+- **Expand** gives you more room. Close the dialog and choose **Resume draft** to continue on this page.
+  Switching customer, leaving the page or reloading loses the draft. It is held only in memory.
+
+Review the destination and resolve highlighted rows. **Complete** means the required fields are filled.
+Register up to 5,000 devices in one request, with a final CSV of at most 10 MB. After acceptance,
+open **Operations** to check each result. If the outcome is unknown, check both Operations and Partner
+Center before unlocking the draft. Sending the same devices again can duplicate a request.
+
+### Find, move and check devices
+
+Use **Assigned** or **Unassigned** to check profile assignment. **Add filter** narrows the list by
+device group, identifier, manufacturer or model. **Columns** changes which fields you see. Open a row
+to inspect the device and its source. A saved copy shows the last sync time. Refresh it before moving.
+
+Scroll to reveal 50 more devices at a time. The header checkbox selects loaded rows. A selection can
+include devices outside the current filter. Check **Show selected** before exporting, moving or removing
+devices. **Export CSV** lets you choose the full filtered list or the current selection.
+
+Choose **Move device** in the details or **Move selected** for up to 100 devices. Choose a destination
+outside the source groups or **Create new group**. Review the destination and the re-registration risk.
+A move removes devices before registering them again. If registration cannot be proven, confirm the
+risk explicitly. Removing devices separately also requires confirmation.
+
+Open **Operations** to find recent registrations and moves. Select an operation to see individual
+results. A finished check can include failures. Compare the number checked with the number registered
+or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations. Check unconfirmed devices in Partner Center before
+making any further changes. Active operations refresh automatically every ten seconds.
+
 ## Keep it running
 
 | Task | Where |
@@ -281,3 +347,54 @@ or withdrawing the request, or add a note describing the schedule when completin
 2. An update was interrupted: `sudo ./deploy/update.sh --resume`.
 3. Sign-in fails after a secret expired: [replace it on the server](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 4. Still stuck: [open an issue](https://github.com/Rismondo-NET/STYRIMP/issues/new/choose) without private data.
+
+## Microsoft partner invoices
+
+This optional import is for partner administrators reviewing Microsoft's charges
+to the partner. It never issues customer invoices. It starts off. Enable it
+separately from Azure costs under **Billing > Microsoft invoices**, as described
+in [Microsoft invoices](PARTNER-INVOICES.md), or with the
+[partner invoice API](API.md#microsoft-partner-invoices). Background jobs must run.
+The integration app needs the same Graph PartnerBilling.Read.All consent as
+[Azure costs](AZURE-COSTS.md).
+
+STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)
+daily and works through the current UTC issue month and 23 previous months,
+newest first. It shares one export slot with Azure usage. A Microsoft waiting
+period still applies after switching off and on. Microsoft limits new commerce
+reconciliation data on this endpoint to before 15.05.2025. It also describes
+later invoices with deprecated reconciliation links. Later invoices are
+probably listed, but live coverage is unverified. Compare the list with Partner Center. For a missing invoice, enter the number
+and issue date from the statement. A manual import without a listed total is
+available for inspection but remains unverified until the list confirms it.
+
+Credit and adjustment notes are separate documents with their own dates.
+A void note removes the previously imported invoice and its lines, with an
+audit entry. Legacy recurring invoices are excluded. An unknown document
+or a missing amendment prevents a complete monthly comparison.
+
+The [reconciliation fields](https://learn.microsoft.com/partner-center/billing/modern-invoice-reconciliation-file)
+include credits and repeated charges. STYRIMP checks all files and totals before
+replacement. The listed amount must exactly match the exported total or
+subtotal. Microsoft’s line amounts are preserved when subtotal plus tax
+differs from total by at most 0.02. An empty, damaged, shorter or inconsistent
+export leaves the previous data intact. Review failures in Partner Center.
+Daily cleanup runs even with import disabled. It catches up one expired
+issue month per day. If the application and database clocks disagree by
+over an hour, correct the clocks to resume cleanup.
+
+Compare amounts before tax, in the invoice currency. For a regular seat cycle
+STYRIMP requires a matching subscription, opening-day seat observation,
+purchase-month price, term, plan and currency. It truncates the per-seat
+cost to cents before multiplication. A cent per source line is allowed.
+A difference calls for review. Credits, promotions, ambiguous identifiers,
+prorated changes without dated events and provisional Azure usage cannot
+establish an independent final price. Review these in Partner Center.
+
+The unusual-cost report compares each known customer's closed issue month with
+the median of three consecutive prior months. A cost must rise by more than
+50 percent of the absolute median and by more than 100 in that currency.
+An increase of at least five seats uses the separate monthly inventory readings.
+Review the charge types and contributing lines, including any one-time purchases.
+Missing readings or incomplete months can suppress alerts. A clear report
+does not guarantee that Microsoft listed every invoice.

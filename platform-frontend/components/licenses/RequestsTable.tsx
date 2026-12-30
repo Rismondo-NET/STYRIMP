@@ -170,7 +170,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   }
 
   // The list refreshes behind an open dialog. A decision counts only for the request the person read.
-  if (dialog && !busy.includes(dialog.row.id)) {
+  if (dialog && (server.denied || !busy.includes(dialog.row.id))) {
     if (!stillOpen(available, dialog.row, dialog.decision)) {
       setDialog(null)
       setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })

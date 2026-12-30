@@ -238,7 +238,7 @@ public static class BillingRoutes
         return Results.Accepted(value: new { upload.Id });
     }
 
-    private static async Task<T> ReadAsync<T>(HttpContext http, CancellationToken token, int maxBytes = 8192) where T : class
+    internal static async Task<T> ReadAsync<T>(HttpContext http, CancellationToken token, int maxBytes = 8192) where T : class
     {
         if (!http.Request.HasJsonContentType()) throw new BillingError("Send billing settings as JSON.", 415);
         if (http.Request.ContentLength > maxBytes) throw new BillingError("The billing request is too large.", 413);

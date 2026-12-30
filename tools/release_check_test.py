@@ -96,11 +96,13 @@ class ReleaseCheck(unittest.TestCase):
             self.write(name, "ok")
         self.write("new.jpg", b"\xff\xd8\xffprivate marker")
         self.write("bad.woff2", b"broken")
+        self.write("new.xlsx", r.SIGNATURES[".xlsx"])
         self.write("changed.png", r.SIGNATURES[".png"] + b"changed")
         self.write(r.BINARY_LIST, hashlib.sha256(b"broken").hexdigest() + "  bad.woff2\n" + "0" * 64 + "  changed.png\n")
         findings = r.check_tree(self.tree)
         self.assertEqual(findings.count("Private identifier in a file name"), 3)
         self.assertIn("bad.woff2: invalid binary signature", findings)
+        self.assertIn("new.xlsx: new or changed binary needs review", findings)
         for name in ("changed.png", "new.jpg"):
             self.assertIn(f"{name}: new or changed binary needs review", findings)
 

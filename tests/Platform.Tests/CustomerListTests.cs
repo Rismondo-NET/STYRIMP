@@ -30,7 +30,7 @@ public sealed class CustomerListTests(DatabaseFactory host, ITestOutputHelper ou
     {
         var admin = await host.AddPartnerAsync();
         var a = await host.AddCustomerAsync(configure: c => {
-            c.Name = "Filter% Filter_"; c.AllowedModules = ["Costs"]; c.LicensesSyncEnabled = false;
+            c.Name = "Filter% Filter_"; c.AllowedModules = ["Costs", "change-requests"]; c.LicensesSyncEnabled = false;
             c.LicensesLastSyncStatus = " ERROR "; c.LicensesCommerceMode = "view_only";
         });
         var b = await host.AddCustomerAsync(configure: c => { c.Name = "FilterX FilterY"; c.Status = "suspended"; });
@@ -46,7 +46,7 @@ public sealed class CustomerListTests(DatabaseFactory host, ITestOutputHelper ou
                 Attempt(b.Customer.Id, true, 0), Attempt(b.Customer.Id, false, 1));
             return db.SaveChangesAsync(Token);
         });
-        foreach (var filter in new[] { "%25", "_", "&ordering=view_only", "&module=costs", "&sync=off", "&sync=failed", "&status=suspended" })
+        foreach (var filter in new[] { "%25", "_", "&ordering=view_only", "&module=costs", "&module=change-requests", "&sync=off", "&sync=failed", "&status=suspended" })
         {
             var page = await admin.GetFromJsonAsync<JsonElement>(Page + "?search=filter" + filter, Token);
             var counts = page.GetProperty("counts");

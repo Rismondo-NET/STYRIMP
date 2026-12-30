@@ -93,6 +93,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             long.TryParse(time, out var seconds) && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds) <= 6 * 3600;
     }
 
+    internal const string Mismatch = "Record missing, damaged or inconsistent";
+
     public async Task<bool> RunAsync(string action, Guid? tenant = null, Stream? copy = null,
         TextWriter? output = null, CancellationToken token = default,
         Guid? actor = null, RecoveryConfirmation? confirmation = null)
@@ -139,13 +141,14 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             var bootstrap = supplied != null && state.Counter == 0 && state.HeldAt == null &&
                 result == RestoreResult.Normal && !await db.Customers.AnyAsync(token) && !await db.Users.AnyAsync(u => u.CustomerId != null, token);
             var applied = false;
+            var changeGrantsCleared = 0;
             var detected = result == RestoreResult.Hold && state.HeldAt == null;
             var pause = bootstrap || staged || action == "pause" || detected;
             var publish = result is RestoreResult.Initialize or RestoreResult.CatchUp || state.PendingWrite;
             if (pause)
             {
                 state.HeldAt = DateTimeOffset.UtcNow;
-                state.Reason = staged ? "Restored backup" : action == "pause" ? "Paused by administrator" : "Record missing, damaged or inconsistent";
+                state.Reason = staged ? "Restored backup" : action == "pause" ? "Paused by administrator" : Mismatch;
                 state.RecordApplied = false;
                 state.PendingWrite = false;
                 state.Unmatched = [];
@@ -163,6 +166,10 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             {
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
+                // No extra grant survives a pause, whatever its reason. The record cannot prove who still has it,
+                // and staff cannot grant it before access opens.
+                changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);
                 if (state.Installation == Guid.Empty)
                     state.Installation = file.Record?.Installation ?? supplied?.Installation ?? Guid.Empty;
                 // The backup came from before counting began and took the ID of this new, still empty server.
@@ -223,10 +230,10 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 state.PendingWrite = true;
                 state.Written = file.Record?.Counter ?? 0;
             }
-            if (db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
+            if (changeGrantsCleared > 0 || db.ChangeTracker.HasChanges() || supplied != null || applied || actor != null)
             {
                 var audit = new AuditService(db);
-                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, unmatched = state.Unmatched.Length };
+                var detail = new { action, tenant, state.Counter, state.RecordApplied, state.Reason, changeGrantsCleared, unmatched = state.Unmatched.Length };
                 if (opening)
                     await audit.WriteAsync(openedCustomer, actor, "access.opened", "access", state.Installation, "success", detail, token);
                 else if (actor != null && action == "check" && !pause)
@@ -282,7 +289,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             output.WriteLine($"  Modules: {List(c.AllowedModules)}. Turned off by the customer: {List(c.DisabledModules)}.");
             var people = await db.CustomerIdentities.AsNoTracking().Where(i => i.CustomerId == c.Id).ToListAsync(token);
             foreach (var i in people)
-                output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
+                output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.MayRequestChanges ? ", may request changes" : "")}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
             foreach (var u in await db.Users.AsNoTracking().Where(u => u.CustomerId == c.Id).ToListAsync(token))
                 if (!people.Any(i => i.UserId == u.Id && (i.GuestBlocked || i.GuestKey == null)))
                     output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): role comes from Entra{(u.GuestSuspendedAt is { } at ? $", suspended since {at:u}" : "")}");

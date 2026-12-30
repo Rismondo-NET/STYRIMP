@@ -10,6 +10,7 @@ type ModalProps = {
   title: string
   description: string
   children: React.ReactNode
+  headerAction?: React.ReactNode
   footer: React.ReactNode
   onClose: () => void
   isBusy?: boolean
@@ -24,7 +25,7 @@ type ModalProps = {
   dirty?: boolean
 }
 
-export default function Modal({ title, description, children, footer, onClose, isBusy = false, className, dismissible = false, dirty }: ModalProps) {
+export default function Modal({ title, description, children, headerAction, footer, onClose, isBusy = false, className, dismissible = false, dirty }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   const busyRef = useRef(isBusy)
@@ -72,6 +73,7 @@ export default function Modal({ title, description, children, footer, onClose, i
             <h3 id={titleId} className="modal-title">{title}</h3>
             <p id={titleId + "-description"} className="modal-description">{description}</p>
           </div>
+          {headerAction}
           <button type="button" className="modal-close" disabled={isBusy} onClick={() => { if (!isBusy) onClose() }} aria-label="Close">
             <X aria-hidden="true" />
           </button>

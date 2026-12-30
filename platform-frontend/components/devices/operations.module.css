@@ -1,0 +1,15 @@
+.progress { display: grid; gap: 4px; min-width: 90px; font-variant-numeric: tabular-nums; }
+.progress progress { display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--muted-surface); accent-color: var(--primary); }
+.progress progress::-webkit-progress-bar { background: var(--muted-surface); }
+.progress progress::-webkit-progress-value { background: var(--primary); }
+.result { display: inline-flex; gap: 6px; align-items: center; }
+.result svg { flex: none; }
+.result[data-result=attention] { color: var(--pending-foreground); }
+.result[data-result=completed] { color: var(--success-foreground); }
+.details { overflow-wrap: anywhere; }
+.details h3 { margin: 20px 0 8px; font-size: var(--font-size-heading-card); font-weight: var(--weight-semibold); }
+.device { border-bottom: 1px solid var(--border); padding-block: 10px; }
+.device > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.device strong { font-weight: var(--weight-semibold); }
+.device span { margin-left: auto; }
+.device p { margin: 4px 0 0; }

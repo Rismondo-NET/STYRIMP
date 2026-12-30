@@ -1,0 +1,141 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+
+namespace Platform.API.Services.Billing;
+
+internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService audit)
+{
+    private static SyncProblem Invalid() => new("invalid");
+
+    internal static decimal Number(string text)
+    {
+        try { return InvoiceHeader.NumberValue(text); }
+        catch (FormatException) { throw Invalid(); }
+    }
+
+    internal static PartnerInvoiceLine Parse(ReadOnlyMemory<byte> bytes, PartnerInvoice invoice, Guid partner)
+    {
+        using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var root = doc.RootElement;
+        string Field(string key)
+        {
+            if (!root.TryGetProperty(key, out var item) || item.ValueKind == JsonValueKind.Null) return "";
+            var text = item.ValueKind == JsonValueKind.Number ? item.GetRawText() : item.GetString()!.Trim();
+            if (text.Length > 400 || text.Any(char.IsControl) || text.Contains("://") ||
+                text.Contains("sig=", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+            return text;
+        }
+        decimal? Optional(string key) => Field(key) is { Length: > 0 } text ? Number(text) : null;
+        decimal Amount(string key)
+        {
+            var value = Optional(key) ?? throw Invalid();
+            // Reserve enough digits to sum every row without rounding.
+            if (value is <= -1e10m or >= 1e10m || decimal.Round(value, 12) != value) throw Invalid();
+            return value;
+        }
+        DateTimeOffset? Time(string key) => Field(key) is not { Length: > 0 } text ? null :
+            DateTimeOffset.TryParseExact(text, AzureCostImport.Dates, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date) ? date : throw Invalid();
+        DateOnly? Day(string key) => Time(key) is { } time ? DateOnly.FromDateTime(time.UtcDateTime) : null;
+        bool Adjusted(string key) => root.TryGetProperty(key, out var field) && field.ValueKind != JsonValueKind.Null &&
+            field.ToString().Trim() is not ("" or "[]");
+        var currency = Field("Currency");
+        if (Field("InvoiceNumber") != invoice.InvoiceNumber || !Guid.TryParse(Field("PartnerId"), out var supplier) ||
+            supplier != partner || !Guid.TryParse(Field("CustomerId"), out var tenant) || tenant == Guid.Empty ||
+            !Regex.IsMatch(currency, @"\A[A-Z]{3}\z") || invoice.Currency != "" && currency != invoice.Currency ||
+            Field("ChargeType") == "" || ++invoice.LineCount > PriceListReader.MaxRows) throw Invalid();
+        invoice.Currency = currency;
+        var line = new PartnerInvoiceLine
+        {
+            InvoiceNumber = invoice.InvoiceNumber, LineNumber = invoice.LineCount, TenantId = tenant,
+            SubscriptionId = Field("SubscriptionId"), ProductId = Field("ProductId"), SkuId = Field("SkuId"),
+            ProductName = Field("ProductName"), SkuName = Field("SkuName"), ChargeType = Field("ChargeType"),
+            Quantity = Optional("Quantity"), BillableQuantity = Optional("BillableQuantity"),
+            EffectiveUnitPrice = Optional("EffectiveUnitPrice"), Subtotal = Amount("Subtotal"), Tax = Amount("TaxTotal"),
+            Total = Amount("Total"), ChargeStart = Day("ChargeStartDate"), ChargeEnd = Day("ChargeEndDate"),
+            SubscriptionStart = Day("SubscriptionStartDate"), SubscriptionEnd = Day("SubscriptionEndDate"),
+            Term = Field("TermAndBillingCycle"), BillingFrequency = Field("BillingFrequency"), OrderDate = Time("OrderDate"),
+            CreditReason = Field("CreditReasonCode"), PricingCurrency = Field("PricingCurrency"), ExchangeRate = Optional("PCToBCExchangeRate"),
+            Adjustment = Adjusted("PromotionId") || Adjusted("PriceBenefits") || Adjusted("PriceAdjustmentDescription") ||
+                Adjusted("ProductQualifiers") ? "adjusted" : ""
+        };
+        if (line.PricingCurrency != "" && !Regex.IsMatch(line.PricingCurrency, @"\A[A-Z]{3}\z")) throw Invalid();
+        if (Math.Abs(line.Subtotal + line.Tax - line.Total) > .02m || line.ChargeStart > line.ChargeEnd ||
+            line.SubscriptionStart > line.SubscriptionEnd) throw Invalid();
+        invoice.Subtotal += line.Subtotal;
+        invoice.Tax += line.Tax;
+        invoice.Total += line.Total;
+        return line;
+    }
+
+    internal async Task Publish(IEnumerable<Stream> parts, Guid partner, PartnerInvoiceSync state, CancellationToken token)
+    {
+        var invoice = new PartnerInvoice { InvoiceNumber = state.InvoiceNumber!, InvoiceDate = state.InvoiceDate!.Value,
+            Currency = state.Currency ?? "", Complete = state.ExpectedTotal.HasValue, ImportedAt = DateTimeOffset.UtcNow };
+        var customers = await db.Customers.Select(x => new { x.Id, x.TenantId }).ToListAsync(token);
+        var tenants = customers.Where(x => Guid.TryParse(x.TenantId, out _)).ToDictionary(x => Guid.Parse(x.TenantId), x => x.Id);
+        await using var tx = await db.Database.BeginTransactionAsync(token);
+        await db.Database.ExecuteSqlRawAsync("CREATE TEMP TABLE invoice_batch (LIKE partner_invoice_lines) ON COMMIT DROP", token);
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        using (var copy = connection.BeginBinaryImport("""
+            COPY invoice_batch (invoice_number,line_number,tenant_id,customer_id,subscription_id,product_id,sku_id,
+                product_name,sku_name,charge_type,quantity,billable_quantity,effective_unit_price,subtotal,tax,total,
+                charge_start,charge_end,subscription_start,subscription_end,term,billing_frequency,order_date,credit_reason,
+                pricing_currency,exchange_rate,adjustment) FROM STDIN (FORMAT BINARY)
+            """))
+        {
+            foreach (var part in parts)
+            {
+                var before = invoice.LineCount;
+                AzureCostImport.Read(part, bytes =>
+                {
+                    if (bytes.Span.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
+                    if (bytes.Span.Trim(" \t\r"u8).IsEmpty) return;
+                    var l = Parse(bytes, invoice, partner);
+                    copy.StartRow();
+                    copy.Write(l.InvoiceNumber); copy.Write(l.LineNumber); copy.Write(l.TenantId);
+                    if (tenants.TryGetValue(l.TenantId, out var customer)) copy.Write(customer); else copy.WriteNull();
+                    copy.Write(l.SubscriptionId); copy.Write(l.ProductId); copy.Write(l.SkuId);
+                    copy.Write(l.ProductName); copy.Write(l.SkuName); copy.Write(l.ChargeType);
+                    copy.Write(l.Quantity); copy.Write(l.BillableQuantity); copy.Write(l.EffectiveUnitPrice);
+                    copy.Write(l.Subtotal); copy.Write(l.Tax); copy.Write(l.Total);
+                    copy.Write(l.ChargeStart); copy.Write(l.ChargeEnd); copy.Write(l.SubscriptionStart); copy.Write(l.SubscriptionEnd);
+                    copy.Write(l.Term); copy.Write(l.BillingFrequency); copy.Write(l.OrderDate); copy.Write(l.CreditReason);
+                    copy.Write(l.PricingCurrency); copy.Write(l.ExchangeRate); copy.Write(l.Adjustment);
+                }, token);
+                if (before == invoice.LineCount) throw Invalid();
+            }
+            copy.Complete();
+        }
+        await PartnerInvoiceJob.Lock(db, token);
+        await PartnerInvoiceJob.Check(db, state.Revision, token);
+        var prior = db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
+        invoice.MatchedAmount = state.ExpectedTotal == invoice.Total ? "total" :
+            state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
+        if (invoice.LineCount == 0 || invoice.Complete && invoice.MatchedAmount == null ||
+            invoice.InvoiceDate < Regions.Month.AddMonths(-23) ||
+            // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
+            // and only after the list has shown the change and marked the stored copy unverified.
+            await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
+                (x.InvoiceDate != invoice.InvoiceDate || x.Currency != invoice.Currency || x.LineCount > invoice.LineCount), token))
+            throw Invalid();
+        await prior.ExecuteDeleteAsync(token);
+        db.Add(invoice);
+        await db.SaveChangesAsync(token);
+        await db.Database.ExecuteSqlRawAsync("INSERT INTO partner_invoice_lines SELECT * FROM invoice_batch", token);
+        state.CoveredMonths = state.CoveredMonths.Where(m => m != invoice.InvoiceDate.AddDays(1 - invoice.InvoiceDate.Day)).ToArray();
+        state.LastSuccessAt = DateTimeOffset.UtcNow;
+        state.NextAttemptAt = state.LastSuccessAt.Value.AddMinutes(5);
+        PartnerInvoiceJob.Reset(state);
+        await audit.WriteAsync(null, null, "billing.partner_invoice.imported", "partner_invoice", null, "success",
+            new { invoice.LineCount, invoice.Complete }, token);
+        await tx.CommitAsync(token);
+    }
+}

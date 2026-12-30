@@ -188,6 +188,7 @@ builder.Services.AddKeyedSingleton<PartnerCenterTokenCache>("azure-billing");
 builder.Services.AddHttpClient<AzureBillingClient>().RemoveAllLoggers()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddScoped<AzureCostJob>();
+builder.Services.AddScoped<PartnerInvoiceJob>();
 builder.Services.AddScoped<EstimateService>();
 builder.Services.AddScoped<ILicenseOfferChecker, LicenseOfferChecker>();
 builder.Services.Configure<LicenseOptions>(options =>
@@ -259,6 +260,7 @@ if (hangfireServerEnabled)
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
     recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
+    recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<RenewalReminderJob>("license-renewal-reminders",
         job => job.RunAsync(CancellationToken.None), Cron.Hourly());
@@ -403,6 +405,7 @@ static string[] ReadRoles(ClaimsPrincipal user)
 {
     return user.FindAll("roles").Select(c => c.Value)
         .Concat(user.FindAll(ClaimTypes.Role).Select(c => c.Value))
+        .Where(value => !value.Equals(CustomerRoles.ChangeRequester, StringComparison.OrdinalIgnoreCase))
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
@@ -726,7 +729,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
                 name = item.Name,
                 tenantId = item.TenantId,
                 status = item.Status,
-                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext.Roles),
+                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext),
                 licensesSyncEnabled = licenses && item.LicensesSyncEnabled,
                 licensesLastSyncAttemptAt = licenses ? item.LicensesLastSyncAttemptAt : null,
                 licensesLastSyncSuccessAt = licenses ? item.LicensesLastSyncSuccessAt : null,
@@ -746,6 +749,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
         displayName = requestContext.DisplayName,
         email = requestContext.Email,
         roles = requestContext.Roles,
+        mayRequestChanges = requestContext.MayRequestChanges,
         customer
     });
 };
@@ -774,6 +778,15 @@ var modulesHandler = (HttpContext context) =>
                 label = "Total devices",
                 value = 0
             }
+        },
+        new
+        {
+            key = "change-requests",
+            title = "Change requests",
+            description = "Request changes to users, licenses, shared mailboxes and distribution groups",
+            href = "/change-requests",
+            enabled = requestContext.CanOpen("change-requests"),
+            comingSoon = false
         },
         new
         {
@@ -872,6 +885,7 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 app.MapLicenseRoutes();
 app.MapCustomerSignInAdminRoutes(JsonMessage);
 app.MapCustomerIdentityRoutes(JsonMessage);
+app.MapChangeRequestRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapCustomerListRoutes(JsonMessage);
@@ -881,6 +895,7 @@ app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapAzureCostRoutes();
+app.MapPartnerInvoiceRoutes();
 app.MapCustomerDiscoveryRoutes(JsonMessage);
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();

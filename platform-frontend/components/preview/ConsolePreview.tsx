@@ -24,7 +24,7 @@ import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
 import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
-import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, groups } from "./fixtures"
+import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, registrationRequest, groups } from "./fixtures"
 import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
@@ -47,6 +47,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const searchParams = useSearchParams()
   const state = searchParams.get("state")
   const previewComparison = useMemo(() => seatPreview(state), [state])
+  const sendRegistration = useMemo(() => registrationRequest(state), [state])
   const [sendSubscriptions] = useState(subscriptionPreview)
   const [clientSecrets] = useState(() => buildClientSecretsFixture(state))
   const [clientSecretsRequest] = useState(() => createClientSecretsFixtureRequest(clientSecrets, state))
@@ -209,6 +210,6 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}
         initialDrafts={initialDrafts} onSubmitBasket={submitPreviewBasket} /> :
-      <AutopilotDevicesPage key={deviceCustomerId} mode={audience} me={me} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : fixtureRequest} />}
+      <AutopilotDevicesPage key={deviceCustomerId} customerName={customer.name} mode={audience} me={me} customerId={deviceCustomerId} request={state === "unconfirmed" ? interruptedWrite : state === "inventory" ? inventoryRequest : sendRegistration} />}
   </PortalShell>
 }

@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STABLE = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 LICENSES = "platform-frontend/public/third-party-licenses.txt"
 BINARY_LIST = "tools/reviewed-binaries.sha256"
-SIGNATURES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".woff2": b"wOF2"}
+SIGNATURES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".woff2": b"wOF2",
+              ".xlsx": b"PK\x03\x04"}
 # Decoding alone does not prove that a file is text. A new type needs an entry here or a reviewed hash.
 TEXT_TYPES = set(".cs .csproj .css .csv .dockerignore .example .gitattributes .gitignore .gitkeep .html .js .json .lock .md .mjs .mts"
                  " .path .props .py .service .sh .sha256 .sln .sql .svg .targets .timer .ts .tsx .txt .yml .yaml .dockerfile".split())

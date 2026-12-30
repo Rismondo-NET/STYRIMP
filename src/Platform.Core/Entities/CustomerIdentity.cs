@@ -24,6 +24,9 @@ public sealed class CustomerIdentity
     [Column("status")]
     public IdentityState Status { get; set; }
 
+    [Column("may_request_changes")]
+    public bool MayRequestChanges { get; set; }
+
     [Column("role")]
     public string? Role { get; set; }
 

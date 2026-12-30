@@ -259,7 +259,7 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
   await wait("!document.querySelector('.modal-backdrop')")
   await wait("document.activeElement === " + named("How to check"))
   await evaluate(named("Review Sample Workshop") + ".focus(); " + named("Review Sample Workshop") + ".click()")
-  await wait('document.querySelector("dialog[open] h2")')
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("May request changes")')
   await click(...await backdropPoint())
   await wait("!document.querySelector('dialog[open]')")
   await evaluate(named("Review Sample Workshop") + ".focus(); " + named("Review Sample Workshop") + ".click()")
@@ -336,9 +336,9 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
 
   // A CSV dropped on the upload dialog fires no input event, and is still unsaved input.
   await visit("admin-devices")
-  await wait(named("Upload CSV") + " && !" + named("Upload CSV") + ".disabled")
-  await evaluate(named("Upload CSV") + ".focus(); " + named("Upload CSV") + ".click()")
-  await wait('document.querySelector(".autopilot-file-dropzone")')
+  await wait(named("Register devices") + " && !" + named("Register devices") + ".disabled")
+  await evaluate(named("Register devices") + ".focus(); " + named("Register devices") + ".click()")
+  await wait('document.querySelector("#add-device-group")')
   await evaluate(`(() => {
     const group = document.querySelector("#add-device-group")
     group.selectedIndex = [...group.options].findIndex(option => option.value && option.value !== group.value)
@@ -347,16 +347,23 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
   await click(...await outsideOfModal())
   assert.ok(await isOpen("modal"), "upload: a chosen Device Group keeps the dialog open")
   await closeAll()
-  await evaluate(named("Upload CSV") + ".click()")
-  await wait('document.querySelector(".autopilot-file-dropzone")')
+  await evaluate(named("Register devices") + ".click()")
+  await wait('document.querySelector("#add-device-group")')
   await evaluate(`(() => {
     const data = new DataTransfer()
     data.items.add(new File(["Serial Number,Manufacturer,Model\\nEXAMPLE1,Example,Model"], "example.csv", { type: "text/csv" }))
-    document.querySelector(".autopilot-file-dropzone").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
+    document.querySelector("#add-device-group").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
   })()`)
-  await wait('document.querySelector(".autopilot-selected-file")')
+  await wait('document.querySelector("textarea")?.value === "EXAMPLE1"')
   await click(...await outsideOfModal())
   assert.ok(await isOpen("modal"), "upload: a dropped file keeps the dialog open")
+  await evaluate(`(() => {
+    const group = document.querySelector("#add-device-group")
+    group.value = "preview-office"
+    group.dispatchEvent(new Event("change", { bubbles: true }))
+  })()`)
+  await wait(named("Start empty"))
+  await evaluate(named("Start empty") + ".click()")
   await closeAll()
 
   // Alerts panel, search and mobile menu share the rule.

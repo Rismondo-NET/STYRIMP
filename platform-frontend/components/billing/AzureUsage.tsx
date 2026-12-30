@@ -20,7 +20,7 @@ export type SyncStatus = {
   months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
 }
 
-export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "licenses" | "azure" | "usage"; admin?: boolean }) {
+export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "licenses" | "azure" | "usage" | "invoices"; admin?: boolean }) {
   const params = useSearchParams()
   const kept = new URLSearchParams([...params].filter(([key]) => ["customerId", "month", "subscriptionId"].includes(key))).toString()
   const base = kept ? `?${kept}&` : "?"
@@ -28,6 +28,7 @@ export function BillingTabs({ tab = "licenses", admin = true }: { tab?: "license
     <a href={base + "tab=licenses"} aria-current={tab === "licenses" ? "page" : undefined}>Licenses</a>
     <a href={base + "tab=azure"} aria-current={tab === "azure" ? "page" : undefined}>Azure</a>
     {admin && <a href={base + "tab=usage"} aria-current={tab === "usage" ? "page" : undefined}>Azure sync</a>}
+    {admin && <a href={base + "tab=invoices"} aria-current={tab === "invoices" ? "page" : undefined}>Microsoft invoices</a>}
   </nav>
 }
 

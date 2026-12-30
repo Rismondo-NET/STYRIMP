@@ -43,6 +43,7 @@ export default function Guests({ userId, customerId, unavailable, preview, reque
   if (search.trim()) params.set("search", search.trim())
   const list = useServerPages<GuestRow, ServerPage<GuestRow>>(signInPath + "/guests", params.toString(), request,
     { enabled: !unavailable && !!settings.data })
+  if (list.denied && selected) select(undefined)
   const clear = () => { setCustomer(""); setState("all"); setSearch("") }
   async function save(guest: GuestRow) {
     const body = guestChange(guest)

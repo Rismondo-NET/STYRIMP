@@ -9,7 +9,7 @@ export default async function Preview({ searchParams }: { searchParams: Promise<
   if (process.env.NODE_ENV === "production" || process.env.STYRIMP_PREVIEW_FIXTURES !== "1") notFound()
   const { state } = await searchParams
   const options = moduleKeys.map(key => ({ key, enabled: state !== "off" && key !== "prices" }))
-  return <PortalModules preview me={buildPreviewMe("customer", "approval_required")}
+  return <PortalModules preview me={{ ...buildPreviewMe("customer", "approval_required"), mayRequestChanges: state === "granted" }}
     fallback={{ licensesEnabled: true, azureEnabled: true, billingEnabled: true, autopilotEnabled: true }}
     initial={state === "error" ? null : state === "empty" ? [] : options} />
 }

@@ -151,7 +151,11 @@ public sealed class CatalogDatabaseTests(DatabaseFactory host) : IClassFixture<D
         var saved = await partner.PatchAsJsonAsync($"/api/admin/customers/{viewer.Customer.Id}/modules",
             new { allowedModules = modules.Select(m => m.GetProperty("key").GetString()) }, Token);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        Assert.All(await Manifest(), m => Assert.True(m.GetProperty("enabled").GetBoolean()));
+        // This guest has Customer.Admin. Only a separate customer sign-in grant opens change requests.
+        var enabled = await Manifest();
+        Assert.Single(enabled, m => m.GetProperty("key").GetString() == "change-requests");
+        Assert.All(enabled, m => Assert.Equal(m.GetProperty("key").GetString() != "change-requests",
+            m.GetProperty("enabled").GetBoolean()));
     }
 
     [Fact]
