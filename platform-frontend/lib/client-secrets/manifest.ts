@@ -111,7 +111,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       else rule("Web redirect", false, reason + ". Use the exact HTTPS callback without a wildcard or final slash.", auth)
     }
     if ([m.spa, m.publicClient].some(platform => object(platform) && array(platform.redirectUris).length))
-      if (customer) rule("Other platforms", false, "SPA or public client addresses are present. They work without the secret. Remove them, every customer consents to this app.", "Authentication")
+      if (customer) rule("Other platforms", false, "SPA or public client addresses are present. They work without the secret. Remove them. Every customer consents to this app.", "Authentication")
       else note("Other platforms", "SPA or public client addresses are present. STYRIMP uses Authentication > Web.", "Hint")
     const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
     const off = (flag: unknown) => flag == null || flag === false
