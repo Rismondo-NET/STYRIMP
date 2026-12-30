@@ -166,7 +166,7 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
     {planner && <p className="license-console-muted-copy">Active seats include trials and do not measure usage. Without an explicit cancellation, Microsoft moves eligible subscriptions with auto-renew off to a paid extended term.{" "}
       <CheckAgain retry={() => setAttempt(n => n + 1)} /></p>}
     <InventoryTable key={planner ? "planner" : "list"} selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${planner ? "-planner" : canRequest ? "" : "-view"}:${userId}`}
-      server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages && !pages.server.denied && renewal !== "window"}
+      server={pages?.server} order={pages?.order} total={pages?.server.page?.total}
       rows={rows} columns={!planner && canRequest ? columns : columns.filter(c => c.key !== "request")}
       defaults={layout} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
       category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,

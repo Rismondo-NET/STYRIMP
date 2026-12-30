@@ -16,6 +16,14 @@ const start = (readAt?: string | null): Clock => {
   return { readAt, at, base, now: base + now - at }
 }
 
+/** An answer that was long on its way does not turn the server's time back. More than two minutes is a corrected browser clock, not a delay. */
+const follow = (clock: Clock, readAt?: string | null): Clock => {
+  const next = start(readAt)
+  const now = estimate(clock)
+  const known = Number.isFinite(Date.parse(clock.readAt ?? "")) && Number.isFinite(Date.parse(readAt ?? ""))
+  return known && now > next.now && now - next.now < 120_000 ? { readAt, at: Date.now(), base: now, now } : next
+}
+
 /** An HTTP date has whole seconds. The second counts as over, so a deadline ends early rather than late. */
 export const headerTime = (value: string | null | undefined) => Date.parse(value ?? "") + 999
 
@@ -41,7 +49,7 @@ export function useAnswerTime<A extends unknown[]>(send: (...request: A) => Prom
 export function useServerNow(readAt: string | null | undefined, instants: number[], every = 0) {
   const [clock, setClock] = useState(() => start(readAt))
   // A new answer starts from its own time. Setting it while rendering avoids showing the old time once.
-  if (clock.readAt !== readAt) setClock(start(readAt))
+  if (clock.readAt !== readAt) setClock(follow(clock, readAt))
   const key = instants.join()
   useEffect(() => {
     const move = () => setClock(current => ({ ...current, now: estimate(current) }))

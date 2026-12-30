@@ -121,6 +121,13 @@ test("the server clock moves on at once when a deadline passed before its timer 
   state = undefined
   t.mock.timers.tick(5000)
   assert.equal(now(), server + 5026)
+  // An answer that was three seconds on its way does not open a deadline again. The browser's own clock never counts as known.
+  const at = readAt => { exports.useServerNow(readAt, [], 0); return exports.useServerNow(readAt, [], 0) }
+  t.mock.timers.tick(4000)
+  assert.equal(at(new Date(server + 6000).toISOString()), server + 9026)
+  assert.equal(at(new Date(server + 20_000).toISOString()), server + 20_000)
+  at(undefined)
+  assert.equal(at("2026-12-31T00:00:00Z"), Date.parse("2026-12-31T00:00:00Z"))
 })
 
 test("an answer that arrives late does not turn the server's time back", async () => {
