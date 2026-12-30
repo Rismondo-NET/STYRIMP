@@ -36,6 +36,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.20 · 30.12.2026
 
+### Known issue
+
+- **Moving Autopilot devices.** Until you install 0.4.21, choose an existing destination group and leave at least one device in the group you move from. If Microsoft refuses the new registration after the old group disappeared, the device can stay unregistered. **Operations** then says so. Register the device again in STYRIMP or Partner Center. Installations with device changes turned off are not affected.
+
 ### Fixed
 
 - **Azure sync and Microsoft invoices.** Exports that Microsoft delivers through Azure Front Door are accepted. If a firewall limits outgoing connections, also allow HTTPS to `*.azurefd.net`. Azure sync tries again by itself. Invoices that failed on the day of the update are read the next day. Any other address is still refused. The Azure support line, or the failure event of an invoice import, names its kind without the address.

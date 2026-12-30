@@ -220,6 +220,16 @@ esac
         with self.assertRaisesRegex(q.Problem, "256 characters"):
             q.build_manifest(q.PORTAL, PORTAL, {**answers, q.EXTERNAL: long})
 
+    def test_host_name_fits_a_sign_in_address(self):
+        sys.path.insert(0, str(DEPLOY))
+        self.addCleanup(sys.path.remove, str(DEPLOY))
+        import questions as q
+        room = 256 - len("https://:65535" + q.CUSTOMER_CALLBACK)
+        name = ".".join(["a" * 60] * 3 + ["b" * (room - 183)])
+        for key in (q.HOST, q.EXTERNAL):
+            self.assertIsNone(q.validate(key, name, {}))
+            self.assertIn("too long for a Microsoft sign-in address", q.validate(key, name + "b", {}))
+
     def test_prepare_manifests(self):
         out = self.invoke(args=["--prepare"], lines=["console.example.com", "1", "invalid", CLIENT, "2", CLIENT.upper(), PORTAL, "1", PORTAL, PARTNER, "2", CLIENT, PARTNER, "", ""])
         self.assertEqual(out.count("belongs to another STYRIMP app"), 4)

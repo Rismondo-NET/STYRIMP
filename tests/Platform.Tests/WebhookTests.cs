@@ -454,6 +454,28 @@ public sealed class WebhookTests(DatabaseFactory host) : IClassFixture<DatabaseF
         Assert.Null((await new WebhookSender(receiver, restored).Send(hook, Guid.NewGuid(), null, null, Token)).Error);
     }
 
+    [Theory]
+    [InlineData(true, "Could not complete an approved request.")]
+    [InlineData(false, "Rejected a request.")]
+    public async Task A_request_that_could_not_be_completed_is_not_called_rejected(bool couldNotComplete, string message)
+    {
+        var hook = await Add();
+        await host.UseDatabaseAsync(async db =>
+        {
+            db.Attach(hook);
+            hook.Areas = ["requests"];
+            await db.SaveChangesAsync(Token);
+            object detail = couldNotComplete ? new { couldNotComplete, note = "Private note" } : new { note = "Private note" };
+            await new AuditService(db).WriteAsync(hook.CustomerId, null, "licenses.commerce_action.rejected",
+                "license_commerce_action", Guid.NewGuid(), "success", detail, Token);
+            return true;
+        });
+        await Job.RunAsync(Token);
+        var body = JsonDocument.Parse(Assert.Single(receiver.Posts).Body).RootElement;
+        Assert.Equal(message, body.GetProperty("message").GetString());
+        Assert.DoesNotContain("Private note", body.GetRawText());
+    }
+
     [Fact]
     public async Task Azure_requests_are_distinct_from_license_requests()
     {
