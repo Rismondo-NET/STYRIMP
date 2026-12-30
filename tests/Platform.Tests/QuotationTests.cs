@@ -183,6 +183,34 @@ public sealed class QuotationTests(DatabaseFactory host) : IClassFixture<Databas
             u.SetProperty(c => c.Status, "suspended"), Token));
         Assert.Equal(HttpStatusCode.Forbidden, (await s.Owner.Client.GetAsync(s.Customer, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await s.Click(sent, "withdraw")).StatusCode);
+        // Staff are told why nothing is listed, not that there are no quotations.
+        var list = await s.Admin.GetAsync(s.Staff, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, list.StatusCode);
+        Assert.Contains("suspended", await list.Content.ReadAsStringAsync(Token));
+    }
+
+    [Fact]
+    public async Task A_draft_in_an_earlier_currency_is_priced_again_and_notes_refuse_hidden_characters()
+    {
+        var s = await Setup();
+        var draft = await s.Create();
+        var id = draft.GetProperty("id").GetGuid();
+        await host.UseDatabaseAsync(db => db.Quotations.Where(q => q.Id == id).ExecuteUpdateAsync(u => u.SetProperty(q => q.Currency, "CHF"), Token));
+        Task<HttpResponseMessage> Edit(EstimateInput estimate) => s.Admin.PostAsJsonAsync(s.Staff + "/" + id + "/edit",
+            new { updatedAt = draft.GetProperty("updatedAt"), estimate }, Token);
+        Assert.Equal(HttpStatusCode.Conflict, (await Edit(Estimate with { Currency = "CHF" })).StatusCode);
+        foreach (var note in new[] { "a\u0000b", "a\u001bb", "a\u0085b" })
+        {
+            var refused = await Edit(Estimate with { Currency = "EUR", Note = note });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("hidden characters", await refused.Content.ReadAsStringAsync(Token));
+        }
+        draft = await Ok(Edit(Estimate with { Currency = "EUR", Note = "One\r\n\tTwo" }));
+        Assert.Equal("EUR", draft.GetProperty("currency").GetString());
+        Assert.Equal("982.74", draft.GetProperty("items")[0].GetProperty("unitPrice").GetString());
+        var sent = await s.Change(draft, "send");
+        Assert.Equal(HttpStatusCode.BadRequest, (await s.Click(sent, "accept", "a\u0000b")).StatusCode);
+        Assert.Equal("sent", (await Ok(s.Owner.Client.GetAsync(s.Customer, Token))).GetProperty("items")[0].GetProperty("status").GetString());
     }
 
     [Fact]

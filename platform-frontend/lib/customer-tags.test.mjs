@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { addTag, normalizeTag, removeTag, sameTags, suggestTags, tagQuery } from "./customer-tags.ts"
+import { addTag, maxFilterTags, maxTagLength, normalizeTag, removeTag, sameTags, suggestTags, tagQuery } from "./customer-tags.ts"
 
 test("a tag is trimmed, collapsed and limited like in the API", () => {
   assert.equal(normalizeTag("  Key    account ").tag, "Key account")
@@ -29,6 +29,15 @@ test("removing a tag is the undo, and a set does not depend on case or order", (
   // Like the API: both forms of the Greek sigma are one letter, and ß is not SS.
   assert.ok(sameTags(["ΟΔΟΣ"], ["οδος"]) && sameTags(["οδοσ"], ["οδος"]))
   assert.ok(!sameTags(["Straße"], ["STRASSE"]))
+  for (const [a, b] of ["ᾀᾈ", "ᾳᾼ", "ῳῼ", "ɐⱯ", "𐐨𐐀"].map(pair => [...pair])) assert.ok(sameTags([a], [b]), a + b)
+  assert.ok(!sameTags(["ß"], ["ẞ"]) && !sameTags(["ŉ"], ["N"]))
+  assert.ok(!sameTags(["ı"], ["I"]) && !sameTags(["ſ"], ["S"]))
+  assert.deepEqual(suggestTags([{ name: "ΟΔΟΣ", customers: 1 }], [], "οδος").map(t => t.name), ["ΟΔΟΣ"])
+  // The cursor holds the name of the last customer: 256 Asian characters need about 2,250.
+  // The longest possible filter still fits into the 8 KB request line, together with a long search.
+  const longest = Array.from({ length: maxFilterTags }, (_, n) => String.fromCodePoint(0x1f600 + n).repeat(maxTagLength))
+  const line = new URLSearchParams({ ...tagQuery(longest, true), search: "漢".repeat(256), cursor: "x".repeat(2400) }).toString()
+  assert.ok(line.length < 7800, String(line.length))
 })
 
 test("suggestions leave out chosen tags and put names that start with the text first", () => {
