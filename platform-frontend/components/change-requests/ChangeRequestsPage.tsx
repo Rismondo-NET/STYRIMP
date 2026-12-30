@@ -127,9 +127,10 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
         const refused = response.status === 401 ? "Your sign-in has ended. Sign in again, then repeat the change. Nothing was saved."
           : response.status === 403 ? "You can no longer make this change. Nothing was saved. Ask your partner administrator if you need access."
           : "The change could not be saved. Check the request and try again."
-        setNotice({ message: (await response.json().catch(() => null))?.message || refused, error: true })
+        const message = (await response.json().catch(() => null))?.message || refused
         // A refusal can mean that access is gone. Read the list again: when that is refused too, the page is replaced at once.
         if (response.status === 401 || response.status === 403) await server.refresh()
+        setNotice({ message, error: true })
       } else {
         setTicked(all => Object.fromEntries(Object.entries(all).filter(([id]) => id !== row.id)))
         await server.refresh()
@@ -261,7 +262,7 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
         : dialog.decision === "delete" ? <p>This permanently removes the request. The audit record remains.</p>
           : <p>Withdraw this request? Its history stays visible.</p>}
     </RequestDialog>}
-    {creating && customerId && <NewChangeRequest customerId={customerId} send={send} onClose={() => setCreating(false)}
+    {creating && customerId && <NewChangeRequest customerId={customerId} send={send} onClose={() => setCreating(false)} onRefused={() => void server.refresh()}
       onSent={status => { setCreating(false); setNotice({ message: sentMessage(status) }); void server.refresh() }} />}
   </div>
 }

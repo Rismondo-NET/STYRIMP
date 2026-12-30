@@ -17,7 +17,6 @@ export function UnavailableFavourites({ items, remove, announce, fallback }: Pro
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set())
   // Bumped when a run has ended, so the focus is placed in the commit that shows the result and never on a timer.
   const [ended, setEnded] = useState(0)
-  const panel = useRef<HTMLDetailsElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const summary = useRef<HTMLElement>(null)
   const after = useRef<number | null>(null)
@@ -26,9 +25,9 @@ export function UnavailableFavourites({ items, remove, announce, fallback }: Pro
     if (after.current === null) return
     const index = after.current
     after.current = null
-    // Move focus only when it was lost with the removed button. A person who went on to another field keeps it there.
+    // Move focus only when it was lost with the removed button. A person who went on to another button or field keeps it there.
     const active = document.activeElement
-    if (active && active !== document.body && !panel.current?.contains(active)) return
+    if (active && active !== document.body && !active.matches(":disabled")) return
     const buttons = list.current?.querySelectorAll<HTMLButtonElement>("button")
     if (buttons?.length) buttons[Math.min(Math.max(index, 0), buttons.length - 1)].focus()
     else if (summary.current?.isConnected) summary.current.focus()
@@ -48,7 +47,7 @@ export function UnavailableFavourites({ items, remove, announce, fallback }: Pro
   }
 
   const count = items.length
-  return <details ref={panel} className="license-favourite-unavailable">
+  return <details className="license-favourite-unavailable">
     <summary ref={summary}>{count} saved {count === 1 ? "favourite is" : "favourites are"} no longer in the price list</summary>
     <p>
       {count === 1 ? "It still counts" : "They still count"} toward the limit of {favouriteLimit} favourites for this customer.

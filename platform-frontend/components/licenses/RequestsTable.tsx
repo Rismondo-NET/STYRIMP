@@ -128,8 +128,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const origin = useRef<number>(-1)
   const section = useRef<HTMLElement>(null)
   // The position and focus to give back once the refreshed rows are in the page. Applied in the commit, never on a timer.
-  const restore = useRef<{ position: number; index: number; address: string; scrolled: () => boolean; stop: () => void } | null>(null)
-  useEffect(() => () => restore.current?.stop(), [])
+  const restore = useRef<{ position: number; index: number; address: string; keep: () => boolean; stop: () => void } | null>(null)
+  const listening = useRef(new Set<() => void>())
+  useEffect(() => { const all = listening.current; return () => all.forEach(stop => stop()) }, [])
   const [restored, setRestored] = useState(0)
   const initial = { status: embedded ? "all" : "open", search: "", type: "" }
   const { items: rows, counts } = server
@@ -197,8 +198,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     const input = (event: Event) => { if (event.type !== "keydown" || scrollKeys.has((event as KeyboardEvent).key)) scrolled = true }
     const inputs = ["wheel", "touchmove", "pointerdown", "keydown"]
     for (const name of inputs) window.addEventListener(name, input, { passive: true })
-    const stop = () => { for (const name of inputs) window.removeEventListener(name, input) }
-    let saved = false
+    const stop = () => { for (const name of inputs) window.removeEventListener(name, input); listening.current.delete(stop) }
+    listening.current.add(stop)
+    let refreshed = false
     setBusy(current => [...current, row.id])
     setNotice(null)
     try {
@@ -209,6 +211,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
       const data = await response.json().catch(() => null)
       if (response.status === 409 || response.status === 404) {
         onChange?.()
+        refreshed = true
         await server.refresh()
         setNotice({ message: "This request changed. Check its current status before trying again.", error: true })
       } else if (!response.ok) {
@@ -217,8 +220,8 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
       } else {
         if (data?.id !== row.id || (decision !== "delete" && (data.customerId !== row.customerId || !data.status))) throw new Error()
         onChange?.()
+        refreshed = true
         await server.refresh()
-        saved = true
         setNotice({ message: decisionText(row, decision).result })
       }
       window.dispatchEvent(new Event("requests-changed"))
@@ -227,14 +230,11 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     } finally {
       setDialog(current => current?.row.id === row.id ? null : current)
       setBusy(current => current.filter(key => key !== row.id))
-      if (saved) {
-        restore.current = { position, index, address, scrolled: () => scrolled, stop }
-        setRestored(count => count + 1)
-      } else {
-        // Nothing moved in the list, so there is nothing to give back.
-        stop()
-        if (section.current) section.current.style.overflowAnchor = ""
-      }
+      // The action button is gone in every case, so the focus always comes back. The place on the page
+      // comes back only when the list was read again and may have moved.
+      restore.current?.stop()
+      restore.current = { position, index, address, keep: () => refreshed && !scrolled, stop }
+      setRestored(count => count + 1)
     }
   }
 
@@ -248,7 +248,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     if (pending.address !== window.location.search) return
     // Keep the decision position and focus the row that took its place when the action disappeared.
     if (document.activeElement !== document.body && !document.activeElement?.matches("tbody button[aria-haspopup=dialog]")) return
-    if (!pending.scrolled()) window.scrollTo({ top: pending.position, behavior: "instant" })
+    if (pending.keep()) window.scrollTo({ top: pending.position, behavior: "instant" })
     const entry = (n: number) => section.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${n + 2}"] [aria-haspopup=dialog]`)
     const target = entry(pending.index) ?? entry(pending.index - 1) ?? section.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")
     target?.focus({ preventScroll: true })
