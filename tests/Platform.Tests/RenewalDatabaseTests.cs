@@ -16,8 +16,12 @@ using Platform.Core.Services;
 
 namespace Platform.Tests;
 
-public sealed class RenewalMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+// Each test changes the schema, so each gets a database of its own. The order must not matter.
+public sealed class RenewalMigrationTests : IAsyncLifetime
 {
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
     private const string OldBaseline = "20260414214951_AddBaselineTables", Baseline = "20260416064336_AddBaselineTables";
 
     // Installations of April 2026 have both baselines in their history. 0.4.15 and 0.4.16 refused to update them.
