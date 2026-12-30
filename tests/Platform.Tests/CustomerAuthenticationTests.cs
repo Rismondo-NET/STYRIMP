@@ -219,7 +219,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
     }
 
     [Fact]
-    public async Task Switch_impact_includes_all_links_but_only_matching_tenants_supply_account_details()
+    public async Task Counts_lists_and_account_details_include_only_the_matching_tenant_in_any_notation()
     {
         // Deliberately inconsistent records cannot share a recovery ledger with other tests.
         await using var isolated = new DatabaseFactory();
@@ -236,8 +236,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             {
                 c.TenantId = format switch
                 {
-                    "upper" => tenant.ToString().ToUpperInvariant(), "spaced" => $"\t{tenant} \n",
-                    "mismatch" => tenant.ToString(), _ => tenant.ToString(format)
+                    "upper" => tenant.ToString().ToUpperInvariant(), "spaced" or "mismatch" => tenant.ToString(), _ => tenant.ToString(format)
                 };
                 c.PortalSignInEnabled = true;
             })).Customer;
@@ -250,6 +249,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             {
                 var guest = await d.Users.SingleAsync(u => u.CustomerId == id, Token);
                 guest.HomeTenantId = home.ToString();
+                if (format == "spaced") (await d.Customers.SingleAsync(c => c.Id == id, Token)).TenantId = $"\t{tenant} \n";
                 var user = new User { Id = Guid.NewGuid(), CustomerId = id, HomeTenantId = home.ToString(),
                     EntraOid = oid.ToString(), Email = "private@example.test", DisplayName = format };
                 d.Users.Add(user);
