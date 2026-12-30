@@ -18,7 +18,7 @@ public sealed class ResolvedRequestContext
 
     /// <summary>The role includes the area. Administrators open all, device operators only devices, and an unknown partner role nothing.</summary>
     public bool RoleIncludes(string module) => IsPartnerUser
-        ? HasRole("Partner.Admin") || (IsDeviceOperatorOnly && module.Equals("autopilot", StringComparison.OrdinalIgnoreCase))
+        ? module == "change-requests" ? Roles.Contains("Partner.Admin", StringComparer.Ordinal) : HasRole("Partner.Admin") || (IsDeviceOperatorOnly && module.Equals("autopilot", StringComparison.OrdinalIgnoreCase))
         : module == "change-requests" ? MayRequestChanges && CustomerRoles.IsKnown(Roles)
         : CustomerRoles.CanView(Roles, module);
 

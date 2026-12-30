@@ -107,6 +107,29 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    public async Task Counter_mismatch_found_by_a_staff_edit_clears_grants_that_both_copies_hold(int change)
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            Assert.True(await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true));
+            return await db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter + change), Token);
+        });
+        Assert.Contains("MayRequestChanges", await File.ReadAllTextAsync(FileName, Token));
+        await Change(c.Id, row => row.AllowedModules = ["change-requests"]);
+        Assert.NotNull((await State()).HeldAt);
+        Assert.True(await Run("startup"));
+        await AssertClearedGrantAudit();
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
     private async Task AssertClearedGrantAudit()
     {
         var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "access.paused")

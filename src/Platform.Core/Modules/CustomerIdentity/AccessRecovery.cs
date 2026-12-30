@@ -93,6 +93,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             long.TryParse(time, out var seconds) && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - seconds) <= 6 * 3600;
     }
 
+    internal const string Mismatch = "Record missing, damaged or inconsistent";
+
     public async Task<bool> RunAsync(string action, Guid? tenant = null, Stream? copy = null,
         TextWriter? output = null, CancellationToken token = default,
         Guid? actor = null, RecoveryConfirmation? confirmation = null)
@@ -146,7 +148,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
             if (pause)
             {
                 state.HeldAt = DateTimeOffset.UtcNow;
-                state.Reason = staged ? "Restored backup" : action == "pause" ? "Paused by administrator" : "Record missing, damaged or inconsistent";
+                state.Reason = staged ? "Restored backup" : action == "pause" ? "Paused by administrator" : Mismatch;
                 state.RecordApplied = false;
                 state.PendingWrite = false;
                 state.Unmatched = [];
@@ -165,7 +167,8 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 publish = false;
                 await db.Customers.Where(c => !c.AccessHold).ExecuteUpdateAsync(s => s.SetProperty(c => c.AccessHold, true), token);
                 // A manual reopening without trustworthy evidence must never revive an extra grant.
-                if (staged || detected || !CanApply(file.Record, state.Installation,
+                // A staff edit can detect the mismatch and set the hold before this run.
+                if (staged || detected || !state.RecordApplied && state.Reason == Mismatch || !CanApply(file.Record, state.Installation,
                         file.Record?.Customers.Length == 0 && await db.Customers.AnyAsync(token)))
                     changeGrantsCleared = await db.CustomerIdentities.Where(i => i.MayRequestChanges)
                         .ExecuteUpdateAsync(s => s.SetProperty(i => i.MayRequestChanges, false), token);

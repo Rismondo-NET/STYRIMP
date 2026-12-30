@@ -55,8 +55,8 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
         // A staff edit must not bring a restored counter level with the record and conceal the restore.
         if (!publish && state.HeldAt == null)
         {
-            await db.Database.ExecuteSqlRawAsync("""
-                UPDATE access_state SET held_at = now(), reason = 'Record missing, damaged or inconsistent',
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE access_state SET held_at = now(), reason = {AccessRecovery.Mismatch},
                     record_applied = false, new_guests = false
                 """, token);
         }
