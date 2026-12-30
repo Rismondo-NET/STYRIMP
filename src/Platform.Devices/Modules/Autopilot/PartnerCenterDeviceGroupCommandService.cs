@@ -301,7 +301,9 @@ public sealed partial class PartnerCenterDeviceGroupCommandService(
         };
         return new(status == HttpStatusCode.TooManyRequests ? 429 : 502,
             auth ? "PARTNER_CENTER_AUTHORIZATION_FAILED" : "PARTNER_CENTER_NOT_SENT",
-            auth ? NotSent : "The request was not sent. Partner Center inventory could not be checked. Try again later.", retry);
+            auth ? NotSent : status == HttpStatusCode.TooManyRequests
+                ? $"The request was not sent. {RetryAdvice.BusyMessage(retry)}"
+                : "The request was not sent. Partner Center inventory could not be checked. Try again later.", retry);
     }
 
     private static async Task<T> InventoryAsync<T>(Func<Task<T>> read, CancellationToken token)
@@ -1128,7 +1130,8 @@ public sealed class PartnerCenterDeviceGroupOperationException : Exception
     {
         StatusCode = statusCode;
         ErrorCode = errorCode;
-        RetryAfter = retryAfter;
+        // Every throttled answer names a time, also when Partner Center did not. The message already does.
+        RetryAfter = statusCode == StatusCodes.Status429TooManyRequests ? RetryAdvice.Seconds(retryAfter) : retryAfter;
         Details = details ?? Array.Empty<PartnerCenterOperationDetail>();
     }
 
