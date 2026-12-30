@@ -32,13 +32,13 @@ One Cloud Application Administrator can do all of it.
 2. Run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install) and choose **1 MSP**, or open **Settings > App registrations > STYRIMP - MSP > Show setup**. Enter only the new client ID. Check the console and external hosts, including the port.
 3. In **Manifest**, match the read-only `appId`. Choose **Copy manifest 1**, paste it over the whole text and save. This exposes the scope, sets the Web addresses, requests `acct` on access tokens and defines both staff roles. Staff need exactly one `acct` value of `0`.
 4. Do the same with **Copy manifest 2** in the same app. It adds the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
-5. **Grant and verify consent.** With only the five approved entries listed, a Cloud Application Administrator chooses **API permissions > Grant admin consent for \<directory name>**. People cannot consent themselves once assignment is required ([Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-prompt)). Verify them in **Enterprise apps > Permissions**. Stop on any unexpected entries or previous grants.
+5. **Grant and verify consent.** With only the five approved entries listed, a Cloud Application Administrator chooses **API permissions > Grant admin consent for \<directory name>**. People cannot consent themselves once assignment is required ([Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-prompt)). Verify the permissions in **Enterprise apps > Permissions**. Stop on any unexpected entries or previous grants.
 6. [Create the secret](#create-the-secret). Keep its Value and expiry safe.
 7. In **Enterprise apps > STYRIMP - MSP > Properties**, set **Assignment required?** to **Yes** (recommended). In **Users and groups > Add user/group**, assign **Partner Admin** to yourself and a second directory member. Assign each other staff member one role. Test with an assigned member who is not a Global Administrator, as that administrator is exempt from the assignment requirement.
 
 ## Manual setup
 
-For a new app without the blocks, follow these steps after registration, then return to consent, the secret and assignment above. On an existing app, add only missing settings after review.
+For a new app without the manifests, follow these steps after registration, then return to consent, the secret and assignment above. On an existing app, add only missing settings after review.
 
 1. In **Expose an API**, save `api://<client ID>` as the Application ID URI. Add and enable `access_as_user`, **Admins only**, with display name **Use STYRIMP** and description **Sign in to STYRIMP and call its API as the signed-in user**.
 2. Under **Token configuration > Add optional claim > Access**, add `acct` once. Leave `api.requestedAccessTokenVersion` unchanged. STYRIMP accepts [v1 or v2 access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats) for this app.

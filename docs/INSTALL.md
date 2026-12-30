@@ -61,7 +61,7 @@ during an update so the old release can restart after a failed trial.
 
 Use [new app manifests](APP-REGISTRATION.md#new-app-manifests) for [MSP](APP-MSP.md) and, when needed, [Customer Portal](APP-CUSTOMER-PORTAL.md). Create [Partner Center](APP-PARTNER-CENTER.md) in App management. Keep the three client IDs separate. Staff use `/msp`. [Prepare before updating](#before-updating-to-0421-or-later).
 
-**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) and the [manual review](APP-REGISTRATION.md#clean-up-an-existing-app).
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) and the [manual review](APP-REGISTRATION.md#clean-up-an-existing-app).
 
 ### Set up customer organisation sign-in
 

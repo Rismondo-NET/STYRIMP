@@ -229,6 +229,17 @@ esac
         for app in (CLIENT, PORTAL):
             self.assertNotIn(app, self.draft().read_text())
 
+    def test_prepare_refuses_saved_client_ids(self):
+        self.invoke(args=["--prepare"], lines=["console.example.com", ""])
+        data = json.loads(self.draft().read_text())
+        data.pop("checksum")
+        data["answers"].update(AZURE_AD_CLIENT_ID=CLIENT, PARTNER_CENTER_CLIENT_ID=PARTNER)
+        data["checksum"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        self.draft().write_text(json.dumps(data, sort_keys=True))
+        out = self.invoke(args=["--prepare"], lines=["", "", "2", CLIENT, PARTNER, "", ""])
+        self.assertEqual(out.count("belongs to another STYRIMP app"), 2)
+        self.assertNotIn("AzureADMultipleOrgs", out)
+
     def interrupt_questions(self, lines, prompt, sig, shown=1, args=()):
         with subprocess.Popen(["bash", self.source / "deploy/install.sh", *args], cwd=self.base, env=self.environment(),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:

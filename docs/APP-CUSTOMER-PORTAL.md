@@ -40,7 +40,7 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 ## Manual setup
 
-For a new app without the blocks, follow these steps after registration, then create the secret above. On an existing app, add only missing settings after review.
+For a new app without the manifests, follow these steps after registration, then create the secret above. On an existing app, add only missing settings after review.
 
 1. In **Expose an API**, save `api://<client ID>` and enable `access_as_user`, **Admins only**. Use **Use the customer portal** and **Sign in to the customer portal and call its API as the signed-in user** for the consent name and description.
 2. In **Manifest**, set `api.requestedAccessTokenVersion` to `2`. The [access token format](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats) is independent of the sign-in endpoint.

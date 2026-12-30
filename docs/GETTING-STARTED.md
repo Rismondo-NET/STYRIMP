@@ -55,7 +55,7 @@ Follow [App registrations](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.
 
 Customer access requires [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). You can add it later. Request v2 access tokens with `acct` and `amr` for membership and MFA. Guests cannot sign in. Assign customer roles in STYRIMP.
 
-For a new sign-in app, enter its client ID at the `--prepare` prompt and use the [two manifest blocks](APP-REGISTRATION.md#new-app-manifests). For manual setup, copy the exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
+For a new sign-in app, enter its client ID at the `--prepare` prompt and use the [two manifests](APP-REGISTRATION.md#new-app-manifests). For manual setup, copy the exact HTTPS Web addresses from the sheet. [Check the exposed scope, delegated list and consent](APP-REGISTRATION.md#sign-in-requirements) separately.
 
 Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 

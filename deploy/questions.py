@@ -239,7 +239,8 @@ def prepare(a, draft, advanced=False):
     guest.check_dns(a[HOST])
     print("\nApp registrations — each HTTPS redirect URI goes under Web. New apps can use the manifests below.")
     redirects(a, prepare=True)
-    print_manifests(a)
+    # Only the addresses are in the answers here. The saved client IDs keep one app from getting another app's manifest.
+    print_manifests({**(draft.answers if draft else {}), **a})
     print("\nBring back the partner tenant ID and each app's client ID,")
     print("secret Value (Key in Partner Center) and expiry date (DD.MM.YYYY).")
     print("Keep the Value private. The Secret ID will not work.")

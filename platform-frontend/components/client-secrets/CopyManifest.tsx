@@ -48,7 +48,7 @@ export default function CopyManifest({ app, apps, redirects, onClientId }: Props
   }
 
   return <div className={styles.copy}>
-    <p id={id + "new"} className="notice-banner notice-banner-warning">New apps only: just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use Check manifest and the manual steps there. If an address changes later, edit it under Authentication &gt; Web instead of pasting again.</p>
+    <p id={id + "new"} className="notice-banner notice-banner-warning">New apps only: just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use Check manifest and the manual steps in Settings &gt; App registrations. If an address changes later, edit it under Authentication &gt; Web instead of pasting again.</p>
     <label className="field-label">New application (client) ID from Overview
       <Input value={clientId} aria-invalid={!!error} aria-describedby={error ? `${id}new ${id}error` : id + "new"} autoComplete="off" spellCheck={false} onChange={event => { clear(); setClientId(event.target.value) }} />
     </label>
