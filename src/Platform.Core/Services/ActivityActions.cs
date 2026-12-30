@@ -92,11 +92,12 @@ public static class ActivityActions
         ["billing.price_list.restored"] = new("billing", ActivityAudience.Partner, "Restored a previous price list.", "priceLists"),
         ["billing.price_list.failed"] = new("billing", ActivityAudience.Partner, "Could not import a price list.", "priceLists"),
 
+        ["client_secret.checked"] = new("settings", ActivityAudience.Administrator, "Checked an app secret with Microsoft.", "settings"),
         ["client_secret.prepare"] = new("settings", ActivityAudience.Administrator, "Prepared a credential change.", "settings"),
         ["client_secret.success"] = new("settings", ActivityAudience.Administrator, "Applied a credential change.", "settings"),
         ["client_secret.failure"] = new("settings", ActivityAudience.Administrator, "Could not save a credential change.", "settings"),
         ["client_secret.interrupted"] = new("settings", ActivityAudience.Administrator, "A credential change was interrupted.", "settings"),
-        ["client_secret.validation_failed"] = new("settings", ActivityAudience.Administrator, "Could not validate a replacement credential.", "settings"),
+        ["client_secret.validation_failed"] = new("settings", ActivityAudience.Administrator, "Could not validate an app secret.", "settings"),
         ["client_secret.recovery_from_unreadable_store"] = new("settings", ActivityAudience.Administrator, "Started recovery after the credential store could not be read.", "settings"),
         ["webhook.cleanup"] = new("settings", ActivityAudience.Administrator, "Removed old webhook delivery records.", "notifications"),
         ["webhook.changed"] = new("settings", ActivityAudience.Administrator, "Changed a webhook receiver.", "notifications"),

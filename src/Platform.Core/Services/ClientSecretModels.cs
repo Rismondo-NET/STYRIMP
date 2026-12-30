@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Platform.Core.Services;
 
 public static class ClientSecretKeys
@@ -26,10 +29,48 @@ public sealed class ClientSecretValue
     public override string ToString() => "[redacted client secret]";
 }
 
+public sealed class InstallationExpiry
+{
+    public byte[] Binding { get; init; } = [];
+    public DateTimeOffset ExpiresAt { get; init; }
+}
+
+// Optional reminders must never make a working credential unreadable.
+internal sealed class InstallationDatesConverter : JsonConverter<Dictionary<string, InstallationExpiry>>
+{
+    public override bool HandleNull => true;
+
+    public override Dictionary<string, InstallationExpiry> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var dates = new Dictionary<string, InstallationExpiry>(StringComparer.Ordinal);
+        using var document = JsonDocument.ParseValue(ref reader);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return dates;
+        foreach (var entry in document.RootElement.EnumerateObject())
+        {
+            if (!ClientSecretKeys.IsSupported(entry.Name)) continue;
+            var value = entry.Value;
+            dates[entry.Name] = value.ValueKind == JsonValueKind.Object &&
+                value.TryGetProperty("binding", out var binding) && binding.ValueKind == JsonValueKind.String &&
+                binding.TryGetBytesFromBase64(out var bytes) && bytes.Length == 32 &&
+                value.TryGetProperty("expiresAt", out var expiry) && expiry.ValueKind == JsonValueKind.String &&
+                expiry.TryGetDateTimeOffset(out var at) && at != default && at.Offset == TimeSpan.Zero
+                ? new InstallationExpiry { Binding = bytes, ExpiresAt = at }
+                : new InstallationExpiry();
+        }
+        return dates;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, InstallationExpiry> value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value, options);
+}
+
 public sealed class ClientSecretPayload
 {
     public Guid Revision { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
+    // Separate from credentials so older readers never treat a reminder as an override.
+    [JsonConverter(typeof(InstallationDatesConverter))]
+    public Dictionary<string, InstallationExpiry> InstallationDates { get; init; } = new(StringComparer.Ordinal);
     public Dictionary<string, ClientSecretValue> Credentials { get; init; } = new(StringComparer.Ordinal);
 }
 
@@ -43,7 +84,7 @@ public sealed class CurrentClientSecret(string value, Guid revision)
 public sealed record ClientSecretMetadata(
     string Key, bool Configured, string Source, DateTimeOffset? ExpiresAt,
     DateTimeOffset? ChangedAt, bool ExpiresSoon, bool Expired,
-    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false);
+    Guid? ClientId = null, Guid? Revision = null, bool InstallationAvailable = false, bool Unreadable = false, DateTimeOffset? CheckedAt = null);
 
 public sealed record ClientSecretsMetadata(Guid Revision, bool RotationEnabled, IReadOnlyList<ClientSecretMetadata> Credentials);
 

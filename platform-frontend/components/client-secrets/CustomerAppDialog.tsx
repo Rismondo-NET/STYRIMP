@@ -13,12 +13,13 @@ import styles from "./CustomerAppDialog.module.css"
 type Props = {
   app: ClientSecretStatus
   redirects?: string[]
+  switching?: boolean
   request: typeof fetch
   close: () => void
   saved: (status: ClientSecretsResponse) => void
 }
 
-export default function CustomerAppDialog({ app, redirects, request, close, saved }: Props) {
+export default function CustomerAppDialog({ app, redirects, request, close, saved, switching = false }: Props) {
   const [instructions, showInstructions] = useState(!app.configured)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -26,7 +27,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
   const client = useRef<HTMLInputElement>(null)
   const guide = useRef<HTMLAnchorElement>(null)
   const problem = useRef<HTMLParagraphElement>(null)
-  const url = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-REGISTRATION.md#part-3-customer-portal-app-optional"
+  const url = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-CUSTOMER-PORTAL.md"
 
   function step(first: boolean) {
     showInstructions(first)
@@ -48,6 +49,8 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     const expiresAt = secretExpiry(String(fields.get("expiry")))
     const issue = customerAppProblem(clientId, value, expiresAt)
     if (issue) return fail(issue)
+    if (switching && clientId.toLowerCase() === app.clientId?.toLowerCase())
+      return fail("Enter a different client ID. To keep this app, cancel and choose Replace secret.")
     setBusy(true)
     setError("")
     try {
@@ -64,7 +67,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
     } finally { setBusy(false) }
   }
 
-  return <Modal title={app.configured ? "Manage customer app" : "Set up customer app"} className={styles.dialog} dismissible
+  return <Modal title={switching ? "Use another app" : app.configured ? "Manage STYRIMP - Customer Portal" : "Set up customer app"} className={styles.dialog} dismissible
     description={instructions ? "1 of 2 · Register the app in Microsoft Entra" : redirects ? "2 of 2 · Enter the details from Entra" : "Check the app in your partner tenant before saving."}
     onClose={close} isBusy={busy} footer={<>
       <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
@@ -77,18 +80,18 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
       <a className="summary-link" ref={guide} href={url} target="_blank" rel="noreferrer">Open the full guide</a>
       <ol>
         <li>In your partner tenant, open <a className="summary-link" href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">Entra app registrations</a>.
-          Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. Choose a name your customers recognize. Copy the application (client) ID.</li>
+          Choose <strong>New registration</strong>. Create a separate app for accounts in any organizational directory (multitenant), without personal accounts. We suggest STYRIMP - Customer Portal. Copy the application (client) ID.</li>
         <li>Under <strong>Authentication</strong>, add each redirect URI to the <strong>Web</strong> platform.
           {redirects?.length ? redirects.map(uri => <div key={uri} className={styles.address}>
             <code>{uri}</code><CopyValue value={uri} label={uri} />
           </div>) : <p role="alert">Redirect addresses are unavailable. Check Settings &gt; General and reload this page.</p>}</li>
-        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use STYRIMP” as the display name and “Sign in to STYRIMP and call its API as the signed-in user” as the description. Enable the scope.</li>
+        <li>Under <strong>Expose an API</strong>, set <code>api://&lt;client ID&gt;</code> and add the scope <code>access_as_user</code>. Choose <strong>Admins only</strong>. Use “Use the customer portal” as the display name and “Sign in to the customer portal and call its API as the signed-in user” as the description. Enable the scope.</li>
         <li>In <strong>Manifest</strong>, set <code>api.requestedAccessTokenVersion</code> to <code>2</code>. Add these entries to the list <code>optionalClaims.accessToken</code>:
           <pre><code>{`{ "name": "acct", "essential": false },
 { "name": "amr", "essential": false },
 { "name": "email", "essential": false }`}</code></pre>
           If <code>optionalClaims</code> is <code>null</code>, replace it with <code>{`{ "accessToken": [ … ] }`}</code>. Keep existing entries and do not add <code>idtyp</code>. Choose <strong>Save</strong>.</li>
-        <li>Under <strong>API permissions &gt; My APIs</strong>, add this app’s delegated <code>access_as_user</code> permission. Grant admin consent for your directory.</li>
+        <li>Under <strong>API permissions</strong>, remove <code>User.Read</code>. Add the Microsoft Graph delegated <code>openid</code>, <code>profile</code>, <code>email</code> and <code>offline_access</code> under <strong>OpenId permissions</strong>. Add this app’s delegated <code>access_as_user</code> under <strong>My APIs</strong>. Grant admin consent for all five.</li>
         <li>Under <strong>Certificates &amp; secrets</strong>, create a client secret. Copy its <strong>Value</strong> and note its expiry.</li>
       </ol>
     </div>}
@@ -98,8 +101,8 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
         {error && <p className="notice-banner notice-banner-error" role="alert" ref={problem} tabIndex={-1}>{error}</p>}
         <div>
           <label className="field-label" htmlFor="customer-client-id">Client (application) ID</label>
-          <Input ref={client} name="clientId" id="customer-client-id" required maxLength={36} defaultValue={app.clientId ?? ""} disabled={busy || instructions} />
-          <p className="field-helper-text">Use a separate app from staff and Partner Center. Changing the ID ends customer sessions.</p>
+          <Input ref={client} name="clientId" id="customer-client-id" required maxLength={36} defaultValue={switching ? "" : app.clientId ?? ""} disabled={busy || instructions} />
+          <p className="field-helper-text">Use a separate app from staff and Partner Center. Changing the ID ends customer sessions and requires consent again in each organisation.</p>
         </div>
         <div>
           <label className="field-label" htmlFor="customer-value">Secret value</label>

@@ -39,8 +39,8 @@ export function CustomerAccess({ id, tenant, request, preview }: {
   const c = data.customers.find(row => row.id === id)
   if (!c) return <p role="alert">Customer unavailable. Reload the customer list.</p>
   const problem = !data.configured && data.appProblem === "storage" ? "Encrypted storage is unavailable."
-    : data.appProblem === "unreadable" ? "The customer app cannot be read."
-    : !data.configured || !data.clientId ? "The customer app is not configured." : null
+    : data.appProblem === "unreadable" ? "STYRIMP - Customer Portal settings cannot be read."
+    : !data.configured || !data.clientId ? "STYRIMP - Customer Portal is not set up." : null
   const consent = c.enabled && data.configured && consentAddress(tenant, data.clientId)
   return <>
     {feedback}

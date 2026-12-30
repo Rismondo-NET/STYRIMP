@@ -8,6 +8,111 @@ namespace Platform.Tests;
 public sealed class ClientSecretRotationTests
 {
     [Fact]
+    public async Task Rejected_checks_are_audited_and_cannot_leave_earlier_acceptance_on_display()
+    {
+        using var f = new RotationFixture();
+        var key = ClientSecretKeys.AzureAd;
+        var token = TestContext.Current.CancellationToken;
+        var replaced = await f.ReplaceAsync(key, Guid.NewGuid().ToString());
+        Assert.NotNull(replaced.Credentials[0].CheckedAt);
+        f.Validator.Reject = true;
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.CheckAsync(key, replaced.Revision, Guid.NewGuid(), token));
+        Assert.Equal("validation_failed", f.Audit.Phases.Last());
+        var after = await f.Service.GetMetadataAsync(token);
+        Assert.Equal(replaced.Revision, after.Revision);
+        Assert.Null(after.Credentials[0].CheckedAt);
+        Assert.Equal("override", after.Credentials[0].Source);
+    }
+
+    [Fact]
+    public async Task Installation_binding_uses_a_dedicated_derived_key()
+    {
+        using var f = new RotationFixture();
+        const string key = ClientSecretKeys.AzureAd;
+        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+        var derived = HKDF.DeriveKey(HashAlgorithmName.SHA256,
+            Convert.FromBase64String(f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]!), 32,
+            info: "styrimp:client-secret-bindings:v1"u8.ToArray());
+        var message = System.Text.Encoding.UTF8.GetBytes($"styrimp:installation-expiry:v1\0{key}\0\0{f.Configuration[key]}");
+        Assert.True(CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(derived, message),
+            f.Store.Read().InstallationDates[key].Binding));
+    }
+
+    [Fact]
+    public async Task Invalid_reminders_do_not_hide_an_override_or_a_valid_sibling_date()
+    {
+        using var f = new RotationFixture();
+        const string key = ClientSecretKeys.AzureAd;
+        var token = TestContext.Current.CancellationToken;
+        var date = DateTimeOffset.UtcNow.AddDays(6);
+        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), date, token);
+        await f.ReplaceAsync(ClientSecretKeys.PartnerCenter, Guid.NewGuid().ToString());
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var payload = JsonSerializer.SerializeToNode(f.Store.Read(), options)!;
+        var entries = payload["installationDates"]!;
+        entries[ClientSecretKeys.PartnerCenter] = "invalid";
+        ClientSecretPayload Read() => JsonSerializer.Deserialize<ClientSecretPayload>(payload, options)!;
+        Assert.Equal(date, f.Store.Metadata(Read(), DateTimeOffset.UtcNow).Credentials[0].ExpiresAt);
+        f.Configuration[key + "_EXPIRY"] = "01.01.2031";
+        foreach (var field in new[] { "expiresAt", "binding" })
+        {
+            var original = entries[key]![field]!.DeepClone();
+            entries[key]![field] = "invalid";
+            f.Store.Publish(Read());
+            var status = await f.Service.GetMetadataAsync(token);
+            Assert.Null(status.Credentials[0].ExpiresAt);
+            Assert.Equal("override", status.Credentials[1].Source);
+            entries[key]![field] = original;
+        }
+        payload["installationDates"] = null;
+        Assert.Empty(Read().InstallationDates);
+    }
+
+    [Theory]
+    [InlineData(ClientSecretKeys.AzureAd, 0)]
+    [InlineData(ClientSecretKeys.PartnerCenter, 1)]
+    [InlineData(ClientSecretKeys.Customer, 2)]
+    public async Task Installation_date_follows_only_the_same_secret_across_override_and_recovery(string key, int index)
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var customer = key == ClientSecretKeys.Customer;
+        Guid? id = customer ? Guid.NewGuid() : null;
+        if (customer) f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = id.ToString();
+        f.Configuration[key] = Guid.NewGuid().ToString();
+        f.Configuration[key + "_EXPIRY"] = "31.02.2032";
+        Assert.Null((await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
+        f.Configuration[key + "_EXPIRY"] = "31.03.2032";
+        Assert.Equal(new DateTimeOffset(2032, 3, 31, 21, 59, 59, 999, TimeSpan.Zero),
+            (await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
+        var date = DateTimeOffset.UtcNow.AddDays(-1);
+        var actor = Guid.NewGuid();
+        var recorded = (await f.Service.ChangeOverrideAsync(key, Guid.Empty, actor, date, token)).Credentials[index];
+        Assert.True(recorded.Expired && recorded.ExpiresSoon);
+        Assert.Equal("environment", recorded.Source);
+        Assert.Null(recorded.CheckedAt);
+        Assert.Empty(f.Store.Read(customer).Credentials);
+        Assert.Equal(Guid.Empty, f.Store.Read(!customer).Revision);
+        Assert.Equal(["prepare", "success"], f.Audit.Phases);
+        Assert.Equal(0, f.Validator.Calls);
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ChangeOverrideAsync(key, Guid.Empty, actor, date, token));
+        var replaced = await f.Service.ReplaceAsync(key, Guid.NewGuid().ToString(), date.AddDays(80),
+            recorded.Revision!.Value, actor, "console", null, token, id);
+        Assert.False(replaced.Credentials[index].Expired);
+        var restored = (await f.Service.ChangeOverrideAsync(key, replaced.Credentials[index].Revision!.Value,
+            actor, null, token)).Credentials[index];
+        Assert.Equal(date, restored.ExpiresAt);
+        Assert.NotNull(restored.CheckedAt);
+        f.Configuration[key] = Guid.NewGuid().ToString();
+        var changed = (await f.Service.GetMetadataAsync(token)).Credentials[index];
+        Assert.Equal(new DateTimeOffset(2032, 3, 31, 21, 59, 59, 999, TimeSpan.Zero), changed.ExpiresAt);
+        f.Configuration[key + "_EXPIRY"] = null;
+        Assert.Null((await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
+        Assert.Null(changed.CheckedAt);
+        Assert.DoesNotContain("binding", JsonSerializer.Serialize(new { changed, f.Audit.Operations }), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Customer_store_reconciles_independently_and_preserves_released_staff_bytes()
     {
         using var f = new RotationFixture();

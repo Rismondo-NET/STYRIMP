@@ -36,7 +36,7 @@ public sealed class ClientSecretRoutesTests
         {
             value = "synthetic-secret", expiresAt = DateTimeOffset.UtcNow.AddDays(60), expectedRevision = Guid.Empty
         }, cancellationToken: TestContext.Current.CancellationToken);
-        foreach (var action in new[] { "expiry", "installation" })
+        foreach (var action in new[] { "expiry", "installation", "check" })
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/" + action,
                 new { }, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync("/api/v1/admin/client-secrets/" + ClientSecretKeys.Customer,
@@ -45,6 +45,27 @@ public sealed class ClientSecretRoutesTests
         Assert.Equal(HttpStatusCode.Forbidden, put.StatusCode);
         Assert.Equal(0, factory.Validator.Calls);
         Assert.Empty(factory.Audit.Phases);
+    }
+
+    [Fact]
+    public async Task Check_validates_only_the_current_revision_and_limits_repeat_calls_without_changing_it()
+    {
+        using var factory = new CredentialApiFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
+        var token = TestContext.Current.CancellationToken;
+        Task<HttpResponseMessage> Check(Guid expectedRevision) => client.PostAsJsonAsync(
+            "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/check", new { expectedRevision }, token);
+        Assert.Equal(HttpStatusCode.Conflict, (await Check(Guid.NewGuid())).StatusCode);
+        var response = await Check(Guid.Empty);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+        Assert.Equal(Guid.Empty, result.GetProperty("revision").GetGuid());
+        Assert.NotNull(result.GetProperty("credentials")[0].GetProperty("checkedAt").GetString());
+        Assert.Null(result.GetProperty("credentials")[1].GetProperty("checkedAt").GetString());
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Check(Guid.Empty)).StatusCode);
+        Assert.Equal(1, factory.Validator.Calls);
+        Assert.Equal(["checked"], factory.Audit.Phases);
     }
 
     [Fact]

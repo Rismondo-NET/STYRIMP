@@ -27,6 +27,9 @@ const utils = require("../lib/utils.ts")
 const accountMenu = load("../components/AccountMenu.tsx", { "@/components/SignOutButton": stub("data-sign-out"), "@/components/ThemeToggle": stub("data-theme-toggle") })
 const attentionModules = { "./Software": { useSoftwareAlerts: items => items }, "@tanstack/react-query": reactQuery, "@/lib/overview-attention": require("../lib/overview-attention.ts"), "@/lib/silenced-alerts": require("../lib/silenced-alerts.ts") }
 const attentionPanel = load("../components/AttentionPanel.tsx", {
+  "./client-secrets/ClientSecretExpiryWarning": { useSecretWarnings: (_, status) => ({ warnings: status?.credentials ?? [] }) },
+  "@/types/client-secrets": require("../types/client-secrets.ts"),
+  "@/lib/client-secrets/presentation": require("../lib/client-secrets/presentation.ts"),
   ...attentionModules, "@/components/ui/useBackdropDismiss": load("../components/ui/useBackdropDismiss.ts", { "@/lib/backdrop-dismiss": require("../lib/backdrop-dismiss.ts") }),
   "@/components/ui/overlay-guard": load("../components/ui/overlay-guard.tsx", {}),
   "@/components/AttentionList": load("../components/AttentionList.tsx", attentionModules),
@@ -253,4 +256,13 @@ test("partner pages never request the full customer inventory or use global pric
   }
   assert.doesNotMatch(fs.readFileSync(new URL("../lib/partner-scope.ts", import.meta.url), "utf8"), /"\/api\/admin\/customers"/)
   assert.doesNotMatch(fs.readFileSync(new URL("../components/AdminLicensesPage.tsx", import.meta.url), "utf8"), /\("\/customers"\)/)
+})
+
+test("the bell shows installation expiry only to exact partner administrators", () => {
+  const options = { preview: true, attention: { items: [] }, previewClientSecrets: {
+    credentials: [{ key: "AZURE_AD_CLIENT_SECRET", source: "environment", expired: true }],
+  } }
+  assert.match(shell(["Partner.Admin"], options), /STYRIMP - MSP client secret has expired/)
+  for (const roles of [["partner.admin"], ["Partner.DeviceOperator"], ["Customer.Admin"]])
+    assert.doesNotMatch(shell(roles, options), /STYRIMP - MSP client secret/)
 })

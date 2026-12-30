@@ -120,8 +120,8 @@ export function accessAttention(customer: { id: string; name: string; oldestPend
   if (scope.variant !== "admin" || !scope.roles.includes("Partner.Admin")) return []
   const issues: AttentionItem[] = customer.signInUnavailable ? [{
     id: customer.id + ":customer-app", state: "error", customer: customer.name,
-    text: "Customer sign-in is on but the customer app is missing or unreadable.",
-    action: "Check customer app", href: buildLinks(scope).customerSignIn,
+    text: "Customer sign-in is on but STYRIMP - Customer Portal is missing or unreadable.",
+    action: "Check app registration", href: buildLinks(scope).customerSignIn,
   }] : []
   if (!customer.oldestPendingAt) return issues
   const time = Date.parse(customer.oldestPendingAt)

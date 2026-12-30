@@ -44,6 +44,7 @@ test("environment bootstrap is used only while no override exists", async (t) =>
 test("each read observes atomically replaced revisions, independent secrets and clear", async (t) => {
   const { root, key, env } = await fixture(t)
   const first = payload()
+  first.installationDates = { [NAME]: { expiresAt: "2030-01-01T22:59:59Z" } }
   await publish(root, first, key)
   assert.deepEqual(await readCurrentClientSecret(NAME, env), { value: SYNTHETIC_SECRET, revision: first.revision })
   assert.deepEqual(await readCurrentClientSecret("PARTNER_CENTER_CLIENT_SECRET", env), { value: env.PARTNER_CENTER_CLIENT_SECRET, revision: first.revision })

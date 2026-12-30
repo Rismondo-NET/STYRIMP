@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Platform.API.Services;
 using Platform.Core.Infrastructure;
+using Platform.Core.Services;
 using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.API.Routes;
@@ -10,7 +11,7 @@ internal static class SetupRoutes
     internal static void MapSetupRoutes(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/admin/setup", async (HttpContext http, PlatformDbContext db,
-            GeneralSettingsExchange exchange, CustomerDiscoveryCache discovery, CancellationToken token) =>
+            ClientSecretRotationService secrets, GeneralSettingsExchange exchange, CustomerDiscoveryCache discovery, CancellationToken token) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             if (!http.GetRequiredResolvedRequestContext().Roles.Contains("Partner.Admin", StringComparer.Ordinal))
@@ -46,7 +47,9 @@ internal static class SetupRoutes
                 backup = exchange.ReadBackups()?.Backups.Any(b => b.Verified && b.At <= now);
             }
             catch (Exception) when (!token.IsCancellationRequested) { backup = null; }
-            return Results.Ok(new { connected, customer, synced, prices, backup, configured, signIn, approved });
+            var missingExpiry = await Check(async () => (await secrets.GetMetadataAsync(token)).Credentials
+                .Any(c => c.Configured && !c.Unreadable && c.ExpiresAt == null));
+            return Results.Ok(new { missingExpiry, connected, customer, synced, prices, backup, configured, signIn, approved });
         }).RequireAuthorization().WithMetadata(new FlytimpRoutes.NoStore());
     }
 }

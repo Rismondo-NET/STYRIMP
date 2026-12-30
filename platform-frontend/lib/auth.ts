@@ -215,6 +215,7 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
         token.idToken = account.id_token
+        token.signedInAt = new Date().toISOString()
         token.oid = typeof claims?.oid === "string" ? claims.oid : typeof claims?.sub === "string" ? claims.sub : undefined
         token.tid = typeof claims?.tid === "string" ? claims.tid : undefined
         token.rawClaims = extractClaimSet(claims)
@@ -252,6 +253,7 @@ const signInConfig = async (mode: string | null, login: string): Promise<NextAut
     },
     async session({ session, token }: any) {
       if (session.user) {
+        session.user.signedInAt = token.signedInAt
         session.user.oid = token.oid
         session.user.tid = token.tid
         // Older cookies may still carry roles copied from an ID token before a refresh.

@@ -10,7 +10,7 @@ flowchart LR
   B --> C[Install<br>check, then guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
-  E --> F[Optional customer app<br>turn on sign-in, then send consent link]
+  E --> F[Optional STYRIMP - Customer Portal<br>turn on sign-in, then send consent link]
   F --> G[Review each request<br>assign a role in STYRIMP]
 ```
 
@@ -21,28 +21,28 @@ flowchart LR
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
 | Guest tools | systemd, OpenSSL 3, Python 3.9+ with Europe/Vienna time zone data, Bash and standard Linux tools |
 | Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. While it runs, STYRIMP needs login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com, and GitHub for updates. See [network requirements](INSTALL.md#start-here) |
-| A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: the sign-in app needs the redirect address built from it |
+| A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: STYRIMP - MSP needs the redirect address built from it |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
-Have these values ready before you start the installer. Part 2 shows where each one comes from. Write down the expiry date of both secrets.
+Have these values ready before you start the installer. Part 2 shows where each one comes from. The installer also asks for the expiry date of both secrets, so that STYRIMP can remind you.
 
 | Value | Source | Installer question |
 | --- | --- | --- |
 | DNS name and HTTPS port | Your DNS administrator | Console DNS name, HTTPS port |
 | Certificate chain and key, or PFX and password | Your certificate authority | Certificate mode and files |
-| Sign-in tenant ID and client ID | Sign-in app, **Overview** | Sign-in tenant ID, Sign-in client ID |
-| Sign-in secret | Sign-in app, **Certificates & secrets** | Sign-in secret |
-| Partner client ID | Partner Center **App management** | Partner client ID |
-| Partner secret | Partner Center **App management** | Partner secret |
-| Partner tenant ID | The tenant ID of your partner directory, which must be the same as the sign-in tenant ID. Press Enter to keep the proposed value | Partner tenant ID |
+| Tenant ID and client ID of STYRIMP - MSP | Its **Overview** in Entra | STYRIMP - MSP tenant ID, STYRIMP - MSP client ID |
+| Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
+| Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
+| Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
+| Partner tenant ID | The tenant ID of your partner directory, which must be the same as for STYRIMP - MSP. Press Enter to keep the proposed value | STYRIMP - Partner Center tenant ID |
 
 Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
 
 ## 2. Register two apps
 
-Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of the sign-in app. Create the roles before you assign `Partner.Admin`. For customer access, we recommend a third app for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
+Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Create the roles before you assign `Partner.Admin`. For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
@@ -67,9 +67,9 @@ Follow [Register the apps](APP-REGISTRATION.md). It goes screen by screen, with 
    sudo ./deploy/install.sh
    ```
 
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in the sign-in app. They must be identical.
+   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
 4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
-5. Set a reminder for each installation secret. The installer does not ask for dates. STYRIMP warns 30 days before expiry for secrets saved in **Settings > Client secrets**. For the optional customer app, open **Settings > Customer sign-in > Set up customer app**.
+5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For the optional STYRIMP - Customer Portal app, open **Settings > App registrations**.
 
 If setup stops halfway, run the same command again. It continues where it stopped.
 
@@ -86,9 +86,9 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | --- | --- |
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
-| Microsoft asks for admin approval or shows a consent message | Grant admin consent in the sign-in app ([step 8](APP-REGISTRATION.md#part-1-sign-in-app)) |
+| Microsoft asks for admin approval or shows a consent message | Grant admin consent in STYRIMP - MSP ([step 8](APP-MSP.md#register-the-app)) |
 | "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
-| "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [Register the apps](APP-REGISTRATION.md#errors-in-part-1) |
+| "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
 On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
 
@@ -134,7 +134,7 @@ Type `restore` when asked. When the restore finishes, review access as described
 
 Open **Customers** and choose **Add customer**. STYRIMP lists your customers from Partner Center and marks those already added and possible duplicates. Choose **Select**, then **Verify tenant**. Check the customer name, switch on **License billing** or **Azure billing** if the customer should see estimates, and choose **Add customer**. Nothing changes at Microsoft, and nobody gets portal access by this. STYRIMP then opens the new customer, where you review the permissions and start the first sync.
 
-If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects the integration app, the page says so. See [Register the apps](APP-REGISTRATION.md#errors-in-part-2).
+If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks the ID with Partner Center too. If Partner Center rejects STYRIMP - Partner Center, the page says so. See [the usual errors](APP-PARTNER-CENTER.md#usual-errors).
 
 ### Find a customer's tenant ID
 
@@ -179,7 +179,7 @@ A new customer starts with **Devices** and the billing reports you chose. The st
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">
 </picture>
 
-For optional [Azure costs](AZURE-COSTS.md), arrange consent for the Partner Center integration app, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
+For optional [Azure costs](AZURE-COSTS.md), arrange consent for STYRIMP - Partner Center, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
 
 ### Optional software reporting
 
@@ -195,8 +195,8 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 
 ### Recommended customer sign-in
 
-1. Set up the [customer portal app](APP-REGISTRATION.md#part-3-customer-portal-app-optional). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. If the tenant allows user consent, members may send requests before their administrator grants consent.
-2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account.
+1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
+2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
 3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
 **Administrator consent** reads **Not verified**. STYRIMP cannot verify tenant-wide consent from a returned link, a request or a sign-in. **Last sign-in attempt seen** includes people who authenticated to request access, even if they could not enter the portal. **Last request seen** shows when a recorded request was created. Both times are historical, in Vienna time. They may belong to an earlier app because the records have no app ID.
@@ -255,7 +255,7 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
-| Replace a client secret | **Settings > Client secrets**. The console warns 30 days before one expires, but only for secrets saved there with an expiry date |
+| Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
 
 ## If something does not work

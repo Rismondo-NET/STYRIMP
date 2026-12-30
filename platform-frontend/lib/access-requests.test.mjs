@@ -64,7 +64,7 @@ test("only administrators see an app outage, alongside exactly one pending alert
   const scope = { variant: "admin", roles: ["Partner.Admin"] }
   const outage = { ...customer, signInUnavailable: true }
   assert.equal(accessAttention(outage, scope).length, 2)
-  assert.equal(accessAttention({ ...outage, oldestPendingAt: null }, scope)[0].action, "Check customer app")
+  assert.equal(accessAttention({ ...outage, oldestPendingAt: null }, scope)[0].action, "Check app registration")
   assert.deepEqual(accessAttention({ ...customer, oldestPendingAt: null }, scope), [])
   for (const role of ["Partner.DeviceOperator", "Customer.Admin", "Customer.Viewer", "Customer.DeviceOperator", "Customer.LicenseManager", "Customer.BillingReader"]) {
     assert.deepEqual(accessAttention(outage, { ...scope, roles: [role] }), [])

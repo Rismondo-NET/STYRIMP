@@ -1213,7 +1213,7 @@ app.MapPost("/api/v1/admin/customers/{customerId:guid}/licenses/sync/run", async
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the license sync request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the license sync request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (Exception ex) when (PartnerCenterFailure.Is(ex, cancellationToken))
     {
@@ -1259,7 +1259,7 @@ app.MapPost("/api/admin/customers/{customerId:guid}/autopilot-partner-center-syn
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the sync request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the sync request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1372,7 +1372,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1403,7 +1403,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1428,7 +1428,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups"
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1457,7 +1457,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1486,7 +1486,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
@@ -1519,7 +1519,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
     }
     catch (PartnerCenterAuthorizationException)
     {
-        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Please check the Partner Center integration app permissions.");
+        return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
     }
     catch (PartnerCenterApiException)
     {
