@@ -1152,7 +1152,7 @@ job keeps checking differences even after a later request is completed. That
 completion makes other unresolved checks `uncheckable`. A change made now does not
 replace an earlier request for the renewal. When a later request changed the seats
 after the renewal, the earlier one is never confirmed. A difference then ends as
-`uncheckable` once the requested total is reached. From the eighth day after renewal,
+`uncheckable` once a newer sync shows the requested total with the original offer. From the eighth day after renewal,
 another seat count is no longer reported as a difference. A change made now that was
 completed more than seven days before its first check gives `uncheckable`.
 Conflicting totals, invalid confirmation dates and stored confirmations without
