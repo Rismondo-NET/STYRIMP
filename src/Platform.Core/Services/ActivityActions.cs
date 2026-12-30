@@ -10,6 +10,7 @@ public static class ActivityActions
     // Only explicitly customer-visible actions can appear in the portal. Never use stored
     // action names, target types or detail JSON as a fallback for display text.
     public const string CouldNotComplete = "Your partner could not complete an approved request.";
+    public const string CouldNotCompleteForStaff = "Could not complete an approved request.";
     public static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
 
     public static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)

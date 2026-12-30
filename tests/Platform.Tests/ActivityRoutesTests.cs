@@ -110,7 +110,7 @@ public sealed class ActivityRoutesTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
-    public async Task Customer_activity_distinguishes_an_unfulfilled_approval_from_an_ordinary_rejection()
+    public async Task Activity_distinguishes_an_unfulfilled_approval_from_an_ordinary_rejection()
     {
         var (customer, client) = await host.AddCustomerAsync("Customer.LicenseManager");
         var rejected = Event(customer.Id, "licenses.commerce_action.rejected");
@@ -121,6 +121,9 @@ public sealed class ActivityRoutesTests(DatabaseFactory host) : IClassFixture<Da
         string? Message(AuditEvent audit) => rows.Single(r => r.GetProperty("id").GetGuid() == audit.Id).GetProperty("message").GetString();
         Assert.Equal("Rejected a request.", Message(rejected));
         Assert.Contains("could not complete an approved request", Message(unfulfilled));
+        rows = await Read(await host.AddPartnerAsync(), Admin + "?area=licenses&customerId=" + customer.Id);
+        Assert.Equal("Rejected a request.", Message(rejected));
+        Assert.Equal("Could not complete an approved request.", Message(unfulfilled));
     }
 
     [Fact]

@@ -1315,7 +1315,7 @@ If the first preparation was interrupted and only a damaged `msp-app.pending.jso
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear-app AZURE_AD_CLIENT_SECRET --reason "Clear interrupted first preparation"
 ```
 
-**Rolling back to 0.4.19** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
+**Rolling back to 0.4.19 or 0.4.20** keeps the Partner Center and Customer Portal replacements readable but ignores the MSP replacement. Verify the original staff registration and its active original secret before rolling back. After Finish, if you deleted that registration, restore a working original app or configure the correct ID and matching credential in the installation first. Check for an original saved secret override.
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) for Partner Center or Customer Portal. The API publishes the client ID and secret together in encrypted `app-replacements.json` in the same backed-up volume. The original environment, `client-secrets.json` and `customer-app.json` stay in place. Earlier releases ignore the new file and use those original credentials. Verify them before rolling back software. Do not mix releases during a change.
 

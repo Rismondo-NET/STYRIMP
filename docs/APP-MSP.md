@@ -158,7 +158,7 @@ To change the client ID on 0.4.21 or later, [replace the staff app](#replace-the
 
 ## Change the MSP app on the installed version
 
-Use these steps on 0.4.19 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
+Use these steps on 0.4.19 or 0.4.20 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
 
 Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
 
@@ -221,7 +221,7 @@ If Entra gives a member listed under **Restricted or customer-linked records** a
 
 If the deadline passes before confirmation, staff sign-in and existing staff sessions stop working until the previous app is restored. Customer sign-in continues. If the automatic return stalls, check that the server can write to the credential volume. Over SSH, use `client-secrets.sh review` and then `back` for `AZURE_AD_CLIENT_SECRET` with the revision from the review.
 
-If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Version 0.4.19 always uses the original staff app, even after Finish.
+If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Versions 0.4.19 and 0.4.20 always use the original staff app, even after Finish.
 
 ## Rotate the secret without downtime
 

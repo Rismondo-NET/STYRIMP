@@ -133,7 +133,7 @@ public static class ActivityRoutes
         var matches = events.Select(e => new
         {
             e.Id, e.CreatedAt, e.Action, e.CustomerId, e.UserId, e.TargetId,
-            CouldNotComplete = portal && e.Action == "licenses.commerce_action.rejected" && e.Detail != null &&
+            CouldNotComplete = e.Action == "licenses.commerce_action.rejected" && e.Detail != null &&
                 EF.Functions.JsonContains(e.Detail, """{"couldNotComplete":true}"""),
             Result = e.Action == "licenses.sync.skipped" ? "skipped" :
                 e.Result == "failure" || e.Result == "failed" ? "failure" :
@@ -214,7 +214,8 @@ public static class ActivityRoutes
         var items = page.Take(limit).Select(row =>
         {
             var action = ActivityActions.All.GetValueOrDefault(row.Action, ActivityActions.Unknown);
-            var message = row.CouldNotComplete ? ActivityActions.CouldNotComplete : action.Message;
+            var message = !row.CouldNotComplete ? action.Message :
+                portal ? ActivityActions.CouldNotComplete : ActivityActions.CouldNotCompleteForStaff;
             return new ActivityItem(row.Id, row.CreatedAt, row.Actor, action.Area, message, row.Result!,
                 row.Target, action.Destination, portal || row.CustomerId == Guid.Empty ? null : row.CustomerId, row.CustomerName, row.RequestId);
         }).ToArray();
