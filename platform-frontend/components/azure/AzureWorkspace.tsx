@@ -13,6 +13,7 @@ import type { SwitcherCustomer } from "@/lib/customer-switcher"
 import { labels, PlanSubscriptions, Status, type Draft, type Plan } from "./AzureControls"
 import styles from "./Azure.module.css"
 import { ADMIN_PREFIX } from "@/lib/navigation"
+import { useRetryWait } from "@/components/useRetryWait"
 
 export type Inventory = { inventoryReadAt: string | null; inventoryStale: boolean; plans: Plan[] | null }
 
@@ -25,12 +26,16 @@ function Disabled({ roles }: { roles: readonly string[] }) {
   return !inRole ? <Empty title="Azure subscriptions are not available" text={outsideRole} /> : <Empty title="Azure subscriptions are not enabled" text={<ModuleAccessHint roles={roles} />} />
 }
 
-function LoadError({ href, status }: { href: string; status?: number }) {
+function LoadError({ href, status, wait }: { href: string; status?: number; wait?: { seconds: number; until: number } }) {
+  // Reloading while Partner Center asks to wait would only be refused again.
+  const lock = useRetryWait(status === 429 ? wait : undefined)
   const message = status === 429 ? "Partner Center is busy. Try again in a few minutes."
     : status === 404 ? "Partner Center could not find the plan. Check the latest license sync with your partner."
     : status === 403 ? "Access is unavailable. Check the customer’s status."
     : "Azure subscriptions could not be loaded. Try again in a few minutes."
-  return <div className="notice-banner notice-banner-error" role="alert">{message} <a className="summary-link" href={href}>Reload page</a></div>
+  return <div className="notice-banner notice-banner-error" role="alert">{message} {lock.waiting
+    ? <button type="button" className="summary-link" disabled>{lock.label}</button>
+    : <a className="summary-link" href={href}>Reload page</a>}</div>
 }
 
 function EmptyPlan({ plan }: { plan: Plan }) {
@@ -86,10 +91,12 @@ export type WorkspaceProps = {
 type Props = WorkspaceProps & {
   inventory?: Inventory | null
   status?: number
+  /** For a 429: the time Partner Center asked to wait. */
+  wait?: { seconds: number; until: number }
   send?: RequestSender
 }
 
-export default function AzureWorkspace({ userId, tabs, customerId, customers, access, roles, commerceMode, inventory, status, send }: Props) {
+export default function AzureWorkspace({ userId, tabs, customerId, customers, access, roles, commerceMode, inventory, status, wait, send }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [name, setName] = useState("")
   const [note, setNote] = useState("")
@@ -150,7 +157,7 @@ export default function AzureWorkspace({ userId, tabs, customerId, customers, ac
     </header>
     {tabs}
     {notice && <div className="notice-banner notice-banner-success" role="status">{notice} <a className="summary-link" href="#requests">View requests</a></div>}
-    {disabled ? <Disabled roles={roles} /> : !inventory ? <LoadError href={href} status={status} />
+    {disabled ? <Disabled roles={roles} /> : !inventory ? <LoadError href={href} status={status} wait={wait} />
       : <PlanInventory key={JSON.stringify([userId, customerId])} userId={userId} inventory={inventory} admin={admin} request={canRequest ? open : undefined} />}
     {!disabled && access !== "unavailable" && <RequestsTable userId={userId} key={requestId} requestId={requestId}
       audience={audience} azure embedded server={server} view={view} onView={setView} onChange={() => setNotice("")} send={send} />}
