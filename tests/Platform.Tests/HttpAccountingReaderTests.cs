@@ -190,12 +190,17 @@ public sealed class HttpAccountingReaderTests
         foreach (var origin in new[] { "http://bridge.invalid", "https://user@bridge.invalid", Origin + "/path",
             "https://127.0.0.1", "https://169.254.1.1", "https://[::1]" })
             Assert.Throws<ArgumentException>(() => new HttpAccountingReader(origin, "synthetic"));
-        foreach (var address in new[] { "10.1.2.3", "::ffff:192.168.0.1", "172.20.1.1", "fd00::1" })
+        foreach (var ip in new[] { new IPAddress([10, 1, 2, 3]), new IPAddress([192, 168, 0, 1]).MapToIPv6(),
+            new IPAddress([172, 16, 0, 0]), new IPAddress([172, 31, 255, 255]), IPAddress.Parse("fd00::1") })
         {
-            var ip = IPAddress.Parse(address);
             Assert.False(HttpPublic(ip));
             Assert.True(HttpAccountingReader.Allowed(ip, true));
         }
+        // Shared provider space is refused even when private addresses are allowed.
+        foreach (var ip in new[] { new IPAddress([100, 64, 0, 0]), new IPAddress([100, 127, 255, 255]) })
+            Assert.False(HttpAccountingReader.Allowed(ip, true));
+        // Both sides next to a private range are public.
+        Assert.True(HttpPublic(new([172, 15, 255, 255])) && HttpPublic(new([172, 32, 0, 0])) && HttpPublic(new([11, 0, 0, 0])));
         Unknown(await Read(new HttpResponseMessage(HttpStatusCode.Redirect)));
         var busy = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
         busy.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
