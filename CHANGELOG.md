@@ -12,6 +12,11 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Recovery over SSH.** Restore the previous app or return to the original registration. A normal Partner Center switch waits until running device operations have finished. Recovery over SSH never waits; it shows how many are running.
 - **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. The balance can also include payments on account. Microsoft invoices stay separate.
 - **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
+- **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
+
+### Changed
+
+- **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
 
 ### Prepare for the next update
 

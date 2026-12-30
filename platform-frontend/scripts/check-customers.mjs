@@ -19,7 +19,7 @@ export async function checkCustomers({ visit, resize, evaluate, wait }) {
     await change('input[aria-label="Search customers"]', "Company 12")
     await wait(rows + ".length === 5")
     await evaluate('document.querySelector("details:has(select) summary").click()')
-    await change("details label:last-child select", "costs")
+    await change("details label:nth-of-type(3) select", "costs")
     await wait(rows + ".length === 3")
     await evaluate('document.querySelector("thead th[aria-sort] button").click()')
     await wait(rows + '[0]?.innerText.includes("124")')

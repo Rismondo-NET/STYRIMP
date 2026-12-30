@@ -83,6 +83,8 @@ public class CustomerProvisionedUser
 public class CustomerDetail
 {
     public CustomerSummary Customer { get; init; } = new();
+    /// <summary>Staff labels. Only the partner administrator detail answer carries them.</summary>
+    public string[] Tags { get; init; } = [];
     public IReadOnlyCollection<CustomerProvisionedUser> Users { get; init; } = Array.Empty<CustomerProvisionedUser>();
 }
 

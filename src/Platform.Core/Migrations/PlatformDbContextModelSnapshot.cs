@@ -1026,6 +1026,13 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text")
                         .HasColumnName("status");
 
+                    b.PrimitiveCollection<string[]>("Tags")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValue(new string[0])
+                        .HasColumnName("tags");
+
                     b.Property<string>("TenantId")
                         .IsRequired()
                         .HasColumnType("text")
