@@ -321,7 +321,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await checkWidths("customers")
   const href = new URL("/preview/customer?customerId=cust-1", await evaluate("location.href")).href
   await click("details:has(select) summary")
-  await change("details label:last-child select", "costs")
+  await change("details label:nth-of-type(3) select", "costs")
   await count(1)
   await click("tbody button[aria-haspopup=dialog]")
   await wait('document.querySelector("dialog[open] [role=switch]")?.checked')
