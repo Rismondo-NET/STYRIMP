@@ -64,6 +64,13 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
     assert.equal(await evaluate('document.querySelectorAll("dialog[open]").length'), 0)
   }
 
+  // When the refusal means access is gone, the list is read again and the page is replaced at once.
+  await visit("admin-change-requests?state=action-lost&status=pending")
+  await wait(first)
+  await evaluate(press("tbody button", "Approve"))
+  await wait('document.body.innerText.includes("Access to change requests was refused")')
+  assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'), 0)
+
   // The counted tabs come from the server, and the menu and search know the page.
   await visit("customer-change-requests")
   await wait('document.querySelectorAll("tbody tr").length > 5')

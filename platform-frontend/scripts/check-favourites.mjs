@@ -157,21 +157,60 @@ export async function checkFavourites({ visit, resize, evaluate, wait, send, sch
   await wait(`${gone}.querySelectorAll("li").length === 2`)
   assert.equal(await evaluate(`${gone}.querySelector("summary").innerText`), "2 saved favourites are no longer in the price list")
   assert.ok(await evaluate(`${gone}.contains(document.activeElement) && document.activeElement.tagName === "BUTTON"`), "focus stays in the list")
-  assert.equal(await evaluate('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed from favourites.")'), true, "the removal is announced")
+  await wait('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed from favourites.")')
   await evaluate('[...document.querySelectorAll(".license-favourite-unavailable button")].find(b => b.innerText.startsWith("Remove all")).click()')
   await wait(`!${gone}`)
   assert.equal(await evaluate('document.activeElement.type === "checkbox" && document.activeElement.closest("label")?.innerText.startsWith("Favourites")'), true, "focus goes to the Favourites switch")
-  assert.equal(await evaluate('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed 2 favourites.")'), true)
+  await wait('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed 2 favourites.")')
   assert.equal(await count(), "Favourites (2)")
   await open("customer")
   await wait(star(E3))
   assert.equal(await evaluate(`${gone} === null`), true, "nothing is shown when no saved offer has left the list")
 
+  // Focus follows a removal only while it was lost with the removed button. A person who went on to the search field stays there.
+  const search = 'document.querySelector("input[placeholder=\'Search licenses\']")'
+  await open("customer", "favourites-unavailable")
+  await wait(gone)
+  await evaluate(`${gone}.open = true`)
+  await evaluate(`${gone}.querySelector("li button").focus()`)
+  await key("Enter", 13)
+  await evaluate(`${search}.focus()`)
+  await wait(`${gone}.querySelectorAll("li").length === 2`)
+  await delay(150)
+  assert.equal(await evaluate(`document.activeElement === ${search}`), true, "focus stays in the search field")
+  // The same sentence twice in a row is announced twice: the line is emptied in between.
+  const line = 'document.querySelector(".license-catalog-count").previousElementSibling'
+  await evaluate(`window.said = []; new MutationObserver(() => window.said.push(${line}.textContent)).observe(${line}, { childList: true, characterData: true, subtree: true })`)
+  await evaluate(`${gone}.querySelector("li button").click()`)
+  await wait(`${gone}.querySelectorAll("li").length === 1`)
+  await wait('window.said.includes("Removed from favourites.")')
+  await evaluate(`${gone}.querySelector("li button").click()`)
+  await wait(`!${gone}`)
+  await wait('window.said.filter(text => text === "Removed from favourites.").length === 2')
+  assert.ok(await evaluate('window.said.includes("")'), "emptied between the two announcements")
+
+  // A run that fails for one entry reports once for the whole run and never says the list is unchanged.
+  await open("customer", "favourites-unavailable-partial")
+  await wait(gone)
+  await evaluate(`${gone}.open = true`)
+  await evaluate(`[...${gone}.querySelectorAll("button")].find(b => b.innerText.startsWith("Remove all")).click()`)
+  await wait('document.querySelector(".license-favourite-notice[role=alert]")')
+  await wait(`${gone}.querySelectorAll("li").length === 1`)
+  assert.equal(await evaluate('document.querySelector(".license-favourite-notice[role=alert]").innerText.replace(/\\s+/g, " ")'),
+    "Removed 2 of 3. The other one is still saved. Try again. Dismiss")
+  assert.deepEqual(await evaluate(`[...${gone}.querySelectorAll("li button")].map(b => b.getAttribute("aria-label"))`), ["Remove CFQ7TTC0LEGACY:0002 from favourites"])
+  assert.equal(await evaluate(`${gone}.contains(document.activeElement)`), true, "focus stays in the panel")
+  await wait('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed 2 favourites.")')
+  // Removing the one that fails reports that it could not be removed.
+  await evaluate(`${gone}.querySelector("li button").click()`)
+  await wait('document.querySelector(".license-favourite-notice[role=alert]")?.innerText.includes("Could not remove this license from favourites")')
+
   // Layout and colour at phone, foldable and desktop widths.
   for (const state of ["", "favourites-empty", "favourites-unavailable"]) {
     await open("customer", state)
     await wait(star(E3))
-    if (state === "favourites-unavailable") await evaluate(`${gone}.open = true`)
+    // The old entries are read after the stars, so the panel may arrive a moment later.
+    if (state === "favourites-unavailable") { await wait(gone); await evaluate(`${gone}.open = true`) }
     for (const width of [390, 690, 1440]) {
       await resize(width)
       for (const theme of ["light", "dark"]) {

@@ -128,6 +128,8 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
           : response.status === 403 ? "You can no longer make this change. Nothing was saved. Ask your partner administrator if you need access."
           : "The change could not be saved. Check the request and try again."
         setNotice({ message: (await response.json().catch(() => null))?.message || refused, error: true })
+        // A refusal can mean that access is gone. Read the list again: when that is refused too, the page is replaced at once.
+        if (response.status === 401 || response.status === 403) await server.refresh()
       } else {
         setTicked(all => Object.fromEntries(Object.entries(all).filter(([id]) => id !== row.id)))
         await server.refresh()

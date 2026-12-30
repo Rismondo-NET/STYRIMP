@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { setTimeout as delay } from "node:timers/promises"
-import { answerFor, failureMessage, favouriteKey, FavouriteSync, favouritesPath, liveFavourites } from "../components/licenses/favourites.ts"
+import { answerFor, failureMessage, favouriteKey, FavouriteSync, favouritesPath, liveFavourites, removalFailure, removalNotice, removeAll } from "../components/licenses/favourites.ts"
 import { catalogResults, defaultFilters } from "../components/licenses/catalog.ts"
 
 const e3 = { productId: "PRODUCT", skuId: "1" }
@@ -213,4 +213,32 @@ test("an answer for another customer or an earlier attempt is never used", () =>
   assert.equal(answerFor(answer, "customer:a", 1), undefined)
   assert.equal(answerFor(answer, null, 0), undefined)
   assert.equal(answerFor(undefined, "customer:a", 0), undefined)
+})
+
+test("a run of removals collects every failure and reports once", async () => {
+  const refs = [e3, e5, { productId: "PRODUCT", skuId: "3" }]
+  const saved = []
+  // The first fails, the second works. A later success must not hide the earlier failure.
+  const result = await removeAll(async ref => { saved.push(favouriteKey(ref)); return ref === e3 ? { ok: false, message: "Try later." } : { ok: true } }, refs, ref => saved.push("done " + favouriteKey(ref)))
+  assert.deepEqual(result.removed, [e5, refs[2]])
+  assert.deepEqual(result.failed, [e3])
+  assert.deepEqual(saved, ["PRODUCT:1", "PRODUCT:2", "done PRODUCT:2", "PRODUCT:3", "done PRODUCT:3"])
+  assert.equal(removalFailure(result), "Removed 2 of 3. The other one is still saved. Try again. Try later.")
+  // A save that throws counts as a failure and the run goes on.
+  const thrown = await removeAll(async ref => { if (ref === e3) throw new Error("offline"); return { ok: true } }, [e3, e5])
+  assert.deepEqual([thrown.removed.length, thrown.failed.length], [1, 1])
+})
+
+test("the sentence after a run never says the list is unchanged when something was removed", () => {
+  const some = { removed: [e3], failed: [e5, e5], message: undefined }
+  assert.equal(removalFailure(some), "Removed 1 of 3. The other 2 are still saved. Try again.")
+  assert.ok(!removalFailure(some).includes("unchanged"))
+  assert.equal(removalFailure({ removed: [], failed: [e3, e5] }), "Could not remove either of the two favourites. Your list is unchanged. Try again.")
+  assert.equal(removalFailure({ removed: [], failed: [e3, e5, e5] }), "Could not remove any of the 3 favourites. Your list is unchanged. Try again.")
+  // One entry keeps the plain message of the server, or the usual sentence when there is none.
+  assert.equal(removalFailure({ removed: [], failed: [e3], message: "Not now." }), "Not now.")
+  assert.equal(removalFailure({ removed: [], failed: [e3] }), undefined)
+  assert.equal(removalFailure({ removed: [e3, e5], failed: [] }), undefined)
+  assert.equal(removalNotice(1), "Removed from favourites.")
+  assert.equal(removalNotice(3), "Removed 3 favourites.")
 })

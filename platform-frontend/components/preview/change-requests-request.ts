@@ -53,6 +53,7 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
   const keys = new Map<string, ChangeRequest>()
   let reads = 0
   let lost = state === "retry"
+  let lostAccess = false
   const reply = (status: number, message?: string) => message ? Response.json({ message }, { status }) : new Response(null, { status })
 
   return async (path, init) => {
@@ -60,6 +61,11 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
     const method = init?.method ?? "GET"
     const parts = url.pathname.split("/").filter(Boolean)
     if (state === "denied" && method === "GET" && reads++ > 0) return reply(403)
+    // Access ends with the first change: the action is refused and the list cannot be read afterwards.
+    if (state === "action-lost") {
+      if (method !== "GET") lostAccess = true
+      if (lostAccess) return reply(403, method === "GET" ? undefined : "Your access to this customer has ended.")
+    }
     if (state === "error" && method === "GET") return reply(503)
     if (method === "GET" && url.pathname.endsWith("/products")) return Response.json(state === "no-products" ? [] : products)
     if (method === "GET") {

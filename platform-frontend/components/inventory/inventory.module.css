@@ -61,7 +61,8 @@
 .root th:first-child { border-top-left-radius: var(--corner); }
 .root th:last-child { border-top-right-radius: var(--corner); }
 .root th button { display: flex; align-items: center; gap: 3px; min-height: 36px; }
-.root [role=separator] { position: absolute; inset: 0 -8px 0 auto; width: 24px; cursor: col-resize; touch-action: none; display: grid; place-items: center; z-index: 1; }
+/* The whole handle sits inside its header cell: the next cell would cover any part outside it. */
+.root [role=separator] { position: absolute; inset: 0 0 0 auto; width: 24px; cursor: col-resize; touch-action: none; display: grid; align-items: center; justify-items: end; z-index: 1; }
 .root [role=separator]::after { content: ""; height: 16px; width: 1px; background: var(--border); }
 .root [role=separator]:hover::after { background: var(--primary); }
 .root td { height: var(--regular); border-top: 1px solid var(--table-row-border); cursor: pointer; }

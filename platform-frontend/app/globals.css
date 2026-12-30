@@ -1044,7 +1044,7 @@ button, input, select, textarea { font-family: inherit; }
 .license-catalog-switches { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; grid-column: 1 / -1; }
 .license-favourite-notice { margin: 8px 0 0; color: var(--muted-foreground); font-size: var(--font-size-label); }
 .license-favourite-unavailable { margin-top: 8px; padding: 0 12px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); font-size: var(--font-size-label); }
-.license-favourite-unavailable > summary { display: flex; align-items: center; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+.license-favourite-unavailable > summary { display: list-item; list-style-position: inside; padding-block: 10px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
 .license-favourite-unavailable > p { margin: 0 0 8px; color: var(--muted-foreground); }
 .license-favourite-unavailable > ul { display: grid; margin: 0 0 12px; padding: 0; list-style: none; }
 .license-favourite-unavailable li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 6px; border-top: 1px solid var(--table-row-border); }

@@ -484,7 +484,7 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
       const starter: FavouriteRef[] = (state === "favourites-empty" ? [] : previewCatalog.items.filter(offer => ["Microsoft 365 E3", "Microsoft 365 Business Premium"].includes(offer.title)))
         .map(offer => ({ productId: offer.productId, skuId: offer.skuId }))
       // Saved long ago, since gone from the price list.
-      if (state === "favourites-unavailable") starter.push({ productId: "CFQ7TTC0RETIRED", skuId: "0001" }, { productId: "CFQ7TTC0LEGACY", skuId: "0002" }, { productId: "CFQ7TTC0OLDER", skuId: "0003" })
+      if (state?.startsWith("favourites-unavailable")) starter.push({ productId: "CFQ7TTC0RETIRED", skuId: "0001" }, { productId: "CFQ7TTC0LEGACY", skuId: "0002" }, { productId: "CFQ7TTC0OLDER", skuId: "0003" })
       previewFavouriteLists.set(scope, saved = new Map(starter.map(ref => [favouriteKey(ref), ref])))
     }
     return saved
@@ -502,6 +502,8 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
     async save(ref, favourite) {
       await wait(state === "favourites-slow" ? 700 : 120)
       if (state === "favourites-save-error") return { ok: false }
+      // One of the three old entries cannot be removed, so a run ends with a partial result.
+      if (state === "favourites-unavailable-partial" && !favourite && ref.productId === "CFQ7TTC0LEGACY") return { ok: false }
       if (favourite) list().set(favouriteKey(ref), ref)
       else list().delete(favouriteKey(ref))
       return { ok: true }

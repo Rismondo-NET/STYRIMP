@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { Star } from "lucide-react"
 import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
@@ -69,6 +69,11 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
   const [batches, setBatches] = useState(1)
   const favouriteSwitch = useRef<HTMLInputElement>(null)
   const [announcement, setAnnouncement] = useState("")
+  // The same sentence twice in a row is only read again when the line is emptied in between.
+  const announce = useCallback((message: string) => {
+    setAnnouncement("")
+    window.setTimeout(() => setAnnouncement(message), 60)
+  }, [])
   const [terms, setTerms] = useState<Record<string, string>>({})
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const categories = useMemo(() => [...new Set(catalog.items.map(item => item.category))].sort(), [catalog])
@@ -135,7 +140,7 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
       <Button variant="ghost" size="sm" onClick={favourites?.dismissFailure}>Dismiss</Button>
     </p>}
     {ready && favourites && <UnavailableFavourites items={favourites.unavailable} remove={favourites.removeUnavailable}
-      announce={setAnnouncement} fallback={() => favouriteSwitch.current?.focus()} />}
+      announce={announce} fallback={() => favouriteSwitch.current?.focus()} />}
     <span className="sr-only" role="status">{announcement}</span>
     <div className="license-catalog-count">
       <span role="status">{results.length} {results.length === 1 ? "license" : "licenses"} · {countryName(catalog.market)} · {catalog.listMonth && `${month(catalog.listMonth)} (UTC)`}
