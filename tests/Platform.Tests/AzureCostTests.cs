@@ -532,7 +532,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     public async Task Bad_part_keeps_snapshot_and_other_period_can_succeed_without_exposing_provider_details()
     {
         var admin = await Start();
-        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var customer = (await host.AddCustomerAsync()).Customer;
+        var tenant = customer.TenantId;
         var period = "";
         var corrupt = false;
         using var fake = new Fake(async request =>
@@ -558,7 +559,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.DoesNotContain(host.Logs, x => x.Contains("marker"));
         Assert.DoesNotContain(await host.UseDatabaseAsync(db => db.AuditEvents.Select(x => x.Detail).ToListAsync()), x => x?.Contains("marker") == true);
         var stored = await host.UseDatabaseAsync(db => (from c in db.AzureCosts join s in db.AzureCostSnapshots on c.SnapshotId equals s.Id
-            where s.Month.Month == 9 || s.Month.Month == 8 orderby s.Month select c.Cost).ToArrayAsync());
+            where c.CustomerId == customer.Id orderby s.Month select c.Cost).ToArrayAsync());
         Assert.Equal(new decimal[] { 12, 8 }, stored);
     }
 
