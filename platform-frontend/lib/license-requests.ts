@@ -33,6 +33,7 @@ export async function submitLicenseRequests(url: string, drafts: readonly Licens
           billingPlan: draft.billingPlan,
           targetAzureSubscriptionName: draft.targetAzureSubscriptionName || null,
           confirmationNote: draft.confirmationNote || null,
+          ...(draft.atRenewal && draft.renewalDate && { atRenewal: true, renewalDate: draft.renewalDate }),
         }),
       })
       const payload = await response.json().catch(() => null) as LicenseCommerceActionSummary | { message?: string } | null
