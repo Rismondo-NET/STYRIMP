@@ -369,6 +369,10 @@ export async function checkRenewalPlanner({ visit, resize, scheme, evaluate, wai
     await evaluate("history.back()")
     await wait('!location.search.includes("changed-")')
   }
+  await visit(path + "&basket=mixed&state=changed-offer")
+  await wait('document.querySelector("#request-cart [role=alert]")?.innerText.includes("Remove the draft and add the subscription again")')
+  assert.ok(await evaluate('[...document.querySelectorAll("#request-cart button")].find(b => b.innerText === "Review and submit").disabled'))
+  await evaluate('[...document.querySelectorAll("#request-cart button")].find(b => b.innerText === "Clear drafts").click()')
   await visit(path + "&mode=view_only")
   await wait(row("Business Premium"))
   assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("Requests are unavailable")'))

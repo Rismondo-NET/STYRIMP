@@ -13,8 +13,8 @@ public interface ILicenseCommerceService
 {
     Task<SubscriptionPage> PageSubscriptionsAsync(SubscriptionFilter filter, SubscriptionPosition? after, CancellationToken token);
     Task<SubscriptionOwnership> SubscriptionOwnershipAsync(Guid customerId, bool azure, CancellationToken token);
-    Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, CancellationToken token);
-    Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default);
+    Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, bool staff, CancellationToken token);
+    Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, bool staff, CancellationToken cancellationToken = default);
     Task<CustomerLicenseSubscriptionsSummary> SyncSubscriptionsAsync(Guid customerId, AuthenticatedUserContext? actor, CancellationToken cancellationToken = default, string trigger = "scheduled");
     Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
     Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);

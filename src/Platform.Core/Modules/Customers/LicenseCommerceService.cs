@@ -18,7 +18,7 @@ public sealed partial class LicenseCommerceService(
     Microsoft.Extensions.Logging.ILogger<LicenseCommerceService> logger,
     TimeProvider? clock = null) : ILicenseCommerceService
 {
-    public async Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, bool staff, CancellationToken cancellationToken = default)
     {
         var rows = await LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions, canOpenAzure)
             .AsNoTracking()
@@ -26,7 +26,7 @@ public sealed partial class LicenseCommerceService(
             .OrderByDescending(item => item.LastSeenAt)
             .ThenBy(item => item.FriendlyName)
             .ToListAsync(cancellationToken);
-        return await SubscriptionSummariesAsync(customerId, rows, cancellationToken);
+        return await SubscriptionSummariesAsync(customerId, rows, cancellationToken, staff);
     }
 
     private IQueryable<LicenseCommerceAction> OpenLicenseRequests(Guid customerId) =>
@@ -34,9 +34,12 @@ public sealed partial class LicenseCommerceService(
             a.CustomerId == customerId && a.PartnerCenterSubscriptionId != null &&
             a.Status != "executed" && a.Status != "cancelled" && a.Status != "rejected" && a.Status != "failed");
 
+    private const string CustomerRenewalIssue = "Ask your partner to check this subscription.";
+
     private async Task<LicenseSubscriptionSummaryItem[]> SubscriptionSummariesAsync(Guid customerId,
-        IEnumerable<LicenseSubscription> items, CancellationToken token, bool planner = false)
+        IEnumerable<LicenseSubscription> items, CancellationToken token, bool staff, bool planner = false)
     {
+        planner = staff && planner;
         var customer = await dbContext.Customers.Where(c => c.Id == customerId)
             .Select(c => new { c.Status, c.PartnerCenterId, c.TenantId, c.LicensesLastSyncSuccessAt, c.LicensesCommerceMode }).SingleAsync(token);
         var open = (await OpenLicenseRequests(customerId).Select(a => new { a.PartnerCenterSubscriptionId, a.Id, a.CreatedAt })
@@ -54,7 +57,7 @@ public sealed partial class LicenseCommerceService(
                 var active = customer.Status == "active";
                 if (!active) issue = requests.Any() ? "Open request · Customer suspended" : "Requests are unavailable for a suspended customer.";
                 if (issue != null && (option.Possible || option.CancellationPossible))
-                    option = new(false, option.Date, issue);
+                    option = new(false, option.Date, staff ? issue : CustomerRenewalIssue);
                 if (planner)
                     plan = new(history?.GetValueOrDefault(item.PartnerCenterSubscriptionId),
                         active ? requests.MaxBy(a => (a.CreatedAt, a.Id))?.Id : null, stale, issue, customer.LicensesLastSyncSuccessAt);

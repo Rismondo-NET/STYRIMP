@@ -1382,6 +1382,11 @@ at the displayed times and cannot establish billed charges.
 
 Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
 
+The cart and ordinary subscription drawer refresh once at expiry while the tab is visible.
+After that, an expired reading shows **Not checked** until the tab regains focus, becomes
+visible again or the reduction changes. The response `Date` sets the reference time for
+`readAt` and return windows. A 409 notice expires two minutes after receipt.
+
 Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. Neither the subscription list nor the auto-renew flag establishes the end-of-term action. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
 
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.

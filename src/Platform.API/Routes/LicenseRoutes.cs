@@ -298,7 +298,7 @@ public static partial class LicenseRoutes
 
             try
             {
-                var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), cancellationToken);
+                var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), staff: false, cancellationToken);
                 return Results.Ok(result);
             }
             catch

@@ -1307,7 +1307,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/subscriptions", a
 
     try
     {
-        var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), cancellationToken);
+        var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), staff: true, cancellationToken);
         return Results.Ok(result);
     }
     catch

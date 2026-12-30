@@ -53,7 +53,7 @@ public static partial class LicenseRoutes
                 var ids = query["id"];
                 if (query.Count != 1 || ids.Count is < 1 or > 50 || ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 256 || id.Any(char.IsControl)))
                     return Results.BadRequest(new { message = "Choose between 1 and 50 subscription IDs." });
-                return Results.Ok(await service.LookupSubscriptionsAsync(customerId, azure, ids.Select(id => id!).ToArray(), token));
+                return Results.Ok(await service.LookupSubscriptionsAsync(customerId, azure, ids.Select(id => id!).ToArray(), admin && actor.IsPartnerUser, token));
             }
 
             return await SubscriptionPageAsync(customerId, admin, actor.IsPartnerUser, azure, query, service, token);

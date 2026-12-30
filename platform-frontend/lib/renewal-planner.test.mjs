@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { RenewalReader, planningIssue } from "./renewal-planner.ts"
-import { endOfTermLabel, notChecked, pauseUntil, SeatReader, subscribePause } from "./reducible-seats.ts"
+import { currentSeats, endOfTermLabel, laterReading, notChecked, pauseUntil, seatPause, SeatReader, subscribePause } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-03-28T01:15:00Z")
 const report = { readAt: new Date(now).toISOString(), endOfTerm: { state: "renew" }, reported: false, windows: [], total: null }
@@ -138,7 +138,9 @@ test("409 preserves the renewal-in-progress notice without a timestamp", async t
   const results = []
   reader.watch("row", "row", result => results.push(result))
   await flush()
-  assert.deepEqual(results, [progress])
+  assert.equal(results[0].renewalInProgress, true)
+  assert.equal(currentSeats(results[0], now + 119_999).renewalInProgress, true)
+  assert.equal(currentSeats(results[0], now + 120_000), notChecked)
 })
 
 for (const before of [true, false]) test("a row can return " + (before ? "before" : "after") + " its cancelled read settles", async t => {
@@ -199,6 +201,7 @@ for (const plannerFirst of [true, false]) test("a 429 in the " + (plannerFirst ?
 
 test("Check again follows the shared pause and a later 429 can extend it", async t => {
   const tick = clock(t)
+  t.after(() => { seatPause.until = 0 })
   const changes = []
   const stop = subscribePause(() => changes.push(pauseUntil()))
   const load = async id => ({ report: null, throttled: true, retryAfter: id === "plan" ? "5" : "10" })
@@ -213,4 +216,62 @@ test("Check again follows the shared pause and a later 429 can extend it", async
   assert.equal(changes.at(-1), 0)
   stop()
   cart.close()
+})
+
+test("the open row and drawer follow each other's refreshed reading until unsubscribed", async t => {
+  const tick = clock(t)
+  const row = [], drawer = []
+  let calls = 0
+  const reader = new RenewalReader(async () => ({
+    report: { ...report, readAt: new Date(Date.now()).toISOString(), total: ++calls },
+  }))
+  const leave = reader.watch("key", "row", answer => row.push(answer.total))
+  await flush()
+  await tick(120_000)
+  reader.watch("key", "row", answer => drawer.push(answer.total))
+  await flush()
+  assert.deepEqual(row, [1, 2])
+  assert.deepEqual(drawer, [2])
+  leave()
+  await tick(120_000)
+  reader.watch("key", "row", () => {})
+  await flush()
+  assert.deepEqual(row, [1, 2])
+  assert.deepEqual(drawer, [2, 3])
+})
+
+test("a fresher cart reading for the row takes precedence until the planner catches up", () => {
+  const cart = { ...report, readAt: new Date(now + 1000).toISOString(), total: 3 }
+  assert.equal(laterReading(report, cart), cart)
+  assert.equal(laterReading(cart, report), cart)
+  assert.equal(laterReading(cart, notChecked), cart)
+  assert.equal(laterReading(notChecked, cart), cart)
+})
+
+test("server time governs the planner and return windows even on a fast or slow browser", async t => {
+  const tick = clock(t)
+  for (const skew of [3600_000, -3600_000]) {
+    const server = Date.now() + skew
+    const windows = [{ quantity: 3, until: new Date(server + 500).toISOString() }]
+    const reading = { ...report, readAt: new Date(server - 119_000).toISOString(), reported: true, total: 3, windows }
+    let calls = 0
+    const reader = new RenewalReader(async () => {
+      calls++
+      return { serverDate: new Date(server).toUTCString(), report: reading }
+    })
+    let last
+    const watch = () => reader.watch("key", "row", value => last = value)
+    watch()
+    await flush()
+    assert.equal(last.total, 3)
+    await tick(500)
+    watch()
+    assert.equal(last.total, 0)
+    assert.equal(calls, 1)
+    await tick(500)
+    assert.equal(currentSeats(last, Date.now()), notChecked)
+    watch()
+    await flush()
+    assert.equal(calls, 2)
+  }
 })

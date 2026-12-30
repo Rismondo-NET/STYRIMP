@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { endOfTermLabel, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
+import { endOfTermLabel, notChecked, SeatReader, reductionSize, retryAfterMs, seatNotice } from "./reducible-seats.ts"
 
 const now = Date.parse("2027-01-01T10:00:00Z")
 const renewal = "2027-03-14T00:00:00Z"
@@ -161,4 +161,54 @@ test("Retry-After is read as seconds or a date", () => {
   assert.equal(retryAfterMs("90", now), 90_000)
   assert.equal(retryAfterMs(new Date(now + 60_000).toUTCString(), now), 60_000)
   for (const value of [null, "", "soon", new Date(now - 60_000).toUTCString()]) assert.equal(retryAfterMs(value, now), 0)
+})
+
+test("an open cart refreshes once at expiry, then waits for an edit or focus", async t => {
+  const c = cart(t, async () => ({ report: { ...report, readAt: new Date(Date.now()).toISOString() } }))
+  c.reader.want([a])
+  await c.pass(119)
+  assert.deepEqual(c.times("a"), [0])
+  await c.pass(1)
+  assert.deepEqual(c.times("a"), [0, 120])
+  assert.equal(c.stored["a#1"].total, 2)
+  await c.pass(600)
+  assert.deepEqual(c.times("a"), [0, 120])
+  assert.equal(c.stored["a#1"], notChecked)
+  assert.match(seatNotice(c.stored["a#1"], 1, renewal, Date.now()), /Not checked/)
+  c.reader.want([a])
+  await flush()
+  assert.deepEqual(c.times("a"), [0, 120, 720])
+  await c.pass(240)
+  c.reader.setVisible(true)
+  await flush()
+  assert.equal(c.times("a").at(-1), 960)
+  c.reader.close()
+})
+
+test("a hidden drawer expires without reading and respects the pause when visible again", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now })
+  let last, calls = 0
+  const pause = { until: 0 }
+  const reader = new SeatReader(async () => {
+    calls++
+    const server = Date.now() - 3600_000
+    return { serverDate: new Date(server).toUTCString(), report: { ...report, readAt: new Date(server - 110_000).toISOString() } }
+  }, (_, answer) => last = answer, new Map(), pause)
+  reader.want([a])
+  await flush()
+  assert.equal(last.total, 2)
+  reader.setVisible(false)
+  t.mock.timers.tick(12_000)
+  await flush()
+  assert.equal(calls, 1)
+  assert.equal(last, notChecked)
+  pause.until = now + 20_000
+  reader.setVisible(true)
+  t.mock.timers.tick(7999)
+  assert.equal(calls, 1)
+  t.mock.timers.tick(1001)
+  await flush()
+  assert.equal(calls, 2)
+  assert.equal(last.total, 2)
+  reader.close()
 })

@@ -186,9 +186,9 @@ public sealed partial class LicenseCommerceService
             if (input.AtRenewal)
             {
                 var check = CheckRenewal(subscription, customer.LicensesLastSyncSuccessAt, now, customer.PartnerCenterId, customer.TenantId);
-                if (check.Issue != null) throw new LicenseRequestRejectedException(check.Issue);
+                if (check.Issue != null) throw new LicenseRequestRejectedException(actor.IsPartnerUser ? check.Issue : CustomerRenewalIssue);
                 if (!RequestedChange.Consistent(subscription, input.TargetOfferId, input.TargetSkuId, input.TermDuration, input.BillingPlan))
-                    throw new LicenseRequestRejectedException("The subscription changed. Refresh the list and check the offer and SKU.");
+                    throw new LicenseRequestRejectedException("The offer or SKU changed. Remove the draft and add the subscription again.");
                 if (input.ActionType == "change_quantity") renewalOffer = RenewalOffer.From(subscription);
                 confirmCancellation = input.ActionType == "cancel" && subscription.AutoRenewEnabled == false;
                 renewal = RenewalSnapshot.Read(subscription, input.ActionType == "cancel");

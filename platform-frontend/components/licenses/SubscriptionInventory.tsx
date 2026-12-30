@@ -1,4 +1,4 @@
-import { cacheTime, currentSeats, endOfTermLabel, pauseUntil, subscribePause, type SeatReport } from "@/lib/reducible-seats"
+import { currentSeats, endOfTermLabel, laterReading, pauseUntil, seatExpiry, subscribePause, type SeatReport } from "@/lib/reducible-seats"
 import { readSeats, useReducibleSeats } from "./useReducibleSeats"
 import type { useSubscriptionPages } from "./useSubscriptionPages"
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
@@ -25,6 +25,7 @@ const statuses = { all: "All", active: "Active", suspended: "Suspended", deleted
 type Props = {
   staff: boolean
   seatBase: string | null
+  cartReading: ReturnType<typeof useReducibleSeats>
   previewSeats?: (item: Item) => SeatReport
   pages?: ReturnType<typeof useSubscriptionPages>
   userId: string
@@ -52,11 +53,11 @@ function TermDetails({ item, base, preview }: { item: Item; base: string | null;
 function TermResult({ report: source, details, preview }: { report?: SeatReport | null; details?: boolean; preview: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (preview || !source?.readAt) return
-    const expires = Date.parse(source.readAt) + cacheTime
+    if (preview || !source) return
+    const expires = seatExpiry(source)
     if (!Number.isFinite(expires) || expires <= now) return
     const next = source.windows.reduce((at, window) => {
-      const until = Date.parse(window.until)
+      const until = Date.parse(window.until) + (source.clockOffset ?? 0)
       return until > now ? Math.min(at, until) : at
     }, expires)
     const timer = setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
@@ -85,7 +86,8 @@ function CheckAgain({ retry }: { retry: () => void }) {
   </>
 }
 
-function PlannerTerm({ reader, item, preview, details }: {
+function PlannerTerm({ reader, item, preview, details, cart }: {
+  cart?: SeatReport | null
   reader: RenewalReader | null; item: Item; preview?: Props["previewSeats"]; details?: boolean
 }) {
   const cell = useRef<HTMLSpanElement>(null)
@@ -112,20 +114,20 @@ function PlannerTerm({ reader, item, preview, details }: {
       stop?.()
     }
   }, [reader, key, item.id, details])
-  const result = <TermResult preview={!reader} details={details} report={reader ? report : preview?.(item) ?? null} />
+  const result = <TermResult preview={!reader} details={details} report={reader ? laterReading(report, cart) : preview?.(item) ?? null} />
   return details ? result : <span ref={cell}>{result}</span>
 }
 
 const plannerLayout = { keys: ["name", "renewal", "endOfTerm", "quantity", "previous", "open"], widths: {}, height: 64 }
 
-export function SubscriptionInventory({ staff, seatBase, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
+export function SubscriptionInventory({ staff, seatBase, cartReading, previewSeats, pages, userId, matching, rows, status, renewal, now, search, onSearch, canRequest, empty, action, requestLabel, orders, onPlan }: Props) {
   const planner = isPlanner(staff, renewal)
   const [attempt, setAttempt] = useState(0)
   const sync = rows[0]?.renewalPlan?.syncedAt ?? rows[0]?.lastSeenAt
   const scope = JSON.stringify([seatBase, status, renewal, search, pages?.order.sort, sync, attempt])
   const view = useMemo(() => ({ scope, reader: planner && seatBase ? new RenewalReader((id, signal) =>
     readSeats(`${seatBase}/${encodeURIComponent(id)}/reducible-seats`, id, signal)) : null }), [planner, seatBase, scope])
-  const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} preview={previewSeats} details={details} />
+  const term = (item: Item, details = false) => <PlannerTerm key={view.scope + item.id + item.lastSeenAt} reader={view.reader} item={item} cart={cartReading(item)} preview={previewSeats} details={details} />
   const previous = (item: Item) => item.renewalPlan?.seatsLastMonth?.toLocaleString("de-AT") ?? "Not recorded"
   function planAction(item: Item, close?: () => void) {
     const request = item.renewalPlan?.openRequestId

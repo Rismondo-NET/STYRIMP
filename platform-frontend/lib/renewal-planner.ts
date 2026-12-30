@@ -1,4 +1,4 @@
-import { cacheTime, currentSeats, holdSeats, notChecked, seatPause, type SeatAnswer, type SeatReport } from "./reducible-seats.ts"
+import { cacheTime, currentSeats, holdSeats, notChecked, receivedSeats, seatExpiry, seatPause, type SeatAnswer, type SeatReport } from "./reducible-seats.ts"
 import { viennaDayNumber } from "./datetime.ts"
 import type { LicenseSubscriptionSummaryItem as Item } from "../types/customers"
 
@@ -25,11 +25,13 @@ export function planningIssue(item: Item, canRequest: boolean, now: number) {
 }
 
 type Listener = (report: SeatReport | null) => void
+type WatchedRow = { id: string; listeners: Set<Listener> }
 type Load = (id: string, signal: AbortSignal) => Promise<SeatAnswer>
 
 /** One run per filtered view, shared by visible cells and the drawer. No automatic retries. */
 export class RenewalReader {
-  private waiting = new Map<string, { id: string; listeners: Set<Listener> }>()
+  private watched = new Map<string, WatchedRow>()
+  private waiting = new Map<string, WatchedRow>()
   private answers = new Map<string, { report: SeatReport | null; expires: number }>()
   private attempts = 0
   private running = new Map<string, AbortController>()
@@ -45,19 +47,23 @@ export class RenewalReader {
   }
 
   watch(key: string, id: string, listener: Listener) {
+    // Keep subscribers after delivery. Opening the drawer after expiry must
+    // update the still-visible row as well as the new subscriber.
+    const row = this.watched.get(key) ?? { id, listeners: new Set<Listener>() }
+    this.watched.set(key, row)
+    row.listeners.add(listener)
     const cached = this.answers.get(key)
     const now = Date.now()
     if (cached && cached.expires > now) {
       listener(cached.report && currentSeats(cached.report, now))
-      return () => {}
+    } else {
+      this.waiting.set(key, row)
+      this.advance()
     }
-    const row = this.waiting.get(key) ?? { id, listeners: new Set<Listener>() }
-    this.waiting.set(key, row)
-    row.listeners.add(listener)
-    this.advance()
     return () => {
       row.listeners.delete(listener)
-      if (!row.listeners.size && this.waiting.get(key) === row) {
+      if (!row.listeners.size && this.watched.get(key) === row) {
+        this.watched.delete(key)
         this.waiting.delete(key)
         this.running.get(key)?.abort()
       }
@@ -93,11 +99,11 @@ export class RenewalReader {
         // for their own attempt, even if the old transport ignored cancellation.
         if (!controller.signal.aborted) {
           const now = Date.now()
-          const readAt = Date.parse(answer.report?.readAt ?? "")
-          const expires = (Number.isFinite(readAt) ? readAt : now) + cacheTime
-          const report = answer.throttled || expires <= now ? notChecked :
-            answer.report && (Number.isFinite(readAt) || answer.report.renewalInProgress) ? currentSeats(answer.report, now) : null
-          if (!report?.notChecked) this.answers.set(key, { report, expires })
+          const reading = answer.report && receivedSeats(answer.report, answer.serverDate, now)
+          const expires = reading ? seatExpiry(reading) : NaN
+          const report = answer.throttled ? notChecked :
+            reading && Number.isFinite(expires) ? currentSeats(reading, now) : null
+          if (!report?.notChecked) this.answers.set(key, { report, expires: report ? expires : now + cacheTime })
           this.waiting.delete(key)
           listeners.forEach(listener => listener(report))
         }

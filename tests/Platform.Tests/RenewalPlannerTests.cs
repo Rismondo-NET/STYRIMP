@@ -56,6 +56,22 @@ public sealed class RenewalPlannerTests(DatabaseFactory host) : IClassFixture<Da
         });
         var page = await admin.GetFromJsonAsync<JsonElement>(Page(id) + "?renewal=30", Token);
         Assert.Equal(4, page.GetProperty("total").GetInt32());
+        const string customerMessage = "Ask your partner to check this subscription.";
+        var customerPath = $"/api/v1/customers/{id}/licenses/subscriptions";
+        foreach (var suffix in new[] { "", "/lookup?id=" + ids[0], "/page?renewal=30" })
+        {
+            var result = await customer.Client.GetFromJsonAsync<JsonElement>(customerPath + suffix, Token);
+            var rows = suffix.StartsWith("/page", StringComparison.Ordinal) ? result.GetProperty("items") : result;
+            Assert.NotEmpty(rows.EnumerateArray());
+            Assert.All(rows.EnumerateArray(), row => Assert.Equal(customerMessage,
+                row.GetProperty("renewalRequest").GetProperty("reason").GetString()));
+        }
+        var rejected = await customer.Client.PostAsJsonAsync($"/api/v1/customers/{id}/licenses/actions", new
+        {
+            actionType = "cancel", partnerCenterSubscriptionId = ids[0], atRenewal = true, renewalDate = end.AddDays(1)
+        }, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(customerMessage, (await rejected.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("message").GetString());
         foreach (var row in page.GetProperty("items").EnumerateArray())
         {
             var plan = row.GetProperty("renewalPlan");

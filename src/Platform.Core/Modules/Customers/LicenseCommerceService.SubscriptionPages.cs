@@ -18,9 +18,9 @@ public sealed partial class LicenseCommerceService
         LicenseRequestPolicy.VisibleSubscriptions(dbContext.LicenseSubscriptions.AsNoTracking(), azure)
             .Where(s => s.CustomerId == customerId);
 
-    public async Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, CancellationToken token) =>
+    public async Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, bool staff, CancellationToken token) =>
         await SubscriptionSummariesAsync(customerId, await Subscriptions(customerId, azure)
-            .Where(s => ids.Contains(s.PartnerCenterSubscriptionId)).ToArrayAsync(token), token);
+            .Where(s => ids.Contains(s.PartnerCenterSubscriptionId)).ToArrayAsync(token), token, staff);
 
     public async Task<SubscriptionOwnership> SubscriptionOwnershipAsync(Guid customerId, bool azure, CancellationToken token)
     {
@@ -118,7 +118,7 @@ public sealed partial class LicenseCommerceService
         var pageIds = keys.Take(PageSize).Select(k => k.Id).ToArray();
         var rows = await visible.Where(s => pageIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, token);
         var items = await SubscriptionSummariesAsync(filter.CustomerId, pageIds.Select(id => rows[id]), token,
-            planner: filter.Admin && filter.Partner && filter.Renewal is "30" or "60" or "90");
+            staff: filter.Admin && filter.Partner, planner: filter.Renewal is "30" or "60" or "90");
         await tx.CommitAsync(token);
         var last = keys.Count > PageSize ? keys[PageSize - 1] : null;
         return new(items, counts, current,

@@ -3,6 +3,9 @@ import { formatDate } from "./datetime.ts"
 export type SeatReport = {
   endOfTerm?: { state: string; quantity?: number | null }
   readAt?: string
+  // Local time minus the server clock. Read times and deadlines stay in their original UTC form.
+  clockOffset?: number
+  receivedAt?: number
   renewalInProgress?: boolean
   notChecked?: boolean
   reported: boolean
@@ -23,7 +26,7 @@ export function endOfTermLabel(term?: SeatReport["endOfTerm"]) {
 }
 
 type SeatRead = { pending: boolean; failures: number; nextAt: number; controller: AbortController }
-export type SeatAnswer = { report: SeatReport | null; throttled?: boolean; retryAfter?: string | null }
+export type SeatAnswer = { report: SeatReport | null; serverDate?: string | null; throttled?: boolean; retryAfter?: string | null }
 
 export const cacheTime = 120_000
 const retryDelay = 15_000, automaticRetries = 3, longestTimer = 2 ** 31 - 1
@@ -37,10 +40,28 @@ export function retryAfterMs(value: string | null | undefined, now: number) {
 
 export const notChecked: SeatReport = { reported: false, total: null, windows: [], notChecked: true }
 
+export function receivedSeats(report: SeatReport, serverDate: string | null | undefined, now: number): SeatReport {
+  if (report.renewalInProgress) return { ...report, receivedAt: now }
+  const server = Date.parse(serverDate ?? "")
+  if (!Number.isFinite(server)) return report
+  // HTTP dates have second precision. The response cannot predate its reading.
+  return { ...report, clockOffset: now - Math.max(server, Date.parse(report.readAt ?? "") || 0) }
+}
+
+export function seatExpiry(report: SeatReport) {
+  return (report.receivedAt ?? (Date.parse(report.readAt ?? "") + (report.clockOffset ?? 0))) + cacheTime
+}
+
+export function laterReading(report: SeatReport | null | undefined, other?: SeatReport | null) {
+  if (report?.readAt && other?.readAt) return Date.parse(other.readAt) > Date.parse(report.readAt) ? other : report
+  if (!other || !Number.isFinite(seatExpiry(other))) return report
+  return !report || !Number.isFinite(seatExpiry(report)) || seatExpiry(other) > seatExpiry(report) ? other : report
+}
+
 // Reusing a cached response never extends its lifetime or a return deadline.
 export function currentSeats(report: SeatReport, now: number): SeatReport {
-  if (report.readAt && Date.parse(report.readAt) + cacheTime <= now) return notChecked
-  const windows = report.windows.filter(w => Date.parse(w.until) > now)
+  if (seatExpiry(report) <= now) return notChecked
+  const windows = report.windows.filter(w => Date.parse(w.until) + (report.clockOffset ?? 0) > now)
   return windows.length === report.windows.length ? report :
     { ...report, windows, total: windows.reduce((sum, window) => sum + window.quantity, 0) }
 }
@@ -76,11 +97,13 @@ const heldEndpoints = new Map<string, number>()
  * One lookup per key at a time. A key is the endpoint, "#" and the time of the last sync.
  * The server keeps an answer for two minutes, so it is reused that long.
  * A failed lookup is repeated three times while it is wanted, never before the server's Retry-After.
- * After that only a later change to the cart starts another one.
+ * After that only user activity starts another one.
  */
 export class SeatReader {
   private reads = new Map<string, SeatRead>()
   private wanted = new Map<string, string>()
+  private visible = true
+  private refresh = new Set<string>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private load: (id: string, signal: AbortSignal) => Promise<SeatAnswer>
   private store: (key: string, report: SeatReport | null) => void
@@ -96,6 +119,18 @@ export class SeatReader {
 
   want(items: [id: string, key: string][]) {
     this.wanted = new Map(items.map(([id, key]) => [key, id]))
+    this.resume()
+  }
+
+  setVisible(visible: boolean) {
+    this.visible = visible
+    if (visible) this.resume()
+  }
+
+  // Each edit, focus or return to the tab allows one automatic refresh.
+  // An unattended cart then expires without polling indefinitely.
+  private resume() {
+    this.refresh = new Set(this.wanted.keys())
     for (const key of this.wanted.keys()) this.read(key)
   }
 
@@ -109,7 +144,12 @@ export class SeatReader {
 
   private read(key: string) {
     const id = this.wanted.get(key), previous = this.reads.get(key), endpoint = key.split("#")[0]
-    if (id === undefined || previous?.pending) return
+    if (!this.visible || id === undefined || previous?.pending) return
+    if (previous?.failures === 0) {
+      if (previous.nextAt > Date.now()) return
+      // Focus can arrive before a background tab's delayed expiry timer fires.
+      if (this.timers.has(key)) this.store(key, notChecked)
+    }
     const readyAt = Math.max(this.pause.until, previous?.nextAt ?? 0, this.held.get(endpoint) ?? 0)
     if (Date.now() < readyAt) {
       if (!previous) this.store(key, this.pause.until > Date.now() ? notChecked : null)
@@ -121,19 +161,31 @@ export class SeatReader {
     this.held.delete(endpoint)
     const read: SeatRead = { pending: true, failures: previous?.failures ?? 0, nextAt: 0, controller: new AbortController() }
     this.reads.set(key, read)
-    void this.load(id, read.controller.signal).catch((): SeatAnswer => ({ report: null })).then(({ report, retryAfter, throttled }) => {
+    void this.load(id, read.controller.signal).catch((): SeatAnswer => ({ report: null })).then(({ report: raw, serverDate, retryAfter, throttled }) => {
       if (throttled) holdSeats(retryAfter, this.pause)
-      const now = Date.now(), wait = report ? 0 : retryAfterMs(retryAfter, now)
+      const now = Date.now(), wait = raw ? 0 : retryAfterMs(retryAfter, now)
+      const report = raw && receivedSeats(raw, serverDate, now)
       if (wait) this.held.set(endpoint, Math.max(this.held.get(endpoint) ?? 0, now + wait))
       if (read.controller.signal.aborted) return
       read.pending = false
       read.failures = report ? 0 : read.failures + 1
       const automatic = !report && read.failures <= automaticRetries
-      const readAt = Date.parse(report?.readAt ?? "")
-      read.nextAt = report && Number.isFinite(readAt) ? readAt + cacheTime : now + (automatic ? retryDelay : cacheTime)
+      const expiry = report ? seatExpiry(report) : NaN
+      read.nextAt = Number.isFinite(expiry) ? expiry : now + (automatic ? retryDelay : cacheTime)
       this.store(key, throttled ? notChecked : report && currentSeats(report, now))
       if (automatic) this.read(key)
+      else if (expiry > now) this.expire(key, read)
     })
+  }
+
+  private expire(key: string, read: SeatRead) {
+    this.timers.set(key, setTimeout(() => {
+      if (this.reads.get(key) !== read) return
+      if (Date.now() < read.nextAt) return this.expire(key, read)
+      this.timers.delete(key)
+      this.store(key, notChecked)
+      if (this.refresh.delete(key)) this.read(key)
+    }, Math.min(read.nextAt - Date.now(), longestTimer)))
   }
 
   // A timer may fire a moment early and cannot span more than 24 days. read() then sets the next one.
@@ -154,15 +206,16 @@ export function reductionSize(action: string, quantity: string, current?: number
 
 export function seatNotice(report: SeatReport | null | undefined, requested: number, termEnd: string | null, now: number, renews: boolean | null = true) {
   if (report === undefined) return "Checking how many seats can be returned…"
-  if (!report || report.notChecked || (report.readAt && Date.parse(report.readAt) + cacheTime <= now)) return "Seat availability is temporarily unavailable."
+  if (!report) return "Seat availability is temporarily unavailable."
+  if (report.notChecked || seatExpiry(report) <= now) return "Returnable seats · Not checked"
   if (report.renewalInProgress) return "Renewal is in progress. Check again tomorrow."
   if (!report.reported || report.total == null) return "Microsoft does not report how many seats can be returned."
 
-  const windows = report.windows.filter(w => Date.parse(w.until) > now)
+  const windows = report.windows.filter(w => Date.parse(w.until) + (report.clockOffset ?? 0) > now)
   const total = report.windows.length ? windows.reduce((sum, w) => sum + w.quantity, 0) : report.total
   const deadlines = windows.map(w => `${w.quantity} until ${formatDate(w.until)}`).join(", ")
   if (total < requested) {
-    const when = termEnd && Date.parse(termEnd) > now ? ` on ${formatDate(termEnd)}` : ""
+    const when = termEnd && Date.parse(termEnd) + (report.clockOffset ?? 0) > now ? ` on ${formatDate(termEnd)}` : ""
     if (!renews) return `${total ? `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}.` : "No seats can be returned now."}${renews === null ? when && ` The current term ends${when}.` : " Auto-renew is off. Check what happens at term end."}`
     if (!total) return `No seats can be returned now. Try again at renewal${when}.`
     return `Only ${total} of these ${requested} seats can be returned now${deadlines ? ` (${deadlines})` : ""}. The rest is possible at renewal${when}.`

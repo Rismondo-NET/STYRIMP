@@ -314,8 +314,8 @@ For cancellation at renewal, set the end of term to **Cancel** in Partner Center
 Switching off auto-renew alone can move an eligible subscription to a paid
 [extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
 Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
-there is no monthly plan. The drawer may show **Cancels at term end** for up to
-24 hours before Microsoft switches to the paid term.
+there is no monthly plan. The drawer shows **Cancels at term end** only when
+Microsoft reports an explicit cancellation.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
