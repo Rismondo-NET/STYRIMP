@@ -954,6 +954,7 @@ app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, m
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapEndServiceRoutes(JsonMessage);
 app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();

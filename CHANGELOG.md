@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.21 · unreleased
 
+### New
+
+- **End service.** Partner administrators can [review open work and access](docs/GETTING-STARTED.md#end-service-for-a-customer), export requests and licenses, and record or undo manual Microsoft checks before suspending a customer. Suspension keeps records and leaves subscriptions and consent unchanged.
+
 ### Changed
 
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.

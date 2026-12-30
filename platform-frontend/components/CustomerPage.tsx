@@ -1,5 +1,6 @@
 "use client"
 
+import EndService, { SuspensionEffects } from "./EndService"
 import { CustomerAccess } from "./access/CustomerAccess"
 import { FlytimpStatus } from "./FlytimpStatus"
 import { SoftwareSummary, useSoftware } from "@/components/Software"
@@ -92,6 +93,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   const [notice, setNotice] = useState<Notice | null>(null)
   // Why saving the prices failed. It is shown at the prices form, not in the notice for the page.
   const [priceError, setPriceError] = useState("")
+  const [ending, setEnding] = useState(false)
   const [confirming, setConfirming] = useState(false)
   // Partner Center asked to wait: a sync is pointless before that time.
   const wait = useRetryWait()
@@ -203,7 +205,10 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
           <div className="customers-detail-heading"><h1 className="page-heading">{customer.name}</h1><Badge variant={customerCondition(customer.status)}>{customer.status.charAt(0).toUpperCase() + customer.status.slice(1)}</Badge></div>
           <p className="autopilot-stats"><span>Tenant <span className="detail-mono">{customer.tenantId}</span></span></p>
         </div>
-        {customer.status === "active" || suspended ? <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button> : null}
+        {customer.status === "active" || suspended ? <div className="autopilot-page-actions">
+          <Button type="button" variant="outline" aria-haspopup="dialog" disabled={busy} onClick={() => setEnding(true)}>End service</Button>
+          <Button type="button" variant="outline" className={suspended ? undefined : "customers-danger-action"} disabled={busy} onClick={() => setConfirming(true)}>{accessLabel}</Button>
+        </div> : null}
       </header>
     </div>
     {added && <p className="notice-banner notice-banner-info">Adding a customer gives nobody portal access. Review permissions, then <a className="summary-link" href="#sync">sync permitted services</a>.</p>}
@@ -216,7 +221,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
 
     <div className="customer-grid">
       <div className="customer-column">
-        <Panel title="Customer sign-in">
+        <Panel id="sign-in" title="Customer sign-in">
           <CustomerAccess id={customer.id} tenant={customer.tenantId} request={request} preview={preview} />
         </Panel>
         <Panel id="portal-access" title="Portal permissions">
@@ -313,12 +318,15 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       </Panel>
     </div>
 
+    {ending && <EndService customer={customer} links={links} request={request} jobsEnabled={schedule?.jobsEnabled}
+      close={() => setEnding(false)} changeStatus={() => { setEnding(false); setConfirming(true) }} />}
+
     {confirming ? <Modal title={accessLabel} description={customer.name} isBusy={busy} onClose={() => setConfirming(false)}
       footer={<><Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
         <Button variant={suspended ? "default" : "destructive"} disabled={busy} onClick={() => void change(suspended ? `/api/v1/admin/customers/${id}/reactivate` : `${base}/suspend`, "POST", undefined,
           suspended ? "Customer reactivated." : "Customer suspended.").then(() => setConfirming(false))}>{accessLabel}</Button></>}>
-      <p>{suspended ? "Access depends on enabled modules and the role approved in STYRIMP. Suspended users stay blocked."
-        : "Users lose portal access immediately, including anyone already signed in. You can reactivate this customer here."}</p>
+      {suspended ? <p>Approved people can regain access with their saved roles and enabled modules. Suspended and revoked users stay blocked. Saved sync and webhook settings apply again.</p>
+        : <SuspensionEffects />}
     </Modal> : null}
   </div>
 }

@@ -5,13 +5,14 @@ import AdminCustomersPage from "@/components/AdminCustomersPage"
 import PartnerCenterCustomers from "@/components/PartnerCenterCustomers"
 import CustomerPage from "@/components/CustomerPage"
 import PortalShell from "@/components/PortalShell"
+import type { EndServiceReport } from "@/lib/end-service"
 import type { CustomerListItem } from "@/types/customers"
 import { buildLinks } from "@/lib/navigation"
 import type { Customer, Settings } from "@/lib/billing"
 import { buildPreviewMe } from "@/components/licenses/preview-fixtures"
 import { accessFixture } from "./AccessPreview"
 import { buildClientSecretsFixture } from "./client-secrets-request"
-import { signInPath } from "@/lib/access-requests"
+import { signInPath, type SignInSettings } from "@/lib/access-requests"
 import { discoveryPage } from "./discovery-page"
 import { createCustomerFixtureRequest } from "./customer-request"
 import { autopilotCustomers, customerUsers, previewScope, softwareCustomers } from "./fixtures"
@@ -40,6 +41,21 @@ export default function CustomersPreview({ customerId, state, single, discovery 
   const failed = useRef(false)
   const send: typeof fetch = async (input, init) => {
     if (String(input).startsWith(signInPath)) return access(input, init)
+    if (String(input).endsWith("/end-service")) {
+      if (state === "error") return new Response(null, { status: 503 })
+      const response = await request(input, init)
+      if (!response.ok) return response
+      const report: EndServiceReport = await response.json()
+      const settings = await access(signInPath)
+      const row = settings.ok && ((await settings.json()) as SignInSettings).customers.find(c => c.id === report.customer.id)
+      if (row) {
+        report.customer.portalSignInEnabled = row.enabled
+        report.customer.accessHold = row.paused
+        report.people = { approved: row.approved, pending: row.pending }
+      } else report.people = null
+      if (state === "partial") report.credentials = report.requests = report.confirmations = null
+      return Response.json(report)
+    }
     if (state === "error" && String(input).startsWith("/api/v1/admin/customers/page?")) return Response.json({}, { status: 503 })
     if (init?.method === "PUT" && state === "stale" && String(input).endsWith("/tags"))
       return Response.json({ message: "The tags changed in the meantime. Check them and save again.", tags: ["Gold", "Someone else"] }, { status: 409 })

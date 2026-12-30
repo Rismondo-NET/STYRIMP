@@ -19,6 +19,8 @@ public static class ActivityActions
         ["flytimp.unlinked"] = new("customers", ActivityAudience.Partner, "Unlinked FLYTIMP."),
         ["customer.created"] = new("customers", ActivityAudience.Partner, "Added the customer account.", "overview"),
         ["customer.verified"] = new("customers", ActivityAudience.Partner, "Verified the customer relationship.", "overview"),
+        ["customer.end_service.confirmed"] = new("customers", ActivityAudience.Administrator, "Confirmed an external step in End service."),
+        ["customer.end_service.undone"] = new("customers", ActivityAudience.Administrator, "Undid an external confirmation in End service."),
         ["customer.suspended"] = new("customers", ActivityAudience.Partner, "Suspended the customer account.", "overview"),
         ["customer.reactivated"] = new("customers", ActivityAudience.Partner, "Reactivated the customer account.", "overview"),
         ["customer.allowed_modules.updated"] = new("customers", ActivityAudience.Partner, "Changed access to services.", "overview"),
