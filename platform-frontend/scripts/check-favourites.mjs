@@ -137,15 +137,63 @@ export async function checkFavourites({ visit, resize, evaluate, wait, send, sch
     "Select the star next to a license to keep it here. Your favourites are saved for this customer and follow you to every device.")
   assert.equal(await evaluate('document.querySelector(".license-catalog-count button")?.innerText'), "Clear filters")
 
+  // Saved offers that left the price list are not stars, but they count toward the limit. They are listed apart and can be removed.
+  await open("customer", "favourites-unavailable")
+  await wait(star(E3))
+  await wait('document.querySelector(".license-favourite-unavailable")')
+  const gone = 'document.querySelector(".license-favourite-unavailable")'
+  assert.equal(await count(), "Favourites (2)", "offers that left the list are not counted as stars")
+  assert.equal(await evaluate(`${gone}.querySelector("summary").innerText`), "3 saved favourites are no longer in the price list")
+  assert.equal(await evaluate(`${gone}.open`), false, "closed until asked for")
+  await evaluate(`${gone}.querySelector("summary").focus()`)
+  await key("Enter", 13)
+  assert.equal(await evaluate(`${gone}.open`), true, "the keyboard opens it")
+  assert.ok(await evaluate(`${gone}.innerText.includes("toward the limit of 200 favourites")`))
+  assert.deepEqual(await evaluate(`[...${gone}.querySelectorAll("li button")].map(b => b.getAttribute("aria-label"))`), [
+    "Remove CFQ7TTC0RETIRED:0001 from favourites", "Remove CFQ7TTC0LEGACY:0002 from favourites", "Remove CFQ7TTC0OLDER:0003 from favourites"])
+  assert.equal(await evaluate(`${gone}.querySelector("ul").getAttribute("aria-label")`), "Favourites that are no longer in the price list")
+  await evaluate(`${gone}.querySelector("li button").focus()`)
+  await key("Enter", 13)
+  await wait(`${gone}.querySelectorAll("li").length === 2`)
+  assert.equal(await evaluate(`${gone}.querySelector("summary").innerText`), "2 saved favourites are no longer in the price list")
+  assert.ok(await evaluate(`${gone}.contains(document.activeElement) && document.activeElement.tagName === "BUTTON"`), "focus stays in the list")
+  assert.equal(await evaluate('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed from favourites.")'), true, "the removal is announced")
+  await evaluate('[...document.querySelectorAll(".license-favourite-unavailable button")].find(b => b.innerText.startsWith("Remove all")).click()')
+  await wait(`!${gone}`)
+  assert.equal(await evaluate('document.activeElement.type === "checkbox" && document.activeElement.closest("label")?.innerText.startsWith("Favourites")'), true, "focus goes to the Favourites switch")
+  assert.equal(await evaluate('[...document.querySelectorAll("[role=status]")].some(e => e.innerText === "Removed 2 favourites.")'), true)
+  assert.equal(await count(), "Favourites (2)")
+  await open("customer")
+  await wait(star(E3))
+  assert.equal(await evaluate(`${gone} === null`), true, "nothing is shown when no saved offer has left the list")
+
   // Layout and colour at phone, foldable and desktop widths.
-  for (const state of ["", "favourites-empty"]) {
+  for (const state of ["", "favourites-empty", "favourites-unavailable"]) {
     await open("customer", state)
     await wait(star(E3))
+    if (state === "favourites-unavailable") await evaluate(`${gone}.open = true`)
     for (const width of [390, 690, 1440]) {
       await resize(width)
       for (const theme of ["light", "dark"]) {
         await scheme(theme)
         await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+        if (state === "favourites-unavailable") {
+          const panel = await evaluate(`(() => {
+            const box = ${gone}.getBoundingClientRect()
+            const buttons = [...${gone}.querySelectorAll("button, summary")].map(b => b.getBoundingClientRect())
+            const ids = [...${gone}.querySelectorAll(".detail-mono")]
+            return { left: box.left, right: box.right, overflow: document.documentElement.scrollWidth - innerWidth,
+              small: buttons.filter(r => r.height < (innerWidth <= 700 ? 44 : 24) || r.width < (innerWidth <= 700 ? 44 : 24)).length,
+              cut: ids.filter(e => e.scrollWidth > e.clientWidth).length, ink: getComputedStyle(${gone}.querySelector("p")).color, paper: getComputedStyle(${gone}).backgroundColor }
+          })()`)
+          const label = `unavailable ${width}px ${theme}`
+          assert.equal(panel.overflow, 0, label + " overflow")
+          assert.ok(panel.left >= 0 && panel.right <= width, label + " panel inside the screen")
+          assert.equal(panel.small, 0, label + " targets")
+          assert.equal(panel.cut, 0, label + " identifiers cut off")
+          assert.notEqual(panel.ink, panel.paper, label + " text is visible")
+          continue
+        }
         const layout = await evaluate(`(() => {
           const rect = ${star(E3)}.getBoundingClientRect()
           const filters = document.querySelector(".license-catalog-filters").getBoundingClientRect()

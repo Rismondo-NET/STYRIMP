@@ -6,8 +6,12 @@ export type SaveResult = { ok: true } | { ok: false; message?: string }
 export type FavouriteTransport = {
   /** `null` when the list could not be read. */
   load(signal: AbortSignal): Promise<FavouriteRef[] | null>
+  /** Saved offers that have left the price list. They still count toward the limit. `null` when they could not be read. */
+  loadUnavailable?(signal: AbortSignal): Promise<FavouriteRef[] | null>
   save(ref: FavouriteRef, favourite: boolean): Promise<SaveResult>
 }
+/** The most offers one person can keep for one customer. The server enforces it. */
+export const favouriteLimit = 200
 export type FavouriteChange = { favourites: ReadonlySet<string>; failure?: { ref: FavouriteRef; favourite: boolean; message?: string } }
 
 export const favouriteKey = (ref: FavouriteRef) => `${ref.productId}:${ref.skuId}`
@@ -20,19 +24,21 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" 
 
 /** The real transport. A 400 or 409 carries a plain message from the server that is safe to show. */
 export function liveFavourites(path: string, request: Fetch = (input, init) => fetch(input, init)): FavouriteTransport {
+  async function read(address: string, signal: AbortSignal) {
+    try {
+      const response = await request(address, { cache: "no-store", signal })
+      if (!response.ok) return null
+      const data = await response.json() as { items?: unknown }
+      if (!Array.isArray(data?.items)) return null
+      const refs = data.items.filter((item): item is FavouriteRef => typeof item?.productId === "string" && typeof item?.skuId === "string")
+      return refs.length === data.items.length ? refs : null
+    } catch {
+      return null
+    }
+  }
   return {
-    async load(signal) {
-      try {
-        const response = await request(path, { cache: "no-store", signal })
-        if (!response.ok) return null
-        const data = await response.json() as { items?: unknown }
-        if (!Array.isArray(data?.items)) return null
-        const refs = data.items.filter((item): item is FavouriteRef => typeof item?.productId === "string" && typeof item?.skuId === "string")
-        return refs.length === data.items.length ? refs : null
-      } catch {
-        return null
-      }
-    },
+    load: signal => read(path, signal),
+    loadUnavailable: signal => read(path + "?view=unavailable", signal),
     async save(ref, favourite) {
       try {
         const response = await request(path, {

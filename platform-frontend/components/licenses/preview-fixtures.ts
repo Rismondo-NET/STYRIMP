@@ -481,15 +481,23 @@ function createPreviewFavourites(scope: string, state: string | null): Favourite
   const list = () => {
     let saved = previewFavouriteLists.get(scope)
     if (!saved) {
-      const starter = state === "favourites-empty" ? [] : previewCatalog.items.filter(offer => ["Microsoft 365 E3", "Microsoft 365 Business Premium"].includes(offer.title))
-      previewFavouriteLists.set(scope, saved = new Map(starter.map(offer => [favouriteKey(offer), { productId: offer.productId, skuId: offer.skuId }])))
+      const starter: FavouriteRef[] = (state === "favourites-empty" ? [] : previewCatalog.items.filter(offer => ["Microsoft 365 E3", "Microsoft 365 Business Premium"].includes(offer.title)))
+        .map(offer => ({ productId: offer.productId, skuId: offer.skuId }))
+      // Saved long ago, since gone from the price list.
+      if (state === "favourites-unavailable") starter.push({ productId: "CFQ7TTC0RETIRED", skuId: "0001" }, { productId: "CFQ7TTC0LEGACY", skuId: "0002" }, { productId: "CFQ7TTC0OLDER", skuId: "0003" })
+      previewFavouriteLists.set(scope, saved = new Map(starter.map(ref => [favouriteKey(ref), ref])))
     }
     return saved
   }
+  const current = new Set(previewCatalog.items.map(favouriteKey))
   return {
     async load(signal) {
       await wait(150)
-      return signal.aborted || state === "favourites-error" ? null : [...list().values()]
+      return signal.aborted || state === "favourites-error" ? null : [...list().values()].filter(ref => current.has(favouriteKey(ref)))
+    },
+    async loadUnavailable(signal) {
+      await wait(150)
+      return signal.aborted || state === "favourites-error" ? null : [...list().values()].filter(ref => !current.has(favouriteKey(ref)))
     },
     async save(ref, favourite) {
       await wait(state === "favourites-slow" ? 700 : 120)

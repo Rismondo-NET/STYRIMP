@@ -19,6 +19,16 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 - **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
 
+### Fixed
+
+- **Column headers stay whole.** A header such as Devices no longer breaks inside the word on a narrow screen or with a wide font. Each column is at least as wide as its longest header word, and the resize handle is easier to grab.
+- **Change requests after a refused action.** When a change is refused, for example because the customer was suspended in the meantime, the page stays and shows the reason above the list. The page is replaced only when the list itself cannot be read.
+- **Old favourites can be removed.** Favourite licenses that had left the price list still counted toward the limit of 200 but were hidden. They are now listed under the filters, and each one can be removed, or all at once.
+- **Clearer device import errors.** When a CSV file has a column that is not supported or appears twice, the message names the column.
+- **Better names for assistive technology.** The account menu is announced as a group called Account, and the Azure cost tables are named by what they list instead of by a single word such as Date.
+- **Links are easier to hit.** Text links in lists and activity are at least 24 pixels tall to point at.
+- **The request list keeps its place after you approve.** On a slow computer the list could jump to the top and the focus could land on another row. Scroll position and focus now return once the refreshed rows are shown.
+
 ### Prepare for the next update
 
 - **Staff check.** In Entra ID > App registrations > STYRIMP - MSP > Token configuration, add the optional claim `acct` to the access token. No new permission is needed. Sign out and sign in again as a partner administrator who is a member of the partner directory. Check the confirmation date in **Settings > App registrations**. The next update will require confirmation within the last seven days and will refuse guest staff accounts. This version leaves access unchanged.

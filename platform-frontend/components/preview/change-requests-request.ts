@@ -96,6 +96,8 @@ export function changeRequestsPreview(state: string | null, audience: "admin" | 
       if (lost) { lost = false; return reply(503) }
       return Response.json({ id: row.id, status: row.status })
     }
+    // The customer was suspended after the list was read: reading still works, every change is refused with the server's reason.
+    if (state === "action-denied" && method !== "GET") return reply(403, "This customer is suspended. Ask your partner administrator to reactivate it before changing requests.")
     const id = parts.at(-1) === "withdraw" || parts.at(-1) === "decision" || parts.at(-1) === "complete" ? parts.at(-2) : parts.at(-1)
     const row = rows.find(item => item.id === id)
     if (!row) return reply(404, "Request not found. Refresh the list.")

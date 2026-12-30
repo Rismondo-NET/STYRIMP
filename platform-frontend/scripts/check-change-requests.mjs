@@ -47,6 +47,23 @@ export async function checkChangeRequests({ visit, resize, evaluate, wait, send 
   await wait('document.body.innerText.includes("Access to change requests was refused")')
   assert.equal(await evaluate('document.querySelectorAll("dialog[open], tbody tr, .autopilot-stats").length'), 0)
 
+  // A refused action keeps the page. The reason from the server shows where the person acted and the list stays.
+  for (const [page, verb] of [["admin-change-requests?state=action-denied&status=pending", "Approve"], ["customer-change-requests?state=action-denied&status=pending", "Withdraw..."]]) {
+    await visit(page)
+    await wait(first)
+    const rows = await evaluate('document.querySelectorAll("tbody tr").length')
+    await evaluate(press("tbody button", verb))
+    if (verb === "Withdraw...") {
+      await wait('document.querySelector("dialog[open]")')
+      await evaluate('document.querySelector("dialog[open] button[type=submit]").click()')
+    }
+    await wait('document.querySelector(".notice-banner-error")?.innerText.includes("This customer is suspended")')
+    assert.equal(await evaluate('document.querySelector(".notice-banner-error").getAttribute("role")'), "alert")
+    assert.equal(await evaluate('document.body.innerText.includes("Access to change requests was refused")'), false, page + " keeps the page")
+    assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'), rows, page + " keeps the list")
+    assert.equal(await evaluate('document.querySelectorAll("dialog[open]").length'), 0)
+  }
+
   // The counted tabs come from the server, and the menu and search know the page.
   await visit("customer-change-requests")
   await wait('document.querySelectorAll("tbody tr").length > 5')

@@ -10,6 +10,7 @@ import type { OwnershipItem } from "./catalog"
 import type { LicenseBasketDraft } from "./LicenseWorkbench"
 import { ProductMark } from "./ProductMark"
 import { failureMessage, favouriteKey } from "./favourites"
+import { UnavailableFavourites } from "./UnavailableFavourites"
 import type { Favourites } from "./useFavourites"
 import { useOfferPrices, type PreviewPrices } from "./useOfferPrices"
 
@@ -66,6 +67,8 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
   const end = useRef<HTMLDivElement>(null)
   const [filters, setFilters] = useState(defaultFilters)
   const [batches, setBatches] = useState(1)
+  const favouriteSwitch = useRef<HTMLInputElement>(null)
+  const [announcement, setAnnouncement] = useState("")
   const [terms, setTerms] = useState<Record<string, string>>({})
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const categories = useMemo(() => [...new Set(catalog.items.map(item => item.category))].sort(), [catalog])
@@ -119,7 +122,7 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
       <div className="license-catalog-switches">
         <label><input className="customers-switch" type="checkbox" role="switch" checked={filters.trials}
           onChange={event => update({ trials: event.target.checked })} />Show trials</label>
-        {ready && <label><input className="customers-switch" type="checkbox" role="switch" checked={filters.favourites}
+        {ready && <label><input ref={favouriteSwitch} className="customers-switch" type="checkbox" role="switch" checked={filters.favourites}
           onChange={event => update({ favourites: event.target.checked })} />Favourites ({favouriteCount})</label>}
       </div>
     </div>
@@ -131,6 +134,9 @@ export function LicenseShop({ canRequest, catalog, subscriptions, priceCustomerI
       {failureMessage(failedTitle, failed.favourite, failed.message)}{" "}
       <Button variant="ghost" size="sm" onClick={favourites?.dismissFailure}>Dismiss</Button>
     </p>}
+    {ready && favourites && <UnavailableFavourites items={favourites.unavailable} remove={favourites.removeUnavailable}
+      announce={setAnnouncement} fallback={() => favouriteSwitch.current?.focus()} />}
+    <span className="sr-only" role="status">{announcement}</span>
     <div className="license-catalog-count">
       <span role="status">{results.length} {results.length === 1 ? "license" : "licenses"} · {countryName(catalog.market)} · {catalog.listMonth && `${month(catalog.listMonth)} (UTC)`}
         {priceCustomerId || previewPrices ? " · Prices excl. VAT" : ""}</span>

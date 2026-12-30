@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom"
 import type { useRequestPages } from "./useRequestPages"
-import { useId, useRef, useState, type ReactNode } from "react"
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
@@ -125,6 +125,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const id = useId()
   const origin = useRef<number>(-1)
   const section = useRef<HTMLElement>(null)
+  // The position and focus to give back once the refreshed rows are in the page. Applied in the commit, never on a timer.
+  const restore = useRef<{ position: number; index: number; address: string } | null>(null)
+  const [restored, setRestored] = useState(0)
   const initial = { status: embedded ? "all" : "open", search: "", type: "" }
   const { items: rows, counts } = server
   const [filtered, setFiltered] = useState(false)
@@ -184,6 +187,8 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     const index = origin.current
     const position = window.scrollY
     const address = window.location.search
+    // Chrome would otherwise follow the moved row to the top of the new sort while the list changes.
+    if (section.current) section.current.style.overflowAnchor = "none"
     setBusy(current => [...current, row.id])
     setNotice(null)
     try {
@@ -211,18 +216,25 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     } finally {
       setDialog(current => current?.row.id === row.id ? null : current)
       setBusy(current => current.filter(key => key !== row.id))
-      if (server) requestAnimationFrame(() => {
-        if (address !== window.location.search) return
-        // Chrome anchors scrolling to the row that just moved to the top of the updated sort.
-        // Keep the decision position and focus its replacement when the action disappears.
-        if (document.activeElement !== document.body && !document.activeElement?.matches("tbody button[aria-haspopup=dialog]")) return
-        window.scrollTo({ top: position, behavior: "instant" })
-        const entry = (n: number) => section.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${n + 2}"] [aria-haspopup=dialog]`)
-        const target = entry(index) ?? entry(index - 1) ?? section.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")
-        target?.focus({ preventScroll: true })
-      })
+      restore.current = { position, index, address }
+      setRestored(count => count + 1)
     }
   }
+
+  // Runs in the commit that holds the refreshed rows (the refresh was started before this update, so both land together).
+  useLayoutEffect(() => {
+    const pending = restore.current
+    if (!pending || server.loading) return
+    restore.current = null
+    if (section.current) section.current.style.overflowAnchor = ""
+    if (pending.address !== window.location.search) return
+    // Keep the decision position and focus the row that took its place when the action disappeared.
+    if (document.activeElement !== document.body && !document.activeElement?.matches("tbody button[aria-haspopup=dialog]")) return
+    window.scrollTo({ top: pending.position, behavior: "instant" })
+    const entry = (n: number) => section.current?.querySelector<HTMLButtonElement>(`tbody tr[aria-rowindex="${n + 2}"] [aria-haspopup=dialog]`)
+    const target = entry(pending.index) ?? entry(pending.index - 1) ?? section.current?.querySelector<HTMLButtonElement>("button[aria-pressed=true]")
+    target?.focus({ preventScroll: true })
+  }, [restored, rows, server.loading])
 
   // The row offers the next step only. The details offer all of them.
   function buttons(row: RequestItem, close?: () => void) {

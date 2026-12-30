@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
 import { ArrowDown, ArrowUp, ChevronRight, Columns3, Copy, Filter, GripVertical, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Match, SearchField } from "@/components/ui/search"
@@ -18,6 +18,34 @@ export type Column<T> = ColumnSize & {
   /** False for a column with actions. */
   sortable?: false
   cell?: (row: T) => ReactNode
+}
+
+/** The narrowest each header can be without breaking a word. Measured with the font in use, so it holds for any system font. */
+function useHeaderFloors<T>(root: RefObject<HTMLElement | null>, columns: Column<T>[], space: number) {
+  const [floors, setFloors] = useState<Record<string, number>>({})
+  const labels = columns.map(column => `${column.key}\u0000${column.label}\u0000${column.sortable !== false}`).join("\n")
+  useLayoutEffect(() => {
+    const node = root.current
+    const context = document.createElement("canvas").getContext("2d")
+    if (!node || !context) return
+    let live = true
+    const measure = () => {
+      if (!live) return
+      context.font = getComputedStyle(node).font
+      // On narrow or touch screens the header button leaves room for the 44px resize handle.
+      const handle = matchMedia("(pointer: coarse), (max-width: 700px)").matches ? 28 : 0
+      const next = Object.fromEntries(labels.split("\n").map(line => {
+        const [key, label, sortable] = line.split("\u0000")
+        const word = Math.max(0, ...label.split(/\s+/).map(part => context.measureText(part).width))
+        return [key, Math.ceil(word) + 32 + (sortable === "false" ? 0 : 17) + handle]
+      }))
+      setFloors(previous => Object.keys(next).every(key => previous[key] === next[key]) && Object.keys(previous).length === Object.keys(next).length ? previous : next)
+    }
+    measure()
+    void document.fonts?.ready.then(measure)
+    return () => { live = false }
+  }, [root, labels, space])
+  return floors
 }
 
 export type InventorySort = { key: string; descending: boolean }
@@ -306,9 +334,17 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const selectable = props.selectable !== false
   const reserved = selectable ? 82 : 38
   const available = space - reserved
-  const { visible, folded } = fitColumns(layout.keys.map(key => columns.find(c => c.key === key)!), layout.widths, available)
+  // A header word never breaks in the middle. A column is at least as wide as its longest word, the sort arrow and the padding.
+  const floors = useHeaderFloors(surface, columns, space)
+  const sized = layout.keys.map(key => {
+    const column = columns.find(c => c.key === key)!
+    const floor = floors[key] ?? 0
+    return floor > column.min ? { ...column, width: Math.max(column.width, floor), min: floor, max: Math.max(column.max, floor) } : column
+  })
+  const widths = Object.fromEntries(Object.entries(layout.widths).map(([key, width]) => [key, Math.max(width, floors[key] ?? 0)]))
+  const { visible, folded } = fitColumns(sized, widths, available)
   // A column may grow only as far as the others keep their place in the table.
-  const spare = available - visible.reduce((sum, { column }) => sum + (layout.widths[column.key] ?? column.width), 0)
+  const spare = available - visible.reduce((sum, { column }) => sum + (widths[column.key] ?? column.width), 0)
   const cell = (column: Column<T>, row: T) => column.cell ? column.cell(row) : column.text(row) || "—"
   const close = () => {
     setLaunched(active)
@@ -336,7 +372,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           onChange={() => select(shown, !all)} /></label></th>}
         {visible.map(({ column, width }) => {
           const { key, label, min } = column
-          const max = Math.max(min, Math.min(column.max, (layout.widths[key] ?? column.width) + spare))
+          const max = Math.max(min, Math.min(column.max, (widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
           return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
@@ -348,16 +384,16 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
               {label}{current && (sort.descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />)}
             </button>}
             {visible.length > 1 && <span role="separator" aria-label={`Resize ${label}`} aria-orientation="vertical" tabIndex={0}
-              aria-valuenow={layout.widths[key] ?? Math.max(min, Math.min(max, width))} aria-valuemin={min} aria-valuemax={max}
+              aria-valuenow={widths[key] ?? Math.max(min, Math.min(max, width))} aria-valuemin={min} aria-valuemax={max}
               onDoubleClick={() => {
-                const widths = { ...layout.widths }
-                delete widths[key]
-                apply({ ...layout, widths })
+                const kept = { ...layout.widths }
+                delete kept[key]
+                apply({ ...layout, widths: kept })
               }}
               onKeyDown={event => {
                 if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
                 event.preventDefault()
-                resize((layout.widths[key] ?? width) + (event.key === "ArrowLeft" ? -12 : 12))
+                resize((widths[key] ?? width) + (event.key === "ArrowLeft" ? -12 : 12))
               }}
               onPointerDown={event => {
                 const handle = event.currentTarget

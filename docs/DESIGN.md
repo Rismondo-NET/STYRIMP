@@ -218,6 +218,8 @@ The sidebar can be collapsed to icons with short labels; the choice is kept per 
 
 Devices and Device Groups use underline tabs with arrow/Home/End navigation.
 Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded surface.
+A header word never breaks. `InventoryTable` measures each header with the font in use and keeps its column at least as wide
+as the longest word, the sort arrow and the padding. The resize handle is 24px wide, or 44px on touch screens.
 All, Assigned, Hardware hash or product ID, and Serial, manufacturer and model count devices matching the filters.
 Add filter offers Device Group, Manufacturer and Model. Show serials in mono with the model and
 manufacturer below. Keep Device Groups as small neutral tags with a muted surface, secondary text

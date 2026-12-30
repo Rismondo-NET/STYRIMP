@@ -153,6 +153,16 @@ test("the list is read and refused when the answer is not what the server promis
   assert.equal(await liveFavourites("/x", async () => { throw new Error("offline") }).load(new AbortController().signal), null)
 })
 
+test("offers that left the price list are read from their own view and refused when the answer is wrong", async () => {
+  const asked = []
+  const transport = liveFavourites("/api/v1/customers/c/licenses/favourites", async path => { asked.push(path); return reply(200, { items: [e5] }) })
+  assert.deepEqual(await transport.loadUnavailable(new AbortController().signal), [e5])
+  assert.deepEqual(asked, ["/api/v1/customers/c/licenses/favourites?view=unavailable"])
+  assert.equal(await liveFavourites("/x", async () => reply(503, { message: "x" })).loadUnavailable(new AbortController().signal), null)
+  assert.equal(await liveFavourites("/x", async () => reply(200, { items: [e5, 4] })).loadUnavailable(new AbortController().signal), null)
+  assert.equal(await liveFavourites("/x", async () => { throw new Error("offline") }).loadUnavailable(new AbortController().signal), null)
+})
+
 test("a change sends one offer and nothing about the person", async () => {
   const sent = []
   const transport = liveFavourites("/api/v1/customers/c/licenses/favourites", async (path, init) => {
