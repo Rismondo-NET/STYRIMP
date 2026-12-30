@@ -1,4 +1,5 @@
-import { customerPage } from "./customer-page.ts"
+import { customerExport, customerPage } from "./customer-page.ts"
+import { addTag, maxTags, sameTags, sortTags } from "../../lib/customer-tags.ts"
 import type { Customer } from "../../lib/billing"
 import { softwareFixture } from "./software.ts"
 import { CUSTOMER_ROLES } from "../../lib/roles.ts"
@@ -29,6 +30,9 @@ export function createCustomerFixtureRequest(
   const states = ["ready", "ready", "not_configured", "needs_attention", "unavailable"]
   const software = new Map(customers.map((item, index) => [item.id, connection(item, states[index] ?? "not_configured")]))
   const users = structuredClone(initialUsers)
+  // Staff labels live apart from the customers: only the partner list, the tag routes and the export carry them.
+  const tags = new Map(customers.map((item, index) => [item.id, index % 3 === 0 ? ["Gold", "Vienna"] : index % 3 === 1 ? ["Gold"] : []]))
+  const tagged = () => customers.map(item => ({ ...item, tags: tags.get(item.id) ?? [] }))
   const error = (message: string, status = 400) => Response.json({ message }, { status })
 
   return async (input, init) => {
@@ -40,7 +44,32 @@ export function createCustomerFixtureRequest(
     })
     if (path === "/api/v1/admin/customers/page" && pricing) {
       performance.mark(String(input))
-      return customerPage(customers, pricing, new URL(String(input), "http://preview.invalid").searchParams)
+      return customerPage(tagged(), pricing, new URL(String(input), "http://preview.invalid").searchParams)
+    }
+    if (path === "/api/v1/admin/customers/export" && pricing) {
+      return customerExport(tagged(), pricing, new URL(String(input), "http://preview.invalid").searchParams)
+    }
+    if (path === "/api/v1/admin/customers/tags" && method === "GET") {
+      const use = new Map<string, number>()
+      for (const list of tags.values()) for (const tag of list) use.set(tag, (use.get(tag) ?? 0) + 1)
+      return Response.json({ items: [...use].map(([name, count]) => ({ name, customers: count })).sort((a, b) => a.name.localeCompare(b.name)) })
+    }
+    const tagRoute = path.match(/^\/api\/v1\/admin\/customers\/([^/]+)\/tags$/)
+    if (tagRoute && method === "PUT") {
+      const own = tags.get(tagRoute[1])
+      if (!own) return error("This customer is unavailable. Choose another customer.", 404)
+      if (!Array.isArray(body.original) || !Array.isArray(body.tags)) return error("Reload the page to include the original tags.")
+      if (!sameTags(own, body.original)) return Response.json({ message: "The tags changed in the meantime. Check them and save again.", tags: own }, { status: 409 })
+      const inUse = [...tags.values()].flat()
+      let next: string[] = []
+      for (const text of body.tags) {
+        const result = addTag(next, String(text), inUse)
+        if (result.error !== null && !result.error.includes("already on")) return error(result.error)
+        if (result.tags !== null) next = result.tags
+      }
+      if (next.length > maxTags) return error("Choose up to 10 tags.")
+      tags.set(tagRoute[1], sortTags(next))
+      return Response.json({ id: tagRoute[1], tags: tags.get(tagRoute[1]) })
     }
     if (path.startsWith("/api/v1/admin/flytimp")) performance.mark(String(input))
     if (path === "/api/v1/admin/flytimp/page") {

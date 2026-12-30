@@ -400,7 +400,10 @@ Customer route rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Optional `search` (literal name or tenant ID, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Each item also carries `tags`, the partner's own labels (alphabetical, up to 10). Optional `search` (literal name, tenant ID or tag, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `tags` (JSON array of 1 to 5 tags, a customer with any of them matches, up to 2,048 characters), `untagged` (`true` adds customers without tags; combined with `tags` it matches either), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/tags` | Exact `Partner.Admin`, no-store, no query string. Tags in use: `{ items: [{ name, customers }] }`, alphabetical, one spelling per tag. A tag leaves the list when no customer has it. |
+| PUT | `/api/v1/admin/customers/{customerId}/tags` | Exact `Partner.Admin`. Body `{ tags, original }`. `tags` is the complete new list, `original` the list the editor opened with (required, 400 when missing). Up to 10 tags of 1 to 32 characters each. Spaces are trimmed and collapsed, control, format and unassigned characters are refused, duplicates are removed without regard to case, and a tag that exists on any customer in another spelling takes that spelling. A list that differs from `original` in the database changes nothing and returns 409 with `message` and the current `tags`. Unknown customer 404, invalid tag 400 with a plain message. Returns `{ id, tags }`. A change records `customer.tags.changed` with the added and removed tags (administrator audience); saving the same list records nothing. Customers never receive tags in any route, activity entry, webhook or export. |
+| GET | `/api/v1/admin/customers/export` | Exact `Partner.Admin`, no-store. CSV of every customer matching the page filters (`search`, `status`, `ordering`, `sync`, `module`, `tags`, `untagged`) in name order. `columns` lists distinct keys, starting with `customer`, from `customer`, `status`, `access`, `devices`, `markup`, `azureMarkup`, `ordering`, `deviceSync`, `licenseSync`, `tenant` and `tags` (tags joined with `; `). Spreadsheet formula protection applies. Sort, direction and cursor are not allowed. Above 10,000 customers it returns 400 and asks for narrower filters. Records `customers.exported` with the columns, count, status and whether search or a tag filter was used (never the tag names). |
 | GET | `/api/v1/admin/customers/selection` | Partner administrators and device operators. Returns `{ hasCustomers, customer }`. Omit `customerId` for the first customer by name then ID, use `none` for existence only, or a GUID to select that exact customer. Missing customers return null. Device operators receive only the device view. |
 | GET | `/api/v1/admin/customers/picker` | Same roles. Up to 50 choices (`id`, `name`, `tenantId`, `status`) ordered by name then ID in `{ items, total, counts, nextCursor }`. Optional literal `search` by name or tenant ID (256 characters), `mode` (picker, or commands for words in the name), `cursor`. Invalid or repeated parameters and mismatched cursors return 400. |
 | GET | `/api/v1/admin/customers/directory` | Exact `Partner.Admin`. All compact choices for certificate scopes and customer sign-in settings. |
@@ -883,7 +886,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 | POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
-| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
+| GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
 | POST | `/api/admin/customers/{customerId}/suspend` | Exact `Partner.Admin`. Immediately block portal access, audit `customer.suspended` and return the customer summary. Unknown ID returns 404 |
 | POST | `/api/admin/customers/{customerId}/users/{userId}/role` | Internal admin route, not yet v1-prefixed |
 
@@ -1322,6 +1325,32 @@ Example response with fictional identifiers
 - A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
+
+## Security checks
+
+`GET /api/v1/admin/security-checks` requires the exact `Partner.Admin` role (401 without sign-in, 403 without the role).
+The response is a read-only, uncached array. Each row has a stable `id`, `name`, `result`, plain-language
+`evidence`, UTC `readAt` (start of the reading), `scope`, `nextStep` and a console `destination` key.
+The console maps the key to a local link. Results come in order **Action needed**, **Not known**, **Passed**.
+No Microsoft requests, credential checks, backup runs or recovery actions are triggered.
+
+| Check IDs | Evidence and action threshold | Destination |
+| --- | --- | --- |
+| `staff`, `integration`, `customer` | Recorded expiry of each active app secret within 30 days or already past | `clientSecrets` |
+| `mail` | Staff or customer notifications enabled without STARTTLS | `notifications` |
+| `backup` | Latest host backup unsuccessful, scheduled backups off, or no backup for 48 hours although they are on. Requests refused because the server was busy are skipped if any other run exists. Verification does not prove a restore. | `backups` |
+| `recovery` | Access recovery pause or review pending | `recovery` |
+| `requests` | Pending requests older than 14 days | `accessRequests` |
+| `signins` | Approved accounts with last sign-in over 90 days ago | `accessRequests` |
+| `hooks` | Enabled, unexpired webhooks assigned to suspended customers | `webhooks` |
+| `idle` | Active API credentials unused for over 90 days, counting from creation if never used | `api` |
+| `unlimited` | Active API credentials with no expiry | `api` |
+
+People counts cover matching customer tenants with active status and customer sign-in enabled. People who moved from a guest account to their own account count. People who still use their guest account do not.
+They count stored approvals and requests, not effective permissions. Active API credentials exclude revoked and expired ones.
+A successful empty inventory has zero findings. Failed reads, missing dates, pending secret changes, future observation
+times and readings more than five minutes old give **Not known** for the affected checks. A finding that is already
+known stays **Action needed** when other dates are missing. Without a customer sign-in app the `customer` check passes. Reload to read again.
 
 ## Partner administrator client secrets
 
@@ -2048,7 +2077,7 @@ A request for the next renewal has a `renewalDate` and the open statuses `renewa
 | `/customers/{customerId}/subscriptions` | `subscriptions:read` | `id`, `partnerCenterSubscriptionId`, `friendlyName`, `skuId`, `skuPartNumber`, `quantity`, `status`, `isAzurePlan`, `termDuration`, `billingCycle`, `autoRenewEnabled`, `commitmentEndAt`, `lastSeenAt` |
 | `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `renewalDate`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
 | `/customers/{customerId}/billing-estimate` | `billing:read` | Subscription `id`, `billingCycle`, estimated selling `unitPrice` and `total` (null if unavailable), `currency` |
-| `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result` |
+| `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result`. Entries for partner administrators only, such as changed customer tags, are left out, as in webhooks |
 | `/platform` | `platform:read` | `installedVersion` and `availableVersion` (null when unknown), independent of customer scope |
 
 `commitmentEndAt` is the end as Microsoft sent it, in UTC. Year 9999 means no end date and null means unknown. Read its UTC date as the last day of the term.

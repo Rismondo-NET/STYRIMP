@@ -17,6 +17,8 @@ export type CustomerListItem = {
   licensesLastSyncStatus?: string
   licensesLastSyncError?: string
   licensesCommerceMode: string
+  /** Staff labels. Only the partner customer list carries them, and only for partner administrators. */
+  tags?: string[]
 }
 
 export type CustomerSummary = {
@@ -55,6 +57,7 @@ export type CustomerProvisionedUser = {
 
 export type CustomerDetail = {
   customer: CustomerSummary
+  tags?: string[]
   users: CustomerProvisionedUser[]
 }
 
