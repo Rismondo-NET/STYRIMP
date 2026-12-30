@@ -146,7 +146,7 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
     await visit(invoice + "&state=replaced")
     await wait(more)
     await evaluate("window.originalImport = true; " + more + ".click()")
-    await wait("!window.originalImport && " + text("50 of 120 lines loaded"))
+    await wait("document.body && !window.originalImport && " + text("50 of 120 lines loaded"))
     assert.equal(await evaluate(rows), 50)
   } finally {
     await send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
