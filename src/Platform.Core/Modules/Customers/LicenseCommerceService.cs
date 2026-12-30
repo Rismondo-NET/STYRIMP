@@ -132,11 +132,14 @@ public sealed partial class LicenseCommerceService(
         }
 
         customer.LicensesLastSyncAttemptAt = now;
-        var existing = await dbContext.LicenseSubscriptions
+        // Two stored spellings of one GUID can exist from an earlier version. The one seen last continues.
+        var rows = await dbContext.LicenseSubscriptions
             .Where(item => item.CustomerId == customerId)
-            .ToDictionaryAsync(item => item.PartnerCenterSubscriptionId, StringComparer.OrdinalIgnoreCase, cancellationToken);
+            .OrderBy(item => item.LastSeenAt).ThenBy(item => item.Id).ToListAsync(cancellationToken);
+        var existing = new Dictionary<string, LicenseSubscription>(PartnerCenterAdapter.SubscriptionIdComparer.Instance);
+        foreach (var row in rows) existing[row.PartnerCenterSubscriptionId] = row;
 
-        foreach (var stored in existing.Values.Where(item => item.CommitmentEndAt == null))
+        foreach (var stored in rows.Where(item => item.CommitmentEndAt == null))
             stored.CommitmentEndAt = SubscriptionDates.StoredEnd(stored.RawPayload);
 
         var changed = false;
@@ -178,8 +181,9 @@ public sealed partial class LicenseCommerceService(
         }
 
         // The answer is complete, so a stored subscription that is not in it is no longer current.
-        var missing = existing.Values
-            .Where(item => !returnedIds.Contains(item.PartnerCenterSubscriptionId) && !LicenseRequestPolicy.IsNoLongerListed(item.Status))
+        var missing = rows
+            .Where(item => (existing[item.PartnerCenterSubscriptionId] != item || !returnedIds.Contains(item.PartnerCenterSubscriptionId)) &&
+                !LicenseRequestPolicy.IsNoLongerListed(item.Status))
             .ToArray();
         foreach (var entity in missing)
         {

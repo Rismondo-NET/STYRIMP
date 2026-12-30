@@ -106,11 +106,19 @@ public sealed partial class PartnerCenterAdapter(
 
     internal static HashSet<string> SubscriptionIds(IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions)
     {
-        // The same GUID can be written in several formats. Other IDs stay as they are.
-        var distinct = subscriptions.Select(s => Guid.TryParse(s.Id, out var id) ? id.ToString() : s.Id)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        if (distinct != subscriptions.Count) throw new PartnerCenterApiException("Partner Center returned duplicate subscriptions.", null);
-        return subscriptions.Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ids = subscriptions.Select(s => s.Id).ToHashSet(SubscriptionIdComparer.Instance);
+        if (ids.Count != subscriptions.Count) throw new PartnerCenterApiException("Partner Center returned duplicate subscriptions.", null);
+        return ids;
+    }
+
+    /// <summary>The same GUID can be written in several formats. Other IDs are compared as they are, ignoring case.</summary>
+    internal sealed class SubscriptionIdComparer : IEqualityComparer<string>
+    {
+        public static readonly SubscriptionIdComparer Instance = new();
+        private static string Key(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id;
+        public bool Equals(string? x, string? y) => x == null || y == null ? x == y
+            : string.Equals(Key(x), Key(y), StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode(string id) => StringComparer.OrdinalIgnoreCase.GetHashCode(Key(id));
     }
 
     public Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default)
