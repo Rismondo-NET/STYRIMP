@@ -13,6 +13,7 @@ export const graphScopes = {
 }
 const graph = "00000003-0000-0000-c000-000000000000"
 const billing = "7c3e1994-38ff-4412-a99b-9369f6bb7706"
+const billingDelegated = "8804798e-5934-4e30-8ce3-ef88257cecd4"
 const userRead = "e1fe6dd8-ba31-4d61-89e7-88639da4683d"
 const auth = "Authentication > Web"
 const permissions = "API permissions"
@@ -32,15 +33,17 @@ function hasSecret(root: Fields) {
   for (const credential of [...objects(root.passwordCredentials), ...objects(root.keyCredentials)]) {
     if (credential.value || credential.secretText || credential.key) return true
   }
+  const pattern = /-----BEGIN [A-Z ]{0,30}PRIVATE KEY|eyJ[\w-]{4,256}\.|[\w.-]{3}~[\w.~_-]{16,}|(?:secret|password|token)=/i
   const stack: unknown[] = [root]
   while (stack.length) {
     const node = stack.pop()
-    if (Array.isArray(node)) {
+    if (typeof node === "string") {
+      if (pattern.test(node)) return true
+    } else if (Array.isArray(node)) {
       for (const item of node) stack.push(item)
     } else if (object(node)) {
       for (const [key, value] of Object.entries(node)) {
-        if (typeof value === "string" && value && (/secret|password|token$|^key$|privatekey/i.test(key)
-          || /-----BEGIN [A-Z ]{0,30}PRIVATE KEY|eyJ[\w-]{4,256}\.|[\w.-]{3}~[\w.~_-]{16,}|(?:secret|password|token)=/i.test(value))) return true
+        if (typeof value === "string" && value && /secret|password|token$|^key$|privatekey/i.test(key)) return true
         stack.push(value)
       }
     }
@@ -90,7 +93,7 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     access.some(item => item.resource === resource && item.id === permission && item.type === type)
   if (partner) {
     note("Account type", audience + ". Keep the account type created by Partner Center. Verify the App ID under App management.")
-    if (access.some(item => item.id === billing))
+    if (access.some(item => item.id === billing || item.id === billingDelegated))
       rule("PartnerBilling.Read.All", requested(graph, billing, "Role"), "Wrong API or type. Choose Microsoft Graph > Application for Azure costs.", permissions)
     else note("Azure costs", "PartnerBilling.Read.All is absent. Add Microsoft Graph > Application in API permissions only for Azure costs.", "Hint")
     note("Partner Center access", "Check the web app and key in App management. No delegated permission or redirect is required.")
@@ -103,12 +106,13 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
     for (const uri of redirects) rule(uri, addresses.includes(uri), "Missing Web address. Add the exact address above.", auth)
     const extras = new Set(addresses.filter(uri => !redirects.includes(uri as string)).map(uri => addressIssue(uri, redirects)))
     for (const reason of extras) {
-      if (reason === "Different host or port" || reason === "Different path or suffix")
+      if (reason === "Different host or port" || reason === "Different path or suffix" || reason === "Trailing slash" && redirects.every(uri => addresses.includes(uri)))
         note("Extra Web address", reason + ". Review other uses before removing it in Authentication > Web.", "Hint")
       else rule("Web redirect", false, reason + ". Use the exact HTTPS callback without a wildcard or final slash.", auth)
     }
     if ([m.spa, m.publicClient].some(platform => object(platform) && array(platform.redirectUris).length))
-      note("Other platforms", "SPA or public client addresses are present. STYRIMP uses Authentication > Web.", "Hint")
+      if (customer) rule("Other platforms", false, "SPA or public client addresses are present. They work without the secret. Remove them, every customer consents to this app.", "Authentication")
+      else note("Other platforms", "SPA or public client addresses are present. STYRIMP uses Authentication > Web.", "Hint")
     const implicit = object(web.implicitGrantSettings) ? web.implicitGrantSettings : {}
     const off = (flag: unknown) => flag == null || flag === false
     rule("Implicit grant", off(implicit.enableAccessTokenIssuance) && off(implicit.enableIdTokenIssuance),
@@ -142,6 +146,8 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
           (!matches.length ? "Missing or different spelling" : matches.length > 1 ? "Duplicate" : matches[0].isEnabled !== true ? "Disabled" : "Wrong member types") +
           ". Enable this exact value for Users/Groups only.", "App roles")
       }
+      if (entries.some(role => typeof role.value === "string" && !roles.includes(role.value) && roles.some(name => name.toLowerCase() === String(role.value).toLowerCase())))
+        note("App role spelling", "Another role differs from a STYRIMP role only in upper and lower case. STYRIMP refuses people assigned to it.", "Hint")
     }
     for (const [name, permission] of Object.entries(graphScopes))
       rule("Microsoft Graph · " + name, requested(graph, permission, "Scope"), "Missing or wrong type. Add " + name + " as Delegated.", permissions)
@@ -151,6 +157,16 @@ export function checkManifest(text: string, app: Pick<ClientSecretStatus, "key" 
       note("User.Read", "STYRIMP does not use this permission. Check with other owners before removing it in API permissions.", "Hint")
     note("Assignments", customer ? "Check approvals on the customer page." : "Check Partner.Admin under Enterprise apps > Users and groups.")
   }
-  note("Consent and expiry", "Check grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
+  // Consent grants everything the app lists, for the customer app in every customer directory.
+  const expected = (item: typeof access[number]) => item.resource === graph && (item.type === "Scope"
+      ? Object.values(graphScopes).includes(item.id) || item.id === userRead : partner && item.id === billing)
+    || !partner && !!id && item.resource === id && item.type === "Scope"
+  const extra = access.filter(item => !expected(item) && !(partner && item.id === billingDelegated))
+  const applications = extra.filter(item => item.type !== "Scope").length
+  const total = extra.length + " not used by STYRIMP" + (applications ? ", " + applications + " of them not delegated" : "")
+  if (extra.length && (customer || !partner && applications))
+    rule("Extra permissions", false, total + ". Remove them. Consent would grant them too" + (customer ? " in every customer directory." : "."), permissions)
+  else if (extra.length) note("Extra permissions", total + ". Ask the owners of other integrations before removing them in API permissions.", "Hint")
+  note("Consent and expiry", "Verify grants in API permissions" + (customer ? " and each customer directory" : "") + ". Verify expiry in Certificates & secrets.")
   return { rows, warning }
 }

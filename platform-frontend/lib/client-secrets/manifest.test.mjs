@@ -115,3 +115,39 @@ test("credentials, arbitrary names and URL data never enter results", () => {
   assert.ok(run({ appId: clientId, passwordCredentials: [{ value: "hidden" }] }).warning)
   assert.ok(run({ appId: clientId, keyCredentials: [{ key: "hidden" }] }).warning)
 })
+
+test("permissions STYRIMP does not use are named by number, strict where consent reaches customers", () => {
+  const other = "33333333-3333-3333-3333-333333333333"
+  const extra = (app, type) => {
+    const m = app === partner ? { appId: clientId, requiredResourceAccess: [] } : good(app)
+    m.requiredResourceAccess.push({ resourceAppId: graph, resourceAccess: [{ id: other, type }] })
+    return run(m, app).rows.find(row => row.name === "Extra permissions")
+  }
+  for (const [app, type, status] of [[portal, "Role", "Needs a change"], [portal, "Scope", "Needs a change"],
+    [msp, "Role", "Needs a change"], [msp, "Scope", "Hint"], [partner, "Role", "Hint"]]) {
+    const row = extra(app, type)
+    assert.equal(row.status, status, app.key + type)
+    assert.match(row.detail, /^1 not used by STYRIMP/)
+    assert.ok(!row.detail.includes(other))
+  }
+  const billing = good(portal)
+  billing.requiredResourceAccess[0].resourceAccess.push({ id: "7c3e1994-38ff-4412-a99b-9369f6bb7706", type: "Role" })
+  assert.deepEqual(changes(run(billing, portal)), ["Extra permissions"])
+  const delegated = { appId: clientId, requiredResourceAccess: [{ resourceAppId: graph, resourceAccess: [{ id: "8804798e-5934-4e30-8ce3-ef88257cecd4", type: "Scope" }] }] }
+  assert.deepEqual(changes(run(delegated, partner)), ["PartnerBilling.Read.All"])
+})
+
+test("other platforms, role spelling, harmless slashes and secrets in lists", () => {
+  const spa = app => { const m = good(app); m.spa = { redirectUris: ["https://other.example.test"] }; return run(m, app) }
+  assert.deepEqual(changes(spa(portal)), ["Other platforms"])
+  assert.deepEqual(changes(spa(msp)), [])
+  const roleCase = good()
+  roleCase.appRoles.push({ value: "partner.admin", allowedMemberTypes: ["User"], isEnabled: true })
+  assert.equal(run(roleCase).rows.find(row => row.name === "App role spelling").status, "Hint")
+  const slash = good()
+  slash.web.redirectUris.push(uri + "/")
+  assert.deepEqual(changes(run(slash)), [])
+  slash.web.redirectUris.shift()
+  assert.ok(changes(run(slash)).includes("Web redirect"))
+  assert.match(run({ ...good(), tags: ["eyJhbGciOi.example"] }).warning, /Possible secret/)
+})
