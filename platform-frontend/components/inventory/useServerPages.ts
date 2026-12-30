@@ -19,7 +19,7 @@ type Sender = (input: string, init?: RequestInit) => Promise<Response>
 export function useServerPages<T extends { id: string }, P extends ServerPage<T>>(path: string, query: string, send: Sender = fetch,
   { enabled = true, first = "", live = true }: Options = {}) {
   const key = path + "?" + query
-  const [result, setResult] = useState<{ key: string; page: P }>()
+  const [result, setResult] = useState<{ key: string; page: P; stale?: boolean }>()
   const [failure, setFailure] = useState<{ key: string; append: boolean; message?: string }>()
   const [denied, setDenied] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -75,9 +75,13 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
       const page = { ...start!, total: data.total, counts: data.counts, nextCursor: data.nextCursor, items: Array.from(rows.values()) }
       current.current = page
       setDenied(false)
-      setResult({ key, page })
+      setResult(previous => ({ key, page, stale: append && previous?.stale }))
     } catch {
-      if (!controller.signal.aborted) setFailure({ key, append, message })
+      if (!controller.signal.aborted) {
+        // Retry clears the error banner immediately. Only a full read restores freshness.
+        if (!append) setResult(previous => previous?.key === key ? { ...previous, stale: true } : previous)
+        setFailure({ key, append, message })
+      }
     } finally {
       if (!controller.signal.aborted) {
         pending.current = null
@@ -118,6 +122,7 @@ export function useServerPages<T extends { id: string }, P extends ServerPage<T>
     denied,
     /** Undefined until the first page of this query has arrived. */
     page: result?.key === key ? result.page : undefined,
+    stale: result?.key === key && result.stale,
     loading: loading || (result?.key !== key && !failed),
     failure: failed ? failed.append ? "more" : "refresh" : "", message: failed?.message,
     more, refresh: () => latest.current(false), retry: () => read(failed?.append ?? false),

@@ -104,6 +104,7 @@ public sealed partial class LicenseCommerceService(
         // Recheck each customer when its turn arrives, and again under the lock before storing a result.
         if (!Eligible()) return new CustomerLicenseSubscriptionsSummary { Outcome = "disabled" };
         var now = DateTimeOffset.UtcNow;
+        now = now.AddTicks(-(now.Ticks % 10)); // Use PostgreSQL precision in the request metadata too.
 
         IReadOnlyCollection<PartnerCenterSubscriptionResult> subscriptions;
         HashSet<string> returnedIds;
@@ -153,11 +154,14 @@ public sealed partial class LicenseCommerceService(
         }
 
         customer.LicensesLastSyncAttemptAt = now;
-        var existing = await dbContext.LicenseSubscriptions
+        // Two stored spellings of one GUID can exist from an earlier version. The one seen last continues.
+        var rows = await dbContext.LicenseSubscriptions
             .Where(item => item.CustomerId == customerId)
-            .ToDictionaryAsync(item => item.PartnerCenterSubscriptionId, StringComparer.OrdinalIgnoreCase, cancellationToken);
+            .OrderBy(item => item.LastSeenAt).ThenBy(item => item.Id).ToListAsync(cancellationToken);
+        var existing = new Dictionary<string, LicenseSubscription>(PartnerCenterAdapter.SubscriptionIdComparer.Instance);
+        foreach (var row in rows) existing[row.PartnerCenterSubscriptionId] = row;
 
-        foreach (var stored in existing.Values.Where(item => item.CommitmentEndAt == null))
+        foreach (var stored in rows.Where(item => item.CommitmentEndAt == null))
             stored.CommitmentEndAt = SubscriptionDates.StoredEnd(stored.RawPayload);
 
         var changed = false;
@@ -199,8 +203,9 @@ public sealed partial class LicenseCommerceService(
         }
 
         // The answer is complete, so a stored subscription that is not in it is no longer current.
-        var missing = existing.Values
-            .Where(item => !returnedIds.Contains(item.PartnerCenterSubscriptionId) && !LicenseRequestPolicy.IsNoLongerListed(item.Status))
+        var missing = rows
+            .Where(item => (existing[item.PartnerCenterSubscriptionId] != item || !returnedIds.Contains(item.PartnerCenterSubscriptionId)) &&
+                !LicenseRequestPolicy.IsNoLongerListed(item.Status))
             .ToArray();
         foreach (var entity in missing)
         {
@@ -208,6 +213,7 @@ public sealed partial class LicenseCommerceService(
             entity.UpdatedAt = now;
         }
 
+        var previousSync = customer.LicensesLastSyncSuccessAt;
         customer.LicensesLastSyncSuccessAt = now;
         customer.LicensesLastSyncStatus = "success";
         var previousNote = customer.LicensesLastSyncError;
@@ -224,7 +230,7 @@ public sealed partial class LicenseCommerceService(
             notReturnedCount = missing.Length,
             azurePlanCount = subscriptions.Count(item => item.IsAzurePlan)
         }, cancellationToken);
-        await RecordChangesAsync(customerId, now, cancellationToken);
+        await RecordChangesAsync(customer, rows, previousSync, now, transaction, cancellationToken);
         // The customer lock excludes concurrent renewal decisions. Capture drift even if the
         // next successful inventory returns to the original values before the hourly job.
         var renewals = await RenewalWorkflow.Open(dbContext).Where(a => a.CustomerId == customerId && a.RenewalReviewAt == null)

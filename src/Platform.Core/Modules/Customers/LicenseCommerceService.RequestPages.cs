@@ -192,6 +192,7 @@ public sealed partial class LicenseCommerceService
         "status" => LicenseRequestPolicy.WaitingStates.Contains(row.Status) ? "pending_approval" : row.Status,
         "created" => row.CreatedAt.ToString("O"),
         "updated" => row.UpdatedAt.ToString("O"),
+        "actions" when row.AlreadyVisible != null && row.CanComplete => "Mark completed",
         "actions" when row.Renewal != null && row.CanComplete => "Check schedule in Partner Center",
         "actions" => row.CanDecide ? row.Renewal?.State is "needs_review" or "unconfirmed" ? "Reject" : "Approve or reject" : row.CanComplete ? "Order" : row.CanCancel ? "Withdraw" : "",
         _ => throw new ArgumentException("Unknown column.")

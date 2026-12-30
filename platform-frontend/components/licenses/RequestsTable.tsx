@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom"
 import type { useRequestPages } from "./useRequestPages"
-import { useId, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
@@ -129,7 +129,7 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
 /** Whether the request is still the one the person decided on, and the decision is still allowed. */
 export function stillOpen(actions: RequestItem[], read: RequestItem, decision: Decision) {
   const row = actions.find(item => item.id === read.id && item.customerId === read.customerId)
-  if (!row || row.status !== read.status || row.updatedAt !== read.updatedAt || row.alreadyVisible?.readAt !== read.alreadyVisible?.readAt) return false
+  if (!row || row.status !== read.status || row.updatedAt !== read.updatedAt || row.alreadyVisible?.observed !== read.alreadyVisible?.observed) return false
   return Boolean({ approve: row.canDecide, reject: row.canDecide, complete: row.canComplete, cancel: row.canCancel, delete: row.canDelete }[decision])
 }
 
@@ -139,9 +139,11 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const section = useRef<HTMLElement>(null)
   const initial = { status: embedded ? "all" : "open", search: "", type: "" }
   const { items, counts } = server
-  // A failed refresh keeps the last page for reference. Withhold its advice.
-  const current = (row: RequestItem) => server.failure === "refresh" && row.alreadyVisible ? { ...row, alreadyVisible: undefined } : row
-  const rows = server.failure === "refresh" ? items.map(current) : items
+  const [now, setNow] = useState(Date.now)
+  const expiry = (row: RequestItem) => Date.parse(row.alreadyVisible!.readAt) + 48 * 60 * 60 * 1000
+  const current = (row: RequestItem) => row.alreadyVisible && (server.stale || !(expiry(row) > now))
+    ? { ...row, alreadyVisible: undefined } : row
+  const rows = items.map(current)
   const [filtered, setFiltered] = useState(false)
   function show(change: Partial<View>) {
     const next = { ...chosen, ...change }
@@ -150,6 +152,15 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   }
   const linked = rows.find(row => row.id === requestId) ?? (server.linked && current(server.linked))
   const available = linked && !rows.includes(linked) ? [...rows, linked] : rows
+  // Expire the advice even while a refresh is waiting for the network.
+  const deadline = available.reduce((next, row) => row.alreadyVisible ? Math.min(next, expiry(row)) : next, Infinity)
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return
+    const tick = () => setNow(Date.now())
+    const timer = setTimeout(tick, Math.max(0, deadline - Date.now()))
+    window.addEventListener("focus", tick)
+    return () => { clearTimeout(timer); window.removeEventListener("focus", tick) }
+  }, [deadline])
   const [busy, setBusy] = useState<string[]>([])
   useBusy(busy.length > 0)
   const [dialog, setDialog] = useState<{ row: RequestItem; decision: Decision } | null>(null)
@@ -189,6 +200,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     if (!stillOpen(available, dialog.row, dialog.decision)) {
       setDialog(null)
       setNotice({ message: "This request changed. Nothing was saved. Check its status before trying again.", error: true })
+    } else if (dialog.row.alreadyVisible) {
+      const latest = available.find(item => item.id === dialog.row.id)!
+      if (latest.alreadyVisible?.readAt !== dialog.row.alreadyVisible.readAt) setDialog({ ...dialog, row: latest })
     }
   }
 
@@ -205,7 +219,8 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
       const response = decision === "delete" ? await send(item, { method: "DELETE" })
         : !admin ? await send(`${item}/cancel`, { method: "POST" })
         : await send(`${item}/decision`, { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision, note: decision === "complete" || decision === "reject" ? note.trim() || null : null }) })
+          body: JSON.stringify({ decision, hintReadAt: decision === "complete" ? row.alreadyVisible?.readAt : undefined,
+            note: decision === "complete" || decision === "reject" ? note.trim() || null : null }) })
       const data = await response.json().catch(() => null)
       if (response.status === 409 || response.status === 404) {
         onChange?.()
@@ -273,7 +288,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
     { key: "creator", label: "Requested by", width: 160, min: 110, max: 420, text: creator, cell: row => <Match text={creator(row)} query={chosen.search} /> },
     { key: "updated", label: "Updated", width: 140, min: 110, max: 300, text: row => date(row.updatedAt), sort: row => Date.parse(row.updatedAt) },
     { key: "created", label: "Requested", width: 140, min: 110, max: 300, text: row => date(row.createdAt), sort: row => Date.parse(row.createdAt) },
-    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.canDecide ? "Approve or reject" : row.canComplete ? row.alreadyVisible ? "Mark completed" : row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
+    { key: "actions", label: "Actions", width: 196, min: 130, max: 420, sortable: false, text: row => row.alreadyVisible && row.canComplete ? "Mark completed" : row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
       cell: row => row.canCancel || row.canDecide || row.canComplete ? <div className={styles.actions}>{buttons(row)}</div> : "—" },
   ]
   const kept = ["request", ...(allCustomers ? ["customer"] : []), "status", ...(azure || allCustomers ? [] : ["quantity"]),

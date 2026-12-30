@@ -1088,8 +1088,9 @@ key, includes it automatically when exporting renewals and preserves their store
 
 Partner administrators may receive `alreadyVisible` with `observed` (seat count or status)
 and `readAt` (UTC) on an approved request to change seats, cancel, suspend or reactivate.
-The request must record the starting and expected values. The subscription must still
-have its starting value at approval. A complete license sync after approval must show
+The request must record the starting and expected values.
+The last license sync before approval must still show the starting value.
+A complete license sync after approval must show
 the change on that subscription within the same commitment. At renewal, only the outcome
 described below counts. A scheduled action is insufficient.
 
@@ -1097,8 +1098,17 @@ The server checks the latest inventory on each read. It omits the field after a 
 sync, after 48 hours, or while the customer, licenses or sync is off. Ambiguous matches,
 competing requests and a value that was reached and lost also rule out a hint.
 There is no hint for purchases, Azure or older requests without a starting value.
-The existing `complete` decision still requires `Partner.Admin`. A second completion
-returns 409. The hint never completes a request or sends mail.
+Every successful sync since creation must have checked the request. An earlier completion
+on the subscription must have been confirmed no later than the starting sync. An
+immediate change that could not be checked no longer counts when it was completed more
+than seven days before that sync. Two requests
+for the same renewal cannot both claim its outcome.
+
+The `complete` decision still requires `Partner.Admin`. Orders sends the optional
+`hintReadAt` (UTC) from `alreadyVisible.readAt` when completing from a hint. The server
+checks again under lock. A newer read showing the same change is accepted. Missing or
+changed evidence and a second completion return 409. Omit `hintReadAt` for ordinary
+manual completion. The hint never completes a request or sends mail.
 
 **Checking completed license changes**
 
@@ -1146,7 +1156,11 @@ license syncs can still settle it. A difference stays in Overview until a matchi
 read, or until a cancelled subscription has ended and only waits for deletion. The
 job keeps checking differences even after a later request is completed. That
 completion makes other unresolved checks `uncheckable`. A change made now does not
-replace an earlier request for the renewal, unless it changed seats after the renewal.
+replace an earlier request for the renewal. When a later request changed the seats
+after the renewal, the earlier one is never confirmed. A difference then ends as
+`uncheckable` once a newer sync shows the requested total with the original offer. From the eighth day after renewal,
+another seat count is no longer reported as a difference. A change made now that was
+completed more than seven days before its first check gives `uncheckable`.
 Conflicting totals, invalid confirmation dates and stored confirmations without
 a matching outcome also give `uncheckable`. Duplicate subscription IDs across
 any pages fail the sync and leave the last inventory in place.

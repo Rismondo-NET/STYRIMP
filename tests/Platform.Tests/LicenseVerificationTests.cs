@@ -546,10 +546,13 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
     }
 
     [Theory]
-    [InlineData(8, false, "differs")]
-    [InlineData(4, false, "uncheckable")]
-    [InlineData(8, true, "uncheckable")]
-    public async Task Wrong_seats_after_renewal_alert_without_dates_unless_seats_changed_again(int seats, bool changedLater, string state)
+    [InlineData(8, null, null, "differs")]
+    [InlineData(4, null, null, "uncheckable")]
+    [InlineData(8, "change_quantity", null, "uncheckable")]
+    [InlineData(8, "reactivate", null, "differs")]
+    [InlineData(8, "change_quantity", "differs", "differs")]
+    [InlineData(4, "change_quantity", "differs", "differs")]
+    public async Task Wrong_seats_after_renewal_alert_without_dates_unless_seats_changed_again(int seats, string? later, string? stored, string state)
     {
         var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now);
         var customer = user.Customer.Id;
@@ -560,15 +563,101 @@ public sealed class LicenseVerificationTests(DatabaseFactory host) : IClassFixtu
                 Status = "active", Quantity = seats, LastSeenAt = Now, RawPayload = """{"commitmentEndDate":"bad"}""" });
             db.LicenseCommerceActions.Add(new() { Id = key, CustomerId = customer, Status = "executed", ActionType = "change_quantity",
                 PartnerCenterSubscriptionId = "seats", RequestedQuantity = 4, RenewalSeats = 8, RenewalCommitmentStart = Now.AddYears(-1),
-                RenewalDate = new(2026, 3, 25), CreatedAt = Now.AddDays(-4), UpdatedAt = Now.AddDays(-3), ExecutedAt = Now.AddDays(-3) });
-            if (changedLater)
-                db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = "change_quantity",
-                    PartnerCenterSubscriptionId = "seats", RequestedQuantity = 8, CreatedAt = Now.AddHours(-6), UpdatedAt = Now.AddHours(-5), ExecutedAt = Now.AddHours(-5) });
+                RenewalDate = new(2026, 3, 25), CreatedAt = Now.AddDays(-4), UpdatedAt = Now.AddDays(-3), ExecutedAt = Now.AddDays(-3),
+                Metadata = stored == null ? null : JsonSerializer.Serialize(new { verification = new { state = stored, observed = "8 seats", readAt = Now.AddHours(-12), expectedTotal = 4 } }) });
+            if (later != null)
+                db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = later,
+                    PartnerCenterSubscriptionId = "seats", RequestedQuantity = later == "change_quantity" ? seats : null, CreatedAt = Now.AddHours(-6), UpdatedAt = Now.AddHours(-5), ExecutedAt = Now.AddHours(-5) });
             return db.SaveChangesAsync(Token);
         });
         await RunAsync();
         var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token));
         Assert.Equal(state, LicenseCommerceService.VerificationData(action, Now).Check!.State);
+    }
+
+    [Theory]
+    [InlineData("active", "PRODUCT:1:A", 1, "uncheckable")]
+    [InlineData("deleted", "PRODUCT:1:A", 1, "differs")]
+    [InlineData("active", "OTHER:1:A", 1, "differs")]
+    [InlineData("active", "PRODUCT:1:A", -1, "differs")]
+    public async Task Only_complete_evidence_after_the_later_request_clears_a_difference(string status, string offerId, int syncHoursAfter, string state)
+    {
+        var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now);
+        var customer = user.Customer.Id;
+        var key = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        await host.UseDatabaseAsync(db =>
+        {
+            // The later request and the current row use another spelling of the same GUID.
+            db.LicenseSubscriptions.AddRange(
+                new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = id.ToString(), Status = "not_returned", Quantity = 8, LastSeenAt = Now.AddDays(-9) },
+                new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = id.ToString("N"), Status = status, Quantity = 4, LastSeenAt = Now,
+                    OfferId = offerId, TermDuration = "P1Y", BillingCycle = "monthly", CommitmentEndAt = Now.AddYears(1).AddDays(-2),
+                    RawPayload = """{"commitmentStartDate":"2026-03-25","commitmentEndDate":"2027-03-24"}""" });
+            db.LicenseCommerceActions.AddRange(
+                new() { Id = key, CustomerId = customer, Status = "executed", ActionType = "change_quantity",
+                    PartnerCenterSubscriptionId = id.ToString(), RequestedQuantity = 4, RenewalSeats = 8, RenewalCommitmentStart = Now.AddYears(-1),
+                    RenewalDate = new(2026, 3, 25), CreatedAt = Now.AddDays(-4), UpdatedAt = Now.AddDays(-3), ExecutedAt = Now.AddDays(-3),
+                    Metadata = JsonSerializer.Serialize(new { expectedTotal = 4, renewalOffer = new { product = "PRODUCT", sku = "1", term = "P1Y", cycle = "MONTHLY" },
+                        verification = new { state = "differs", observed = "8 seats", readAt = Now.AddHours(-12), expectedTotal = 4 } }) },
+                new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = "change_quantity", PartnerCenterSubscriptionId = id.ToString("N"),
+                    RequestedQuantity = 4, CreatedAt = Now.AddHours(-6), UpdatedAt = Now, ExecutedAt = Now.AddHours(-syncHoursAfter) });
+            return db.SaveChangesAsync(Token);
+        });
+        await RunAsync(Now.AddHours(2));
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token));
+        Assert.Equal(state, LicenseCommerceService.VerificationData(action, Now.AddHours(2)).Check!.State);
+    }
+
+    [Fact]
+    public async Task A_cancelled_subscription_active_under_another_GUID_format_raises_an_alert()
+    {
+        var (user, key) = await EndedCancellation("not_returned");
+        var customer = user.Customer.Id;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var old = await db.LicenseSubscriptions.SingleAsync(s => s.CustomerId == customer, Token);
+            old.LastSeenAt = Now.AddDays(-9);
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "active", LastSeenAt = Now.AddDays(1),
+                PartnerCenterSubscriptionId = Guid.Parse(old.PartnerCenterSubscriptionId).ToString("N"), CommitmentEndAt = Now.AddDays(-2) });
+            (await db.Customers.SingleAsync(c => c.Id == customer, Token)).LicensesLastSyncSuccessAt = Now.AddDays(1);
+            return await db.SaveChangesAsync(Token);
+        });
+        await RunAsync(Now.AddDays(1));
+        var action = await host.UseDatabaseAsync(db => db.LicenseCommerceActions.SingleAsync(a => a.Id == key, Token));
+        Assert.Equal("differs", LicenseCommerceService.VerificationData(action, Now.AddDays(1)).Check!.State);
+    }
+
+    [Theory]
+    [InlineData(-240)]
+    [InlineData(-180)]
+    public async Task A_request_completed_long_before_the_first_check_raises_no_alert(int completedHours)
+    {
+        var user = await host.AddCustomerAsync(configure: c => c.LicensesLastSyncSuccessAt = Now.AddHours(-36));
+        var customer = user.Customer.Id;
+        await host.UseDatabaseAsync(db =>
+        {
+            db.LicenseSubscriptions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, PartnerCenterSubscriptionId = "old",
+                Status = "active", Quantity = 8, LastSeenAt = Now.AddHours(-36) });
+            db.LicenseCommerceActions.Add(new() { Id = Guid.NewGuid(), CustomerId = customer, Status = "executed", ActionType = "change_quantity",
+                PartnerCenterSubscriptionId = "old", RequestedQuantity = 8, CreatedAt = Now.AddHours(completedHours), UpdatedAt = Now.AddHours(completedHours), ExecutedAt = Now.AddHours(completedHours) });
+            return db.SaveChangesAsync(Token);
+        });
+        await RunAsync();
+        Assert.Contains("uncheckable", await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.CustomerId == customer).Select(a => a.Metadata).SingleAsync(Token)));
+    }
+
+    [Fact]
+    public void Another_seat_count_weeks_after_the_renewal_is_not_a_difference()
+    {
+        var action = new LicenseCommerceAction { ActionType = "change_quantity", RenewalDate = new(2026, 3, 25) };
+        var item = new LicenseSubscription { Status = "active", OfferId = "PRODUCT:1:A", TermDuration = "P1Y", BillingCycle = "monthly", Quantity = 11,
+            RawPayload = """{"commitmentStartDate":"2026-03-25","commitmentEndDate":"2027-03-24"}""", CommitmentEndAt = Now.AddYears(1).AddDays(-2) };
+        foreach (var (days, state) in new[] { (1, "differs"), (90, "uncheckable") })
+        {
+            item.LastSeenAt = Now.AddDays(days);
+            Assert.Equal(state, RenewalWorkflow.Outcome(action, 4, new("PRODUCT", "1", "P1Y", "MONTHLY"), item, item.LastSeenAt).State);
+        }
     }
 
     [Theory]
