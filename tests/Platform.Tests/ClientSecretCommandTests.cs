@@ -110,7 +110,7 @@ public sealed class ClientSecretCommandTests
 
     private static ServiceProvider Services(IConfiguration configuration, IClientSecretValidator validator, IClientSecretRotationAudit audit) =>
         new ServiceCollection().AddSingleton(configuration)
-            .AddSingleton<EncryptedClientSecretStore>()
+            .AddSingleton<EncryptedClientSecretStore>().AddSingleton<AccountingTokenStore>()
             .AddSingleton(validator).AddSingleton(audit)
             .AddSingleton<ClientSecretRotationService>().BuildServiceProvider();
 }

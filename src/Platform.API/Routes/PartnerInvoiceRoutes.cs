@@ -89,6 +89,21 @@ public static class PartnerInvoiceRoutes
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
             return await new PartnerInvoiceReport(db).Unusual(month, token);
         });
+        admin.MapGet("/customers/{customerId:guid}/history", async (Guid customerId, string? from, string? to, PlatformDbContext db, CancellationToken token) =>
+        {
+            var current = Regions.Month;
+            var oldest = current.AddMonths(-23);
+            static bool Month(string? value, out DateOnly month) => DateOnly.TryParseExact(value + "-01", "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out month);
+            DateOnly earlier = default, later = default;
+            var chosen = from != null || to != null;
+            if (chosen && (!Month(from, out earlier) || !Month(to, out later) || earlier >= later || earlier < oldest || later > current))
+                throw new BillingError("Choose two different months within the last 24 months, the earlier one first, as YYYY-MM.");
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            if (!await db.Customers.AsNoTracking().AnyAsync(c => c.Id == customerId, token))
+                throw new BillingError("Customer not found. Choose a customer from the list.", 404);
+            return await new PartnerInvoiceHistory(db).Read(customerId, chosen ? earlier : null, chosen ? later : null, current, token);
+        });
         admin.MapGet("/{number}/reconciliation", async (string number, PlatformDbContext db, CancellationToken token) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);

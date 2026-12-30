@@ -40,7 +40,9 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     </PortalShell>
   }
   if (query.tab === "invoices") {
-    const [scope, view] = await Promise.all([loadPartnerScope(query.customerId), loadInvoiceView(query)])
+    const loading = loadPartnerScope(query.customerId)
+    // Only the billed cost view needs the customer before it reads its data. The other views load at the same time.
+    const [scope, view] = await Promise.all([loading, loadInvoiceView(query, query.view === "history" ? (await loading).customer?.id : undefined)])
     return <PortalShell variant="admin" active="billing" me={scope.me} customers={scope.customers} hasCustomers={scope.hasCustomers} customerId={scope.customer?.id} unavailableId={scope.unavailableId}>
       <PartnerInvoicesPage {...view} />
     </PortalShell>
