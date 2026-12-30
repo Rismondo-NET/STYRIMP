@@ -600,10 +600,13 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         using var admin = await Start();
         var now = DateTimeOffset.UtcNow;
         var month = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var poll = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, 0, 0, TimeSpan.Zero).AddHours(2);
         await host.UseDatabaseAsync(async db =>
         {
             await db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.OperationId, "old")
                 .SetProperty(x => x.StartedAt, month.AddMinutes(-1)), Token);
+            await db.Set<AzureCostOperation>().Where(x => x.Period == "last")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, poll), Token);
             return await db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.NextAttemptAt, now.AddSeconds(-1))
                 .SetProperty(x => x.RequestedAt, (DateTimeOffset?)null).SetProperty(x => x.LastAttemptAt, now.AddDays(-2)), Token);
         });
@@ -614,9 +617,12 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             return Task.FromResult(Accepted("new"));
         });
         await Run(fake, TimeSpan.FromMinutes(3));
-        Assert.Equal([HttpMethod.Post, HttpMethod.Post], asked);
-        var saved = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().ToListAsync(Token));
-        Assert.All(saved, op => Assert.True(op.StartedAt >= now && op.OperationId != "old"));
+        // Microsoft's waiting time outlives the reset: the other period is dropped but not requested yet.
+        Assert.Equal([HttpMethod.Post], asked);
+        var saved = await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().AsNoTracking().ToDictionaryAsync(x => x.Period, Token));
+        Assert.True(saved["current"].StartedAt >= now);
+        Assert.Equal("new", saved["current"].OperationId);
+        Assert.Equal((null, null, poll), (saved["last"].OperationId, saved["last"].StartedAt, saved["last"].PollAt));
     }
 
     [Fact]
@@ -637,6 +643,11 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Equal("available", AzureCostRoutes.PeriodState(status, current, stored, before));
         Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, current, null, after));
         Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, last, stored, after));
+        var open = new AzureCostOperation { Period = "current", OperationId = "open", StartedAt = before };
+        Assert.Equal("preparing", AzureCostRoutes.PeriodState(status, open, null, before));
+        Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, open, null, after));
+        open.StartedAt = after;
+        Assert.Equal("preparing", AzureCostRoutes.PeriodState(status, open, null, after));
         status.LastAttemptAt = after;
         Assert.Equal("waiting", AzureCostRoutes.PeriodState(status, last, stored, after));
         // A final retry can also reset both flags and advance LastSuccessAt before 03:00.

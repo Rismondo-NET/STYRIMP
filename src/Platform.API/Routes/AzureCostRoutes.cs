@@ -153,7 +153,8 @@ public static class AzureCostRoutes
         if (status.RequestedAt == null && refreshed && (op.Completed || finished))
             return snapshot == null ? "empty" : snapshot.KeptEarlierData ? "kept" : "available";
         if (op.Problem != null && op.RetryAt != null) return "failed";
-        return op.OperationId != null ? "preparing" : "waiting";
+        // Until the first reset, an export requested before midnight still holds last month's data.
+        return op.OperationId == null || op.StartedAt < start ? "waiting" : "preparing";
     }
 
     private static void Enqueue(HttpContext http) =>
