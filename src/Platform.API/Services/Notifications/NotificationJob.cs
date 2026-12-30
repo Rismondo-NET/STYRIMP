@@ -76,6 +76,17 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 }
                 if (row.Decision != null)
                 {
+                    if (row.Decision == "completed")
+                    {
+                        // A reopen can overtake a queued completion. Skip a busy parent
+                        // and never send a previous completion after a second one.
+                        var parent = await db.LicenseCommerceActions.FromSql($"""
+                            SELECT * FROM license_commerce_actions WHERE id = {row.RequestId} FOR SHARE SKIP LOCKED
+                            """).AsNoTracking().SingleOrDefaultAsync(token);
+                        if (parent == null) { skipped.Add(row.Id); continue; }
+                        if (parent.Status != "executed" || parent.ExecutedAt != row.CreatedAt)
+                            problem = "This completion is no longer current. Check Orders for the latest decision.";
+                    }
                     // Serialize the claim with identity changes. Read the committed state after both locks.
                     var request = await db.LicenseCommerceActions.Where(a => a.Id == row.RequestId)
                         .Select(a => new { a.CustomerId, a.CreatedByUserId }).SingleAsync(token);
@@ -179,6 +190,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             _ => "License request"
         };
         var kind = request.IsAzure ? "Azure request" : "License request";
+        var details = delivery.Decision == null ? default :
+            LicenseCommerceService.DecisionMailDetails(request.Metadata, delivery.Decision, delivery.CreatedAt);
         var renewal = "";
         if (request.RenewalDate is { } date)
         {
@@ -190,7 +203,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 "due_soon" => "Renewal due soon",
                 _ => "License renewal request"
             };
-            renewal = $" Renewal date {date:dd.MM.yyyy}. Nothing changes at Microsoft until a person schedules the change in Partner Center.";
+            renewal = $" Renewal date {date:dd.MM.yyyy}.";
+            if (!details.CouldNotComplete) renewal += " Nothing changes at Microsoft until a person schedules the change in Partner Center.";
             action += " at renewal";
         }
         var product = request.IsAzure ? request.TargetAzureSubscriptionName ?? request.PartnerCenterSubscriptionId
@@ -203,11 +217,12 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         var time = TimeZoneInfo.ConvertTime(request.CreatedAt, TimeZoneInfo.FindSystemTimeZoneById("Europe/Vienna"));
         if (delivery.Decision is string decision)
         {
-            var details = LicenseCommerceService.DecisionMailDetails(request.Metadata, decision);
-            var title = $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
+            var title = details.CouldNotComplete ? "Your partner could not complete your approved license request"
+                : $"Your {(request.IsAzure ? "Azure" : "license")} request was {decision}";
             var intro = decision switch
             {
                 "approved" => "Your partner approved your request. Approval alone does not place an order.",
+                "rejected" when details.CouldNotComplete => "Your partner could not complete your approved request. Check the reason below.",
                 "rejected" => "Your partner rejected your request. Contact your partner if you have questions.",
                 _ => "Your partner marked your request as completed."
             };
@@ -218,7 +233,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             if (quantity is { } count) customerFacts.Add(count);
             customerFacts.Add(("Requested at", $"{time:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
             customerFacts.Add(("Decided at", $"{decided:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
-            if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add(("Partner note", OneLine(details.Note)));
+            if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add((details.CouldNotComplete ? "Reason" : "Partner note", OneLine(details.Note)));
             return new NotificationMessage(title, new NotificationContent(kind, title, intro + renewal, customerFacts, "Open request",
                 new Uri(ConsoleAddress(customer: true), $"/orders?requestId={id}"),
                 "Sent by STYRIMP because you submitted this request."));

@@ -391,3 +391,33 @@ test("the Azure sync page shows stored failures in every state and nothing stray
   }
   assert.match(await draw({ ...base, state: "running", backgroundJobs: false }), /Next attempt<strong>Not scheduled/)
 })
+
+test("Orders offers reopening and closing an approved license in both the row and drawer", async () => {
+  const request = { id: "local", customerId: "a", productTitle: "Sketch", actionType: "buy", updatedAt: "2026-12-19T08:13:00Z" }
+  const renderOrders = async (item, audience = "admin") => new Response(await renderToReadableStream(createElement(PagedRequests, {
+    actions: [item], audience, requestId: item.id, view: { status: "all" },
+  }))).text()
+  const done = { ...request, status: "executed", canReopen: true }
+  assert.equal((await renderOrders(done)).match(/aria-label="Reopen request for Sketch"/g)?.length, 2)
+  assert.ok(table.stillOpen([done], done, "reopen"))
+  assert.ok(!table.stillOpen([{ ...done, canReopen: false }], done, "reopen"))
+  const reopened = { ...request, status: "approved", reopened: true, canReportIncomplete: true, canComplete: true, decisionNote: "Please check again." }
+  const open = await renderOrders(reopened)
+  assert.equal(open.match(/aria-label="Could not complete request for Sketch"/g)?.length, 2)
+  assert.match(open, /Reopened.*Please check again\./)
+  assert.doesNotMatch(open, />Approve<|Reject\.\.\.|Reopen request/)
+  assert.ok(table.stillOpen([reopened], reopened, "reject"))
+  assert.ok(!table.stillOpen([reopened], done, "reopen"))
+  assert.ok(!table.stillOpen([reopened], reopened, "approve"))
+  const closed = { ...request, status: "rejected", decisionNote: "Please choose a new offer." }
+  assert.match(await renderOrders({ ...closed, couldNotComplete: true }), /Could not complete.*Reason.*Please choose a new offer\./)
+  assert.doesNotMatch(await renderOrders(closed), /Could not complete/)
+  assert.match(await renderOrders(closed, "customer"), /Rejected.*Please choose a new offer\./)
+  const outcome = await renderOrders({ ...closed, couldNotComplete: true }, "customer")
+  assert.match(outcome, /Your partner could not complete your approved request.*Reason.*Please choose a new offer./)
+  assert.doesNotMatch(outcome.slice(outcome.indexOf("<dialog")), /Rejected/)
+  const target = await renderOrders({ ...reopened, actionType: "change_quantity", requestedSeatDelta: 5, expectedTotal: 15 })
+  assert.match(target, /15 total.*Expected seats.*15/)
+  assert.doesNotMatch(target, />\+5</)
+  assert.doesNotMatch(await renderOrders(done, "customer"), /Reopen request/)
+})

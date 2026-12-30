@@ -9,6 +9,7 @@ public static class ActivityActions
     // What the partner does to the customer's account and settings stays with the partner.
     // Only explicitly customer-visible actions can appear in the portal. Never use stored
     // action names, target types or detail JSON as a fallback for display text.
+    public const string CouldNotComplete = "Your partner could not complete an approved request.";
     public static readonly ActivityAction Unknown = new("other", ActivityAudience.Partner, "An event was recorded.");
 
     public static readonly IReadOnlyDictionary<string, ActivityAction> All = new Dictionary<string, ActivityAction>(StringComparer.Ordinal)
@@ -75,6 +76,7 @@ public static class ActivityActions
         ["licenses.commerce_action.approved"] = new("licenses", ActivityAudience.Customer, "Approved a request.", "orders"),
         ["licenses.commerce_action.rejected"] = new("licenses", ActivityAudience.Customer, "Rejected a request.", "orders"),
         ["licenses.commerce_action.withdrawn"] = new("licenses", ActivityAudience.Customer, "Withdrew a request.", "orders"),
+        ["licenses.commerce_action.reopened"] = new("licenses", ActivityAudience.Customer, "Reopened a completed license request.", "orders"),
         ["licenses.commerce_action.completed"] = new("licenses", ActivityAudience.Customer, "Marked a request as completed.", "orders"),
         ["licenses.commerce_action.deleted"] = new("licenses", ActivityAudience.Customer, "Deleted a request.", "orders"),
         ["licenses.favourite.added"] = new("licenses", ActivityAudience.Administrator, "Added a license to personal favourites."),

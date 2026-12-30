@@ -17,7 +17,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkChangeRequests } from "./check-change-requests.mjs"
-import { checkApprovedVisible, checkRenewals, checkRenewalPlanner } from "./check-renewals.mjs"
+import { checkApprovedVisible, checkRenewals, checkRenewalPlanner, checkReopen } from "./check-renewals.mjs"
 import { checkReturnWindows } from "./check-return-windows.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
@@ -303,6 +303,7 @@ await withPreview(async newTab => {
   await checkChangeRequests(other)
   await checkRenewals(other)
   await checkApprovedVisible(other)
+  await checkReopen(other)
   await checkRenewalPlanner(other)
   await checkReturnWindows(other)
   await checkCustomers(other)

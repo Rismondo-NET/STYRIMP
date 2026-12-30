@@ -240,6 +240,23 @@ If Overview reports a missing or unreadable app, check **Settings > Customer sig
 
 A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
+Only one request can be open per license subscription, including changes at renewal.
+Customers can withdraw a waiting request in **Orders**. After approval they must ask
+their partner to close it because staff may already have placed the order.
+
+If you marked a license request completed by mistake, open **Orders > Completed** and
+choose **Reopen request** within 30 days. For a purchase, first check in Partner
+Center that the order does not already exist. For a seat change, check the target
+total before ordering. Explain why you are reopening the request. The customer sees the note
+in Orders and receives no email. Check the current offer and subscription before
+continuing. A confirmed change, a renewal date that has arrived or another open
+or newer completed request on the subscription can prevent reopening.
+
+If you cannot fulfil an approved license request, choose **Could not complete**.
+Give the customer a reason and a next step. Find the closed request under **Rejected**.
+For an old request stuck in progress or with unreadable history, a partner
+administrator can check Partner Center and choose **Withdraw** in Orders.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">

@@ -2,8 +2,15 @@ using Platform.Core.Models;
 
 namespace Platform.Core.Modules.Customers;
 
+public interface ILicenseOfferList
+{
+    Task<bool> IsCurrentAsync(CancellationToken token);
+    string? Check(CreateLicenseCommerceActionInput input);
+}
+
 public interface ILicenseOfferChecker
 {
+    Task<ILicenseOfferList> LoadAsync(Guid customerId, CancellationToken token);
     // Returns the catalogue title, or null when no list could be read. Unavailable offers are rejected.
     Task<string?> CheckAsync(Guid customerId,
         CreateLicenseCommerceActionInput input, CancellationToken token);
@@ -21,7 +28,7 @@ public interface ILicenseCommerceService
     Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId, CancellationToken cancellationToken);
     Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, RequestPosition? after, Guid? requestId, CancellationToken token);
     Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token);
-    Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null);
+    Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null, DateTimeOffset? expectedUpdatedAt = null);
     Task<LicenseSubscriptionsExportResult> ExportSubscriptionsCsvAsync(AuthenticatedUserContext actor, Guid? customerId, string? status, string? search, string? renewal, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogProductSummary>> ListCatalogProductsAsync(string country, string targetView, string? targetSegment = null, string? search = null, int take = 50, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogSkuSummary>> ListCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);

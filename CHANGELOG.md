@@ -7,6 +7,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### New
 
 - **Replace the staff sign-in app.** In Settings > App registrations, check the new MSP app and run a trial sign-in. Switching signs staff out. Customers stay signed in. If no partner administrator signs in within 30 minutes, STYRIMP restores the previous app automatically. See [staff app replacement](docs/APP-MSP.md#replace-the-staff-app) and [SSH recovery](docs/INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+- **License requests in Orders.** Partner administrators can reopen an unconfirmed completion within 30 days with a note, or choose **Could not complete** on an approved request and explain why to the customer. Orders keeps the previous completion and check. Only one request can be open per license subscription.
 
 ### Changed
 

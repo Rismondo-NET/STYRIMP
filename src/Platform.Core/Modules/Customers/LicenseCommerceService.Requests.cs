@@ -9,7 +9,15 @@ namespace Platform.Core.Modules.Customers;
 
 public sealed partial class LicenseCommerceService
 {
-    private sealed record Decision(string DecisionType, DateTimeOffset At, Guid? UserId, string DisplayName, bool Partner, string? Note);
+    private sealed record Decision(string DecisionType, DateTimeOffset At, Guid? UserId, string DisplayName, bool Partner, string? Note)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DateTimeOffset? PreviousExecutedAt { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public LicenseVerification? PreviousVerification { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool CouldNotComplete { get; init; }
+    }
     private sealed record Creator(string Name, string Email, Guid? CustomerId);
 
     private sealed class RequestMetadata
@@ -20,11 +28,11 @@ public sealed partial class LicenseCommerceService
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RequestedChange? RequestedChange { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public LicenseVerification? Verification { get; init; }
+        public LicenseVerification? Verification { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public RenewalOffer? RenewalOffer { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public DateTimeOffset? AttemptedAt { get; init; }
+        public DateTimeOffset? AttemptedAt { get; set; }
         public string? CommerceMode { get; init; }
         public bool ProviderWritesEnabled { get; init; }
         public string? Note { get; init; }
@@ -41,16 +49,18 @@ public sealed partial class LicenseCommerceService
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? Other { get; init; }
 
-        public static RequestMetadata Read(string? metadata) =>
-            metadata is null ? new() : JsonSerializer.Deserialize<RequestMetadata>(metadata, JsonSerializerOptions.Web) ?? new();
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? OriginalMetadata { get; init; }
+        [JsonIgnore]
+        public bool Unreadable { get; init; }
 
-        // Historical rows can be valid JSON without having the current metadata shape.
-        // Never use this fallback to rewrite a decision or its history.
+        // A legacy value may be valid JSON without having today's shape. Only an
+        // administrator withdrawing the request can replace it, keeping it verbatim.
         public static RequestMetadata ForDisplay(string? metadata)
         {
+            if (metadata == null) return new();
             try
             {
-                if (metadata == null) return new();
                 var data = JsonSerializer.Deserialize<RequestMetadata>(metadata, JsonSerializerOptions.Web);
                 if (data?.Decisions != null && data.Decisions.All(d => d != null) &&
                     data.ExpectedTotal is not (<= 0 or > int.MaxValue) &&
@@ -58,7 +68,20 @@ public sealed partial class LicenseCommerceService
                     return data;
             }
             catch (JsonException) { }
-            return new() { Verification = new("uncheckable", Reason: "The request details could not be read. Check Partner Center.") };
+            // The entitlement marker must survive a broken decision history.
+            var azureSubscription = false;
+            try
+            {
+                using var document = JsonDocument.Parse(metadata);
+                azureSubscription = document.RootElement.ValueKind == JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty("azureSubscription", out var marker) && marker.ValueKind == JsonValueKind.True;
+            }
+            catch (JsonException) { }
+            return new()
+            {
+                Unreadable = true, AzureSubscription = azureSubscription,
+                Verification = new("uncheckable", Reason: "The request details could not be read. Check Partner Center.")
+            };
         }
     }
 
@@ -72,22 +95,63 @@ public sealed partial class LicenseCommerceService
     public static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
         LicenseCommerceAction action, DateTimeOffset now) => VerificationData(action, now, RequestMetadata.ForDisplay(action.Metadata));
 
+    private static bool TryGetExpectedTotal(LicenseCommerceAction action, RequestMetadata data, out long? total)
+    {
+        total = data.ExpectedTotal ?? action.RequestedQuantity;
+        var deltaTotal = (long?)action.RenewalSeats + action.RequestedSeatDelta;
+        return (action.RequestedQuantity == null || total == action.RequestedQuantity) &&
+            (deltaTotal == null || total == deltaTotal) &&
+            (data.Verification?.ExpectedTotal == null || data.Verification.ExpectedTotal == total) &&
+            (action.ActionType == "change_quantity" ? total is > 0 and <= int.MaxValue : total == null);
+    }
+
     private static (long? Expected, RenewalOffer? Offer, LicenseVerification? Check) VerificationData(
         LicenseCommerceAction action, DateTimeOffset now, RequestMetadata data)
     {
         var check = data.Verification;
-        var total = data.ExpectedTotal ?? action.RequestedQuantity;
-        var deltaTotal = (long?)action.RenewalSeats + action.RequestedSeatDelta;
-        if (action.ExecutedAt is not { } completed ||
-            action.RequestedQuantity != null && total != action.RequestedQuantity || deltaTotal != null && total != deltaTotal ||
-            check?.ExpectedTotal != null && check.ExpectedTotal != total ||
-            (action.ActionType == "change_quantity" ? total is not (> 0 and <= int.MaxValue) : total != null) ||
+        if (!TryGetExpectedTotal(action, data, out var total) || action.ExecutedAt is not { } completed ||
             data.RenewalOffer is { } offer && offer != RenewalOffer.From(offer.Product, offer.Sku, offer.Term, offer.Cycle) ||
             check?.State == "confirmed" && (check.ReadAt is not { } read || read <= completed || read > now ||
                 DateOnly.FromDateTime(read.UtcDateTime) < action.RenewalDate || check.MatchesAtLastCheck ||
                 check.ExpectedTotal != total || !MatchesOutcome(action, check.Observed, total, data.RenewalOffer)))
             check = new("uncheckable", Reason: "Check the request and subscription history in Partner Center.");
         return (total, data.RenewalOffer, check);
+    }
+
+    public static LicenseVerification ImmediateOutcome(string type, long? expected, LicenseSubscription? item,
+        DateTimeOffset completed, DateTimeOffset sync)
+    {
+        var status = item?.Status?.Trim().ToLowerInvariant();
+        // The inventory retains old deleted rows when Microsoft stops returning them.
+        if (status == "deleted" && item!.LastSeenAt != sync) status = "not_returned";
+        var matches = type switch
+        {
+            "cancel" => status == "deleted",
+            "suspend" => status == "suspended",
+            "reactivate" => status == "active",
+            "change_quantity" => expected > 0 && item?.Quantity == expected && !LicenseRequestPolicy.IsNoLongerListed(status),
+            _ => false
+        };
+        var observed = status switch
+        {
+            "not_returned" => "No longer listed",
+            "deleted" => "Deleted",
+            _ when type == "change_quantity" && item?.Quantity is int seats => $"{seats} seats",
+            "active" => "Active",
+            "suspended" => "Suspended",
+            _ => "Unknown"
+        };
+        if (type == "cancel" && status == "not_returned")
+            return new(sync >= completed.AddHours(26) ? "uncheckable" : "pending", sync, observed,
+                "The subscription is missing from the list. Check for deletion in Partner Center.",
+                ChecksAgain: sync >= completed.AddHours(26));
+        var state = matches ? "confirmed" : sync - completed >= TimeSpan.FromHours(26) ? "differs" : "pending";
+        return new(state, sync, observed, state switch
+        {
+            "confirmed" => "Partner Center reported the requested change.",
+            "differs" => "Check the change in Partner Center.",
+            _ => "The requested change has not appeared yet."
+        }, expected);
     }
 
     // A scheduled instruction is never an outcome, even on an older row marked confirmed.
@@ -162,21 +226,15 @@ public sealed partial class LicenseCommerceService
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         if (!azure && LicenseRequestPolicy.TargetsExistingSubscription(input.ActionType))
         {
-            var locked = dbContext.LicenseSubscriptions.FromSql($"""
-                SELECT * FROM license_subscriptions WHERE customer_id = {customerId}
-                AND partner_center_subscription_id = {input.PartnerCenterSubscriptionId} FOR UPDATE
-                """);
-            var subscription = await LicenseRequestPolicy.VisibleSubscriptions(locked, actor.CanOpenAzure)
-                .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+            var rows = await LockSubscriptionsAsync(customerId, input.PartnerCenterSubscriptionId, actor.CanOpenAzure, cancellationToken);
+            var subscription = rows.SingleOrDefault(s => s.PartnerCenterSubscriptionId == input.PartnerCenterSubscriptionId);
             LicenseRequestPolicy.EnsureAllowed(mode, input, subscription);
             if (input.ActionType == "change_quantity")
                 expectedTotal = input.RequestedQuantity ?? (long?)subscription!.Quantity + input.RequestedSeatDelta;
             if (!string.IsNullOrWhiteSpace(subscription!.FriendlyName)) subscriptionTitle = subscription.FriendlyName.Trim();
-            var open = await OpenLicenseRequests(customerId).Where(a => input.AtRenewal || a.RenewalDate != null)
-                .Select(a => a.PartnerCenterSubscriptionId!).ToListAsync(cancellationToken);
+            if (await SubscriptionBlockAsync(customerId, subscription.PartnerCenterSubscriptionId, null, actor.IsPartnerUser, cancellationToken) is { } block)
+                throw new LicenseRequestRejectedException(block);
             now = (clock ?? TimeProvider.System).GetUtcNow();
-            if (open.Contains(subscription.PartnerCenterSubscriptionId, PartnerCenterAdapter.SubscriptionIdComparer.Instance))
-                throw new LicenseRequestRejectedException("This subscription already has an open request. Check Orders before requesting another change.");
             change = RequestedChange.Capture(customer, subscription, input, expectedTotal, now);
             if (input.AtRenewal)
             {
@@ -252,7 +310,7 @@ public sealed partial class LicenseCommerceService
         }, cancellationToken);
         if (renewal != null) await RenewalWorkflow.QueueAsync(dbContext, auditService, action, now, cancellationToken);
         if (tx != null) await tx.CommitAsync(cancellationToken);
-        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, confirmCancellation: confirmCancellation);
+        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, confirmCancellation: confirmCancellation);
     }
 
     private Task<Creator?> CreatorAsync(LicenseCommerceAction action, CancellationToken token) =>
@@ -307,15 +365,16 @@ public sealed partial class LicenseCommerceService
             .Select(action => new
             {
                 action,
-                Sync = dbContext.Customers.Where(c => c.Id == action.CustomerId).Select(c => c.LicensesLastSyncSuccessAt).FirstOrDefault(),
+                Customer = dbContext.Customers.Where(c => c.Id == action.CustomerId)
+                    .Select(c => new { c.LicensesLastSyncSuccessAt, c.AllowedModules }).Single(),
                 title = subscriptions.Where(s => s.CustomerId == action.CustomerId &&
                     s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                 creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                     .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
             }).ToListAsync(cancellationToken);
         var checks = await RequestChecksAsync(rows.Select(r => r.action), actor, cancellationToken);
-        return rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.title,
-            !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id),
+        return rows.Select(row => ToSummary<LicenseCommerceActionSummary>(row.action, actor, row.creator, row.Customer.AllowedModules, row.title,
+            !checks.Unconfirmed.Contains(row.action.Id), row.Customer.LicensesLastSyncSuccessAt, checks.ConfirmCancellation.Contains(row.action.Id),
             checks.Visible.GetValueOrDefault(row.action.Id))).ToArray();
     }
 
@@ -330,7 +389,7 @@ public sealed partial class LicenseCommerceService
         var active = from action in dbContext.LicenseCommerceActions.AsNoTracking()
                      join customer in dbContext.Customers on action.CustomerId equals customer.Id
                      where customer.Status == "active"
-                     select new { action, customer.Name, customer.LicensesLastSyncSuccessAt };
+                     select new { action, customer.Name, customer.LicensesLastSyncSuccessAt, customer.AllowedModules };
         // Keep the limit in SQL. One extra finished row detects truncation, even for an older direct link.
         var recent = active.Where(r => finished.Contains(r.action.Status))
             .OrderByDescending(r => r.action.UpdatedAt).ThenBy(r => r.action.Id)
@@ -339,7 +398,7 @@ public sealed partial class LicenseCommerceService
             .OrderByDescending(r => r.action.UpdatedAt).ThenBy(r => r.action.Id)
             .Select(r => new
             {
-                r.action, r.Name, Sync = r.LicensesLastSyncSuccessAt,
+                r.action, r.Name, r.AllowedModules, Sync = r.LicensesLastSyncSuccessAt,
                 title = dbContext.LicenseSubscriptions.Where(s => s.CustomerId == r.action.CustomerId &&
                     s.PartnerCenterSubscriptionId == r.action.PartnerCenterSubscriptionId).Select(s => s.FriendlyName).FirstOrDefault(),
                 creator = dbContext.Users.Where(u => u.Id == r.action.CreatedByUserId)
@@ -352,7 +411,7 @@ public sealed partial class LicenseCommerceService
         foreach (var row in rows)
         {
             if (finished.Contains(row.action.Status) && ++finishedCount > limit && row.action.Id != requestId) continue;
-            var item = ToSummary<PartnerRequestSummary>(row.action, actor, row.creator, row.title,
+            var item = ToSummary<PartnerRequestSummary>(row.action, actor, row.creator, row.AllowedModules, row.title,
                 !checks.Unconfirmed.Contains(row.action.Id), row.Sync, checks.ConfirmCancellation.Contains(row.action.Id),
                 checks.Visible.GetValueOrDefault(row.action.Id));
             item.CustomerName = row.Name;
@@ -362,20 +421,34 @@ public sealed partial class LicenseCommerceService
     }
 
     public async Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId,
-        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null)
+        AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null,
+        DateTimeOffset? expectedUpdatedAt = null)
     {
+        // Remember the version before waiting. A competing completion, approval or
+        // reopen must not turn a stale command into another valid transition.
+        var before = await LicenseRequestPolicy.VisibleRequests(dbContext.LicenseCommerceActions, actor.CanOpenAzure, azure)
+            .Where(a => a.CustomerId == customerId && a.Id == actionId)
+            .Select(a => new
+            {
+                a.Status, a.UpdatedAt, a.ActionType,
+                CustomerFirst = a.Status == "renewal_pending" || a.Status == "renewal_approved" ||
+                    a.Metadata != null && EF.Functions.JsonExists(a.Metadata, "requestedChange")
+            }).SingleOrDefaultAsync(cancellationToken) ?? throw new KeyNotFoundException();
+        // Read storage before taking locks. Validate the locked request against this
+        // catalogue only if it is still the active version for the customer.
+        var offers = decision == "reopen" && before is { ActionType: "buy", Status: "executed" } && LicenseRequestPolicy.IsAdmin(actor)
+            ? await offerChecker.LoadAsync(customerId, cancellationToken) : null;
         await using var tx = await dbContext.Database.BeginTransactionAsync(cancellationToken);
-        // Sync holds the customer lock when it records renewal drift or an observed change.
-        var customerFirst = await dbContext.LicenseCommerceActions.AnyAsync(a => a.CustomerId == customerId && a.Id == actionId &&
-            (a.Status == "renewal_pending" || a.Status == "renewal_approved" ||
-             a.Metadata != null && EF.Functions.JsonExists(a.Metadata, "requestedChange")), cancellationToken);
-        if (customerFirst) await LockActiveCustomerAsync(customerId, cancellationToken);
+        var customer = before.CustomerFirst || decision == "reopen" ? await LockActiveCustomerAsync(customerId, cancellationToken) : null;
         var locked = dbContext.LicenseCommerceActions.FromSql($"""
             SELECT * FROM license_commerce_actions WHERE customer_id = {customerId} AND id = {actionId} FOR UPDATE
             """);
         locked = LicenseRequestPolicy.VisibleRequests(locked, actor.CanOpenAzure, azure);
         var action = await locked.SingleOrDefaultAsync(cancellationToken) ?? throw new KeyNotFoundException();
-        if (!customerFirst) await LockActiveCustomerAsync(customerId, cancellationToken);
+        customer ??= await LockActiveCustomerAsync(customerId, cancellationToken);
+        if (before.Status != action.Status || before.UpdatedAt != action.UpdatedAt ||
+            expectedUpdatedAt is { } expected && expected.UtcTicks / 10 != action.UpdatedAt.UtcTicks / 10)
+            throw new RequestConflictException(action.Status);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         if (decision == "complete" && hintReadAt is { } seen)
         {
@@ -407,8 +480,40 @@ public sealed partial class LicenseCommerceService
             }
         }
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
-        var next = LicenseRequestPolicy.NextStatus(action, actor, decision, note);
-        var metadata = RequestMetadata.Read(action.Metadata);
+        var metadata = RequestMetadata.ForDisplay(action.Metadata);
+        var recovery = metadata.Unreadable || action.Status == "executing";
+        if (recovery)
+        {
+            if (decision != "cancel" || !LicenseRequestPolicy.IsAdmin(actor))
+                throw new RequestConflictException(action.Status, "Check the original request in Partner Center. A partner administrator can withdraw an open request in Orders.");
+            var module = RecoveryModule(action, metadata);
+            // Do not lose the database's Azure classification if even the marker could not be read.
+            if (metadata.Unreadable && module == "licenses" &&
+                await LicenseRequestPolicy.AzureRequests(dbContext.LicenseCommerceActions).AnyAsync(a => a.Id == actionId, cancellationToken))
+                throw new RequestConflictException(action.Status, "The Azure request details could not be read. Check the original request.");
+            if (!customer.AllowedModules.Contains(module))
+                throw new LicenseRequestRejectedException("This service is off for the customer. Check the customer settings.", true);
+            if (metadata.Unreadable)
+                metadata = new() { OriginalMetadata = action.Metadata, AzureSubscription = metadata.AzureSubscription };
+        }
+        var next = LicenseRequestPolicy.NextStatus(action, actor, decision, note, metadata.AzureSubscription);
+        var reopening = decision == "reopen";
+        if (reopening)
+        {
+            void CheckWindow()
+            {
+                now = (clock ?? TimeProvider.System).GetUtcNow();
+                if (LicenseRequestPolicy.ReopenBlock(action, now, metadata.AzureSubscription, metadata.Verification?.State == "confirmed", metadata.ExpectedTotal) is { } issue)
+                    throw new RequestConflictException(action.Status, issue);
+            }
+            CheckWindow();
+            var item = await CheckReopenAsync(customer, action, metadata, offers, cancellationToken);
+            CheckWindow();
+            confirmCancellation = action.ActionType == "cancel" && item?.AutoRenewEnabled == false && action.RenewalReviewAt == null;
+        }
+        var couldNotComplete = decision == "reject" && action.Status is "approved" or "renewal_approved";
+        if (couldNotComplete && !customer.AllowedModules.Contains("licenses"))
+            throw new LicenseRequestRejectedException("Licenses is off for this customer. Check the customer settings.", true);
         if (next is null)
         {
             dbContext.LicenseCommerceActions.Remove(action);
@@ -433,14 +538,29 @@ public sealed partial class LicenseCommerceService
         }
         var previous = action.Status;
         var name = await dbContext.Users.Where(u => u.Id == actor.UserId).Select(u => u.DisplayName).SingleAsync(cancellationToken);
-        metadata.Decisions.Add(new(decision, now, actor.UserId, name, actor.IsPartnerUser, note));
+        var previousCompletion = reopening ? metadata.Decisions.LastOrDefault(d => d.DecisionType == "complete" &&
+            d.At.UtcTicks / 10 == action.ExecutedAt?.UtcTicks / 10) : null;
+        var entry = new Decision(decision, now, actor.UserId, name, actor.IsPartnerUser, note)
+        {
+            PreviousExecutedAt = reopening ? action.ExecutedAt : null,
+            PreviousVerification = reopening ? metadata.Verification : null,
+            CouldNotComplete = couldNotComplete
+        };
+        metadata.Decisions.Add(entry);
+        if (reopening)
+        {
+            action.ExecutedAt = null;
+            metadata.Verification = null;
+            metadata.AttemptedAt = null;
+            metadata.RequestedChange = null;
+        }
         action.Metadata = JsonSerializer.Serialize(metadata, JsonSerializerOptions.Web);
         action.Status = next;
         action.UpdatedAt = now;
         if (next == "executed") action.ExecutedAt = now;
         var creator = await CreatorAsync(action, cancellationToken);
         var customerMailQueued = false;
-        if (next is ("approved" or "renewal_approved" or "rejected" or "executed") && !metadata.PartnerCreated && creator?.CustomerId == customerId)
+        if (!reopening && next is ("approved" or "renewal_approved" or "rejected" or "executed") && !metadata.PartnerCreated && creator?.CustomerId == customerId)
         {
             var address = await dbContext.PortalRecipients()
                 .Where(u => u.Id == action.CreatedByUserId && u.CustomerId == customerId &&
@@ -458,9 +578,21 @@ public sealed partial class LicenseCommerceService
                 customerMailQueued = true;
             }
         }
-        var detail = new { previous, decision, action.RenewalDate, status = next, note, customerMailQueued, providerWriteAttempted = false };
+        var detail = new
+        {
+            previous, decision, action.RenewalDate, status = next, note, customerMailQueued,
+            couldNotComplete, previousExecutedAt = entry.PreviousExecutedAt,
+            previousCompletedByUserId = previousCompletion?.UserId,
+            previousVerificationState = entry.PreviousVerification?.State,
+            previousVerificationReadAt = entry.PreviousVerification?.ReadAt,
+            originalMetadata = recovery ? metadata.OriginalMetadata : null, providerWriteAttempted = false
+        };
         switch (next)
         {
+            case "renewal_approved" when reopening:
+            case "approved" when reopening:
+                await auditService.WriteAsync(customerId, actor.UserId, "licenses.commerce_action.reopened", "license_commerce_action", actionId, "success", detail, cancellationToken);
+                break;
             case "renewal_approved":
             case "approved":
                 await auditService.WriteAsync(customerId, actor.UserId, "licenses.commerce_action.approved", "license_commerce_action", actionId, "success", detail, cancellationToken);
@@ -480,18 +612,29 @@ public sealed partial class LicenseCommerceService
             .Where(s => s.CustomerId == customerId && s.PartnerCenterSubscriptionId == action.PartnerCenterSubscriptionId)
             .Select(s => s.FriendlyName).FirstOrDefaultAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
-        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, title, confirmCancellation: confirmCancellation);
+        return ToSummary<LicenseCommerceActionSummary>(action, actor, creator, customer.AllowedModules, title, confirmCancellation: confirmCancellation);
     }
 
     // A request can advance before a delivery is claimed. Only read the matching partner entry.
-    public static (string? Product, string? Note) DecisionMailDetails(string? metadata, string decision)
+    public static (string? Product, string? Note, bool CouldNotComplete) DecisionMailDetails(string? metadata, string decision, DateTimeOffset? sentFor = null)
     {
         var data = RequestMetadata.ForDisplay(metadata);
         var command = decision switch { "approved" => "approve", "rejected" => "reject", "completed" => "complete", _ => null };
-        return (data.ProductTitle, data.Decisions.FirstOrDefault(d => d.Partner && d.DecisionType == command)?.Note);
+        var entry = data.Decisions.LastOrDefault(d => d.Partner && d.DecisionType == command &&
+            (sentFor == null || d.At.UtcTicks / 10 == sentFor.Value.UtcTicks / 10));
+        return (data.ProductTitle, entry?.Note, entry?.CouldNotComplete == true);
     }
 
-    private T ToSummary<T>(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator, string? subscriptionTitle = null,
+    private static string RecoveryModule(LicenseCommerceAction action, RequestMetadata metadata) =>
+        action.ActionType switch
+        {
+            "azure_plan_create" or "azure_subscription_create" => "azure",
+            "cancel" or "suspend" or "reactivate" when metadata.AzureSubscription => "azure",
+            _ => "licenses"
+        };
+
+    private T ToSummary<T>(LicenseCommerceAction item, AuthenticatedUserContext actor, Creator? creator, string[] allowedModules,
+        string? subscriptionTitle = null,
         bool confirmed = true, DateTimeOffset? sync = null, bool confirmCancellation = false, VisibleLicenseChange? visible = null)
         where T : LicenseCommerceActionSummary, new()
     {
@@ -515,9 +658,20 @@ public sealed partial class LicenseCommerceService
             else if (check.State == "pending" && (!RenewalWorkflow.Fresh(sync, now) || sync <= item.ExecutedAt))
                 check = check with { WaitingForSync = true };
         }
+        var approved = item.Status is "approved" or "renewal_approved";
+        var licensesEnabled = allowedModules.Contains("licenses");
+        var recovery = metadata.Unreadable || item.Status == "executing";
+        var reject = !recovery && (!approved || licensesEnabled) && LicenseRequestPolicy.CanChange(item, actor, "reject", metadata.AzureSubscription);
         var hideCreator = !actor.IsPartnerUser && creator is not null && creator.CustomerId != item.CustomerId;
         return new()
         {
+            CanReopen = !recovery && licensesEnabled && LicenseRequestPolicy.IsAdmin(actor) &&
+                LicenseRequestPolicy.ReopenBlock(item, now, metadata.AzureSubscription, metadata.Verification?.State == "confirmed", metadata.ExpectedTotal) == null,
+            CouldNotComplete = item.Status == "rejected" && latest?.CouldNotComplete == true,
+            ExpectedTotal = LicenseRequestPolicy.IsAdmin(actor) && approved && item.RequestedSeatDelta != null
+                ? metadata.ExpectedTotal : null,
+            Reopened = approved && latest?.DecisionType == "reopen",
+            CanReportIncomplete = approved && reject,
             AlreadyVisible = visible,
             Verification = LicenseRequestPolicy.IsAdmin(actor) ? check : null,
             ConfirmedByMicrosoft = !actor.IsPartnerUser && check?.State == "confirmed" ? true : null,
@@ -537,11 +691,12 @@ public sealed partial class LicenseCommerceService
             TermDuration = metadata.TermDuration, BillingPlan = metadata.BillingPlan,
             DecidedAt = latest?.At, DecisionNote = latest?.Note,
             DecidedByDisplayName = !actor.IsPartnerUser && latest?.Partner == true ? "Your partner" : latest?.DisplayName,
-            CanCancel = LicenseRequestPolicy.CanChange(item, actor, "cancel"),
-            // Rejecting stays possible while a renewal needs review or cannot be confirmed. Approving does not.
-            CanDecide = LicenseRequestPolicy.CanChange(item, actor, "reject"),
-            CanComplete = renewal?.State != "unconfirmed" && LicenseRequestPolicy.CanChange(item, actor, "complete"),
-            CanDelete = LicenseRequestPolicy.CanChange(item, actor, "delete")
+            CanCancel = (!recovery || LicenseRequestPolicy.IsAdmin(actor) && allowedModules.Contains(RecoveryModule(item, metadata))) &&
+                LicenseRequestPolicy.CanChange(item, actor, "cancel", metadata.AzureSubscription),
+            // Older clients assume canDecide also offers approval outside renewal review.
+            CanDecide = reject && (!approved || item.RenewalReviewReason != null),
+            CanComplete = !recovery && renewal?.State != "unconfirmed" && LicenseRequestPolicy.CanChange(item, actor, "complete"),
+            CanDelete = !recovery && LicenseRequestPolicy.CanChange(item, actor, "delete")
         };
     }
 }
