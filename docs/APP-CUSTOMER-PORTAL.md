@@ -29,7 +29,7 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has two groups for this app: **Blocks sign-in** (including the claims `acct` and `amr`, no `idtyp` and token version 2) and **Recommended**. There is no staff check. Only the first group means that sign-in fails.
 
 | You need | Why |
 | --- | --- |

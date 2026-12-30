@@ -26,7 +26,7 @@ One Cloud Application Administrator can do all of it.
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has three groups: **Blocks sign-in**, **Staff check** (the `acct` claim of step 4) and **Recommended**. Only the first group means that sign-in fails.
 
 | You need | Why |
 | --- | --- |

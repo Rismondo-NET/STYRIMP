@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus } from "@/types/client-secrets"
-import { checkManifest, graphScopes, manifestLimit, oversized, roles, type Report } from "@/lib/client-secrets/manifest"
+import { checkManifest, graphScopes, manifestLimit, oversized, roles, summarize, type Report } from "@/lib/client-secrets/manifest"
 import styles from "./RegistrationGuide.module.css"
 
 type Props = {
@@ -96,8 +96,7 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
       if (current === pending.current) setReport({ rows: [], error: "Cannot read this file. Download the manifest again." })
     }
   }
-  const changes = report?.rows.filter(row => row.status === "Needs a change").length
-  const matches = report?.rows.filter(row => row.status === "Matches")
+  const result = report && !report.error ? summarize(report, app.key) : undefined
   return <>
     <p>In Entra ID &gt; App registrations, open the app’s Manifest and download Microsoft Graph JSON. The check runs here in your browser. Nothing is sent or saved. It compares configuration only and cannot verify access.</p>
     <label>Paste manifest JSON to check it immediately (up to 1 MiB)
@@ -113,15 +112,23 @@ export function Checker({ app, redirects }: Pick<Props, "app" | "redirects">) {
     </label>
     <div role="status">
       {report?.warning && <p className="notice-banner notice-banner-warning">{report.warning}</p>}
-      {report?.error ? <p className="field-error-text">{report.error}</p> : report && <h4>{changes} {changes === 1 ? "change" : "changes"} needed · Review separate checks below</h4>}
+      {report?.error ? <p className="field-error-text">{report.error}</p> : result && <h4>{result.headline}</h4>}
     </div>
-    {report?.rows.filter(row => row.status !== "Matches").map(row =>
-      <section key={row.name + row.detail}>
-        <h4>{row.name}</h4>
-        <p className={row.status === "Needs a change" ? "field-error-text" : undefined}>{row.status} · {row.detail}</p>
+    {result?.groups.map(group =>
+      <section key={group.level} className={styles.group} data-level={group.level} aria-label={group.title}>
+        <h4 className={group.level === "blocks" ? styles.blocks : undefined}>{group.title} · {group.rows.length}</h4>
+        <p className={styles.intro}>{group.intro}</p>
+        {group.rows.map(row => <div key={row.name + row.detail} className={styles.finding}>
+          <h5>{row.first ? "Review first · " : ""}{row.name}</h5>
+          <p>{row.detail}</p>
+        </div>)}
       </section>)}
-    {!!matches?.length && <details><summary>{matches.length} {matches.length === 1 ? "setting matches" : "settings match"}</summary>
-      <ul>{matches.map(row => <li key={row.name}>{row.name}</li>)}</ul></details>}
+    {!!result?.separate.length && <section>
+      <h4>Check separately</h4>
+      {result.separate.map(row => <p key={row.name + row.detail}><span className={styles.label}>{row.name}</span> · {row.detail}</p>)}
+    </section>}
+    {!!result?.matches.length && <details><summary>{result.matches.length} {result.matches.length === 1 ? "setting matches" : "settings match"}</summary>
+      <ul>{result.matches.map(row => <li key={row.name}>{row.name}</li>)}</ul></details>}
   </>
 }
 
