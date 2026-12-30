@@ -1,0 +1,35 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
+import type { OptionalStep } from "@/lib/partner-overview"
+import styles from "./FinishSetup.module.css"
+
+/** Optional steps after setup. Hiding them is remembered in this browser for the steps listed then, so only another step brings the panel back. */
+export default function NextSteps({ steps, userId }: { steps: readonly OptionalStep[]; userId: string }) {
+  const key = `styrimp:next-steps:${userId}`
+  const signature = steps.map(step => step.id).join()
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    try { setHidden(signature.split(",").every(id => (window.localStorage.getItem(key) ?? "").split(",").includes(id))) } catch { setHidden(false) }
+  }, [key, signature])
+  if (hidden || !steps.length) return null
+  function hide() {
+    try { window.localStorage.setItem(key, signature) } catch { /* The panel returns after a reload. */ }
+    setHidden(true)
+    // The button leaves the page, so the focus moves to the page title.
+    const title = document.querySelector<HTMLElement>("h1")
+    if (title) { title.tabIndex = -1; title.focus() }
+  }
+  return <section className="overview-panel" aria-labelledby="next-steps-title">
+    <div className="overview-panel-title"><h2 id="next-steps-title">Next steps</h2>
+      <Button type="button" variant="ghost" size="sm" onClick={hide}>Hide next steps</Button></div>
+    <ul className="overview-rows">{steps.map(step => <li key={step.id} className={styles.step}>
+      <div>{step.label}<div className="overview-note">{step.note}</div></div>
+      <div className={styles.action}>
+        <a className="summary-link" href={step.href}>{step.action}</a>
+        {step.also && <a className="summary-link" href={step.also.href}>{step.also.label}</a>}
+      </div>
+    </li>)}</ul>
+  </section>
+}

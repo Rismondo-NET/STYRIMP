@@ -87,12 +87,12 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
 | Microsoft asks for admin approval or shows a consent message | Grant admin consent in STYRIMP - MSP ([step 8](APP-MSP.md#register-the-app)) |
-| "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
+| "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
 On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
 
-The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. **Settings > Price lists** and **Settings > Customer sign-in** remain available for optional steps.
+The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
 
 ## 5. Turn on backups
 
@@ -177,7 +177,7 @@ A new customer starts with **Devices** and the billing reports you chose. The st
 
 1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
 2. Download the license price list for the customer's country from Partner Center (**Pricing**, new commerce, license-based) and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
-3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup.
+3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup. Without a markup the store shows "Price on request" and says so with a link to this page.
 4. In **Customers**, choose **Open customer** for the customer. Under **Portal permissions** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
 
 <picture>
@@ -207,7 +207,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 ### Recommended customer sign-in
 
 1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
-2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
+2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. They then see **Pending approval** with their account and organisation, which they can pass to you. STYRIMP emails you about a request only when **Settings > Notifications** has a mail server and a recipient. It never emails the person about your decision, so tell them to choose **Check again** or sign in again after you approve them. A person of a customer whose sign-in is off, or of an unknown organisation, sees **Access refused** and creates no request.
 3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
 **Administrator consent** reads **Not verified**. STYRIMP cannot verify tenant-wide consent from a returned link, a request or a sign-in. **Last sign-in attempt seen** includes people who authenticated to request access, even if they could not enter the portal. **Successful portal sign-in** reads **Not recorded**. STYRIMP cannot tell whether an attempt resulted in portal access. **Last request seen** shows when a recorded request was created. A restored restriction alone does not count as a request. Both times are historical, in Vienna time. They may belong to an earlier app because the records have no app ID.
