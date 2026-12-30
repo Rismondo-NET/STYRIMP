@@ -6,6 +6,7 @@ import Modal from "@/components/ui/modal"
 import { CLIENT_SECRET_LABELS, type ClientSecretStatus } from "@/types/client-secrets"
 import { checkManifest, graphScopes, manifestLimit, oversized, roles, summarize, type Report } from "@/lib/client-secrets/manifest"
 import { sourceLink } from "@/lib/source"
+import CopyManifest from "./CopyManifest"
 import styles from "./RegistrationGuide.module.css"
 
 const cleanup = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/APP-REGISTRATION.md#clean-up-an-existing-app"
@@ -23,20 +24,24 @@ function Value({ label, value }: { label: string; value: string }) {
   return <div className={styles.value}><span>{label}</span><code>{value}</code><CopyValue value={value} label={label + " " + value} /></div>
 }
 
-type Step = { title: string; content: ReactNode }
+type Step = { title: string; content: ReactNode; next?: number }
 
 function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: Props): Step[] {
   const partner = app.key === "PARTNER_CENTER_CLIENT_SECRET"
   const customer = app.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
   const name = CLIENT_SECRET_LABELS[app.key]
   const target = customer ? "the customer portal" : "STYRIMP"
-  const register = { title: partner ? "Register in Partner Center" : "Register in your partner directory", content: <>
+  const register = { next: partner ? 1 : 4, title: partner ? "Register in Partner Center" : "Register in your partner directory", content: <>
     {partner ? <p>As Global Administrator of a direct-bill partner or indirect provider, open Partner Center &gt; Settings &gt; Account settings &gt; App management. Choose Add new web app. For a shared app, agree with its owners before choosing Add key. Keep its name, account type and existing keys. Copy the App ID and Key now. Find the App ID in Entra ID &gt; App registrations.</p>
       : <p>In Entra ID &gt; App registrations, choose New registration. Use a separate app for each purpose. Leave Redirect URI empty for now.</p>}
     <Value label="Suggested name" value={name} />
     {!partner && <Value label="Account type" value={customer ? "Multiple Entra ID tenants" : "Single tenant"} />}
+    {!partner && <>
+      <CopyManifest app={app} redirects={redirects} />
+      <p>After both saves, continue with step 5. Steps 2 to 4 are the manual way.</p>
+    </>}
     {app.tenantId && <Value label="Tenant ID" value={app.tenantId} />}
-    {app.clientId ? <Value label="Saved client ID" value={app.clientId} /> : <p>No client ID saved yet. Copy the Application (client) ID from Overview.</p>}
+    {app.clientId && <Value label="Saved client ID" value={app.clientId} />}
   </> }
   const expiry = "After signing in, choose Record expiry date in Settings > App registrations. To enter it during setup, use --advanced."
   if (partner) return [register,
@@ -52,14 +57,15 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
     </> },
   ]
   return [register,
-    { title: "Expose an API", content: <>
+    { title: "Manual · Expose an API", content: <>
       <p>Choose Add beside Application ID URI and accept the default. Add and enable the scope. We recommend Admins only to limit who can consent.</p>
-      {app.clientId ? <Value label="Application ID URI" value={"api://" + app.clientId} /> : <p>Use api:// followed by the new client ID.</p>}
+      <p>Use api:// followed by the client ID from this app’s Overview.</p>
+      {app.clientId && <Value label="Saved app only" value={"api://" + app.clientId} />}
       <Value label="Scope name" value="access_as_user" />
       <Value label="Admin consent display name" value={"Use " + target} />
       <Value label="Admin consent description" value={"Sign in to " + target + " and call its API as the signed-in user"} />
     </> },
-    { title: customer ? "Set access token claims" : "Set the staff claim and create app roles", content: <>
+    { title: customer ? "Manual · Set claims" : "Manual · Set claim and roles", content: <>
       {customer ? <>
         <p>In Manifest, set api.requestedAccessTokenVersion to 2. Add these claims to optionalClaims.accessToken. Customer access requires acct = 0 and amr containing mfa. Keep idtyp out of user tokens. Email is optional. Assign roles in STYRIMP.</p>
         <Value label="Token version" value="2" />
@@ -71,16 +77,16 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
         {roles.map(value => <Value key={value} label={value.replace(".", " ").replace(/([a-z])([A-Z])/g, "$1 $2")} value={value} />)}
       </>}
     </> },
-    { title: "Add Web redirects", content: <>
+    { title: "Manual · Add Web redirects", content: <>
       <p>Open Authentication &gt; Add Redirect URI &gt; Web. Add each HTTPS address exactly. Leave both implicit grants and public client flows off.</p>
       {redirects.map(uri => <Value key={uri} label="Web redirect URI" value={uri} />)}
       {(!redirects.length || missingHosts.length > 0) && <p>{!redirects.length ? "Console address unavailable." : "Optional hosts not configured · " + missingHosts.join(", ") + "."} Check <a className="summary-link" href={general}>Settings &gt; General</a>.</p>}
     </> },
-    { title: "Grant delegated permissions", content: <>
-      <p>STYRIMP requests these scopes at sign-in and renewal. List them under API permissions &gt; Add a permission &gt; Delegated permissions for predictable admin consent. Email is optional.</p>
+    { title: "Review permissions and consent", content: <>
+      <p>Check these five delegated permissions in API permissions. For manual setup, use Add a permission to list each one.</p>
       {Object.keys(graphScopes).map(value => <Value key={value} label="Microsoft Graph" value={value} />)}
       <Value label="My APIs · this app" value="access_as_user" />
-      <p>In an app you just created, remove the default User.Read now. For an existing app, follow {cleanupLink}.</p>
+      <p>STYRIMP does not use User.Read. Review any extra entries with the owner before consent. For an existing app, follow {cleanupLink}.</p>
       <p>{customer ? "Review the full list before sending each customer’s consent link. Their administrator grants consent in their directory." : "Have a Cloud Application Administrator review and grant the approved permissions in the partner directory. In Enterprise apps, require assignment and assign Partner Admin to two members under Users and groups."}</p>
     </> },
     { title: "Enter the credentials in STYRIMP", content: <>
@@ -112,7 +118,7 @@ function Steps({ steps, current, choose }: { steps: Step[]; current: number; cho
       {steps.map((step, index) => <section key={step.title} ref={index === current ? section : undefined} className={index === current ? undefined : styles.other}>
         <h4 tabIndex={-1}>{index + 1} · {step.title}</h4>
         {step.content}
-        {index + 1 < steps.length && <div className={styles.next}><Button size="sm" variant="outline" onClick={() => { advanced.current = true; choose(index + 1) }}>Next: {steps[index + 1].title}</Button></div>}
+        {index + 1 < steps.length && <div className={styles.next}><Button size="sm" variant="outline" onClick={() => { advanced.current = true; choose(step.next ?? index + 1) }}>Next: {steps[step.next ?? index + 1].title}</Button></div>}
       </section>)}
     </div>
   </div>

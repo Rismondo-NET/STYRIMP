@@ -27,135 +27,42 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 ## Before you start
 
-For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
-
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups for this app: **Blocks sign-in** (including the claims `acct` and `amr`, no `idtyp` in user tokens and token version 2), **Review before customers consent** (permissions STYRIMP does not use, which every customer would grant) and **Recommended**. There is no staff check, because `acct` belongs under **Blocks sign-in** here. Only the first group means that sign-in fails.
-
-| You need | Why |
-| --- | --- |
-| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it with `--advanced` or, once STYRIMP runs, in **Settings > Customer sign-in** |
-| The host names of the console, and of the external and customer hosts if you use them | Each needs its own redirect address |
-| A test customer whose administrator can grant consent | To try the whole path once before you invite others |
+**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
 
 ## Register the app
 
-Register it in your **partner directory**, next to the other two. Do not turn STYRIMP - MSP into a multitenant app.
+1. In your partner directory, open [Entra ID](https://entra.microsoft.com/) **> App registrations > New registration**. Register **STYRIMP - Customer Portal** for **Multiple Entra ID tenants** (work or school accounts only). Leave **Redirect URI** empty. Copy **Application (client) ID** from **Overview**. Keep the staff app single tenant.
+2. In **Settings > Customer sign-in > Set up customer app** or **Settings > App registrations > Show setup**, enter the new client ID. Before installation, use `sudo ./deploy/install.sh --prepare` and choose **2 Customer Portal**.
+3. In **Manifest**, match the read-only `appId`. Paste **Copy manifest 1** and save. This exposes the scope, adds the [Web addresses](#redirect-addresses) and requests v2 access tokens with `acct`, `amr` and `email`.
+4. Paste **Copy manifest 2** into the same app and save again. Review the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
+5. **Create the secret.** In **Certificates & secrets > Client secrets > New client secret**, enter a description and expiry, then choose **Add**. Copy the **Value** now. Note the description, Secret ID and expiry for [rotation](#rotate-the-secret-without-downtime).
+6. [Enter it in STYRIMP](#enter-it-in-styrimp). Each customer administrator [reviews consent](#consent-in-each-customer-directory) separately. Approve access and assign roles in STYRIMP.
 
-Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to **Entra ID > App registrations**.
+## Manual setup
 
-1. **Register.** Choose **New registration**.
+For a new app without the blocks, follow these steps after registration, then create the secret above. On an existing app, add only missing settings after review.
 
-   | Field | Value |
-   | --- | --- |
-   | Name | `STYRIMP - Customer Portal`, or a name your customers recognise. Their administrator sees it in the consent request |
-   | Supported account types | **Multiple Entra ID tenants** (older portals: **Accounts in any organizational directory**). Not the option with personal Microsoft accounts: STYRIMP refuses them anyway |
-   | Redirect URI | Leave empty. You add it in step 5 |
-
-   Choose **Register**. Copy **Application (client) ID**.
-
-2. **Expose the scope.** Open **Expose an API**. Next to **Application ID URI** choose **Add**, accept `api://<client ID>` and choose **Save**. Then choose **Add a scope**:
-
-   | Field | Value |
-   | --- | --- |
-   | Scope name | `access_as_user` |
-   | Who can consent | Admins only |
-   | Admin consent display name | `Use the customer portal` |
-   | Admin consent description | `Sign in to the customer portal and call its API as the signed-in user` |
-   | State | Enabled |
-
-   Choose **Add scope**. You see `api://<client ID>/access_as_user`. STYRIMP asks for exactly this scope.
-
-   We recommend **Admins only** so that only a customer administrator can consent to this scope. STYRIMP checks the resulting token.
-
-3. **Request version 2 tokens.** Open **Manifest**. Inside `api`, set `requestedAccessTokenVersion` to `2` (`accessTokenAcceptedVersion` in the older format). Choose **Save**.
-
-   The API requires a v2.0 access token. Using a v2.0 sign-in endpoint alone does not select the [access token format](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats).
-
-4. **Add the optional claims.** In the **Manifest**, set `optionalClaims.accessToken` as in [Manifest values](#manifest-values). Keep other entries that are already there. In a new app `optionalClaims` can be `null`: replace it. Choose **Save**.
-
-   | Claim | STYRIMP uses it to | When it is missing |
-   | --- | --- | --- |
-   | `acct` | Tell members (`0`) from guests (`1`) of the customer's directory | Nobody gets in. Guests are refused |
-   | `amr` | See `mfa` after multifactor authentication | Nobody gets in. STYRIMP asks to sign in again with multifactor authentication |
-   | `email` | Show an address in the access request and send updates | Nothing breaks. It never identifies anyone |
-
-   Do not add `idtyp`. Microsoft sends it in user tokens only on request, and STYRIMP refuses every token that carries it. Microsoft documents `acct`, `email` and `idtyp` as optional claims, and `amr` as an optional claim for v2.0 tokens ([Optional claims reference](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference)).
-
-5. **Add the redirect addresses.** Open **Authentication**. On the **Redirect URI configuration** tab choose **Add Redirect URI**, then **Web**. Add every address from [Redirect addresses](#redirect-addresses). Leave the implicit grant boxes unchecked and **Allow public client flows** set to **No**.
-
-6. **Set the permissions.** Open **API permissions**.
-   1. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
-   2. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
-   3. In an app you just created, remove the [default `User.Read`](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-access-web-apis) now. For an existing app, follow [Clean up an existing app](APP-REGISTRATION.md#clean-up-an-existing-app). Review the [five delegated permissions](#permissions) before sharing the consent link.
-
-7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**. Note the description, the **Secret ID** and the date in **Expires**: they identify this row when you delete it later.
+1. In **Expose an API**, save `api://<client ID>` and enable `access_as_user`, **Admins only**. Use **Use the customer portal** and **Sign in to the customer portal and call its API as the signed-in user** for the consent name and description.
+2. In **Manifest**, set `api.requestedAccessTokenVersion` to `2`. The [access token format](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats) is independent of the sign-in endpoint.
+3. Add the [manifest values](#manifest-values) and save.
+4. In **Authentication > Add Redirect URI > Web**, add each [redirect address](#redirect-addresses). Leave implicit grants and public client flows off.
+5. In **API permissions > Add a permission**, add the four Microsoft Graph delegated **OpenId permissions** below and this app’s delegated `access_as_user` under **My APIs**. If missing, check the [owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner) and enabled scope. Review any extra entries, including the default `User.Read`, before sharing the consent link.
 
 ## Manifest values
 
-Compare your **Manifest** (Microsoft Graph format) with these values after the steps above. Replace `<client ID>`, `<scope ID>` and the host names. `<scope ID>` is the `id` Entra gave the scope in step 2: read it under `api.oauth2PermissionScopes`. Do not paste this over the whole manifest. Edit only these properties and keep everything else.
+If `optionalClaims` is null, use this value. Otherwise merge the missing entries into `optionalClaims.accessToken` and retain the other settings.
 
 ```json
 {
-  "signInAudience": "AzureADMultipleOrgs",
-  "identifierUris": ["api://<client ID>"],
-  "api": {
-    "requestedAccessTokenVersion": 2,
-    "oauth2PermissionScopes": [
-      {
-        "id": "<scope ID>",
-        "value": "access_as_user",
-        "type": "Admin",
-        "isEnabled": true,
-        "adminConsentDisplayName": "Use the customer portal",
-        "adminConsentDescription": "Sign in to the customer portal and call its API as the signed-in user"
-      }
-    ]
-  },
-  "optionalClaims": {
-    "accessToken": [
-      { "name": "acct", "essential": false },
-      { "name": "amr", "essential": false },
-      { "name": "email", "essential": false }
-    ]
-  },
-  "requiredResourceAccess": [
-    {
-      "resourceAppId": "00000003-0000-0000-c000-000000000000",
-      "resourceAccess": [
-        { "id": "37f7f235-527c-4136-accd-4a02d197296e", "type": "Scope" },
-        { "id": "14dad69e-099b-42c9-810b-d002981feec1", "type": "Scope" },
-        { "id": "64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0", "type": "Scope" },
-        { "id": "7427e0e9-2fba-42fe-b0c0-848c9e6a8182", "type": "Scope" }
-      ]
-    },
-    {
-      "resourceAppId": "<client ID>",
-      "resourceAccess": [
-        { "id": "<scope ID>", "type": "Scope" }
-      ]
-    }
-  ],
-  "web": {
-    "redirectUris": [
-      "https://<console host>/api/customer-auth/callback/customer"
-    ],
-    "implicitGrantSettings": {
-      "enableAccessTokenIssuance": false,
-      "enableIdTokenIssuance": false
-    }
-  }
+  "accessToken": [
+    { "name": "acct", "essential": false },
+    { "name": "amr", "essential": false },
+    { "name": "email", "essential": false }
+  ]
 }
 ```
 
-| Value | Meaning |
-| --- | --- |
-| `AzureADMultipleOrgs` | Work or school accounts of any directory ([manifest reference](https://learn.microsoft.com/entra/identity-platform/reference-microsoft-graph-app-manifest)) |
-| `requestedAccessTokenVersion: 2` | v2.0 access tokens |
-| `"type": "Admin"` | Who can consent: Admins only |
-| `00000003-0000-0000-c000-000000000000` | Microsoft Graph |
-| `37f7…296e`, `14da…feec1`, `64a6…90d0`, `7427…8182` | `openid`, `profile`, `email`, `offline_access`, as listed in the [Microsoft Graph permissions reference](https://learn.microsoft.com/graph/permissions-reference) |
-| The second `requiredResourceAccess` entry | The app's permission on its own scope |
-| `redirectUris` | One line per host. See [Redirect addresses](#redirect-addresses) |
+STYRIMP needs `acct` equal to `0` (member) and `mfa` in `amr`. Email is optional. Keep `idtyp` out of user tokens. See the [optional claims reference](https://learn.microsoft.com/entra/identity-platform/optional-claims-reference).
 
 ## Permissions
 
@@ -184,7 +91,7 @@ Keep the redirect addresses of STYRIMP - MSP as they are.
 ## Enter it in STYRIMP
 
 1. As a partner administrator open **Settings > App registrations**. On the **STYRIMP - Customer Portal** card choose the link **Set up customer app**. It opens **Settings > Customer sign-in**.
-2. There choose **Set up customer app** again. The dialog opens at **1 of 2 · Register the app in Microsoft Entra**: a short version of this guide with the redirect addresses of this installation. Compare them with what you entered in Entra.
+2. There choose **Set up customer app** again. The dialog opens at **1 of 2 · Register the app in Microsoft Entra**: compare the Web addresses under **Manual setup and Web addresses** with Entra.
 3. Choose **Enter app details**.
 4. Fill in **Client (application) ID**, **Secret value** (the secret **Value**, never the Secret ID) and **Expiry date** (DD.MM.YYYY). The client ID must differ from STYRIMP - MSP and STYRIMP - Partner Center.
 5. Choose **Check and save**. STYRIMP checks the pair with Microsoft in your partner directory and uses it at once. No restart.
@@ -222,8 +129,8 @@ With **Admins only**, members without consent see **Administrator approval neede
 | Microsoft shows `AADSTS50011` | The redirect address of this host is missing | Add it from [Redirect addresses](#redirect-addresses) |
 | **Administrator approval needed** | No consent in the customer's directory yet | Send the consent link. See [Consent in each customer directory](#consent-in-each-customer-directory) |
 | **Pending approval** | The request is saved and waits for a partner administrator. STYRIMP does not email the person about the decision | Approve it under **Access requests**, assign a role, then tell the person to choose **Check again** |
-| **Multifactor authentication needed**, also after a second sign-in | The customer does not require multifactor authentication, or `amr` is missing | Check step 4. The customer sets up multifactor authentication in their own directory |
-| **Access refused** | Not a member of the customer's directory, `acct` missing, `idtyp` present, sign-in off for this customer, the person refused, or access paused after a restore. The page does not say which | Check steps 3 and 4, then **Settings > Customer sign-in** and **Access requests** |
+| **Multifactor authentication needed**, also after a second sign-in | The customer does not require multifactor authentication, or `amr` is missing | Check the [manifest values](#manifest-values). The customer sets up multifactor authentication in their own directory |
+| **Access refused** | Not a member of the customer's directory, `acct` missing, `idtyp` present, sign-in off for this customer, the person refused, or access paused after a restore. The page does not say which | Check [manual setup](#manual-setup), then **Settings > Customer sign-in** and **Access requests** |
 | Your own staff are refused | People of your partner directory never use this app | They open `/msp` on the console host |
 | STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied, or the secret is from another app | Copy the **Value** of a secret of this app |
 | STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one and replace it |
@@ -237,7 +144,7 @@ Do this before the expiry date. STYRIMP reminds partner administrators from 30 d
   <img alt="Timeline in four steps: create a second secret, replace it in STYRIMP, check a new sign-in or sync after the replacement, delete the old secret" src="images/secret-rotation-light.svg">
 </picture>
 
-1. **Create a second secret** in Entra as in step 7, and note its description, Secret ID and expiry. The old one stays valid.
+1. **Create a second secret** in Entra as in [step 5](#register-the-app), and note its description, Secret ID and expiry. The old one stays valid.
 2. **Replace it in STYRIMP.** **Settings > App registrations > STYRIMP - Customer Portal > Replace secret.** Paste the Value and enter the expiry date. STYRIMP checks it with Microsoft first. The client ID stays the same. Customers keep their sessions and need no new consent.
 3. **See that access works.** Wait for a customer sign-in, or ask one person to sign in. Then reload **Settings > App registrations**. Wait until **Last customer sign-in** shows a time. A change of client ID also requires a fresh sign-in.
 4. **Delete the old secret** in Entra, only after step 3 worked: the row whose description and Secret ID you noted for the old secret. If you cannot identify it for certain, leave it to expire.

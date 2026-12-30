@@ -1,0 +1,9 @@
+.copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.copy p { margin: 0; }
+.copy input { min-width: 0; font-size: var(--font-size-body); }
+.copy :global(.field-label) { display: grid; gap: var(--space-1); margin: 0; }
+.copy input[type="text"] { padding-inline: var(--space-2); }
+.copy textarea { width: 100%; height: auto; }
+.copy [role="status"]:empty { display: none; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.actions button { min-height: 44px; white-space: normal; }

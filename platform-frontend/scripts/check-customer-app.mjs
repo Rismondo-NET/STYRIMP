@@ -2,21 +2,35 @@ import assert from "node:assert/strict"
 
 export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, send }) {
   const button = label => `[...document.querySelectorAll("button")].find(b => b.innerText === "${label}")`
-  const key = async (key, windowsVirtualKeyCode) => {
-    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode, text: key === "Enter" && type === "keyDown" ? "\r" : "" })
+  const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode, modifiers, text: key === "Enter" && type === "keyDown" ? "\r" : "" })
   }
   const setup = button("Set up customer app")
   const submit = button("Check and save")
-  const open = async () => {
+  const open = async (copy = false) => {
     await wait(setup)
     await evaluate(setup + ".focus()")
     await key("Enter", 13)
-    await wait('document.querySelector(".modal-close") === document.activeElement')
-    await key("Tab", 9)
+    await wait('document.querySelector(".modal-content .field-label input") === document.activeElement')
+    await key("Tab", 9, 8)
+    await key("Tab", 9, 8)
     await wait('document.activeElement.innerText === "Open the full guide"')
     assert.ok(await evaluate('document.activeElement.href.endsWith("/docs/APP-CUSTOMER-PORTAL.md")'))
-    assert.deepEqual(await evaluate('[...document.querySelectorAll(".modal-content button")].map(b => b.getAttribute("aria-label"))'),
+    assert.match(await evaluate('document.querySelector(".modal-content").innerText'), /existing or shared app would drop its other settings/)
+    assert.deepEqual(await evaluate('[...document.querySelectorAll(".modal-content details button")].map(b => b.getAttribute("aria-label"))'),
       ["console", "access", "customers"].map(name => "Copy https://" + name + ".example.test/api/customer-auth/callback/customer"))
+    if (copy) {
+      await evaluate('Object.defineProperty(navigator, "clipboard", {configurable: true, value: undefined})')
+      await evaluate('document.querySelector(".modal-content .field-label input").focus()')
+      await send("Input.insertText", { text: fields[0] })
+      await evaluate(button("Copy manifest 1") + ".focus()")
+      await key("Enter", 13)
+      await wait('document.querySelector(".modal-content textarea[readonly]")')
+      const first = await evaluate('JSON.parse(document.querySelector(".modal-content textarea").value)')
+      assert.equal(first.appId, fields[0])
+      assert.equal(first.api.requestedAccessTokenVersion, 2)
+      await evaluate('delete navigator.clipboard')
+    }
     await fits()
     await evaluate(button("Enter app details") + ".click()")
     await wait('document.activeElement.id === "customer-client-id"')
@@ -36,7 +50,8 @@ export async function checkCustomerApp({ visit, resize, scheme, evaluate, wait, 
       await evaluate(`document.querySelector('.appearance-option input[value="${theme}"]').click()`)
       await wait(`document.documentElement.dataset.theme === "${theme}"`)
       assert.ok(await evaluate('[...document.querySelectorAll("tbody input[role=switch]")].every(e => e.disabled)'))
-      await open()
+      await open(true)
+      assert.deepEqual(await evaluate(values), [fields[0], "", ""])
       await evaluate(`document.querySelectorAll("#customer-app input").forEach((e,i) => { e.value = ${JSON.stringify(fields)}[i] })`)
       await evaluate(submit + ".click()")
       await wait('document.querySelector("#customer-app [role=alert]")')
