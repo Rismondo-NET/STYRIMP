@@ -2,6 +2,22 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.12 · 30.12.2026
+
+### New
+
+- **You get a mail when someone asks for access.** The recipients under **Settings > Notifications** hear about each new request from **Customer sign-in**, at most ten times a day per customer. Approved people get mail about their own requests at the address their organization confirms.
+- **Close drawers with a click outside.** Click or tap beside a drawer, the alerts or the search to close it. Your place in the list stays. Drawers with changed input, a question or a running save stay open.
+- **Platform updates show every step.** You see six steps, the measured download and the last confirmed step if the connection is lost. Release notes are formatted, and stay readable for the installed version. After a failure STYRIMP says whether the old version is back or the host needs help.
+
+### Changed
+
+- **Turn on customer sign-in before you send the consent link.** The page and the guides now follow this order, so the first administrator returns to a working portal.
+
+### Fixed
+
+- **An invalid app secret ends customer sessions cleanly.** People return to the sign-in page when their access runs out, instead of seeing errors.
+
 ## 0.4.11 · 30.12.2026
 
 ### Fixed
