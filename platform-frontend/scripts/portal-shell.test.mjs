@@ -172,6 +172,9 @@ test("the account menu names the user and role and holds the appearance and sign
   const html = shell(["Partner.DeviceOperator"])
   const menu = html.slice(html.indexOf('id="account-menu"'), html.indexOf("</header>"))
   assert.match(html, /popoverTarget="account-menu"/i)
+  // The panel has a role and a name, and the button says what it controls.
+  assert.match(html, /aria-controls="account-menu"[^>]*aria-expanded="false"[^>]*aria-label="Account of /)
+  assert.match(menu, /^id="account-menu"[^>]*role="group"[^>]*aria-label="Account"/)
   assert.match(menu, /<strong>Preview User<\/strong><span>Partner device operator<\/span><\/p>/)
   for (const accountMethod of ["Signed in as staff", "Guest of your provider", "Your organisation's account"]) {
     const me = { roles: ["Customer.Viewer"], displayName: "Preview User", accountMethod }
