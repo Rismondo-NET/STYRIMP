@@ -25,6 +25,12 @@ public class LicenseCommerceAction
     [Column("status")]
     public string Status { get; set; } = "draft";
 
+    [Column("renewal_date")] public DateOnly? RenewalDate { get; set; }
+    [Column("renewal_seats")] public int? RenewalSeats { get; set; }
+    [Column("renewal_commitment_start")] public DateTimeOffset? RenewalCommitmentStart { get; set; }
+    [Column("renewal_review_at")] public DateTimeOffset? RenewalReviewAt { get; set; }
+    [Column("renewal_review_reason"), MaxLength(32)] public string? RenewalReviewReason { get; set; }
+
     [Column("requested_quantity")]
     public int? RequestedQuantity { get; set; }
 

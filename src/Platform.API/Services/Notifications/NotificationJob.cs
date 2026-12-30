@@ -32,7 +32,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 var held = await db.Access.IsHeldAsync(token);
                 var due = await db.NotificationOutbox.FromSql($"""
                     SELECT * FROM notification_outbox
-                    WHERE due_at <= {now} AND status IN ('waiting', 'sending')
+                    WHERE due_at <= {now} AND status IN ('waiting', 'sending', 'typed_waiting', 'typed_sending')
+                    AND (kind IS NULL OR kind IN ('renewal_request','renewal_decision','renewal_reminder'))
                     AND (decision IS NULL OR (NOT {held} AND EXISTS (
                         SELECT FROM license_commerce_actions a JOIN customers c ON c.id = a.customer_id
                         WHERE a.id = notification_outbox.request_id AND NOT c.access_hold)))
@@ -43,8 +44,32 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
 
                 // A worker might have died between SMTP acceptance and saving the result.
                 // Never send an expired claim a second time.
-                settings = await db.NotificationSettings.AsNoTracking().SingleAsync(token);
+                settings = await db.NotificationSettings.FromSqlRaw("SELECT * FROM notification_settings FOR SHARE")
+                    .AsNoTracking().SingleAsync(token);
                 var problem = mail.SetupMessage(settings);
+                if (row.Kind != null)
+                {
+                    // Delete holds the parent lock first and cascades to the outbox. Skip that
+                    // claim instead of waiting for the parent while holding the delivery lock.
+                    var customer = await db.Customers.FromSql($"""
+                        SELECT * FROM customers WHERE id = (SELECT customer_id FROM license_commerce_actions WHERE id = {row.RequestId})
+                        FOR SHARE SKIP LOCKED
+                        """).AsNoTracking().SingleOrDefaultAsync(token);
+                    if (customer == null || (row.Decision != null && customer.AccessHold)) return;
+                    var request = await db.LicenseCommerceActions.FromSql($"""
+                        SELECT * FROM license_commerce_actions WHERE id = {row.RequestId} FOR SHARE SKIP LOCKED
+                        """).AsNoTracking().SingleOrDefaultAsync(token);
+                    if (request == null) return;
+                    now = DateTimeOffset.UtcNow;
+                    if (customer.Status != "active") problem = "Delivery stopped because the customer is suspended.";
+                    else if (row.Decision != null && !settings.CustomerEnabled)
+                        problem = "Delivery stopped because customer emails are off.";
+                    else if (row.Decision == null && (!settings.Enabled ||
+                        !settings.Recipients.Contains(row.Recipient, StringComparer.OrdinalIgnoreCase)))
+                        problem = "Delivery stopped because this address no longer receives staff notifications.";
+                    else if (row.Reminder != null && RenewalWorkflow.Stage(request, now) != row.Reminder)
+                        problem = "This reminder is no longer current. Check Orders for the latest status.";
+                }
                 if (row.Decision != null)
                 {
                     // Serialize the claim with suspension. Read the committed state after both locks.
@@ -55,10 +80,11 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                     if (await db.GuestUsers().AnyAsync(u => u.Id == request.CreatedByUserId && u.GuestSuspendedAt != null, token))
                         problem = "Guest access was suspended. Delivery stopped.";
                 }
-                if (row.Status == "sending" || problem != null)
+                var expired = row.Status is "sending" or "typed_sending";
+                if (expired || problem != null)
                 {
-                    row.UserErrorReason = row.Status == "sending" ? Unconfirmed : problem;
-                    row.Status = "failed";
+                    row.UserErrorReason = expired ? Unconfirmed : problem;
+                    row.Status = row.Kind == null ? "failed" : "typed_failed";
                     row.UpdatedAt = now;
                     row.DueAt = null;
                     await AuditAsync(row.Id, "failed", token);
@@ -69,7 +95,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 message = row.RequestId is Guid id ? await RequestMessageAsync(id, row, token)
                     : await AccessOrTestMessageAsync(row.BatchId, token);
                 message = message.Branded(settings);
-                row.Status = "sending";
+                row.Status = row.Kind == null ? "sending" : "typed_sending";
                 row.Attempts++;
                 row.UpdatedAt = now;
                 row.DueAt = now.AddMinutes(5);
@@ -102,8 +128,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
 
         // Finish even on shutdown. A late worker must not overwrite an expired claim.
         await using var tx = await db.Database.BeginTransactionAsync();
-        if (await db.NotificationOutbox.Where(x => x.Id == row.Id && x.Status == "sending")
-            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, status).SetProperty(x => x.DueAt, due)
+        if (await db.NotificationOutbox.Where(x => x.Id == row.Id && x.Status == row.Status)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, row.Kind == null ? status : "typed_" + status).SetProperty(x => x.DueAt, due)
                 .SetProperty(x => x.UpdatedAt, now).SetProperty(x => x.UserErrorReason, reason)) == 1)
             await AuditAsync(row.Id, status, CancellationToken.None);
         await tx.CommitAsync();
@@ -125,7 +151,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         var azure = LicenseRequestPolicy.AzureRequests(db.LicenseCommerceActions);
         var request = await db.LicenseCommerceActions.Where(a => a.Id == id).Select(a => new
         {
-            a.CustomerId, a.ActionType, a.RequestedQuantity, a.RequestedSeatDelta, a.TargetAzureSubscriptionName,
+            a.CustomerId, a.RenewalDate, a.ActionType, a.RequestedQuantity, a.RequestedSeatDelta, a.TargetAzureSubscriptionName,
             a.TargetOfferId, a.TargetSkuId, a.ConfirmationNote, a.CreatedAt, a.PartnerCenterSubscriptionId,
             Metadata = customerMail ? a.Metadata : null,
             IsAzure = azure.Any(x => x.Id == a.Id),
@@ -145,6 +171,20 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             _ => "License request"
         };
         var kind = request.IsAzure ? "Azure request" : "License request";
+        var renewal = "";
+        if (request.RenewalDate is { } date)
+        {
+            kind = delivery.Reminder switch
+            {
+                "needs_review" => "Renewal needs review",
+                "last_day" => "Last day of the term",
+                "due" => "Renewal due today",
+                "due_soon" => "Renewal due soon",
+                _ => "License renewal request"
+            };
+            renewal = $" Renewal date {date:dd.MM.yyyy}. Nothing changes at Microsoft until a person schedules the change in Partner Center.";
+            action += " at renewal";
+        }
         var product = request.IsAzure ? request.TargetAzureSubscriptionName ?? request.PartnerCenterSubscriptionId
             : new[] { request.Subscription?.FriendlyName, request.Subscription?.OfferId, request.TargetOfferId,
                 request.Subscription?.SkuPartNumber, request.TargetSkuId }.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
@@ -171,7 +211,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
             customerFacts.Add(("Requested at", $"{time:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
             customerFacts.Add(("Decided at", $"{decided:dd.MM.yyyy, HH:mm} (Europe/Vienna)"));
             if (!string.IsNullOrWhiteSpace(details.Note)) customerFacts.Add(("Partner note", OneLine(details.Note)));
-            return new NotificationMessage(title, new NotificationContent(kind, title, intro, customerFacts, "Open request",
+            return new NotificationMessage(title, new NotificationContent(kind, title, intro + renewal, customerFacts, "Open request",
                 new Uri(ConsoleAddress(customer: true), $"/orders?requestId={id}"),
                 "Sent by STYRIMP because you submitted this request."));
         }
@@ -191,7 +231,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
         var subject = request.IsAzure && !string.IsNullOrWhiteSpace(product)
             ? $"{kind} from {customer} — {OneLine(product)}" : $"{kind} from {customer}";
         return new NotificationMessage(subject, new NotificationContent(kind, action,
-            $"{customer} sent a request. Open it to see its status and the next step.", facts, "Open request",
+            (delivery.Reminder == null ? $"{customer} sent a request. Open it to see its status and the next step."
+                : $"{kind}. Check the request in Orders.") + renewal, facts, "Open request",
             new Uri(ConsoleAddress(), $"{ConsolePrefix}/orders?customerId={request.CustomerId}&requestId={id}"),
             "Sent by STYRIMP because this address is on the list in Settings > Notifications."));
     }

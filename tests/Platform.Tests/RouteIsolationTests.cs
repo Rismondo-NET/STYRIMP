@@ -150,6 +150,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.ConfigureServices(services =>
         {
             // DatabaseFactory migrates its disposable database after constructing the host.
+            services.Remove(services.Single(x => x.ServiceType == typeof(Platform.API.Services.DatabaseVersionCheck)));
             var startup = services.SingleOrDefault(x => x.ImplementationType == typeof(Platform.API.Services.AccessStartup));
             if (startup != null) services.Remove(startup);
         });

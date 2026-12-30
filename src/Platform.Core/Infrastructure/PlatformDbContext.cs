@@ -178,6 +178,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
         modelBuilder.Entity<NotificationDelivery>(entity =>
         {
             entity.HasOne<LicenseCommerceAction>().WithMany().HasForeignKey(e => e.RequestId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.RequestId, e.Reminder, e.Recipient }).IsUnique()
+                .HasFilter("reminder IS NOT NULL").HasDatabaseName("ux_notification_reminder");
             entity.HasIndex(e => new { e.BatchId, e.Recipient }).IsUnique().HasDatabaseName("ux_notification_recipient");
             entity.HasIndex(e => e.DueAt).HasFilter("due_at IS NOT NULL").HasDatabaseName("ix_notification_due");
             entity.HasIndex(e => e.CreatedAt).HasDatabaseName("ix_notification_created");
@@ -185,9 +187,16 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             {
                 tb.HasCheckConstraint("ck_notification_decision", "decision IN ('approved', 'rejected', 'completed')");
                 tb.HasCheckConstraint("ck_notification_batch",
+                    "(reminder IS NOT NULL AND decision IS NULL AND request_id IS NOT NULL) OR " +
                     "(decision IS NULL AND (request_id IS NULL OR batch_id = request_id)) OR " +
                     "(decision IS NOT NULL AND request_id IS NOT NULL AND batch_id <> request_id)");
-                tb.HasCheckConstraint("ck_notification_status", "status IN ('waiting', 'sending', 'sent', 'failed')");
+                tb.HasCheckConstraint("ck_notification_status",
+                    "(kind IS NULL AND status IN ('waiting', 'sending', 'sent', 'failed')) OR " +
+                    "(kind IS NOT NULL AND status IN ('typed_waiting', 'typed_sending', 'typed_sent', 'typed_failed'))");
+                tb.HasCheckConstraint("ck_notification_reminder",
+                    "(kind IS DISTINCT FROM 'renewal_reminder' AND reminder IS NULL) OR " +
+                    "(kind IS NOT DISTINCT FROM 'renewal_reminder' AND request_id IS NOT NULL AND decision IS NULL " +
+                    "AND reminder IS NOT NULL AND reminder IN ('due_soon','last_day','due','needs_review'))");
             });
         });
 
@@ -300,8 +309,18 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             {
                 tb.HasCheckConstraint("ck_license_commerce_actions_action_type",
                     "\"action_type\" IN ('buy', 'change_quantity', 'suspend', 'reactivate', 'cancel', 'azure_plan_create', 'azure_subscription_create')");
+                tb.HasCheckConstraint("ck_license_renewal", """
+                    (renewal_date IS NULL AND renewal_seats IS NULL AND renewal_commitment_start IS NULL
+                     AND renewal_review_at IS NULL AND renewal_review_reason IS NULL
+                     AND status NOT IN ('renewal_pending','renewal_approved'))
+                    OR (renewal_date IS NOT NULL AND renewal_seats IS NOT NULL AND renewal_seats > 0
+                     AND renewal_commitment_start IS NOT NULL AND partner_center_subscription_id IS NOT NULL
+                     AND (renewal_review_at IS NULL) = (renewal_review_reason IS NULL)
+                     AND action_type IN ('change_quantity','cancel')
+                     AND status IN ('renewal_pending','renewal_approved','executed','rejected','cancelled'))
+                    """);
                 tb.HasCheckConstraint("ck_license_commerce_actions_status",
-                    "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled')");
+                    "\"status\" IN ('draft', 'pending_confirmation', 'blocked_provider_writes_disabled', 'pending_approval', 'approved', 'rejected', 'executing', 'executed', 'failed', 'cancelled', 'renewal_pending', 'renewal_approved')");
             });
         });
     }

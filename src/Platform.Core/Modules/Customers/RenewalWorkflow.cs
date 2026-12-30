@@ -1,0 +1,117 @@
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Models;
+using Platform.Core.Services;
+
+namespace Platform.Core.Modules.Customers;
+
+public static class RenewalWorkflow
+{
+    public static IQueryable<LicenseCommerceAction> Open(PlatformDbContext db) =>
+        db.LicenseCommerceActions.Where(a => a.Status == "renewal_pending" || a.Status == "renewal_approved");
+
+    public static bool Fresh(DateTimeOffset? sync, DateTimeOffset now) => sync >= now.AddHours(-48) && sync <= now;
+
+    public static RenewalOption Option(LicenseSubscription item, DateTimeOffset? sync, DateTimeOffset now, bool blocked, string mode)
+    {
+        var snapshot = RenewalSnapshot.Read(item);
+        var reason = !LicenseRequestPolicy.AllowsRequests(mode) ? "Requests are turned off for this customer."
+            : blocked ? "Check the open request for this subscription in Orders."
+            : !Fresh(sync, now) ? "Sync licenses to confirm the renewal date and seat count."
+            : snapshot == null || snapshot.CommitmentStart > now ? "Check that this is an active new commerce seat subscription with automatic renewal and a known term."
+            : snapshot.RenewalDate <= SubscriptionDates.LocalDate(now) ? "The renewal date has arrived. Sync licenses to check the next term."
+            : null;
+        return new(reason == null, snapshot?.RenewalDate, reason);
+    }
+
+    public static string? Difference(LicenseCommerceAction action, LicenseSubscription? item, DateTimeOffset? sync, DateTimeOffset now)
+    {
+        if (action.RenewalDate < SubscriptionDates.LocalDate(now)) return "passed";
+        if (!Fresh(sync, now)) return null;
+        if (item == null || LicenseRequestPolicy.IsNoLongerListed(item.Status)) return "missing";
+        if (!string.Equals(item.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase)) return "inactive";
+        if (item.AutoRenewEnabled == false) return "disabled";
+        if (item.Quantity != null && action.RenewalSeats != item.Quantity) return "seats";
+        var snapshot = RenewalSnapshot.Read(item);
+        if (snapshot == null) return null;
+        if (action.RenewalCommitmentStart != snapshot.CommitmentStart) return "start";
+        return action.RenewalDate != snapshot.RenewalDate ? "date" : null;
+    }
+
+    public static async Task ReviewAsync(LicenseCommerceAction action, string? code, DateTimeOffset now,
+        IAuditService audit, CancellationToken token)
+    {
+        if (code == null || action.RenewalReviewAt != null) return;
+        action.RenewalReviewReason = code;
+        action.RenewalReviewAt = action.UpdatedAt = now;
+        await audit.WriteAsync(action.CustomerId, null, "licenses.commerce_action.review", "license_commerce_action",
+            action.Id, "success", new { action.RenewalDate, reason = code }, token);
+    }
+
+    public static RenewalSummary? Summary(LicenseCommerceAction action, DateTimeOffset now, bool confirmed = true)
+    {
+        if (action.RenewalDate is not { } date) return null;
+        var original = Snapshot(action);
+        var phase = RenewalRequestPolicy.State(original, confirmed ? original : null, action.Status, now);
+        var reason = action.RenewalReviewReason;
+        if (phase == RenewalState.NeedsReview) reason ??= "passed";
+        var state = phase switch
+        {
+            RenewalState.CompletedByPerson => "completed",
+            RenewalState.Cancelled => "closed",
+            _ when reason != null => "needs_review",
+            RenewalState.Unconfirmed => "unconfirmed",
+            RenewalState.Due => "due",
+            RenewalState.DueSoon => "due_soon",
+            RenewalState.WaitingForApproval => "waiting",
+            _ => "approved"
+        };
+        return new(date, action.RenewalSeats!.Value, state, reason switch
+        {
+            "passed" => "The renewal date has passed. Check the subscription in Partner Center.",
+            "missing" => "Microsoft no longer lists this subscription. Check Partner Center.",
+            "inactive" => "The subscription is no longer active. Check Partner Center.",
+            "disabled" => "Automatic renewal is off. Check Partner Center.",
+            "seats" => "The seat count has changed. Check the current total in Partner Center.",
+            "start" => "The commitment start has changed. Check the current term in Partner Center.",
+            "date" => "The renewal date has changed. Check the current term in Partner Center.",
+            _ => null
+        });
+    }
+
+    private static RenewalSnapshot Snapshot(LicenseCommerceAction action) =>
+        new(action.CustomerId, action.PartnerCenterSubscriptionId!, action.RenewalSeats!.Value,
+            action.RenewalCommitmentStart!.Value, action.RenewalDate!.Value);
+
+    public static string? Stage(LicenseCommerceAction action, DateTimeOffset now)
+    {
+        if (action.Status is not ("renewal_pending" or "renewal_approved")) return null;
+        if (action.RenewalReviewAt != null) return "needs_review";
+        var original = Snapshot(action);
+        return RenewalRequestPolicy.Reminder(original, original, action.Status, now, true, new HashSet<RenewalReminder>()) switch
+        {
+            RenewalReminder.NeedsReview => "needs_review",
+            RenewalReminder.Due => "due",
+            RenewalReminder.LastTermDay => "last_day",
+            RenewalReminder.DueSoon => "due_soon",
+            _ => null
+        };
+    }
+
+    // The creator or hourly job holds the request lock until both mail and audit have been saved.
+    public static async Task QueueAsync(PlatformDbContext db, IAuditService audit, LicenseCommerceAction action,
+        DateTimeOffset now, CancellationToken token)
+    {
+        if (Stage(action, now) is not { } stage) return;
+        var recipients = await db.NotificationSettings.Where(s => s.Enabled).Select(s => s.Recipients).SingleOrDefaultAsync(token);
+        if (recipients == null) return;
+        var previous = await db.NotificationOutbox.Where(n => n.RequestId == action.Id && n.Reminder == stage)
+            .Select(n => n.Recipient).ToListAsync(token);
+        var missing = recipients.Except(previous, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (missing.Length == 0) return;
+        db.NotificationOutbox.AddRange(NotificationDelivery.CreateBatch(missing, Guid.NewGuid(), now, action.Id, "renewal_reminder", stage));
+        await audit.WriteAsync(action.CustomerId, null, "notifications.renewal_reminder", "license_commerce_action", action.Id,
+            "success", new { action.RenewalDate, stage, recipientCount = missing.Length }, token);
+    }
+}

@@ -1,8 +1,9 @@
+using System.Text.Json;
 using Platform.Core.Entities;
 
 namespace Platform.Core.Modules.Customers;
 
-public enum RenewalState { WaitingForApproval, Scheduled, DueSoon, Due, NeedsReview, CompletedByPerson, Cancelled }
+public enum RenewalState { Unconfirmed, WaitingForApproval, Approved, DueSoon, Due, NeedsReview, CompletedByPerson, Cancelled }
 public enum RenewalReminder { DueSoon, LastTermDay, Due, NeedsReview }
 
 /// <summary>Capture only from a successful fresh read of a verified new commerce seat subscription.
@@ -10,6 +11,27 @@ public enum RenewalReminder { DueSoon, LastTermDay, Due, NeedsReview }
 public sealed record RenewalSnapshot(Guid CustomerId, string SubscriptionId, int Seats,
     DateTimeOffset CommitmentStart, DateOnly RenewalDate)
 {
+    public static RenewalSnapshot? Read(LicenseSubscription? subscription)
+    {
+        if (subscription?.RawPayload == null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(subscription.RawPayload);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            // A legacy offer GUID or a billing interval alone cannot confirm new commerce.
+            var offer = subscription.OfferId?.Split(':', StringSplitOptions.TrimEntries);
+            var confirmed = offer is { Length: >= 3 } && offer.All(x => x.Length > 0) &&
+                root.TryGetProperty("billingType", out var billing) && billing.ValueKind == JsonValueKind.String &&
+                string.Equals(billing.GetString(), "license", StringComparison.OrdinalIgnoreCase);
+            var start = SubscriptionDates.ReadDate(root, "commitmentStartDate", true)
+                ?? SubscriptionDates.ReadDate(root, "commitmentStartDateTime");
+            // PostgreSQL stores microseconds.
+            return Capture(subscription, confirmed, start?.AddTicks(-(start.Value.Ticks % 10)));
+        }
+        catch (JsonException) { return null; }
+    }
+
     public static RenewalSnapshot? Capture(LicenseSubscription? subscription, bool confirmedNewCommerce,
         DateTimeOffset? commitmentStart)
     {
@@ -53,13 +75,14 @@ public static class RenewalRequestPolicy
             if (currentSeats <= 0 || (newTotal is null) == (delta is null) ||
                 total is null or < 1 or > int.MaxValue || total == currentSeats)
                 throw new LicenseRequestRejectedException("Check the current seat count and enter a different positive total.");
-            if (target is null && total > currentSeats) return;
+            if (target is null) return;
+            if (total > currentSeats)
+                throw new LicenseRequestRejectedException("Choose a lower seat count for renewal. Request additional seats now.");
         }
         else if (action != "cancel" || newTotal != null || delta != null)
             throw new LicenseRequestRejectedException("Choose a seat change or cancellation.");
 
-        if (target is null)
-            throw new LicenseRequestRejectedException("Request fewer seats or an end to the subscription at renewal.");
+        if (target is null) return;
         if (fresh == null || fresh.Seats != currentSeats || fresh.CommitmentStart > now ||
             fresh.RenewalDate != target || target <= SubscriptionDates.LocalDate(now))
             throw new LicenseRequestRejectedException("The renewal details could not be confirmed. Refresh the subscription and check the date and seats.");
@@ -72,10 +95,16 @@ public static class RenewalRequestPolicy
         if (status == "executed") return RenewalState.CompletedByPerson;
         if (status is "cancelled" or "rejected") return RenewalState.Cancelled;
         var days = DaysLeft(original, now);
-        if (fresh != original || days < 0 || original.CommitmentStart > now) return RenewalState.NeedsReview;
-        if (status == "renewal_pending") return RenewalState.WaitingForApproval;
-        if (status != "renewal_scheduled") return RenewalState.NeedsReview;
-        return days switch { 0 => RenewalState.Due, <= 7 => RenewalState.DueSoon, _ => RenewalState.Scheduled };
+        if (days < 0 || original.CommitmentStart > now || status is not ("renewal_pending" or "renewal_approved"))
+            return RenewalState.NeedsReview;
+        if (fresh == null) return RenewalState.Unconfirmed;
+        if (fresh != original) return RenewalState.NeedsReview;
+        return days switch
+        {
+            0 => RenewalState.Due,
+            <= 7 => RenewalState.DueSoon,
+            _ => status == "renewal_pending" ? RenewalState.WaitingForApproval : RenewalState.Approved
+        };
     }
 
     // For enabled partner recipients only, including requests still awaiting approval.

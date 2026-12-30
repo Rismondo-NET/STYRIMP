@@ -18,7 +18,7 @@ public sealed partial class LicenseCommerceService
     private sealed record IndexRow(Guid Id, string Category, string SortKey, bool Own);
     private const int PageSize = 50;
     public const int RequestExportLimit = 10000;
-    public static readonly IReadOnlyList<string> RequestColumns = ["request", "customer", "status", "quantity", "creator", "updated", "created", "actions"];
+    public static readonly IReadOnlyList<string> RequestColumns = ["request", "customer", "status", "quantity", "creator", "updated", "created", "actions", "renewalDate"];
 
     // Only the ordered keys cross the database boundary before the page is known.
     // Fixed-width UTC and shifted integer keys keep chronological and signed numeric order.
@@ -33,6 +33,7 @@ public sealed partial class LicenseCommerceService
                   WHEN 'request' THEN lower(title)
                   WHEN 'creator' THEN lower(creator)
                   WHEN 'quantity' THEN lpad((coalesce(requested_quantity, requested_seat_delta, -2147483648)::bigint + 2147483648)::text, 10, '0')
+                  WHEN 'renewalDate' THEN coalesce(to_char(renewal_date, 'YYYYMMDD'), '')
                   WHEN 'created' THEN to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
                   WHEN 'updated' THEN to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')
                   ELSE CASE category WHEN 'approved' THEN {(actor.IsPartnerUser ? "Approved, to order" : "Awaiting order")} WHEN 'pending_approval' THEN 'Waiting for approval'
@@ -43,7 +44,7 @@ public sealed partial class LicenseCommerceService
                 SELECT a.*, CASE WHEN {filter.Scope == null} THEN c.name END AS customer,
                     CASE WHEN NOT {actor.IsPartnerUser} AND u.id IS NOT NULL AND u.customer_id IS DISTINCT FROM a.customer_id
                          THEN 'Your partner' ELSE coalesce(nullif(u.display_name, ''), nullif(u.email, ''), 'Not recorded') END AS creator,
-                    CASE WHEN a.status = ANY({LicenseRequestPolicy.WaitingStates.ToArray()}) THEN 'pending_approval' ELSE a.status END AS category,
+                    CASE WHEN a.status = ANY({LicenseRequestPolicy.WaitingStates.ToArray()}) THEN 'pending_approval' WHEN a.status = 'renewal_approved' THEN 'approved' ELSE a.status END AS category,
                     CASE WHEN a.action_type = 'azure_plan_create' THEN 'Azure plan'
                          WHEN a.action_type = 'azure_subscription_create' OR a.metadata->>'azureSubscription' = 'true'
                            THEN coalesce(a.target_azure_subscription_name, a.partner_center_subscription_id, 'Azure subscription')
@@ -110,9 +111,10 @@ public sealed partial class LicenseCommerceService
                               creator = dbContext.Users.Where(u => u.Id == action.CreatedByUserId)
                                   .Select(u => new Creator(u.DisplayName, u.Email, u.CustomerId)).FirstOrDefault()
                           }).ToListAsync(token);
+        var unconfirmed = await UnconfirmedAsync(rows.Select(r => r.action), token);
         return rows.ToDictionary(r => r.action.Id, r =>
         {
-            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title);
+            var item = ToSummary<PartnerRequestSummary>(r.action, actor, r.creator, r.title, !unconfirmed.Contains(r.action.Id));
             item.CustomerName = r.Name;
             return (LicenseCommerceActionSummary)item;
         });
@@ -132,7 +134,7 @@ public sealed partial class LicenseCommerceService
             : dbContext.LicenseCommerceActions.Where(a => dbContext.Customers.Any(c => c.Id == a.CustomerId && c.Status == "active"));
         var standing = filter is { Search: "", Type: "" } ? new RequestStanding(counts["pending_approval"], counts["approved"])
             : new(await visible.CountAsync(a => LicenseRequestPolicy.WaitingStates.Contains(a.Status), token),
-                await visible.CountAsync(a => a.Status == "approved", token));
+                await visible.CountAsync(a => a.Status == "approved" || a.Status == "renewal_approved", token));
         // The default action column and type menu must also account for later pages.
         var types = filter.Scope == null ? [] : await ScopedActions(filter.Scope, actor)
             .Select(a => a.ActionType).Distinct().Order().ToArrayAsync(token);
@@ -159,6 +161,8 @@ public sealed partial class LicenseCommerceService
         var ids = await query.Take(RequestExportLimit + 1).Select(r => r.Id).ToArrayAsync(token);
         if (ids.Length > RequestExportLimit)
             throw new LicenseRequestRejectedException("Export is limited to 10,000 requests. Narrow the filters and try again.");
+        if (!columns.Contains("renewalDate") && await dbContext.LicenseCommerceActions.AnyAsync(a =>
+            ids.Contains(a.Id) && a.RenewalDate != null, token)) columns = [.. columns, "renewalDate"];
         var csv = new StringBuilder().AppendLine(string.Join(',', columns));
         foreach (var batch in ids.Chunk(500))
         {
@@ -181,9 +185,12 @@ public sealed partial class LicenseCommerceService
         "request" => row.ProductTitle ?? row.TargetSkuId ?? row.TargetOfferId ?? row.PartnerCenterSubscriptionId ?? "Subscription",
         "creator" => string.IsNullOrEmpty(row.CreatedByDisplayName) ? row.CreatedByEmail ?? "Not recorded" : row.CreatedByDisplayName,
         "quantity" => (row.RequestedQuantity ?? row.RequestedSeatDelta)?.ToString(),
+        "renewalDate" => row.Renewal?.Date.ToString("yyyy-MM-dd"),
+        "status" when row.Renewal != null => row.Status,
         "status" => LicenseRequestPolicy.WaitingStates.Contains(row.Status) ? "pending_approval" : row.Status,
         "created" => row.CreatedAt.ToString("O"),
         "updated" => row.UpdatedAt.ToString("O"),
+        "actions" when row.Renewal != null && row.CanComplete => "Check schedule in Partner Center",
         "actions" => row.CanDecide ? "Approve or reject" : row.CanComplete ? "Order" : row.CanCancel ? "Withdraw" : "",
         _ => throw new ArgumentException("Unknown column.")
     };

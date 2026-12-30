@@ -58,6 +58,12 @@ public static class AttentionRoutes
             var today = SubscriptionDates.LocalDate(readAt);
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
+            var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
+                    (customerId == null || a.CustomerId == customerId) &&
+                    (a.Status == "renewal_pending" || a.Status == "renewal_approved") &&
+                    (a.RenewalReviewAt != null || a.RenewalDate <= today.AddDays(7)))
+                .Select(a => new { a.CustomerId, Date = a.RenewalDate!.Value, Review = a.RenewalReviewAt != null || a.RenewalDate < today, a.UpdatedAt })
+                .ToListAsync(token)).ToLookup(r => r.CustomerId);
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -129,6 +135,14 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
+                        Renewals = renewals == null ? null : new
+                        {
+                            DueSoon = renewals[row.Id].Count(r => !r.Review && r.Date > today),
+                            Due = renewals[row.Id].Count(r => !r.Review && r.Date == today),
+                            NeedsReview = renewals[row.Id].Count(r => r.Review),
+                            NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
+                            NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
+                        },
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
                         EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),

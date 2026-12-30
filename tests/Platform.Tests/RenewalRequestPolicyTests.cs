@@ -42,19 +42,19 @@ public sealed class RenewalRequestPolicyTests
     [InlineData("change_quantity", 8, null, false)]
     [InlineData("change_quantity", null, -2, false)]
     [InlineData("cancel", null, null, false)]
-    public void Only_increases_are_available_now(string action, int? total, int? delta, bool allowedNow)
+    public void Renewal_excludes_increases_and_immediate_changes_stay_available(string action, int? total, int? delta, bool increase)
     {
         void Check(DateOnly? date) => Validate(action, total, delta, 10, date, Original, Now, false);
-        Check(Target);
-        if (allowedNow) Check(null);
-        else Assert.Throws<LicenseRequestRejectedException>(() => Check(null));
+        Check(null);
+        if (increase) Assert.Throws<LicenseRequestRejectedException>(() => Check(Target));
+        else Check(Target);
     }
 
     [Theory]
     [InlineData("change_quantity", "pending_approval")]
     [InlineData("cancel", "approved")]
     [InlineData("suspend", "renewal_pending")]
-    [InlineData("change_quantity", "renewal_scheduled")]
+    [InlineData("change_quantity", "renewal_approved")]
     [InlineData("cancel", "renewal_review")]
     public void Conflicts_include_immediate_and_renewal_requests_only_in_scope(string action, string status)
     {
@@ -125,16 +125,16 @@ public sealed class RenewalRequestPolicyTests
     [Fact]
     public void Drift_requires_review_before_and_after_approval()
     {
-        foreach (var fresh in new RenewalSnapshot?[] { null, Original with { Seats = 9 },
+        foreach (var fresh in new RenewalSnapshot?[] { Original with { Seats = 9 },
             Original with { CommitmentStart = Start.AddDays(5) }, Original with { RenewalDate = Target.AddDays(1) },
             Original with { CustomerId = Guid.NewGuid() }, Original with { SubscriptionId = "another" } })
-        foreach (var phase in new[] { "renewal_pending", "renewal_scheduled" })
+        foreach (var phase in new[] { "renewal_pending", "renewal_approved" })
             Assert.Equal(RenewalState.NeedsReview, State(Original, fresh, phase, Now));
         Assert.Equal(RenewalState.NeedsReview, State(Original, Original, "renewal_review", Now));
     }
 
     [Theory]
-    [InlineData("2027-03-21T22:59:59Z", RenewalState.Scheduled, null)]
+    [InlineData("2027-03-21T22:59:59Z", RenewalState.Approved, null)]
     [InlineData("2027-03-21T23:00:00Z", RenewalState.DueSoon, RenewalReminder.DueSoon)]
     [InlineData("2027-03-27T23:00:00Z", RenewalState.DueSoon, RenewalReminder.LastTermDay)]
     [InlineData("2027-03-28T22:00:00Z", RenewalState.Due, RenewalReminder.Due)]
@@ -142,8 +142,8 @@ public sealed class RenewalRequestPolicyTests
     public void Catch_up_only_the_current_stage_once(string instant, RenewalState state, RenewalReminder? expected)
     {
         var now = DateTimeOffset.Parse(instant);
-        Assert.Equal(state, State(Original, Original, "renewal_scheduled", now));
-        foreach (var phase in new[] { "renewal_pending", "renewal_scheduled" })
+        Assert.Equal(state, State(Original, Original, "renewal_approved", now));
+        foreach (var phase in new[] { "renewal_pending", "renewal_approved" })
         {
             var queued = new HashSet<RenewalReminder>();
             Assert.Null(Reminder(Original, Original, phase, now, false, queued));
@@ -159,12 +159,12 @@ public sealed class RenewalRequestPolicyTests
         var term = Original with { RenewalDate = new(2027, 11, 1) };
         var first = DateTimeOffset.Parse("2027-10-30T22:00:00Z");
         var queued = new HashSet<RenewalReminder> { RenewalReminder.DueSoon };
-        Assert.Equal(RenewalState.WaitingForApproval, State(term, term, "renewal_pending", first));
+        Assert.Equal(RenewalState.DueSoon, State(term, term, "renewal_pending", first));
         Assert.Equal(RenewalReminder.LastTermDay, Reminder(term, term, "renewal_pending", first, true, queued));
         queued.Add(RenewalReminder.LastTermDay);
-        Assert.Null(Reminder(term, term, "renewal_scheduled", first.AddHours(24), true, queued));
-        Assert.Equal(RenewalReminder.Due, Reminder(term, term, "renewal_scheduled", first.AddHours(25), true, queued));
-        Assert.Equal(RenewalReminder.NeedsReview, Reminder(term, null, "renewal_scheduled", first, true, queued));
+        Assert.Null(Reminder(term, term, "renewal_approved", first.AddHours(24), true, queued));
+        Assert.Equal(RenewalReminder.Due, Reminder(term, term, "renewal_approved", first.AddHours(25), true, queued));
+        Assert.Equal(RenewalState.Unconfirmed, State(term, null, "renewal_approved", first));
     }
 
     [Theory]
