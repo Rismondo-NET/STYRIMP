@@ -12,6 +12,7 @@ internal static class StaffCutover
         "MSP and Partner Center must use the same partner directory. If you changed the MSP app, follow docs/APP-MSP.md " +
         "and run compose up -d --no-deps web api on the installed version first. Add acct to MSP access tokens, " +
         "sign out and sign in as a Partner.Admin member. Retry within seven days.";
+    private static readonly Version CutoverVersion = new(0, 4, 21);
     private const string Marker = "staff_membership.cutover";
 
     internal static async Task<bool> MigrateAsync(PlatformDbContext db, IAuditService audit, string clientId,
@@ -24,7 +25,7 @@ internal static class StaffCutover
         // A restart of the already migrated copy is not an upgrade. Trial images and unknown
         // versions must always pass the normal check, even on a previously restored database.
         var restart = !stagedRestore && Version.TryParse(version?.Split('-')[0], out var installed) &&
-            installed >= new Version(0, 4, 20) &&
+            installed >= CutoverVersion &&
             await db.Database.SqlQuery<bool>($"""
                 SELECT coalesce(current_setting('styrimp.restored_msp', true) = {Binding(app, tenant)}, false) AS "Value"
                 """).SingleAsync() && !(await db.Database.GetPendingMigrationsAsync()).Any();

@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.20 · unreleased
+## 0.4.21 · unreleased
 
 ### New
 
@@ -13,12 +13,27 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### Changed
 
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.
-- **Staff must be partner directory members.** From 0.4.18 or earlier, first install [0.4.19](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19). Add the `acct` claim to access tokens in STYRIMP - MSP, then sign in again as a member with `Partner.Admin`. Update within seven days. The early check stops the update without interrupting service if proof is missing. A failed check during migration interrupts service while the previous version is restored. If you see a generic migration failure, check staff confirmation before retrying.
+- **Staff must be partner directory members.** On 0.4.18 or earlier, install [0.4.20](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20) first. If you already have 0.4.19, you can update directly. Add the `acct` claim to access tokens in STYRIMP - MSP, then sign in again as a member with `Partner.Admin`. Update within seven days. The early check stops the update without interrupting service if proof is missing. A failed check during migration interrupts service while the previous version is restored. If you see a generic migration failure, check staff confirmation before retrying.
 - **Before updating**, check that MSP and Partner Center use the same partner directory. If you changed the MSP app, [reload the installed services](docs/APP-MSP.md#change-the-msp-app-on-the-installed-version) before signing in again. Existing sessions must prove membership. Removing an old customer link requires a new staff sign-in.
 - **Restore and rollback.** Use the installed restore script. A restored database can still restart after a failed update with the same MSP app and tenant. It still needs a staff check for the next update if the backup predates the switch.
-- **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0420-or-later). Going back to 0.4.18 reopens guest sign-in.
+- **Release archives now end in `.tgz`.** See [update and rollback instructions](docs/INSTALL.md#before-updating-to-0421-or-later). Rolling back to 0.4.19 or 0.4.20 reopens guest sign-in.
 
-## 0.4.19 · unreleased
+## 0.4.20 · 30.12.2026
+
+### Fixed
+
+- **Azure sync and Microsoft invoices.** Exports that Microsoft delivers through Azure Front Door are accepted. If a firewall limits outgoing connections, also allow HTTPS to `*.azurefd.net`. Azure sync tries again by itself. Invoices that failed on the day of the update are read the next day. Any other address is still refused. The Azure support line, or the failure event of an invoice import, names its kind without the address.
+- **Azure sync status.** Each failure shows its own time and version, also while a new sync runs. The warning is laid out in one column again.
+
+### Before updating
+
+- **From 0.4.19 in the console**, first complete the **Staff check** under **Settings > App registrations**. Without it the update stops and 0.4.19 keeps running. A manual update does not need the check. See [From 0.4.19 to 0.4.20](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.20/docs/INSTALL.md#from-0419-to-0420). Guest sign-in keeps working in this version.
+
+### Changed
+
+- **App registration dialogs.** **Show setup** and **Check manifest** are up to 1040 pixels wide. Setup lists its steps on the left and shows one at a time, with the values lined up beside their labels. The check groups its results into changes, separate checks and hints. Up to 800 pixels wide, or in a low window, both fill the screen and show everything below each other.
+
+## 0.4.19 · 30.12.2026
 
 ### New
 

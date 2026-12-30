@@ -204,7 +204,7 @@ class RestoreTests(unittest.TestCase):
         site = self.site
         root = site.root
         env = root / "styrimp.env"
-        env.write_text(env.read_text() + f"""STYRIMP_VERSION='0.4.20'
+        env.write_text(env.read_text() + f"""STYRIMP_VERSION='0.4.21'
 AZURE_AD_CLIENT_ID='{CLIENT}'
 AZURE_AD_TENANT_ID='{TENANT}'
 PARTNER_CENTER_TENANT_ID='{TENANT}'
@@ -239,7 +239,7 @@ PARTNER_CENTER_TENANT_ID='{TENANT}'
 
         release = site.t / "release"
         shutil.copytree(root / "current/deploy", release / "deploy")
-        (release / "VERSION").write_text("0.4.21")
+        (release / "VERSION").write_text("0.4.22")
         (site.t / "calls").write_text("")
         result = subprocess.run(["bash", release / "deploy/update.sh"], env=site.environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 42, result.stderr)

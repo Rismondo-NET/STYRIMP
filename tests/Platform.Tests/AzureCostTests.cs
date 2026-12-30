@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Platform.API.Services.Billing;
@@ -59,9 +60,11 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             sasToken = "?sig=sas-marker", blobCount = 2, blobs = new[] { new { name }, new { name = "b.gz" } }
         });
 
-    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null) =>
+    private AzureBillingClient Client(HttpClient http, Fake fake, PartnerCenterTokenCache cache, TimeSpan? timeout = null,
+        long file = 96 << 20, long all = 512 << 20) =>
         new(http, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache) { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1) };
+        { ["PartnerCenter:TenantId"] = partner.ToString(), ["PartnerCenter:ClientId"] = Guid.NewGuid().ToString() }).Build(), fake, cache)
+        { BodyTimeout = timeout ?? TimeSpan.FromMinutes(1), MaxFile = file, MaxTotal = all };
 
     private Task Run(Fake fake, TimeSpan pause = default) => host.UseDatabaseAsync(async db =>
     {
@@ -69,7 +72,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         using var cache = new PartnerCenterTokenCache();
         using var logging = LoggerFactory.Create(x => x.AddProvider(new QueueLoggerProvider(host.Logs)));
         var logger = logging.CreateLogger<AzureCostJob>();
-        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger) { MinimumDelay = pause }.RunAsync(Token);
+        await new AzureCostJob(db, Client(http, fake, cache), new AuditService(db), logger, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["STYRIMP_VERSION"] = "0.4.20" }).Build()) { MinimumDelay = pause }.RunAsync(Token);
         return true;
     });
 
@@ -921,13 +924,13 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://store.z1.blob.storage.azure.net/usage", "sig=marker", null)]
     [InlineData("https://store.z38.blob.storage.azure.net/usage", "sig=marker", null)]
     [InlineData("https://store.z07.dfs.storage.azure.net/usage", "sig=marker", null)]
-    [InlineData("https://store.blob.core.windows.net.example.org/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://store.z1.blob.storage.azure.net.example.org/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://storeblob.core.windows.net.evil/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://evilwindows.net/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://127.0.0.1/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://[::1]/usage", "sig=marker", "manifest-storage")]
-    [InlineData("https://store.blob.core.windows.net./usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://store.blob.core.windows.net.example.org/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://store.z1.blob.storage.azure.net.example.org/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://storeblob.core.windows.net.evil/usage", "sig=marker", "manifest-storage-lookalike")]
+    [InlineData("https://evilwindows.net/usage", "sig=marker", "manifest-storage-net")]
+    [InlineData("https://127.0.0.1/usage", "sig=marker", "manifest-storage-ip")]
+    [InlineData("https://[::1]/usage", "sig=marker", "manifest-storage-ip")]
+    [InlineData("https://store.blob.core.windows.net./usage", "sig=marker", "manifest-storage-dot")]
     [InlineData("https://st\u00F6re.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://a.store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
     [InlineData("https://store.privatelink.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
@@ -936,6 +939,31 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("https://store.z123.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://store.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
     [InlineData("https://marker.microsoft.com/usage", "sig=marker", "manifest-storage-microsoft")]
+    [InlineData("https://export-a1b2c3d4e5f6a7b8.z01.azurefd.net/usage", "sig=marker", null)]
+    [InlineData("https://export.azurefd.net/usage/", "?sig=marker", null)]
+    [InlineData("https://export.azurefd.net/usage", "sp=r&sig=", "manifest-access")]
+    [InlineData("https://export.azurefd.net/usage", "sp=r&nosig=marker", "manifest-access")]
+    [InlineData("https://export.azurefd.net/usage", null, "manifest-access")]
+    [InlineData("http://export.azurefd.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://export.azurefd.net:8443/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://a.marker.z01.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://a.marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://-marker.azurefd.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://export.azurefd.net.example.org/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://export-azurefd.net/usage", "sig=marker", "manifest-storage-net")]
+    [InlineData("https://marker.azureedge.net/usage", "sig=marker", "manifest-storage-cdn")]
+    [InlineData("https://marker.trafficmanager.net/usage", "sig=marker", "manifest-storage-service")]
+    [InlineData("https://marker.blob.core.chinacloudapi.cn/usage", "sig=marker", "manifest-storage-national")]
+    [InlineData("https://marker.blob.core.usgovcloudapi.net/usage", "sig=marker", "manifest-storage-national")]
+    [InlineData("https://marker.sharepoint.com/usage", "sig=marker", "manifest-storage-office")]
+    [InlineData("https://marker.blob.core.windows-int.net/usage", "sig=marker", "manifest-storage-test")]
+    [InlineData("https://marker/usage", "sig=marker", "manifest-storage-name")]
+    [InlineData("https://https://store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-name")]
+    [InlineData("https://marker.example.org/https://store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-nested")]
+    [InlineData("https://marker.example.com/usage", "sig=marker", "manifest-storage-com")]
+    [InlineData("https://marker.example.ms/usage", "sig=marker", "manifest-storage-ms")]
+    [InlineData("https://marker.example.org/usage", "sig=marker", "manifest-storage")]
     [InlineData(null, "sig=marker", "manifest-address")]
     [InlineData("store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
     [InlineData("http://store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
@@ -1028,6 +1056,169 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     }
 
     [Fact]
+    public void Stored_failure_keeps_its_own_time_and_version_and_older_rows_stay_readable()
+    {
+        var at = new DateTimeOffset(2026, 12, 26, 5, 8, 31, TimeSpan.FromHours(2));
+        var minute = new DateTimeOffset(2026, 12, 26, 3, 8, 0, TimeSpan.Zero);
+        foreach (var problem in new[] { "permission", "invalid", "invalid:manifest-storage-cdn", "temporary:download-interrupted" })
+        {
+            var stored = AzureSyncReason.Stamp(problem, at, "0.4.20");
+            Assert.Equal((problem, minute, "0.4.20"), AzureSyncReason.Read(stored));
+            Assert.Equal((problem, null, null), AzureSyncReason.Read(problem));
+            // The way versions up to 0.4.19 read the code.
+            Assert.Equal(problem.Split(':')[0], stored.Split(':', 2)[0]);
+        }
+        Assert.Equal("permission:@2026-12-26T03:08Z@", AzureSyncReason.Stamp("permission", at, "https://marker"));
+        Assert.Null(AzureSyncReason.Read("permission:@2026-12-26T03:08Z@https://marker").Version);
+        Assert.Null(AzureSyncReason.Read("permission:@marker@0.4.20").At);
+    }
+
+    [Fact]
+    public async Task Each_failure_keeps_its_time_while_another_period_or_job_runs()
+    {
+        var admin = await Start();
+        async Task<List<JsonElement>> Failed() => (await admin.GetFromJsonAsync<JsonElement>(Sync, Token)).GetProperty("failedPeriods").EnumerateArray().ToList();
+        var calls = 0;
+        List<JsonElement> between = [];
+        using var fake = new Fake(async _ =>
+        {
+            // The first period has failed and is stored, the second one is asking.
+            if (++calls == 2) between = await Failed();
+            return new(HttpStatusCode.BadRequest);
+        });
+        await Run(fake);
+        Assert.Equal("current", Assert.Single(between).GetProperty("period").GetString());
+        Assert.NotEqual(JsonValueKind.Null, between[0].GetProperty("failedAt").ValueKind);
+        Assert.Equal("0.4.20", between[0].GetProperty("failedVersion").GetString());
+        // An older failure keeps its own time and version through a new request, a switch cycle and a wait set by Microsoft.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().Where(x => x.Period == "last").ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Problem, "permission:@2026-12-26T03:08Z@0.4.19").SetProperty(x => x.PollAt, DateTimeOffset.UtcNow.AddHours(5))));
+        foreach (var enabled in new[] { false, true })
+            (await admin.PutAsJsonAsync(Sync, new { enabled }, Token)).EnsureSuccessStatusCode();
+        await Run(fake);
+        Assert.Equal(3, calls);
+        var last = (await Failed()).Single(x => x.GetProperty("period").GetString() == "last");
+        Assert.Equal("2026-12-26T03:08:00+00:00", last.GetProperty("failedAt").GetString());
+        Assert.StartsWith("STYRIMP 0.4.19; azure-sync; period=last; stage=request; code=permission; attempt=2026-12-26T03:08Z;", last.GetProperty("diagnostic").GetString());
+        // Stored before failures carried a time.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostOperation>().ExecuteUpdateAsync(s => s.SetProperty(x => x.Problem, "invalid:manifest-storage")));
+        Assert.All(await Failed(), x =>
+        {
+            Assert.Equal((JsonValueKind.Null, "manifest-storage"), (x.GetProperty("failedAt").ValueKind, x.GetProperty("reason").GetString()));
+            Assert.StartsWith("STYRIMP unknown;", x.GetProperty("diagnostic").GetString());
+        });
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task File_without_a_stated_length_is_limited_and_checked_by_its_checksum(bool cut, bool complete)
+    {
+        var admin = await Start();
+        var tenant = (await host.AddCustomerAsync()).Customer.TenantId;
+        var period = "";
+        var hosts = new List<string>();
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                period = (await request.Content!.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("billingPeriod").GetString()!;
+                return Accepted(period);
+            }
+            if (request.RequestUri!.Host == "graph.microsoft.com") return Json(new { status = "succeeded", resourceLocation = new {
+                dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = "https://export-a1b2c3d4e5f6a7b8.z01.azurefd.net/usage/v1",
+                sasToken = "sp=rl&sig=marker", blobCount = 1, blobs = new[] { new { name = "a.gz" } } } });
+            hosts.Add(request.RequestUri.Host);
+            Assert.Null(request.Headers.Authorization);
+            var bytes = Zip(Row(tenant, period == "current" ? 9 : 8, "4"));
+            var content = new StreamContent(new Unsized(cut ? bytes[..^2] : bytes));
+            Assert.Null(content.Headers.ContentLength);
+            return new(HttpStatusCode.OK) { Content = content, Headers = { TransferEncodingChunked = true } };
+        });
+        await Run(fake);
+        Assert.NotEmpty(hosts);
+        Assert.All(hosts, x => Assert.Equal("export-a1b2c3d4e5f6a7b8.z01.azurefd.net", x));
+        var status = await admin.GetFromJsonAsync<JsonElement>(Sync, Token);
+        Assert.Equal(complete ? "ok" : "failed", status.GetProperty("state").GetString());
+        if (!complete) Assert.All(status.GetProperty("failedPeriods").EnumerateArray(), x => Assert.Equal("file-damaged", x.GetProperty("reason").GetString()));
+        Assert.DoesNotContain("azurefd", status.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("chunked", 60, 100, null)]
+    [InlineData("stated", 60, 100, null)]
+    [InlineData("chunked", 39, 100, "file-size")]
+    [InlineData("stated", 39, 100, "file-size")]
+    [InlineData("chunked", 60, 79, "file-size")]
+    [InlineData("stated", 60, 79, "file-size")]
+    [InlineData("mixed", 60, 79, "file-size")]
+    [InlineData("mixed", 60, 80, null)]
+    [InlineData("closed", 60, 100, "file-size")]
+    [InlineData("small", 60, 100, "file-size")]
+    [InlineData("broken", 60, 100, "download-interrupted")]
+    [InlineData("offline", 60, 100, "download-interrupted")]
+    public async Task Downloads_stop_at_the_limits_and_need_a_visible_end(string kind, long file, long all, string? reason)
+    {
+        var calls = 0;
+        using var fake = new Fake(_ =>
+        {
+            calls++;
+            if (kind == "offline") throw new HttpRequestException("address-marker");
+            var unsized = kind is not ("stated" or "small") && !(kind == "mixed" && calls == 1);
+            HttpContent content = unsized ? new StreamContent(kind == "broken" ? new Severed() : new Unsized(new byte[40])) : new ByteArrayContent(new byte[kind == "small" ? 17 : 40]);
+            var answer = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            if (unsized && kind != "closed") answer.Headers.TransferEncodingChunked = true;
+            return Task.FromResult(answer);
+        });
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        var client = Client(http, fake, cache, file: file, all: all);
+        var parts = new List<FileStream>();
+        try
+        {
+            var task = client.Download(Manifest("export.azurefd.net"), parts, Token);
+            if (reason == null) { await task; Assert.Equal([40L, 40L], parts.Select(x => x.Length)); return; }
+            var problem = await Assert.ThrowsAsync<SyncProblem>(() => task);
+            Assert.Equal(reason, problem.Reason);
+            Assert.DoesNotContain("marker", problem.ToString());
+            Assert.All(parts, x => Assert.True(x.Length <= file));
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task A_cancelled_download_is_no_failure()
+    {
+        using var stop = new CancellationTokenSource();
+        using var fake = new Fake(_ => { stop.Cancel(); throw new HttpRequestException("address-marker"); });
+        using var http = new HttpClient(fake, false);
+        using var cache = new PartnerCenterTokenCache();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(http, fake, cache).Download(Manifest(), [], stop.Token));
+        Assert.DoesNotContain("marker", error.ToString());
+    }
+
+    [Fact]
+    public void The_registered_download_client_refuses_redirects_and_cookies()
+    {
+        HttpMessageHandler? handler = host.Factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(AzureBillingClient));
+        while (handler is DelegatingHandler next) handler = next.InnerHandler;
+        var last = Assert.IsType<HttpClientHandler>(handler);
+        Assert.False(last.AllowAutoRedirect);
+        Assert.False(last.UseCookies);
+    }
+
+    private sealed class Severed() : MemoryStream(new byte[40])
+    {
+        public override bool CanSeek => false;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw new IOException("address-marker");
+    }
+
+    private sealed class Unsized(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
     public void Support_line_holds_only_constants_and_numbers()
     {
         var at = new DateTimeOffset(2026, 12, 26, 3, 8, 59, TimeSpan.FromHours(2));
@@ -1111,7 +1302,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.Equal((category, link), (x.GetProperty("category").GetString(), x.GetProperty("link").GetString()));
             Assert.False(string.IsNullOrWhiteSpace(x.GetProperty("nextStep").GetString()));
             Assert.Equal(failure != "unavailable", x.GetProperty("needsAction").GetBoolean());
-            Assert.Matches(@"\ASTYRIMP unknown; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
+            Assert.Matches(@"\ASTYRIMP 0\.4\.20; azure-sync; period=(current|last); stage=[a-z]+; code=[a-z]+(:[A-Za-z-]+)?; attempt=\d{4}-\d\d-\d\dT\d\d:\d\dZ; failures=1\z",
                 x.GetProperty("diagnostic").GetString());
             Assert.False(x.TryGetProperty("month", out _) || x.TryGetProperty("retry", out _));
             Assert.Equal(1, x.GetProperty("failureCount").GetInt32());

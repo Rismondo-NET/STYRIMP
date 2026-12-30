@@ -178,7 +178,7 @@ Keep the working registration and a protected backup of the installation setting
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
 2. Open **Settings > App registrations**. On **STYRIMP - MSP**:
 
-   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19, confirm membership there within seven days before the update.
+   - Check **Staff check** for a confirmation date. If it is missing, verify the access token claim in step 4, then sign out and sign in again as a **Partner.Admin** who is a member of the partner directory. When upgrading from 0.4.19 or 0.4.20, confirm membership there within seven days before the update.
    - **Tenant ID** and **Client (application) ID** match **Overview** in Entra, and **Configured** shows Yes.
    - **Your current sign-in** shows when you signed in. If it says “Before this version was installed”, sign in again in a private window to see a time.
    - **Secret accepted by Microsoft** shows "Not checked by STYRIMP" for an installation secret. Choose **Check secret** to check it now. STYRIMP then requests an app token for Microsoft Graph and reads no data. This confirms the secret, not sign-in or consent. It changes nothing.

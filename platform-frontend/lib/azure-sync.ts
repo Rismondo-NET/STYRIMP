@@ -2,6 +2,7 @@ export type FailedPeriod = {
   period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null
   /** The fields below are absent in answers of an older API. */
   category?: string; needsAction?: boolean; nextStep?: string; link?: string | null; failureCount?: number; diagnostic?: string
+  failedAt?: string | null; failedVersion?: string | null
 }
 export type SyncStatus = {
   enabled: boolean; state: "off" | "never" | "waiting" | "running" | "ok" | "failed"; stale: boolean; problem: string | null; message: string | null
@@ -29,6 +30,24 @@ export function emptyResult(status: SyncStatus): "reported-none" | "never" | nul
 /** Also true after a later failure, so the sentence names the last successful sync and never "the last sync". */
 export const noUsageHeading = (lastSuccessAt: string, when: (value: string) => string) => `The last successful sync on ${when(lastSuccessAt)} returned no usage.`
 export const storedFigures = "These are the last stored figures. A failed period leaves its stored figures unchanged. Each row shows when it was updated."
+
+/** Stored failures stay visible while a sync is queued or running. Each names its own time and version, so none looks like the new result. */
+export function progress(status: SyncStatus) {
+  if (!status.enabled || !["running", "waiting"].includes(status.state)) return null
+  return `${status.state === "running" ? "A sync is running." : "A sync is queued."} Until it finishes, these are the last stored failures.`
+}
+
+export function failedText(period: FailedPeriod, when: (value: string) => string) {
+  if (period.failedAt === undefined) return ""
+  if (!period.failedAt) return "Stored by an older version of STYRIMP, so the time is not known."
+  return `Failed ${when(period.failedAt)}${period.failedVersion ? ` with version ${period.failedVersion}` : ""}.`
+}
+
+/** One sentence when the periods failed in the same minute, one per period when they differ. */
+export function failedLines(group: FailedPeriod[], when: (value: string) => string) {
+  const lines = group.map(p => failedText(p, when))
+  return (lines.every(line => line === lines[0]) ? lines.slice(0, 1) : lines.map((line, i) => `${periodName(group[i].period)}: ${line}`)).filter(Boolean)
+}
 
 export const periodName = (period: FailedPeriod["period"]) => period === "last" ? "Previous billing period" : "Current billing period"
 

@@ -31,7 +31,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
 | Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
-| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`, or to Azure Front Door: `*.azurefd.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
 | Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Arrange for an administrator to [register the apps](APP-REGISTRATION.md), grant consent and assign users after you print the addresses. |
 
@@ -62,7 +62,7 @@ during an update so the old release can restart after a failed trial.
 Print your addresses with `--prepare` as shown under [Install](#install). Then follow [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
 for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
 Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
-[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0420-or-later).
+[STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0421-or-later).
 
 ### Set up customer organisation sign-in
 
@@ -136,7 +136,7 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 1. Download **styrimp-X.Y.Z.tgz** and its **.sha256** asset from the
    [GitHub releases](https://github.com/Rismondo-NET/STYRIMP/releases). Skip
    GitHub’s automatic source archives. Replace X.Y.Z with the release version.
-   For 0.4.19 and earlier, use `.tar.gz` in place of `.tgz`.
+   For 0.4.20 and earlier, use `.tar.gz` in place of `.tgz`.
    Verify the digest before extracting. Stop on any mismatch and obtain a fresh
    copy from the trusted release. Keep this directory until installation succeeds.
 
@@ -365,7 +365,7 @@ your private fork, replace `X.Y.Z` with the release version and set `repo` to th
 directory. Download the two installation files from each tag, keeping their original names.
 From 0.4.2 on, the companion tag also provides `styrimp-sources-X.Y.Z-amd64.tar` and its checksum for the matching
 source packages, recipes, image digests and license texts. Installation does not require these two files.
-For 0.4.19 and earlier, replace `.tgz` with `.tar.gz` in the source archive commands below.
+For 0.4.20 and earlier, replace `.tgz` with `.tar.gz` in the source archive commands below.
 The image bundle keeps its `.tar.gz` name.
 
 ```bash
@@ -656,12 +656,12 @@ Keep the migration history intact. An April 2026 installation can have two entri
 the first migration. Keep both. The earlier entry is accepted only alongside the final one.
 Older releases may lack this check.
 
-**Restoring into 0.4.20 or later** works even if the backup predates the staff check.
+**Restoring into 0.4.21 or later** works even if the backup predates the staff check.
 Use `restore.sh` from the installed release. Older scripts cannot request a staged
 migration safely and the command stops before replacing the database. The restored
 database can restart with the same MSP app and tenant, even after an update rolls
 back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
-record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
+record, [confirm staff membership](#before-updating-to-0421-or-later) before the next update.
 Staff need the `acct` access token claim even on the first sign-in after restore.
 
 Restoring an older backup loses renewal requests and decisions recorded after that backup.
@@ -843,17 +843,17 @@ of archive retention. Check free space and the host service, then use
 
 ## Platform updates
 
-### Before updating to 0.4.20 or later
+### Before updating to 0.4.21 or later
 
-Guest sign-in ends in 0.4.20. Customers who relied on it lose access until they
+Guest sign-in ends in 0.4.21. Customers who relied on it lose access until they
 sign in through their organisation and receive a role. People already approved
-with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md)
+with their organisation account keep it. [Move the others off guest accounts](GUEST-ISOLATION.md#before-updating-on-0419-or-0420)
 and set up the Customer Portal app before the maintenance window.
 
-1. **On 0.4.18 or earlier, install 0.4.19 first.** In **Settings > Platform updates**,
-   check for updates, install 0.4.19 and reload the console. Older helpers select
-   the newest compatible `.tar.gz` release. Later releases use `.tgz`, so 0.4.19
-   remains available even when a newer version is published.
+1. **On 0.4.18 or earlier, install [0.4.20](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20) first.**
+   In **Settings > Platform updates**, check for updates, install 0.4.20 and
+   reload the console. Older helpers offer the last `.tar.gz` release.
+   If you already run **0.4.19 or 0.4.20**, go straight to step 2.
 2. In the **STYRIMP - MSP** app registration, choose **Token configuration >
    Add optional claim > Access**, select `acct` and choose **Add**. Sign out
    and sign in again at `/msp/login` as a **Partner.Admin** who is a member of the
@@ -878,15 +878,15 @@ The migration check allows one extra day for the backup after shutdown. This
 does not extend the seven-day window for starting an update. Once the switch is
 complete, later updates can use the recorded switch for the same app and tenant.
 
-If the console cannot offer 0.4.19, download **styrimp-0.4.19.tar.gz** and
-**styrimp-0.4.19.tar.gz.sha256** from the
-[0.4.19 release](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19).
+If the console cannot offer 0.4.20, download **styrimp-0.4.20.tar.gz** and
+**styrimp-0.4.20.tar.gz.sha256** from the
+[0.4.20 release](https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.20).
 In a new directory containing both files, run the following, then continue at step 2.
 
 ```bash
-sha256sum -c styrimp-0.4.19.tar.gz.sha256 &&
-  tar -xzf styrimp-0.4.19.tar.gz &&
-  cd styrimp-0.4.19 &&
+sha256sum -c styrimp-0.4.20.tar.gz.sha256 &&
+  tar -xzf styrimp-0.4.20.tar.gz &&
+  cd styrimp-0.4.20 &&
   sudo ./deploy/update.sh
 ```
 
@@ -947,6 +947,23 @@ The host checks at boot when enabled and daily at 03:00 UTC, subject to
 provider delays. It never installs releases on a timer. Existing disabled
 timers stay disabled on upgrade. Manual checks remain available.
 
+### From 0.4.19 to 0.4.20
+
+The console of 0.4.19 asks for the staff check before it installs 0.4.20. If the
+check is missing, the update stops and the installed version keeps running.
+Choose one of these:
+
+- **Confirm staff, then update in the console.** In the **STYRIMP - MSP** app
+  registration, choose **Token configuration > Add optional claim > Access**,
+  select `acct` and choose **Add**. Sign out and sign in again as a
+  **Partner.Admin** who is a member of the partner directory. **Settings > App
+  registrations** then shows the date under **Staff check**. Update within seven
+  days. The version after 0.4.20 needs this claim too.
+- **[Update manually](#update-manually).** The script in 0.4.20 does not ask for the check.
+
+From 0.4.18 or earlier, the console installs 0.4.20 without the check. Guest
+sign-in keeps working in 0.4.20.
+
 ### Update from the console
 
 1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
@@ -989,7 +1006,7 @@ sha256sum -c styrimp-X.Y.Z.tgz.sha256 &&
   sudo ./deploy/update.sh
 ```
 
-For 0.4.19 and earlier, use `.tar.gz` in place of `.tgz`.
+For 0.4.20 and earlier, use `.tar.gz` in place of `.tgz`.
 
 `sudo "$ROOT/current/deploy/update.sh" --force` rebuilds and restarts the
 installed version. It needs internet access for a local build and cannot be
@@ -1041,7 +1058,7 @@ that was not used for 24 hours. Backups and data volumes are never touched.
 A failure at **migrate** happens after services stop and the backup finishes.
 The candidate checks staff membership again as a fallback before applying migrations.
 If that check fails, the updater restores the backup and restarts the previous
-version. A rollback to 0.4.19 restores guest sign-in under the previous settings,
+version. A rollback to 0.4.19 or 0.4.20 restores guest sign-in under the previous settings,
 including the stored **New guests** choice. Verify access, repeat the staff check
 and retry. Do not use a downgrade to recover after commit.
 
