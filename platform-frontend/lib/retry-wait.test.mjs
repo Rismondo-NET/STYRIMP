@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { Busy, busyUntil, retryDelay, retryLabel } from "./retry-wait.ts"
+import { Busy, busyError, busyUntil, retryDelay, retryLabel, retryWindow } from "./retry-wait.ts"
 import { registerTenant } from "./partner-center-page.ts"
 
 const now = Date.parse("2026-12-30T12:00:00Z")
@@ -20,6 +20,20 @@ test("only a 429 locks the retry", () => {
   assert.equal(busyUntil(answer(429, null), now), now + 60_000)
   assert.equal(busyUntil(answer(502, "30"), now), null)
   assert.equal(busyUntil(answer(200, null), now), null)
+})
+
+test("a page rendered on the server gets whole seconds and the end of the wait", () => {
+  assert.deepEqual(retryWindow("90", now), { seconds: 90, until: now + 90_000 })
+  assert.deepEqual(retryWindow(null, now), { seconds: 60, until: now + 60_000 })
+  assert.deepEqual(retryWindow("99999999", now), { seconds: 86_400, until: now + 86_400_000 })
+})
+
+test("a throttled answer with a message becomes a refusal that names the time", () => {
+  const before = Date.now()
+  const busy = busyError(answer(429, "30"), "Partner Center is busy.")
+  assert.ok(busy instanceof Busy && busy.message === "Partner Center is busy." && busy.retryAt >= before + 30_000)
+  assert.equal(busyError(answer(429, "30"), undefined), null)
+  assert.equal(busyError(answer(502, "30"), "Could not."), null)
 })
 
 test("the label names the time in Vienna", () => {

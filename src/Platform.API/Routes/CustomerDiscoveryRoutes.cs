@@ -46,13 +46,13 @@ internal sealed class CustomerDiscoveryCache(IHostApplicationLifetime lifetime, 
     {
         // A list that is open never waits while someone else reads Partner Center.
         if (readAt.HasValue) return Use(readAt.Value) ?? throw new SnapshotExpiredException();
-        await gate.WaitAsync(token);
+        await InteractiveWait.EnterAsync(gate, token);
         try
         {
             if (snapshot != null && snapshot.ReadAt.AddMinutes(1) > Now) return Use(snapshot.ReadAt) ?? snapshot;
             // Others may wait for this read, so it does not end with the request that started it.
-            // This read is shared and outlives the request of its first visitor, so it gets a budget of its own.
-            using var wait = InteractiveWait.Begin();
+            // This read is shared and outlives the request of its first visitor, so it gets pauses of its own, within the time that visitor has left.
+            using var wait = InteractiveWait.BeginShared();
             var customers = await adapter.GetCustomersAsync(lifetime.ApplicationStopping);
             snapshot = Snapshot.Create(Now, customers);
             lock (retained)

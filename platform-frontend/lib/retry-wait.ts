@@ -17,6 +17,12 @@ export function busyUntil(response: { status: number; headers: { get(name: strin
   return response.status === 429 ? now + retryDelay(response.headers.get("retry-after"), now) : null
 }
 
+/** The wait of a page that a server rendered, in whole seconds, with the time it ends. */
+export function retryWindow(header: string | null | undefined, now = Date.now()) {
+  const seconds = Math.ceil(retryDelay(header, now) / 1000)
+  return { seconds, until: now + seconds * 1000 }
+}
+
 /** "Try again after 14:35" in Vienna time. A wait of more than half a day names the day as well. */
 export function retryLabel(retryAt: number, now: number) {
   return `Try again after ${retryAt - now > 12 * 3_600_000 ? formatDateTime(retryAt) : formatHourMinute(retryAt)}`
@@ -29,4 +35,10 @@ export class Busy extends Error {
     super(message)
     this.retryAt = retryAt
   }
+}
+
+/** The refusal for a 429 answer that came with a message, otherwise null. */
+export function busyError(response: { status: number; headers: { get(name: string): string | null } }, message: unknown) {
+  const until = busyUntil(response, Date.now())
+  return until && typeof message === "string" ? new Busy(message, until) : null
 }

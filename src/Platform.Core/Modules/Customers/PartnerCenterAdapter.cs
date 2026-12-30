@@ -55,7 +55,8 @@ public sealed partial class PartnerCenterAdapter(
             {
                 IsCustomer = false,
                 ProviderErrorRaw = ex.ProviderErrorRaw,
-                IsTransientError = ex.StatusCode is null || ex.StatusCode >= HttpStatusCode.InternalServerError || ex.StatusCode == HttpStatusCode.TooManyRequests,
+                IsTransientError = ex.StatusCode is null || ex.StatusCode >= HttpStatusCode.InternalServerError
+                    || ex.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout,
                 IsThrottled = ex.StatusCode == HttpStatusCode.TooManyRequests,
                 RetryAfter = ex.StatusCode == HttpStatusCode.TooManyRequests ? RetryAdvice.Seconds(ex.RetryAfter) : null
             };
@@ -299,6 +300,8 @@ public sealed partial class PartnerCenterAdapter(
                 }
 
                 if (refresh != null) await refresh.BeforeRequestAsync(ct);
+                // Another read of this request, or the sign-in just now, may have been told to wait. Nothing is sent before that time.
+                if (person != null) await person.BeforeRequestAsync(ct);
                 using var response = await _httpClient.SendAsync(request, ct);
                 var body = await response.Content.ReadAsStringAsync(ct);
 
@@ -333,8 +336,10 @@ public sealed partial class PartnerCenterAdapter(
                     var delay = GetRetryDelay(asked, attempt, person.Now);
                     var until = person.Now + delay;
                     var named = RetryAdvice.Parse(asked?.ToString(), person.Now) != null;
+                    // A person is told to wait in both cases, so a 503 with a time is classified here once.
+                    var status = named && response.StatusCode == HttpStatusCode.ServiceUnavailable ? HttpStatusCode.TooManyRequests : response.StatusCode;
                     // Whatever else this request reads must not start before Microsoft's time either.
-                    if (named || response.StatusCode == HttpStatusCode.TooManyRequests) person.Hold(until);
+                    if (named || status == HttpStatusCode.TooManyRequests) person.Hold(until, named);
                     if (attempt < maxAttempts && person.TryReserve(until))
                     {
                         _logger.LogWarning(
@@ -344,11 +349,11 @@ public sealed partial class PartnerCenterAdapter(
                         continue;
                     }
 
-                    var advice = named ? RetryAdvice.Seconds(until - person.Now)
-                        : response.StatusCode == HttpStatusCode.TooManyRequests ? RetryAdvice.Seconds(RetryAdvice.Unknown) : null;
+                    // Without a named time the provider gave no advice. The one minute default is applied where the answer is written.
+                    var advice = named ? RetryAdvice.Seconds(until - person.Now) : null;
                     throw new PartnerCenterApiException(
                         $"Partner Center request failed with status {(int)response.StatusCode}.",
-                        $"{(int)response.StatusCode} - {body}", response.StatusCode, advice);
+                        $"{(int)response.StatusCode} - {body}", status, advice);
                 }
 
                 // An automatic read waits out the shared pause. A shorter sleep would only end in it and hide the failure.
@@ -953,12 +958,16 @@ public sealed partial class PartnerCenterAdapter(
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
             refresh?.Pause(response.Headers.RetryAfter?.ToString(), response.StatusCode == HttpStatusCode.TooManyRequests);
-        if (person != null && response.StatusCode == HttpStatusCode.TooManyRequests)
-            person.Hold(person.Now + RetryAdvice.From(response.Headers.RetryAfter?.ToString(), person.Now));
-        if (response.StatusCode == HttpStatusCode.TooManyRequests || (InventoryRefresh.IsAutomatic &&
+        // For a person a 503 that names a time is a throttle like a 429, and the sign-in is not tried again before that time.
+        var asked = response.StatusCode == HttpStatusCode.ServiceUnavailable && person != null
+            && RetryAdvice.Parse(response.Headers.RetryAfter?.ToString(), person.Now) != null;
+        if (person != null && (asked || response.StatusCode == HttpStatusCode.TooManyRequests))
+            person.Hold(person.Now + RetryAdvice.From(response.Headers.RetryAfter?.ToString(), person.Now),
+                RetryAdvice.Parse(response.Headers.RetryAfter?.ToString(), person.Now) != null);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests || asked || (InventoryRefresh.IsAutomatic &&
             response is { StatusCode: HttpStatusCode.ServiceUnavailable, Headers.RetryAfter: not null }))
             throw new PartnerCenterApiException("Partner Center sign-in was throttled.", null,
-                response.StatusCode, response.Headers.RetryAfter?.ToString());
+                asked ? HttpStatusCode.TooManyRequests : response.StatusCode, response.Headers.RetryAfter?.ToString());
         response.EnsureSuccessStatusCode();
 
         var content = await response.Content.ReadAsStringAsync(cancellationToken);

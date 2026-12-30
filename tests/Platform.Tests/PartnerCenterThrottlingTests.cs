@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Routes;
 using Platform.Core.Modules.Customers;
 using Platform.Core.Services;
 
@@ -39,6 +42,75 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
             public bool Change(TimeSpan dueTime, TimeSpan period) => true;
             public void Dispose() { }
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>Time moves only when the test says so, and a timer fires when the clock reaches it. Tests wait for registered timers.</summary>
+    private sealed class GatedClock : TimeProvider
+    {
+        private readonly Lock gate = new();
+        private readonly List<GatedTimer> timers = [];
+        private readonly DateTimeOffset start = new(2026, 12, 30, 12, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset now;
+        public GatedClock() => now = start;
+        public override DateTimeOffset GetUtcNow() { lock (gate) return now; }
+        public TimeSpan Waited { get { lock (gate) return now - start; } }
+        private int Waiting { get { lock (gate) return timers.Count(timer => timer.Due != null); } }
+
+        /// <summary>Whether exactly this many timers are armed and not yet due.</summary>
+        public bool WaitFor(int count) => SpinWait.SpinUntil(() => Waiting == count, TimeSpan.FromSeconds(10));
+
+        public void Advance(TimeSpan time)
+        {
+            List<GatedTimer> due;
+            lock (gate)
+            {
+                now += time;
+                due = timers.Where(timer => timer.Due <= now).ToList();
+                foreach (var timer in due) timer.Due = null;
+            }
+            foreach (var timer in due) timer.Fire();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new GatedTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        private sealed class GatedTimer(GatedClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            public DateTimeOffset? Due;
+            public void Fire() => ThreadPool.QueueUserWorkItem(_ => callback(state));
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                bool immediate;
+                lock (clock.gate)
+                {
+                    if (!clock.timers.Contains(this)) clock.timers.Add(this);
+                    immediate = dueTime == TimeSpan.Zero;
+                    Due = dueTime == Timeout.InfiniteTimeSpan || immediate ? null : clock.now + dueTime;
+                }
+                if (immediate) Fire();
+                return true;
+            }
+
+            public void Dispose()
+            {
+                lock (clock.gate)
+                {
+                    Due = null;
+                    clock.timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 
@@ -184,7 +256,7 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
     [Fact]
     public async Task Parallel_reads_wait_side_by_side_and_pay_once()
     {
-        var clock = new ManualClock();
+        var clock = new GatedClock();
         using var barrier = new Barrier(2);
         using var adapter = Adapter(call =>
         {
@@ -195,11 +267,183 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
         });
         using var _ = InteractiveWait.Begin(clock);
 
-        var reads = await Task.WhenAll(Task.Run(() => adapter.GetSubscriptionsAsync("one", Token), Token),
-            Task.Run(() => adapter.GetSubscriptionsAsync("two", Token), Token));
+        var one = Task.Run(() => adapter.GetSubscriptionsAsync("one", Token), Token);
+        var two = Task.Run(() => adapter.GetSubscriptionsAsync("two", Token), Token);
+        // The clock moves only after both reads wait, so neither can pay for the time the other used.
+        Assert.True(clock.WaitFor(2));
+        clock.Advance(TimeSpan.FromSeconds(8));
+        var reads = await Task.WhenAll(one, two).WaitAsync(TimeSpan.FromSeconds(10), Token);
 
         Assert.All(reads, read => Assert.Single(read));
         Assert.Equal(TimeSpan.FromSeconds(8), clock.Waited);
+    }
+
+    [Fact]
+    public async Task A_pause_that_another_read_extends_while_one_waits_is_waited_for_again()
+    {
+        var clock = new GatedClock();
+        var sends = new ConcurrentQueue<(string Customer, TimeSpan At)>();
+        using var slowSent = new ManualResetEventSlim();
+        using var slowRelease = new ManualResetEventSlim();
+        int slow = 0, quick = 0;
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+                return Json("""{"access_token":"synthetic-token","expires_in":3600}""");
+            var customer = request.RequestUri.AbsolutePath.Split('/')[3];
+            sends.Enqueue((customer, clock.Waited));
+            if (customer == "slow" && Interlocked.Increment(ref slow) == 1)
+            {
+                slowSent.Set();
+                Assert.True(slowRelease.Wait(TimeSpan.FromSeconds(10)));
+                return Throttled("6");
+            }
+            return customer == "quick" && Interlocked.Increment(ref quick) == 1 ? Throttled("3") : Json(Items[0]);
+        });
+        using var _ = InteractiveWait.Begin(clock);
+
+        var slowRead = Task.Run(() => adapter.GetSubscriptionsAsync("slow", Token), Token);
+        Assert.True(slowSent.Wait(TimeSpan.FromSeconds(10)));
+        var quickRead = Task.Run(() => adapter.GetSubscriptionsAsync("quick", Token), Token);
+        Assert.True(clock.WaitFor(1));
+        var lateRead = Task.Run(() => adapter.GetSubscriptionsAsync("late", Token), Token);
+        Assert.True(clock.WaitFor(2));
+        // The slow answer asks for 6 seconds while the others wait for 3.
+        slowRelease.Set();
+        Assert.True(clock.WaitFor(3));
+        clock.Advance(TimeSpan.FromSeconds(3));
+        // Neither waiting read may send now. Both wait for the new time.
+        Assert.True(clock.WaitFor(3));
+        clock.Advance(TimeSpan.FromSeconds(3));
+        await Task.WhenAll(slowRead, quickRead, lateRead).WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(TimeSpan.FromSeconds(6), Assert.Single(sends, send => send.Customer == "late").At);
+        Assert.All(sends.Skip(2), send => Assert.Equal(TimeSpan.FromSeconds(6), send.At));
+    }
+
+    [Fact]
+    public async Task A_pause_that_arrives_while_the_sign_in_runs_is_waited_for_before_sending()
+    {
+        var clock = new GatedClock();
+        var sends = new ConcurrentQueue<(string Customer, TimeSpan At)>();
+        using var firstSent = new ManualResetEventSlim();
+        using var firstRelease = new ManualResetEventSlim();
+        using var secondSigningIn = new ManualResetEventSlim();
+        using var secondRelease = new ManualResetEventSlim();
+        int tokens = 0, first = 0;
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref tokens) == 2)
+                {
+                    secondSigningIn.Set();
+                    Assert.True(secondRelease.Wait(TimeSpan.FromSeconds(10)));
+                }
+                // Too short to be kept, so every read signs in.
+                return Json("""{"access_token":"synthetic-token","expires_in":299}""");
+            }
+            var customer = request.RequestUri.AbsolutePath.Split('/')[3];
+            sends.Enqueue((customer, clock.Waited));
+            if (customer == "first" && Interlocked.Increment(ref first) == 1)
+            {
+                firstSent.Set();
+                Assert.True(firstRelease.Wait(TimeSpan.FromSeconds(10)));
+                return Throttled("5");
+            }
+            return Json(Items[0]);
+        });
+        using var _ = InteractiveWait.Begin(clock);
+
+        var firstRead = Task.Run(() => adapter.GetSubscriptionsAsync("first", Token), Token);
+        Assert.True(firstSent.Wait(TimeSpan.FromSeconds(10)));
+        var secondRead = Task.Run(() => adapter.GetSubscriptionsAsync("second", Token), Token);
+        Assert.True(secondSigningIn.Wait(TimeSpan.FromSeconds(10)));
+        firstRelease.Set();
+        Assert.True(clock.WaitFor(1));
+        secondRelease.Set();
+        // The second read has its token and must now wait for the 5 seconds that the first answer asked for.
+        Assert.True(clock.WaitFor(2));
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(firstRead, secondRead).WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(TimeSpan.FromSeconds(5), Assert.Single(sends, send => send.Customer == "second").At);
+    }
+
+    [Fact]
+    public async Task A_pause_that_ends_after_the_deadline_is_not_waited_for()
+    {
+        var clock = new ManualClock();
+        var calls = 0;
+        using var adapter = Adapter(_ => Throttled("8"), () => calls++);
+        using var _ = InteractiveWait.Begin(clock, TimeSpan.FromSeconds(5));
+
+        var error = await Failure(adapter);
+
+        // 8 seconds fit into the 10 of the budget, but not into the 5 that the request has left.
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal("8", error.RetryAfter);
+        Assert.Equal(1, calls);
+        Assert.Equal(TimeSpan.Zero, clock.Waited);
+    }
+
+    [Fact]
+    public async Task A_visitor_waits_for_the_shared_customer_list_only_as_long_as_its_request_allows()
+    {
+        var clock = new GatedClock();
+        var pending = new TaskCompletionSource<IReadOnlyCollection<PartnerCenterCustomer>>();
+        host.PartnerCenter.Customers = token => pending.Task.WaitAsync(token);
+        using var scope = host.Factory.Services.CreateScope();
+        var adapter = scope.ServiceProvider.GetRequiredService<IPartnerCenterAdapter>();
+        var cache = ActivatorUtilities.CreateInstance<CustomerDiscoveryCache>(host.Factory.Services);
+        var before = host.PartnerCenter.Calls.Count;
+        var read = cache.ReadAsync(adapter, Token);
+        using var _ = InteractiveWait.Begin(clock, TimeSpan.FromSeconds(30));
+
+        var waiting = cache.ReadAsync(adapter, Token);
+        Assert.True(clock.WaitFor(1));
+        clock.Advance(TimeSpan.FromSeconds(31));
+        var error = await Assert.ThrowsAsync<PartnerCenterApiException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10), Token));
+
+        Assert.Equal("Partner Center did not answer in time.", error.Message);
+        // The visitor that left does not cancel the read that others may wait for.
+        pending.SetResult([]);
+        Assert.Empty((await read).Customers);
+        Assert.Equal(before + 1, host.PartnerCenter.Calls.Count);
+    }
+
+    [Fact]
+    public async Task A_visitor_who_waited_for_the_shared_read_does_not_get_a_new_full_time_for_its_own()
+    {
+        var clock = new GatedClock();
+        var pending = new TaskCompletionSource<IReadOnlyCollection<PartnerCenterCustomer>>();
+        host.PartnerCenter.Customers = token => pending.Task.WaitAsync(token);
+        using var scope = host.Factory.Services.CreateScope();
+        var failing = scope.ServiceProvider.GetRequiredService<IPartnerCenterAdapter>();
+        var sent = 0;
+        using var real = PartnerCenterAdapterTests.CreateWithHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+                return Json("""{"access_token":"synthetic-token","expires_in":3600}""");
+            Interlocked.Increment(ref sent);
+            return Throttled("8");
+        });
+        var cache = ActivatorUtilities.CreateInstance<CustomerDiscoveryCache>(host.Factory.Services);
+        var first = cache.ReadAsync(failing, Token);
+        using var _ = InteractiveWait.Begin(clock, TimeSpan.FromSeconds(20));
+
+        var second = cache.ReadAsync(real, Token);
+        Assert.True(clock.WaitFor(1));
+        clock.Advance(TimeSpan.FromSeconds(15));
+        pending.SetException(new InvalidOperationException("synthetic"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first);
+        var error = await Assert.ThrowsAsync<PartnerCenterApiException>(() => second.WaitAsync(TimeSpan.FromSeconds(10), Token));
+
+        // 5 seconds are left, so a pause of 8 is not waited for. A new budget of four minutes would wait for it.
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal("8", error.RetryAfter);
+        Assert.Equal(1, sent);
+        Assert.Equal(TimeSpan.FromSeconds(15), clock.Waited);
     }
 
     [Theory]
@@ -219,7 +463,8 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
         // 1, 2 and 4 seconds fit. The 8 that would follow do not.
         Assert.Equal(4, calls);
         Assert.Equal(TimeSpan.FromSeconds(7), clock.Waited);
-        Assert.Equal("60", error.RetryAfter);
+        // Microsoft named no time, so none is passed on. The answer for the person applies the one minute default.
+        Assert.Null(error.RetryAfter);
     }
 
     [Fact]
@@ -233,7 +478,7 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
         var error = await Failure(adapter);
 
         Assert.Equal(4, calls);
-        Assert.Equal("60", error.RetryAfter);
+        Assert.Null(error.RetryAfter);
     }
 
     [Fact]
@@ -334,6 +579,104 @@ public sealed class PartnerCenterThrottlingTests : IAsyncLifetime
         var error = Assert.Throws<CustomerVerificationUnavailableException>(() => CustomerVerification.RequirePartnerCenterId(result));
         Assert.Equal("125", error.RetryAfter);
         Assert.Equal("Partner Center is busy. Try again in about 3 minutes. The customer was not created.", error.Message);
+    }
+
+    [Fact]
+    public async Task A_503_that_names_a_time_is_throttling_for_a_person()
+    {
+        var clock = new ManualClock();
+        var calls = 0;
+        using var adapter = Adapter(_ => Throttled("3600", HttpStatusCode.ServiceUnavailable), () => calls++);
+        using var _ = InteractiveWait.Begin(clock);
+
+        var error = await Failure(adapter);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal("3600", error.RetryAfter);
+        Assert.Equal(1, calls);
+        Assert.Equal(TimeSpan.Zero, clock.Waited);
+    }
+
+    [Fact]
+    public async Task A_503_that_names_a_short_time_is_waited_for_and_a_503_without_one_stays_a_failure()
+    {
+        var clock = new ManualClock();
+        var sent = new List<TimeSpan>();
+        using (var adapter = Adapter(call => call == 1 ? Throttled("5", HttpStatusCode.ServiceUnavailable) : Json(Items[0]), () => sent.Add(clock.Waited)))
+        using (InteractiveWait.Begin(clock))
+        {
+            Assert.Single(await adapter.GetSubscriptionsAsync("customer", Token));
+            Assert.Equal([TimeSpan.Zero, TimeSpan.FromSeconds(5)], sent);
+        }
+
+        using var failing = Adapter(_ => Throttled(null, HttpStatusCode.ServiceUnavailable));
+        using var _ = InteractiveWait.Begin(new ManualClock());
+        var error = await Failure(failing);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        Assert.Null(error.RetryAfter);
+    }
+
+    [Fact]
+    public async Task A_503_from_the_sign_in_is_throttling_and_the_sign_in_is_not_tried_again_before_the_time()
+    {
+        var clock = new ManualClock();
+        int tokens = 0, sends = 0;
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+            {
+                tokens++;
+                return Throttled("3600", HttpStatusCode.ServiceUnavailable);
+            }
+            sends++;
+            return Json(Items[0]);
+        });
+        using var _ = InteractiveWait.Begin(clock);
+
+        var first = await Failure(adapter);
+        var second = await Assert.ThrowsAsync<PartnerCenterApiException>(() => adapter.GetBatchDevicesAsync("customer", "group", Token));
+        var lookup = await adapter.GetCustomerByTenantAsync("tenant", Token);
+
+        Assert.All([first, second], error => Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode));
+        Assert.All([first, second], error => Assert.Equal("3600", error.RetryAfter));
+        Assert.Equal(1, tokens);
+        Assert.Equal(0, sends);
+        Assert.Equal(TimeSpan.Zero, clock.Waited);
+        Assert.True(lookup.IsThrottled);
+        Assert.False(lookup.IsCredentialRejected);
+        Assert.Equal("3600", lookup.RetryAfter);
+    }
+
+    [Fact]
+    public async Task A_customer_check_that_gets_a_503_with_a_time_is_throttled_and_a_408_is_not_a_refusal()
+    {
+        using var unavailable = Adapter(_ => Throttled("3600", HttpStatusCode.ServiceUnavailable));
+        using (InteractiveWait.Begin(new ManualClock()))
+        {
+            var result = await unavailable.GetCustomerByTenantAsync("tenant", Token);
+            Assert.True(result.IsThrottled);
+            Assert.True(result.IsTransientError);
+            Assert.Equal("3600", result.RetryAfter);
+        }
+
+        // A timeout says nothing about the customer, so it must not end as "not registered".
+        using var timeout = Adapter(_ => new HttpResponseMessage(HttpStatusCode.RequestTimeout));
+        var late = await timeout.GetCustomerByTenantAsync("tenant", Token);
+        Assert.True(late.IsTransientError);
+        Assert.False(late.IsCustomer);
+    }
+
+    [Fact]
+    public async Task A_known_customer_still_signs_in_while_Partner_Center_is_throttled()
+    {
+        var customer = await host.AddCustomerAsync("Customer.Viewer", c => c.PcLastVerifiedAt = DateTimeOffset.UtcNow.AddDays(-2));
+        host.PartnerCenter.Tenants[customer.Customer.TenantId] = new PartnerCenterCustomerResult { IsTransientError = true, IsThrottled = true, RetryAfter = "3600" };
+
+        var answer = await customer.Client.PostAsync("/api/auth/sync-login", null, Token);
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        var stored = await host.UseDatabaseAsync(db => db.Customers.SingleAsync(c => c.Id == customer.Customer.Id, Token));
+        Assert.True(stored.PcLastVerifiedAt < DateTimeOffset.UtcNow.AddDays(-1));
     }
 
     [Theory]

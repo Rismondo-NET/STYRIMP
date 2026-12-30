@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -284,6 +285,9 @@ public sealed class InventoryProviderTests(DatabaseFactory host) : IClassFixture
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> requests = new();
 
     private InventoryRefresh Start(Func<string, Task<HttpResponseMessage>> answer, Action? signingIn = null) =>
+        Build(answer, signingIn).Services.GetRequiredService<InventoryRefresh>();
+
+    private WebApplicationFactory<Program> Build(Func<string, Task<HttpResponseMessage>> answer, Action? signingIn = null) =>
         host.Factory.WithWebHostBuilder(builder => builder
             .UseSetting("PartnerCenter:TenantId", "00000000-0000-0000-0000-000000000001")
             .UseSetting("PartnerCenter:ClientId", "00000000-0000-0000-0000-000000000002").ConfigureTestServices(services =>
@@ -296,7 +300,7 @@ public sealed class InventoryProviderTests(DatabaseFactory host) : IClassFixture
                 requests.Enqueue(path);
                 return await answer(path);
             }));
-        })).Services.GetRequiredService<InventoryRefresh>();
+        }));
 
     private static Task<HttpResponseMessage> Json(string body) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
     private static Task<HttpResponseMessage> SignedIn() => Json("""{"access_token":"synthetic","expires_in":3600}""");
@@ -457,6 +461,25 @@ public sealed class InventoryProviderTests(DatabaseFactory host) : IClassFixture
         var outcomes = (await Task.WhenAll(reads).WaitAsync(TimeSpan.FromSeconds(60), Token)).Select(r => r.Outcome).Order();
         Assert.Equal(["failed", "waiting"], outcomes);
         Assert.Single(requests);
+    }
+
+    [Fact]
+    public async Task A_manual_sync_that_ends_on_a_throttle_without_a_time_keeps_the_usual_automatic_pause()
+    {
+        var (a, b) = (await host.AddCustomerAsync(), await host.AddCustomerAsync());
+        var factory = Build(path => path.EndsWith("/token") ? SignedIn() : Throttled(null));
+        var refresh = factory.Services.GetRequiredService<InventoryRefresh>();
+        var partner = await host.AddPartnerAsync();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = partner.DefaultRequestHeaders.Authorization;
+
+        var answer = await client.PostAsync($"/api/admin/customers/{a.Customer.Id}/autopilot-partner-center-sync/run", null, Token);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, answer.StatusCode);
+        // Microsoft named no time. The automatic reads wait the usual 30 seconds, not the minute that the person was told.
+        var waiting = await refresh.RunAsync(b.Customer.Id, true, token: Token);
+        Assert.Equal("waiting", waiting.Outcome);
+        Assert.InRange(waiting.RetryAt!.Value - DateTimeOffset.UtcNow, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45));
     }
 
     private sealed class Secrets(Action? read) : IRuntimeClientSecrets

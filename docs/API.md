@@ -324,15 +324,20 @@ HTTP mapping rules for the Partner Center Device Group surface:
 Partner Center throttling for a request from a person (any route that reads Partner Center while a person waits, including
 sign-in and adding a customer):
 - All pauses of one request together, retries and further pages included, take at most 10 seconds. The reads end after
-  four minutes at the latest. The request also ends when the client closes the connection.
+  four minutes at the latest, and a request that waits for the shared customer list read counts that wait. The request
+  also ends when the client closes the connection.
+- Partner Center answering `503` with a usable `Retry-After` counts as throttling, also at the sign-in endpoint. A `503`
+  without one stays a provider failure (`502`).
 - A pause that does not fit into what is left is not waited for. The request answers at once with `429`, a `Retry-After` of
   whole seconds and a message such as `Partner Center is busy. Try again in about 2 minutes.` The message names the wait, never a clock time.
 - `Retry-After` is always a number of seconds from 1 to 86400. A missing, invalid or past value from Microsoft gives 60,
   a larger one 86400. The provider's own text is never passed on.
 - A request sends nothing to Partner Center before a time that Microsoft named earlier in the same request.
+- Exception: the device list of a customer (`.../devices/autopilot/devices`) reads each Device Group on its own and answers
+  `200` with the last synced devices of a Device Group that was throttled (see Partial results below), not `429`.
 - Changes are never retried. Background jobs, automatic reads and device operations keep their own budgets.
 - Routes that answered `500` or `502` for such a throttle now answer `429`: `POST /api/auth/sync-login`,
-  `POST /api/v1/admin/customers/verify`, `POST /api/admin/customers`, the Device Group and device reads of a customer, the
+  `POST /api/v1/admin/customers/verify`, `POST /api/admin/customers`, the Device Group reads of a customer, the
   rename readiness reads, `POST /api/admin/customers/{id}/autopilot-partner-center-sync/run` and the license catalog reads.
   Routes that already answered `429` keep their error shape and now send the normalised `Retry-After` and message.
 

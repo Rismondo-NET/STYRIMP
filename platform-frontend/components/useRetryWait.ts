@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState } from "react"
 import { busyUntil, retryLabel } from "@/lib/retry-wait"
 
 /** The time before which a retry is pointless. A button that retries is locked until then. */
-export function useRetryWait() {
-  // The start is kept, so the label does not read the clock while rendering.
-  const [wait, setWait] = useState({ until: 0, since: 0 })
+export function useRetryWait(initial?: { until: number; seconds: number }) {
+  // The start is kept, so the label does not read the clock while rendering. A time the server fixed is shown the same in the browser.
+  const [wait, setWait] = useState(() => initial ? { until: initial.until, since: initial.until - initial.seconds * 1000 } : { until: 0, since: 0 })
   const until = wait.until
   useEffect(() => {
     if (!until) return
