@@ -7,6 +7,7 @@ export type Row = SingleDeviceForm & {
   id: string
   edited: boolean
   refusal?: string
+  cleared?: boolean
 }
 const columns = [...COLUMNS, "groupTag"] as const
 export type Field = typeof columns[number]
@@ -26,6 +27,21 @@ export function blank(mode: Mode, reuse?: Row): Row {
     manufacturer: mode === "serial" && reuse ? reuse.manufacturer : "",
     model: mode === "serial" && reuse ? reuse.model : "",
   }
+}
+
+// A replacement hash or product ID must not inherit another device's identifiers.
+export function editRow(row: Row, values: Partial<Record<Field, string>>): Row {
+  const primary = row.mode === "serial" ? "serialNumber" : row.mode
+  const next = { ...row, edited: true, refusal: undefined }
+  if (values[primary] !== undefined && values[primary] !== row[primary]) {
+    for (const key of COLUMNS) {
+      if (!MODE_FIELDS[row.mode].includes(key) && row[key] && values[key] === undefined) {
+        next[key] = ""
+        next.cleared = true
+      }
+    }
+  }
+  return { ...next, ...values }
 }
 
 export function fields(row: Row): Field[] {
@@ -143,11 +159,12 @@ export function insertRows(rows: Row[], source: string, mode: Mode, at?: { index
     if (!named && list[index] && list[index].mode !== startMode)
       throw new Error("The paste crosses different identification methods. Paste into one method at a time. No rows changed.")
     if (cells.length > target.length) throw new Error("Columns do not fit. Paste from the first cell or use the template. No rows changed.")
-    const row = { ...(list[index] ?? blank(startMode, !named && reuse ? list[index - 1] : undefined)), edited: true, refusal: undefined }
+    const values: Partial<Record<Field, string>> = {}
     cells.forEach((value, i) => {
       const field = target[i]
-      if (field) row[field] = value
+      if (field) values[field] = value
     })
+    const row = editRow(list[index] ?? blank(startMode, !named && reuse ? list[index - 1] : undefined), values)
     if (named) row.mode = row.hardwareHash.trim() ? "hardwareHash" : row.windowsProductId.trim() ? "windowsProductId"
       : row.serialNumber || row.manufacturer || row.model || keys.includes("serialNumber") ? "serial" : keys.includes("hardwareHash") ? "hardwareHash" : "windowsProductId"
     list[index] = row

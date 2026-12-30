@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { blank, decodeCsv, insertRows, registrationCsv, refusals, validate } from "./registration.ts"
+import { blank, decodeCsv, editRow, insertRows, registrationCsv, refusals, validate } from "./registration.ts"
 
 const read = text => insertRows([], text, "serial").rows
 test("multiple identities, group tag, exact OEM whitespace, formulas and quoted newlines survive the wire CSV", () => {
@@ -8,6 +8,16 @@ test("multiple identities, group tag, exact OEM whitespace, formulas and quoted 
   assert.equal(rows[0].mode, "hardwareHash")
   assert.equal(registrationCsv(rows).split("\r\n").slice(1).join("\r\n"), '0001,@001,+AA," Maker, Inc. ","14""\r\nMax",=A1')
   assert.equal(registrationCsv(read(registrationCsv(rows))), registrationCsv(rows))
+})
+test("typing or pasting over an imported identity drops stale identifiers but keeps the tag", () => {
+  const rows = read("Hardware Hash,Serial number,Manufacturer,Model,Windows Product ID,Group Tag\nH1,S1,M,X,P1,Tag")
+  const typed = editRow(rows[0], { hardwareHash: "H2" })
+  const pasted = insertRows(rows, "H2", "serial", { index: 0, column: 0 }).rows[0]
+  for (const row of [typed, pasted]) {
+    assert.equal(registrationCsv([row]).split("\r\n")[1], ",,H2,,,Tag")
+    assert.equal(row.cleared, true)
+  }
+  assert.equal(rows[0].serialNumber, "S1")
 })
 test("duplicate checks use only the strongest identity and ignore case only for product IDs", () => {
   const rows = read("Hardware Hash,Windows Product ID,Serial number,Manufacturer,Model\nAA,X,1,M,S\naa,x,1,M,S\n,x,,,\n,X,,,\n,,1,M,S\n,,1,m,S\n,,1,M,S\n,,1,M,")

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { useBusy } from "@/lib/busy"
 import { formatDateTime } from "@/lib/datetime"
 import { notConfirmed, retrySeconds } from "@/lib/autopilot-operations"
-import { blank, decodeCsv, insertRows, maxBytes, maxRows, refusals, registrationCsv, validate, type Field, type Mode, type Row } from "@/lib/registration"
+import { blank, decodeCsv, editRow, insertRows, maxBytes, maxRows, refusals, registrationCsv, validate, type Field, type Mode, type Row } from "@/lib/registration"
 import type { ApiErrorResponse, AutopilotDeviceGroup, AutopilotTrackedWriteResponse } from "@/types/autopilot"
 import { RegistrationGrid } from "./RegistrationGrid"
 import styles from "./registration.module.css"
@@ -280,7 +280,7 @@ export function Registration({ ref, groups, customer, create, upload, enabled, l
         <RegistrationGrid rows={rows} checks={checks} focus={focus}
           change={(index, field, value) => {
             const next = rows.slice()
-            next[index] = { ...rows[index], [field]: value, edited: true, refusal: undefined }
+            next[index] = editRow(rows[index], { [field]: value })
             replace(next)
           }}
           remove={index => replace(rows.filter((_, i) => i !== index), "removal")}

@@ -296,7 +296,7 @@ risk explicitly. Removing devices separately also requires confirmation.
 
 Open **Operations** to find recent registrations and moves. Select an operation to see individual
 results. A finished check can include failures. Compare the number checked with the number registered
-or moved. **Failed only** filters to known failures. Check unconfirmed devices in Partner Center before
+or moved. **Needs attention only** shows failed and unconfirmed devices, including failed restorations. Check unconfirmed devices in Partner Center before
 making any further changes. Active operations refresh automatically every ten seconds.
 
 ## Keep it running

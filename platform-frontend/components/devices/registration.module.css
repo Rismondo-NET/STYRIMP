@@ -24,7 +24,7 @@
 .templates a { padding: 10px 16px; white-space: nowrap; color: var(--primary-strong); }
 .hint, .pair p, .summary span, .grid { color: var(--muted-foreground); }
 .hint { justify-content: space-between; }
-.hint input { accent-color: var(--primary); }
+.cleared { grid-column: 1 / -1; padding-bottom: 8px; }
 .summary { gap: 2px; }
 .summary strong { font-weight: var(--weight-semibold); }
 .result { justify-items: center; padding: 24px; text-align: center; }

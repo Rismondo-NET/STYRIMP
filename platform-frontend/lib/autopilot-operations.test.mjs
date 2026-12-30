@@ -98,5 +98,5 @@ test("a provider limit stops further removals and says when to continue", async 
 
 test("failed, skipped, restored and unconfirmed outcomes stay distinct", () => {
   const rows = ["failed", "unconfirmed", "restore_failed", "skipped", "restored", "moved", "unknown"].map(status => ({ status }))
-  assert.deepEqual(resultCounts(rows), { failed: 2, unconfirmed: 2 })
+  assert.deepEqual(resultCounts(rows), { failed: 2, unconfirmed: 2, restored: 1, skipped: 1 })
 })

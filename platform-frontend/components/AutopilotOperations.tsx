@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Modal from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
-import { moveRequest } from "@/lib/autopilot-operations"
+import { moveRequest, notConfirmed } from "@/lib/autopilot-operations"
 export { AutopilotOperations } from "./devices/OperationsInventory"
 import type { AutopilotDevice, AutopilotDeviceGroup } from "@/types/autopilot"
 
@@ -15,7 +15,7 @@ type OperationProps = {
 export function MoveDevicesDialog({ basePath, request, devices, groups, onClose, onStarted }: OperationProps & {
   devices: AutopilotDevice[]
   groups: AutopilotDeviceGroup[]
-  onClose: () => void
+  onClose: (uncertain: boolean) => void
   onStarted: (id: string) => void
 }) {
   const targets = groups.filter((group) => !devices.some((device) => device.deviceGroupId === group.deviceGroupId))
@@ -30,7 +30,9 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
   const duplicate = create && groups.some((group) => [group.deviceGroupId, group.deviceGroupName].some(value => value.trim().toLowerCase() === target.trim().toLowerCase()))
   const targetName = targets.find((group) => group.deviceGroupId === target)?.deviceGroupName || target
   const unproven = devices.filter((device) => review?.includes(device.id))
-  const disabledReason = !target.trim() ? "Choose a device group or enter a new name." :
+  const [uncertain, setUncertain] = useState(false)
+  const disabledReason = uncertain ? "Move outcome unknown. Check Operations and Partner Center before trying again." :
+    !target.trim() ? "Choose a device group or enter a new name." :
     duplicate ? "This device group already exists. Choose a different name." :
     unproven.length && !confirmed ? "Confirm the registration risk to continue." : ""
 
@@ -46,20 +48,25 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(moveRequest(devices, target, create, Boolean(review && unproven.length && confirmed))),
       })
-      const data = await response.json()
-      if (!response.ok) {
+      const data = await response.json().catch(() => null)
+      if (review && (notConfirmed(response.status, data) || data?.error?.code === "PARTNER_CENTER_RESULT_UNKNOWN")) {
+        setUncertain(true)
+      } else if (!response.ok) {
         setError(data?.error?.message || data?.message || fallback)
         setConfirmed(false)
         setReview(null)
-      } else if (!review && Array.isArray(data.notProvenDeviceIds)) {
+      } else if (!review && Array.isArray(data?.notProvenDeviceIds)) {
         setReview(data.notProvenDeviceIds)
-      } else if (review && response.status === 202 && data.operationId) {
+      } else if (review && response.status === 202 && typeof data?.operationId === "string" && data.operationId.trim()) {
         onStarted(data.operationId)
+      } else if (review) {
+        setUncertain(true)
       } else {
         setError(fallback)
       }
     } catch {
-      setError(fallback)
+      if (review) setUncertain(true)
+      else setError(fallback)
     } finally {
       setBusy(false)
     }
@@ -67,9 +74,9 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
 
   return <Modal title={review ? "Confirm device move" : "Move selected devices"} className="autopilot-modal-card" dismissible={!review}
     description={`${devices.length} selected · ${[...new Set(devices.map((d) => d.deviceGroupName))].join(", ")}`}
-    isBusy={busy} onClose={onClose} footer={<>
+    isBusy={busy} onClose={() => onClose(uncertain)} footer={<>
       <span className="field-helper-text" id="move-reason" aria-live="polite">{disabledReason}</span>
-      <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => onClose(uncertain)}>Cancel</Button>
       <Button variant={review ? "destructive" : "default"} disabled={busy || Boolean(disabledReason)}
         aria-describedby="move-reason" onClick={() => void submit()}>
         {busy ? review ? "Starting move..." : "Checking devices..." : review ? "Move devices" : "Review move"}
@@ -85,9 +92,9 @@ export function MoveDevicesDialog({ basePath, request, devices, groups, onClose,
             Microsoft may refuse to register these devices again, even in the original device group.
           </p>
           <p className="detail-mono">{unproven.map((device) => device.serialNumber || device.id).join(", ")}</p>
-          <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} /> I understand these devices could be left unregistered.</label>
+          <label><input type="checkbox" checked={confirmed} disabled={busy || uncertain} onChange={(event) => setConfirmed(event.target.checked)} /> I understand these devices could be left unregistered.</label>
         </> : <p>A hardware hash or Windows product ID is available for every selected device. Registration can still fail.</p>}
-        <Button variant="outline" disabled={busy} onClick={() => { setReview(null); setConfirmed(false) }}>Change target</Button>
+        <Button variant="outline" disabled={busy || uncertain} onClick={() => { setReview(null); setConfirmed(false) }}>Change target</Button>
       </> : <>
         <label>
           <span className="field-label">Destination group</span>

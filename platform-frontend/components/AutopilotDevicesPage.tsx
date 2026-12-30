@@ -170,7 +170,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
   const owner = selectedCustomerId + ":" + me.userId
   const draft = savedDraft.owner === owner ? savedDraft.label : ""
   const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false)
-  const [isMoveModalOpen, setIsMoveModalOpen] = useState(false)
+  const [moveDevices, setMoveDevices] = useState<AutopilotDevice[] | null>(null)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
   const [operationRefresh, setOperationRefresh] = useState(0)
   const [operationId, setOperationId] = useState(() => {
@@ -366,7 +366,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
 
   function showOperation(id: string, clearSelection = true) {
     setActionNotice(null)
-    setIsMoveModalOpen(false)
+    setMoveDevices(null)
     if (clearSelection) setSelectedIds([])
     setOperationId(id)
     keepInAddress({ tab: "operations", operationId: id })
@@ -536,6 +536,7 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
 
       {workspaceView === "operations" && canUseOperations ?
         <AutopilotOperations key={selectedCustomerId + operationId} basePath={buildBasePath(mode, selectedCustomerId)}
+          groups={new Map(sortedDeviceGroups.map(group => [group.deviceGroupId, group.deviceGroupName]))}
           request={requestData} initialId={operationId} refresh={operationRefresh} reload={() => setOperationRefresh(value => value + 1)} userId={me.userId} viewDevices={() => changeView("devices")} /> :
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
@@ -543,13 +544,12 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
           isLoading ? <TableSkeleton /> :
           <DeviceInventory selectable={canUseOperations} userId={me.userId} inventory={inventory} groups={sortedDeviceGroups} notice={devicesNotice}
             move={capabilities?.canMoveDevicesBetweenGroups && canWriteDevices ? device => {
-              setSelectedIds([device.id])
-              setIsMoveModalOpen(true)
+              setMoveDevices([device])
             } : undefined}
             selected={selectedIdSet} onSelection={setSelectedIds} actions={<>
               {capabilities?.canRemoveDevices ? <Button variant="outline" size="sm" onClick={() => setIsRemoveModalOpen(true)} disabled={!canWriteDevices}><TrashIcon />Remove selected</Button> : null}
               {capabilities?.canMoveDevicesBetweenGroups ? <>
-                <Button variant="outline" size="sm" onClick={() => setIsMoveModalOpen(true)}
+                <Button variant="outline" size="sm" onClick={() => setMoveDevices(selectedDevices)}
                   disabled={!canWriteDevices || selectedDevices.length > 100 || selectedDevices.some((device) => device.snapshotSyncedAt)}>
                   <MoveIcon />Move selected
                 </Button>
@@ -577,10 +577,16 @@ export default function AutopilotDevicesPage({ mode, me, customerName, customerI
         }}
         operations={id => showOperation(id, false)} refresh={refreshCurrentCustomer} resume={label => setSavedDraft({ owner, label })} />}
 
-      {isMoveModalOpen && canWriteDevices && capabilities?.canMoveDevicesBetweenGroups ? (
+      {moveDevices && canWriteDevices && capabilities?.canMoveDevicesBetweenGroups ? (
         <MoveDevicesDialog key={selectedCustomerId} basePath={buildBasePath(mode, selectedCustomerId)}
-          request={requestData} devices={selectedDevices} groups={sortedDeviceGroups}
-          onClose={() => setIsMoveModalOpen(false)} onStarted={showOperation} />
+          request={requestData} devices={moveDevices} groups={sortedDeviceGroups}
+          onClose={uncertain => {
+            setMoveDevices(null)
+            if (uncertain) {
+              setRefreshRequired(true)
+              setActionNotice({ tone: "error", title: "Check Operations and Partner Center before moving again", message: unknownWrite })
+            }
+          }} onStarted={showOperation} />
       ) : null}
 
       {isRenameModalOpen && renameSourceDeviceGroup ? (

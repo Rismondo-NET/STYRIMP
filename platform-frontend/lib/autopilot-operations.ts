@@ -158,6 +158,8 @@ export async function removeDevices(devices: AutopilotDevice[], base: string, se
 export function resultCounts(rows: Pick<DeviceProgress["results"][number], "status">[]) {
   return {
     failed: rows.filter(row => row.status === "failed" || row.status === "restore_failed").length,
+    restored: rows.filter(row => row.status === "restored").length,
+    skipped: rows.filter(row => row.status === "skipped").length,
     unconfirmed: rows.filter(row => resultLabel(row.status) === "Unconfirmed").length,
   }
 }

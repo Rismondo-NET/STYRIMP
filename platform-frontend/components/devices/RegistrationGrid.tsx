@@ -114,6 +114,7 @@ export function RegistrationGrid({ rows, checks, focus, change, remove, advance,
             </div>
             {check?.message ? <span>Check row</span> : check ? <span className={styles.complete}><CheckCircle2 size={16} />Complete</span> : <span>Empty</span>}
             <Button size="sm" variant="ghost" aria-label={"Delete row " + number} onClick={() => remove(index)}><Trash2 /></Button>
+            {row.cleared && <small className={styles.cleared}>Other identifiers cleared.</small>}
             {check?.message && <button type="button" id={"row-issue-" + row.id} className={styles.issue}
               onClick={event => event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-field="${check.field}"]`)?.focus()}>
               {check.message}

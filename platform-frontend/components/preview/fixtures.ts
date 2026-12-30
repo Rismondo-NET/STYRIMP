@@ -106,6 +106,7 @@ export const inventoryRequest: typeof fetch = async (input, init) => {
     const data = JSON.parse(String(init.body))
     const ids = data.devices.map((item: { deviceId: string }) => item.deviceId)
     if (path.endsWith("/preflight")) return Response.json({ notProvenDeviceIds: ids })
+    if (data.targetDeviceGroupId === "Uncertain move") return new Response(null, { status: 502 })
     if (!data.confirmNotProven) return Response.json({}, { status: 400 })
     return Response.json({ operationId: "preview-move" }, { status: 202 })
   }
