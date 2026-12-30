@@ -2,6 +2,12 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## Unreleased
+
+### Changed
+
+- **App registration dialogs.** **Show setup** and **Check manifest** use the width of the screen. Setup lists its steps on the left and shows one at a time, with labels and values in fixed columns. The check groups its results into changes, separate checks and hints. Below 800 pixels both fill the screen.
+
 ## 0.4.19 · 30.12.2026
 
 ### New
