@@ -1,0 +1,166 @@
+"use client"
+
+import { useEffect, useId, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import Modal from "@/components/ui/modal"
+import { useBusy } from "@/lib/busy"
+import { date } from "@/lib/billing"
+import { importRequest, invoices, syncLabels, type InvoiceSync } from "@/lib/partner-invoices"
+import { sourceLink } from "@/lib/source"
+import costs from "../azure/Costs.module.css"
+import styles from "./PartnerInvoices.module.css"
+
+const guide = sourceLink(process.env.STYRIMP_VERSION || "").replace("/tree/", "/blob/") + "/docs/PARTNER-INVOICES.md"
+const sync = invoices + "/sync"
+
+async function reply(response: Response, fallback: string) {
+  if (response.ok) return ""
+  return (await response.json().catch(() => null))?.message || fallback
+}
+
+/** The setup of the import, laid out like the Azure cost sync. */
+export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: { initial: InvoiceSync | null; preview?: boolean; hasInvoices: boolean }) {
+  const router = useRouter()
+  const [status, setStatus] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [importing, setImporting] = useState(false)
+  useBusy(busy)
+  const lastSuccess = useRef(initial?.lastSuccessAt)
+  // The wait for Microsoft ends by itself, so the page has to notice the time passing.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(timer)
+  }, [])
+  const field = useId()
+
+  useEffect(() => {
+    if (preview || busy || importing || !status?.enabled) return
+    const controller = new AbortController()
+    const timer = setInterval(async () => {
+      if (document.hidden) return
+      try {
+        const response = await fetch(sync, { cache: "no-store", signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const next: InvoiceSync = await response.json()
+        setStatus(next)
+        setError("")
+        // New invoices arrived while the page was open.
+        if (next.lastSuccessAt !== lastSuccess.current) {
+          lastSuccess.current = next.lastSuccessAt
+          router.refresh()
+        }
+      } catch {
+        if (!controller.signal.aborted) setError("Could not refresh the import status. Reload the page.")
+      }
+    }, 15000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [busy, importing, preview, router, status?.enabled])
+
+  async function send(request: () => Promise<Response>, success: string, fallback: string) {
+    if (!status || busy) return false
+    setBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      const failure = preview ? "" : await reply(await request(), fallback)
+      if (failure) setError(failure)
+      else setNotice(success)
+      if (!preview) {
+        // The revision changes with every change. Read it again, also after a refusal.
+        const updated = await fetch(sync, { cache: "no-store" })
+        if (!updated.ok) throw new Error()
+        setStatus(await updated.json())
+        router.refresh()
+      }
+      return !failure
+    } catch {
+      setError("Could not confirm the change. Reload the page before trying again.")
+      return false
+    } finally { setBusy(false) }
+  }
+
+  function toggle() {
+    if (!status) return
+    const enabled = !status.enabled
+    void send(() => fetch(sync, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: status.revision, enabled }) }),
+      enabled ? "Import is on. The first check starts within a few minutes." : "Import is off. Invoices already imported stay available.",
+      "Could not change the import. Try again.")
+    if (preview) setStatus({ ...status, enabled, state: enabled ? "never" : "off", message: null, problem: null, nextAttemptAt: null })
+  }
+
+  function check() {
+    if (!status) return
+    void send(() => fetch(sync + "/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: status.revision }) }),
+      "The check is queued. It starts on the next five-minute run.", "Could not start the check. Try again.")
+    if (preview) setStatus({ ...status, state: "waiting" })
+  }
+
+  const working = !status || busy || ["running", "waiting"].includes(status.state)
+  const waitingUntil = status?.pollAt && Date.parse(status.pollAt) > now ? status.pollAt : null
+  const permission = !status?.enabled || status.problem === "permission" || status.problem === "signin"
+  if (!status) return <p role="alert">The import status is unavailable. Reload the page to try again.</p>
+  return <section className={styles.setup} aria-label="Import setup">
+    <div className={costs.row}>
+      <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}
+        onChange={toggle} disabled={busy} />Import Microsoft invoices daily</label>
+      <Button variant="outline" onClick={() => setImporting(true)} disabled={!status.enabled || working || Boolean(waitingUntil)}>Import one invoice</Button>
+      <Button onClick={check} disabled={!status.enabled || working || Boolean(waitingUntil)}>Check now</Button>
+    </div>
+    {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
+    {notice && !error && <p role="status" className="notice-banner notice-banner-success">{notice}</p>}
+    <div className={costs.summary} role="status">
+      <div>Status<strong>{syncLabels[status.state]}</strong></div>
+      <div>Last successful import (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
+      <div>Next attempt<strong>{status.nextAttemptAt && status.enabled ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+    </div>
+    {status.invoiceNumber && status.enabled && <p className="billing-note">Invoice {status.invoiceNumber} is being imported.</p>}
+    {waitingUntil && status.enabled && <p className="billing-note">Microsoft asked STYRIMP to wait until {date(waitingUntil, true)}. Check now is available after that.</p>}
+    {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
+    {permission && <div>
+      <h2>Microsoft access</h2>
+      <p>STYRIMP reads Microsoft&apos;s invoices to you with the application permission <strong>PartnerBilling.Read.All</strong> on <strong>STYRIMP - Partner Center</strong>, the same permission as the Azure cost sync. In Microsoft Entra, open that app under App registrations, add the permission under API permissions, and have a tenant administrator grant admin consent. If an invoice is missing from Microsoft&apos;s list, import it by number.</p>
+      <p><a className="summary-link" href={guide} target="_blank" rel="noreferrer">Read the guide</a></p>
+    </div>}
+    {!status.enabled && <p>Import is off.{hasInvoices ? " Invoices already imported stay available." : ""}</p>}
+    {importing && <ImportInvoice revision={status.revision} close={() => setImporting(false)} field={field} busy={busy}
+      submit={body => send(() => fetch(sync + "/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        `Invoice ${body.invoiceNumber} is queued. It starts on the next five-minute run.`, "Could not queue the invoice. Try again.")} />}
+  </section>
+}
+
+function ImportInvoice({ revision, close, submit, field, busy }: {
+  revision: number; close: () => void; field: string; busy: boolean
+  submit: (body: { revision: number; invoiceNumber: string; invoiceDate: string }) => Promise<boolean>
+}) {
+  const [number, setNumber] = useState("")
+  const [issued, setIssued] = useState("")
+  const [problem, setProblem] = useState("")
+  async function send() {
+    const request = importRequest(number, issued, revision)
+    if (request.error || !request.body) { setProblem(request.error ?? ""); return }
+    setProblem("")
+    if (await submit(request.body)) close()
+  }
+  return <Modal title="Import one invoice" description="Use this for an invoice that Microsoft's list does not show. Find the number and issue date in Partner Center."
+    onClose={close} isBusy={busy} dirty={Boolean(number || issued)} footer={<>
+      <Button variant="outline" onClick={close} disabled={busy}>Cancel</Button>
+      <Button onClick={() => void send()} disabled={busy}>Import invoice</Button>
+    </>}>
+    <form className={styles.form} onSubmit={event => { event.preventDefault(); void send() }}>
+      <label htmlFor={field + "-number"}><span className="field-label">Invoice number</span>
+        <Input id={field + "-number"} value={number} onChange={event => setNumber(event.target.value)} maxLength={80} autoComplete="off" spellCheck={false}
+          aria-describedby={problem ? field + "-problem" : undefined} aria-invalid={Boolean(problem) || undefined} />
+      </label>
+      <label htmlFor={field + "-date"}><span className="field-label">Issue date (DD.MM.YYYY)</span>
+        <Input id={field + "-date"} value={issued} onChange={event => setIssued(event.target.value)} inputMode="numeric" placeholder="28.11.2026" autoComplete="off" />
+      </label>
+      {problem ? <p id={field + "-problem"} className="field-error-text" role="alert">{problem}</p>
+        : <p className="field-helper-text">Only the last 24 months can be imported. An amendment has its own invoice number.</p>}
+    </form>
+  </Modal>
+}

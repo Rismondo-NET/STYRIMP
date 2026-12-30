@@ -7,12 +7,17 @@ type Context = { params: Promise<{ action: string[] }> }
 
 async function proxy(request: NextRequest, context: Context) {
   const action = (await context.params).action.join("/")
-  if (!/^(azure-costs\/sync(?:\/run)?|lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
+  if (!/^(azure-costs\/sync(?:\/run)?|partner-invoices(?:\/(?:sync(?:\/run)?|unusual|[A-Za-z0-9][A-Za-z0-9_-]{0,79}(?:\/(?:csv|reconciliation))?))?|lists(?:\/[a-f0-9-]+\/(?:review|changes|activate))?|settings|customers(?:\/[a-f0-9-]+(?:\/estimate(?:-pdf|-options)?)?)?|region(?:\/impact)?|markup|uploads)$/.test(action))
     return new NextResponse(null, { status: 404 })
   const path = `/api/v1/admin/billing/${action}${request.nextUrl.search}`
-  if (request.method === "PUT" && action !== "azure-costs/sync")
+  if (request.method === "PUT" && action !== "azure-costs/sync" && action !== "partner-invoices/sync")
     return new NextResponse(null, { status: 405 })
-  const options = action.endsWith("/estimate-options") || action.startsWith("azure-costs/")
+  // Microsoft's invoices to the partner: reads, the setting and the manual start. Nothing else.
+  const invoices = action.startsWith("partner-invoices")
+  if (invoices && !(request.method === "GET" || (request.method === "PUT" && action === "partner-invoices/sync") ||
+    (request.method === "POST" && action === "partner-invoices/sync/run")))
+    return new NextResponse(null, { status: 405 })
+  const options = action.endsWith("/estimate-options") || action.startsWith("azure-costs/") || invoices
   if (request.method === "GET" && !options) return proxyToPlatformApi(request, path)
   const session = await safeAuth()
   // An ended session is not a missing right. The 401 opens the sign-in dialog and nothing is repeated.
@@ -34,7 +39,7 @@ async function proxy(request: NextRequest, context: Context) {
     body: request.body,
     requestHeaders: upload ? { "X-File-Name": request.headers.get("X-File-Name") ?? "" } : {},
   })
-  if (pdf || action.startsWith("azure-costs/")) response.headers.set("Cache-Control", "no-store")
+  if (pdf || action.startsWith("azure-costs/") || invoices) response.headers.set("Cache-Control", "no-store")
   return response
 }
 

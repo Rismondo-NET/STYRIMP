@@ -432,6 +432,40 @@ test("estimate PDFs need a partner administrator, the same origin and a small bo
   assert.deepEqual([reply.status, reply.cache, calls.length], [200, "no-store", 1])
 })
 
+test("Microsoft invoices are read and set by partner administrators only, and never cached", async () => {
+  const base = "/api/v1/admin/billing/partner-invoices"
+  const reads = [base, base + "/sync", base + "/unusual?month=2026-11-01", base + "/INV-1", base + "/INV-1/csv?chargeType=new", base + "/INV-1/reconciliation"]
+  const origin = { origin: web, "content-type": "application/json" }
+  for (const roles of [["Partner.DeviceOperator"], ["Customer.Admin"], []]) {
+    state = { partner: true, roles, modules: [] }
+    calls.length = 0
+    for (const path of reads) assert.equal((await get(path)).status, 403, roles + " " + path)
+    assert.equal((await get(base + "/sync", { method: "PUT", headers: origin, body: "{}" })).status, 403)
+    assert.equal((await get(base + "/sync/run", { method: "POST", headers: origin, body: "{}" })).status, 403)
+    assert.deepEqual(calls, [])
+  }
+  state = { partner: true, roles: ["Partner.Admin"], modules: [] }
+  for (const path of reads) {
+    calls.length = 0
+    const reply = await get(path)
+    assert.deepEqual([reply.status, reply.cache, calls], [200, "no-store", ["GET " + path]], path)
+  }
+  for (const [method, path] of [["PUT", "/sync"], ["POST", "/sync/run"]]) {
+    calls.length = 0
+    assert.equal((await get(base + path, { method, headers: { ...origin, origin: "https://other.example.test" }, body: "{}" })).status, 403)
+    assert.deepEqual(calls, [])
+    const reply = await get(base + path, { method, headers: origin, body: "{}" })
+    assert.deepEqual([reply.status, reply.cache, calls], [200, "no-store", [method + " " + base + path]])
+  }
+  // Nothing else is passed on: no other method, no other path, no odd invoice number.
+  calls.length = 0
+  for (const [method, path] of [["POST", ""], ["PUT", "/INV-1"], ["POST", "/INV-1"], ["PUT", "/sync/run"], ["POST", "/sync"], ["PUT", "/unusual"], ["DELETE", "/INV-1"]])
+    assert.equal((await get(base + path, { method, headers: origin, body: method === "DELETE" ? undefined : "{}" })).status, 405, method + " " + path)
+  for (const path of ["/a%20b", "/-x", "/x".repeat(41), "/INV-1/lines", "/sync/run/x", "/INV-1/csv/x"])
+    assert.equal((await get(base + path)).status, 404, path)
+  assert.deepEqual(calls, [])
+})
+
 test("a customer viewer cannot read internal health through a parameter", async () => {
   state = { roles: ["Customer.Viewer"], modules: [] }
   calls.length = 0
