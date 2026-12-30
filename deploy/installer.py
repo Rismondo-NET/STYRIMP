@@ -100,7 +100,10 @@ def locked():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Problem(f"Another operation holds {PRIVATE}/lock. Wait for it to finish.")
+            raise Problem(f"Another operation holds {PRIVATE}/lock. Wait for it to finish or close the open setup.")
+        # Data deletion removes the lock file. A lock on the removed file protects nothing.
+        if not (PRIVATE / "lock").exists() or not os.path.samestat(os.fstat(lock.fileno()), (PRIVATE / "lock").stat()):
+            raise Problem("Installation state changed. Check status and retry.")
         LOCKS.append(lock.fileno())
         try:
             yield
@@ -296,6 +299,14 @@ def copy_release(version):
 
 
 def install(args):
+    # A retry decides from saved state. Hold the lock from the first read until the services run,
+    # so that no other setup or removal can change that state in between.
+    resume = not args.check and (JOURNAL.is_dir() or REMOVED.exists())
+    with locked() if resume else contextlib.nullcontext():
+        setup(args, contextlib.nullcontext if resume else locked)
+
+
+def setup(args, lock):
     global STEP
     version = (SOURCE / "VERSION").read_text().strip()
     if not re.fullmatch(INSTALLED, version):
@@ -378,9 +389,8 @@ def install(args):
             return
     # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
     refused_apps = None
-    recorded = REFUSED.read_text() if REFUSED.exists() else "{}"
     if retained or (JOURNAL / "retained").exists():
-        refused_apps = json.loads(recorded)
+        refused_apps = json.loads(REFUSED.read_text()) if REFUSED.exists() else {}
     if resume:
         if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
@@ -391,11 +401,13 @@ def install(args):
         ROOT.chmod(0o755)
     PRIVATE.mkdir(exist_ok=True, mode=0o700)
     PRIVATE.chmod(0o700)
-    with locked():
+    with lock():
         cleanup()
+        if DELETING.exists():
+            raise Problem(f"Deletion stopped at {DELETING}. Run {UNINSTALL} --delete-data.")
         if resume != (JOURNAL.is_dir() or REMOVED.exists()) or (not resume and ENV.exists()) or set(journals()) - {"install-journal"}:
             raise Problem("Installation state changed. Check status and retry.")
-        # The apps were checked with these answers. Another run may have corrected them since.
+        # The apps were checked with these answers. An administrator may have edited the file since.
         if resume and (not saved_path.exists() or config(saved_path) != saved):
             raise Problem("Saved answers changed. Restart setup to check the latest values.")
         if resume and saved != answers:
@@ -410,9 +422,6 @@ def install(args):
                     lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
         if refused_apps is not None:
-            # Another run may have recorded a refusal while this one waited for Microsoft.
-            if (REFUSED.read_text() if REFUSED.exists() else "{}") != recorded:
-                raise Problem("Another setup run checked the apps. Run setup again.")
             certificate.replace(REFUSED, json.dumps(refused_apps).encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)
