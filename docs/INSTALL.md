@@ -33,7 +33,7 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
 | Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both required [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
 
 ### Names in older installations
 
@@ -477,7 +477,7 @@ sudo systemctl start styrimp-certificate.service styrimp-certificate.path
 The console signs users in itself (OpenID Connect), so every URL users reach it by must be known to the console and registered as a redirect URI. Sign-in URLs are built from the host name of each request; Caddy serves only the configured host names.
 
 If customers use their own organisations’ accounts on the same host as staff,
-see [the two proxy apps](APP-REGISTRATION.md#with-entra-application-proxy).
+see [the two proxy apps](APP-CUSTOMER-PORTAL.md#with-entra-application-proxy).
 The proxy prompt covers pages under `/msp`, including the staff sign-in page
 at `/msp/login`. The addresses Microsoft returns to after sign-in and everything under `/api`
 stay reachable through `/` with passthrough. STYRIMP protects data and
@@ -1138,10 +1138,10 @@ a separate encryption purpose. Other credentials remain environment-only.
 
 ### Recover over SSH when sign-in is unavailable
 
-Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here.
+Connect to the installation host with an interactive terminal and set `ROOT` as shown under Start here. Pass it as `STYRIMP_INSTALL_ROOT` as below. Without it the script uses the standard installation folder.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace AZURE_AD_CLIENT_SECRET \
   --expires-at 2030-01-31T23:59:59Z --reason "Restore administrator sign-in"
 ```
 
@@ -1154,14 +1154,14 @@ be available. Validation and auditing are required before activation.
 Revert one override to the environment bootstrap value:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
   --reason "Revert to valid bootstrap credential"
 ```
 
-If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides:
+If the staff or Partner Center ciphertext or its pending journal is corrupt, clear all overrides. This also removes the saved customer app. Before running it, check that the installation secrets are still valid in Entra and keep the customer app's client ID, a valid secret and its expiry date at hand to save it again:
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" clear all \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear all \
   --reason "Recover corrupt runtime credential store"
 ```
 
@@ -1171,9 +1171,9 @@ For STYRIMP - Customer Portal, supply the client ID when replacing the secret. C
 restores the installation pair or disables customer organisation sign-in if no pair exists.
 
 ```bash
-sudo "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" replace CUSTOMER_PORTAL_CLIENT_SECRET \
   --client-id '<customer app ID>' --expires-at 2030-01-31T23:59:59Z --reason "Restore customer sign-in"
-sudo "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
+sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear CUSTOMER_PORTAL_CLIENT_SECRET \
   --reason "Remove saved customer app"
 ```
 
