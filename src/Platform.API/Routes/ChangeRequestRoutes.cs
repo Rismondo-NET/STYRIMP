@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -80,24 +81,42 @@ internal static class ChangeRequestRoutes
                         where c.Status == "active" && (customerId == null || c.Id == customerId)
                         select new { r, c.Name };
             if (kind != "") query = query.Where(x => x.r.Kind == kind);
-            if (status != "") query = query.Where(x => x.r.Status == status);
             if (search != "") query = query.Where(x => x.Name.ToLower().Contains(search) ||
                 x.r.SubjectAddress.Contains(search) || (x.r.SubjectName ?? "").ToLower().Contains(search) ||
                 (x.r.ContainerAddress ?? "").Contains(search) || (x.r.ContainerName ?? "").ToLower().Contains(search) ||
                 (x.r.ProductTitle ?? "").ToLower().Contains(search));
+            var token = http.RequestAborted;
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+            var counts = await query.GroupBy(x => x.r.Status).Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.Key, g => g.Count, token);
+            counts["all"] = counts.Values.Sum();
+            foreach (var key in new[] { "pending", "approved", "completed", "rejected", "cancelled" })
+                counts.TryAdd(key, 0);
+            if (status != "") query = query.Where(x => x.r.Status == status);
             if (after != null) query = query.Where(x => x.r.CreatedAt < after.CreatedAt ||
                 x.r.CreatedAt == after.CreatedAt && x.r.Id.CompareTo(after.Id) < 0);
             var rows = await query.OrderByDescending(x => x.r.CreatedAt).ThenByDescending(x => x.r.Id)
-                .Take(51).ToListAsync(http.RequestAborted);
+                .Take(51).Select(x => new
+                {
+                    x.r, x.Name,
+                    createdByName = db.Users.Where(u => u.Id == x.r.CreatedByUserId && u.CustomerId == x.r.CustomerId &&
+                        u.DisplayName.Trim() != "").Select(u => u.DisplayName).FirstOrDefault(),
+                    decidedByName = scope.IsPartnerUser ? db.Users.Where(u => u.Id == x.r.DecidedBy && u.CustomerId == null &&
+                        u.DisplayName.Trim() != "").Select(u => u.DisplayName).FirstOrDefault() : null,
+                    completedByName = scope.IsPartnerUser ? db.Users.Where(u => u.Id == x.r.CompletedBy && u.CustomerId == null &&
+                        u.DisplayName.Trim() != "").Select(u => u.DisplayName).FirstOrDefault() : null
+                }).ToListAsync(token);
+            await tx.CommitAsync(token);
             var nextCursor = PageCursor.Write(Module, scope, rows.Count > 50 ? new Position(rows[49].r.CreatedAt, rows[49].r.Id) : null);
             var items = rows.Take(50).Select(x => new
             {
-                x.r.Id, x.r.CustomerId, customerName = x.Name, x.r.CreatedByUserId, x.r.Kind, x.r.Status,
+                x.r.Id, x.r.CustomerId, customerName = x.Name, x.r.CreatedByUserId, x.createdByName, x.decidedByName, x.completedByName,
+                x.r.Kind, x.r.Status,
                 x.r.SubjectAddress, x.r.SubjectName, x.r.ContainerAddress, x.r.ContainerName, x.r.ProductId, x.r.ProductTitle,
                 x.r.Note, x.r.DecidedBy, x.r.DecidedAt, x.r.Reason, x.r.CompletedBy, x.r.CompletedAt, x.r.Confirmed,
                 x.r.CreatedAt, x.r.UpdatedAt, checklist = AccountRequestPolicy.Checklist(x.r.Kind)
             });
-            return Results.Ok(new { items, nextCursor });
+            return Results.Ok(new { items, counts, nextCursor });
         }
 
         async Task<IResult> Submit(Guid customerId, Create input, HttpContext http, PlatformDbContext db, IAuditService audit)

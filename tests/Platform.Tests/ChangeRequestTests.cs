@@ -26,7 +26,7 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         })).Customer;
         var connection = await db.UseDatabaseAsync(async d =>
         {
-            d.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner });
+            d.Users.Add(new User { Id = Guid.NewGuid(), EntraOid = oid, HomeTenantId = Partner, DisplayName = "Reviewer" });
             await d.SaveChangesAsync(Token);
             return d.Database.GetConnectionString();
         });
@@ -133,7 +133,17 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         var checks = Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("checklist").EnumerateArray()
             .Select(item => item.GetProperty("code").GetString()).ToArray();
         Assert.Equal(BadRequest, (await staff.PostAsJsonAsync(url + "/complete", new { confirmed = checks.Skip(1) }, Token)).StatusCode);
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(url + "/complete", new { confirmed = checks }, Token)).StatusCode);
+        using var operatorClient = await db.AddPartnerAsync();
+        Assert.Equal(NoContent, (await operatorClient.PostAsJsonAsync(url + "/complete", new { confirmed = checks }, Token)).StatusCode);
+        var reviewed = await staff.GetFromJsonAsync<JsonElement>($"{Queue}?customerId={c.Id}", Token);
+        var partnerItem = Assert.Single(reviewed.GetProperty("items").EnumerateArray());
+        Assert.Equal("Reviewer", partnerItem.GetProperty("decidedByName").GetString());
+        Assert.Equal("Test user", partnerItem.GetProperty("completedByName").GetString());
+        var portal = await client.GetFromJsonAsync<JsonElement>(path, Token);
+        var customerItem = Assert.Single(portal.GetProperty("items").EnumerateArray());
+        Assert.Null(customerItem.GetProperty("createdByName").GetString());
+        Assert.Null(customerItem.GetProperty("decidedByName").GetString());
+        Assert.Null(customerItem.GetProperty("completedByName").GetString());
         var detail = await db.UseDatabaseAsync(d => d.AuditEvents.Where(e => e.CustomerId == c.Id && e.TargetId == id)
             .OrderByDescending(e => e.CreatedAt).Select(e => e.Detail).FirstAsync(Token));
         Assert.Contains("unprotected", detail);
@@ -163,6 +173,23 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{StaffPath(c.Id)}/{id}/decision",
             new { action = "reject", reason = "Use a shared mailbox." }, Token)).StatusCode);
         Assert.Equal(OK, (await client.PostAsJsonAsync(path, box, Token)).StatusCode);
+        foreach (var (reader, prefix) in new[] { (staff, $"{Queue}?customerId={c.Id}&"), (client, path + "?") })
+        {
+            var page = await reader.GetFromJsonAsync<JsonElement>(prefix + "status=pending", Token);
+            Assert.Single(page.GetProperty("items").EnumerateArray());
+            var counts = page.GetProperty("counts");
+            Assert.Equal(2, counts.GetProperty("all").GetInt32());
+            Assert.Equal(1, counts.GetProperty("pending").GetInt32());
+            Assert.Equal(1, counts.GetProperty("rejected").GetInt32());
+            foreach (var key in new[] { "completed", "approved", "cancelled" })
+                Assert.Equal(0, counts.GetProperty(key).GetInt32());
+            foreach (var filter in new[] { "kind=create_distribution_group", "search=owner" })
+            {
+                var filtered = await reader.GetFromJsonAsync<JsonElement>(prefix + filter + "&status=pending", Token);
+                Assert.Empty(filtered.GetProperty("items").EnumerateArray());
+                Assert.Equal(1, filtered.GetProperty("counts").GetProperty("all").GetInt32());
+            }
+        }
     }
 
     [Fact]
@@ -174,7 +201,11 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         using var staff = Admin(app);
         using var reader = Client(app, Jwt(c.TenantId));
         await Approve(staff, reader, c.Id, true);
-        using var author = Client(app, Jwt(c.TenantId, claims => claims["oid"] = Guid.NewGuid().ToString()));
+        using var author = Client(app, Jwt(c.TenantId, claims =>
+        {
+            claims["oid"] = Guid.NewGuid().ToString();
+            claims["name"] = "Colleague";
+        }));
         await Approve(staff, author, c.Id, true);
         var path = Path(c.Id);
         var user = (await author.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid();
@@ -195,7 +226,10 @@ public sealed class ChangeRequestTests(DatabaseFactory database) : LocalCustomer
         var cursor = first.GetProperty("nextCursor").GetString();
         Assert.Equal(BadRequest, (await reader.GetAsync($"{path}?cursor={cursor}", Token)).StatusCode);
         var last = await reader.GetFromJsonAsync<JsonElement>($"{path}?kind=add_group_owner&cursor={cursor}", Token);
-        var id = Assert.Single(last.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid();
+        Assert.Equal(51, last.GetProperty("counts").GetProperty("all").GetInt32());
+        var lastItem = Assert.Single(last.GetProperty("items").EnumerateArray());
+        Assert.Equal("Colleague", lastItem.GetProperty("createdByName").GetString());
+        var id = lastItem.GetProperty("id").GetGuid();
         Assert.DoesNotContain(items, row => row.GetProperty("id").GetGuid() == id);
         Assert.Equal(Forbidden, (await reader.PostAsync($"{path}/{id}/withdraw", null, Token)).StatusCode);
         Assert.Equal(NoContent, (await author.PostAsync($"{path}/{id}/withdraw", null, Token)).StatusCode);

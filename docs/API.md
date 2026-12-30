@@ -222,19 +222,25 @@ customers and accepts optional `customerId`. Both accept optional `search` (up t
 across customer name, addresses, names and product title), exact `kind`, exact `status` and
 opaque `cursor`. Valid statuses are `pending`, `approved`, `completed`, `rejected` and
 `cancelled` (withdrawn). Results are newest first by creation time then ID descending.
-Return shape is `{items,nextCursor}`, up to 50 items. A null cursor ends the list.
+Return shape is `{items,counts,nextCursor}`, up to 50 items. On every page, `counts` contains
+integer totals for `all`, `pending`, `approved`, `completed`, `rejected` and `cancelled`, including
+zeros. Counts use the same customer scope, search and kind before applying status or cursor.
+A null cursor ends the list.
 Keep the filters and scope unchanged for the next page. Restart on an invalid cursor (400).
 
 Each item contains the following fields. A question mark denotes a nullable value.
 
 ```text
-id, customerId, customerName, createdByUserId, kind, status,
+id, customerId, customerName, createdByUserId, createdByName?, kind, status,
 subjectAddress, subjectName?, containerAddress?, containerName?, productId?, productTitle?,
-note?, decidedBy?, decidedAt?, reason?, completedBy?, completedAt?, confirmed,
+note?, decidedBy?, decidedByName?, decidedAt?, reason?, completedBy?, completedByName?, completedAt?, confirmed,
 createdAt, updatedAt, checklist
 ```
 
-`decidedBy` and `completedBy` are staff user IDs. `confirmed` is a string array, empty until
+`decidedBy` and `completedBy` are staff user IDs. Names are current display names or null if
+unavailable. The creator must belong to the request’s customer. Only partner administrators
+see staff names. Customer responses always return null for `decidedByName` and `completedByName`.
+`confirmed` is a string array, empty until
 completion. `checklist` is an array of `{code,label}` strings for the kind. Display each label
 and submit its code. The product title is copied from inventory at submission.
 
