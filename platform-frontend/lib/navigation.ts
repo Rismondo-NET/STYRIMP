@@ -1,7 +1,7 @@
 import { canManagePortalModules, customerCanView } from "./roles.ts"
 import { settingGroups, settingLink } from "./settings-catalogue.ts"
 
-export type NavKey = "overview" | "licenses" | "azure" | "devices" | "orders" | "changes" | "activity" | "customers" | "billing" | "settings"
+export type NavKey = "overview" | "licenses" | "azure" | "devices" | "orders" | "changes" | "quotations" | "activity" | "customers" | "billing" | "settings"
 export type NavItem = { key: NavKey; label: string; href?: string; /** The start of the label, for the narrow sidebar. */ short?: string }
 export type NavGroup = { label: string | null; items: NavItem[] }
 export type CommandIcon = NavKey | "action" | "customer"
@@ -18,6 +18,7 @@ const pageDescriptions: Record<NavKey, string> = {
   azure: "Azure plans and their subscriptions",
   devices: "Autopilot devices and groups",
   orders: "License and Azure requests",
+  quotations: "Review non-binding license quotations",
   changes: "People, licenses, mailboxes and groups",
   activity: "Who changed what, and when",
   customers: "Access, modules and users",
@@ -31,6 +32,7 @@ export type NavigationInput = {
   licensesEnabled?: boolean
   azureEnabled?: boolean
   billingEnabled?: boolean
+  pricesEnabled?: boolean
   /** Customer pages: the module is on and this person has the right to request changes. */
   changesEnabled?: boolean
   /** Customer pages only. Partner staff reach devices through their own routes. Undefined when it could not be read. */
@@ -63,6 +65,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     attention: `${withQuery(paths.overview, customer)}#attention`,
     licenses: withQuery(paths.licenses, customer),
     azure: withQuery(preview ? `/preview/${variant}-azure` : admin ? `${ADMIN_PREFIX}/azure` : "/azure", customer),
+    quotations: preview ? "/preview/customer-quotations" : "/quotations",
     billing: withQuery(preview ? `/preview/${variant}-billing` : admin ? `${ADMIN_PREFIX}/billing` : "/billing", customer),
     subscriptions: withQuery(paths.licenses, { ...customer, tab: "subscriptions" }),
     activity: preview ? withQuery("/preview/activity", { variant, ...customer }) : withQuery(admin ? `${ADMIN_PREFIX}/activity` : "/activity", customer),
@@ -131,9 +134,10 @@ export function legacyOrdersHref(variant: NavigationInput["variant"], params?: {
   return query.size ? `${path}?${query}` : path
 }
 
-// Billing has no history. Customer admins can still read user events with every module off.
+// Customer admins can still read user events with every module off.
 export function customerActivityAreas(input: NavigationInput) {
   return {
+    billing: Boolean(input.pricesEnabled && customerCanView(input.roles, "licenses")),
     devices: Boolean(input.autopilotEnabled && customerCanView(input.roles, "devices")),
     licenses: Boolean((input.licensesEnabled || input.azureEnabled) && customerCanView(input.roles, "licenses")),
     users: customerCanView(input.roles, "users"),
@@ -160,6 +164,7 @@ export function buildNavigation(input: NavigationInput): NavGroup[] {
     ] },
     { label: "Operations", items: [
       ...(licenses || azure ? [{ key: "orders", label: "Orders", href: links.orders } as const] : []),
+      ...(!admin && input.pricesEnabled && customerCanView(input.roles, "licenses") ? [{ key: "quotations", label: "Quotations", href: links.quotations } as const] : []),
       ...(changes ? [{ key: "changes", label: "Change requests", short: "Change", href: links.changes } as const] : []),
       ...(history ? [{ key: "activity", label: "Activity", href: links.activity } as const] : []),
     ] },

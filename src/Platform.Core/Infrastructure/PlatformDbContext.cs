@@ -61,6 +61,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
 
     public DbSet<AzureCostSnapshot> AzureCostSnapshots => Set<AzureCostSnapshot>();
     public DbSet<AzureCost> AzureCosts => Set<AzureCost>();
+    public DbSet<Quotation> Quotations => Set<Quotation>();
     public DbSet<BillingSettings> BillingSettings => Set<BillingSettings>();
     public DbSet<PriceListUpload> PriceListUploads => Set<PriceListUpload>();
     public DbSet<PriceListItem> PriceListItems => Set<PriceListItem>();
@@ -71,6 +72,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        Quotation.Configure(modelBuilder.Entity<Quotation>());
 
         modelBuilder.Entity<Webhook>(entity =>
         {

@@ -16,7 +16,7 @@ export default async function CustomerChangeRequestsRoute({ searchParams }: {
   if (!me.customerId) redirect(roles.includes("Partner.Admin") ? `${ADMIN_PREFIX}/change-requests` : "/dashboard")
   const access = await loadModuleAccess()
   const shell = { me, licensesEnabled: access.licensesEnabled, azureEnabled: access.azureEnabled,
-    billingEnabled: access.billingEnabled, changesEnabled: access.changesEnabled, autopilotEnabled: access.autopilotEnabled }
+    billingEnabled: access.billingEnabled, pricesEnabled: access.pricesEnabled, changesEnabled: access.changesEnabled, autopilotEnabled: access.autopilotEnabled }
   if (!access.changesEnabled) {
     return <PortalShell variant="customer" active="changes" {...shell} title="Change requests">
       <div className="empty-panel">

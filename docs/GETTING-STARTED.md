@@ -185,6 +185,11 @@ A new customer starts with **Devices** and the billing reports you chose. The st
   <img alt="Price lists page with the active list for each country" src="images/price-lists-light.png">
 </picture>
 
+To share a [non-binding quotation](PRICE-LISTS.md#quotations), enable prices
+for the customer and save an estimate in **Billing → Licenses**. Review and
+send it from **Billing → Quotations**. Customers answer in the portal.
+An accepted quotation needs a separate staff action to create local requests.
+
 For optional [Azure costs](AZURE-COSTS.md), arrange consent for STYRIMP - Partner Center, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
 
 ### Optional software reporting

@@ -25,7 +25,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const azure = allowed && !invoices && access.azureBilling && (!access.licenseBilling || query.tab === "azure")
   const estimate = allowed && !invoices && !azure && access.licenseBilling
     ? await loadOptionalJson<Estimate>(`/api/v1/customers/${me.customerId}/billing/estimate`) : null
-  return <PortalShell variant="customer" active="billing" me={me} licensesEnabled={access.licensesEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} changesEnabled={access.changesEnabled} autopilotEnabled={access.autopilotEnabled}>
+  return <PortalShell variant="customer" active="billing" me={me} licensesEnabled={access.licensesEnabled} azureEnabled={access.azureEnabled} billingEnabled={access.billingEnabled} pricesEnabled={access.pricesEnabled} changesEnabled={access.changesEnabled} autopilotEnabled={access.autopilotEnabled}>
     {invoices ? <AccountingInvoices key={me.customerId} customerId={me.customerId} access={tabs} /> :
       azure ? <AzureReport admin={false} customerId={me.customerId} query={query} access={tabs} /> :
       <section className="billing-page">

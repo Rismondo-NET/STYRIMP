@@ -22,6 +22,7 @@ export type OverviewInput = {
   disabledModules?: string[]
   autopilotEnabled?: boolean
   billingEnabled?: boolean
+  pricesEnabled?: boolean
   invoices?: boolean
   licenseBilling?: boolean
   azureBilling?: boolean

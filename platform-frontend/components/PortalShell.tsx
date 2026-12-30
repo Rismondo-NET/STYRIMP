@@ -31,6 +31,7 @@ type PortalShellProps = {
   licensesEnabled?: boolean
   azureEnabled?: boolean
   billingEnabled?: boolean
+  pricesEnabled?: boolean
   changesEnabled?: boolean
   autopilotEnabled?: boolean
   /** Partner pages: the customer that is being worked on, and the ones to switch to. */
@@ -61,11 +62,11 @@ const roleLabels: Record<string, string> = {
   "Customer.Viewer": "Viewer",
 }
 
-export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, changesEnabled, autopilotEnabled, customerId, unavailableId, customers, hasCustomers = Boolean(customers?.length), allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
+export default function PortalShell({ variant, active, me, licensesEnabled = false, azureEnabled, billingEnabled, pricesEnabled, changesEnabled, autopilotEnabled, customerId, unavailableId, customers, hasCustomers = Boolean(customers?.length), allCustomers, attention, software, title, subtitle, preview = false, previewClientSecrets, children }: PortalShellProps) {
   const isAdmin = variant === "admin"
   const canManageSecrets = isAdmin && hasPartnerAdminRole(me.roles)
   const commerceMode = (isAdmin ? customers?.find((customer) => customer.id === customerId) : me.customer)?.licensesCommerceMode
-  const input = { variant, roles: me.roles, licensesEnabled, azureEnabled, billingEnabled, changesEnabled, autopilotEnabled, commerceMode, customerId, unavailableId, preview }
+  const input = { variant, roles: me.roles, licensesEnabled, azureEnabled, billingEnabled, pricesEnabled, changesEnabled, autopilotEnabled, commerceMode, customerId, unavailableId, preview }
   const links = buildConsoleLinks(input)
   const scopeId = isAdmin ? customerId : me.customerId
   const scopeName = isAdmin ? customers?.find(item => item.id === scopeId)?.name : me.customer?.name

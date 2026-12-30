@@ -22,7 +22,7 @@ internal sealed record EstimateLine(string Name, string Term, string Cycle, int 
 }
 
 internal sealed record EstimateDocument(string Customer, DateOnly Created, int ValidDays, DateOnly Month,
-    string Currency, EstimateLine[] Lines, string? Note)
+    string Currency, EstimateLine[] Lines, string? Note, string? Quotation = null)
 {
     internal DateOnly ValidUntil => Created.AddDays(ValidDays);
     internal RecurringTotal[] Totals => Lines.GroupBy(l => l.Cycle)
@@ -75,12 +75,21 @@ internal sealed partial class EstimateService
         return new { book.Currency, options, more = false };
     }
 
+    /// <summary>A note may have line breaks and tabs. PostgreSQL and the PDF cannot hold other control characters.</summary>
+    internal static void CheckNote(string? note)
+    {
+        if (note?.Length > 500) throw new BillingError("Enter a note of at most 500 characters.");
+        if (note?.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')) == true)
+            throw new BillingError("The note contains hidden characters. Remove them or type the note again.");
+    }
+
     internal async Task<EstimateDocument> DocumentAsync(Guid customerId, EstimateInput input, LicenseCatalog catalog, CancellationToken token)
     {
         if (input.Items is not { Length: >= 1 and <= 50 } || input.Items.Any(i => i == null))
             throw new BillingError("Choose 1 to 50 products for the estimate.");
         if (input.ValidDays is < 1 or > 30 || input.Note?.Length > 500)
             throw new BillingError("Choose 1 to 30 days and enter a note of at most 500 characters.");
+        CheckNote(input.Note);
         var now = DateTimeOffset.UtcNow;
         var keys = input.Items.Select(i => i.Key()).ToArray();
         var book = await LoadAsync(customerId, keys, now, token, forDocument: true);
