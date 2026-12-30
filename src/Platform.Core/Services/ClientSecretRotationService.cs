@@ -71,7 +71,7 @@ public sealed class ClientSecretRotationService(
             Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
             InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        await ActivateAsync(operation, payload, cancellationToken);
+        await ActivateAsync(operation, payload, cancellationToken, () => credentials[key].ChangedAt = DateTimeOffset.UtcNow);
         store.Accepted(key, value, clientId);
         return Metadata();
     }
@@ -165,8 +165,7 @@ public sealed class ClientSecretRotationService(
             Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
             InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        if (!expiry.HasValue) payload.ActivateInstallation([key]);
-        await ActivateAsync(operation, payload, token);
+        await ActivateAsync(operation, payload, token, expiry.HasValue ? null : () => payload.ActivateInstallation([key]));
         if (installation != null) store.Accepted(key, installation, operation.ClientId);
         return Metadata();
     }
@@ -214,9 +213,8 @@ public sealed class ClientSecretRotationService(
             Revision = operation.Revision, UpdatedAt = operation.RequestedAt, Credentials = credentials,
             InstallationDates = current.InstallationDates, InstallationActivations = current.InstallationActivations
         };
-        var cleared = key == "all" ? ClientSecretKeys.Staff : [key];
-        payload.ActivateInstallation(cleared.Where(k => recoveredUnreadableStore || current.Credentials.ContainsKey(k)));
-        await ActivateAsync(operation, payload, cancellationToken);
+        var cleared = (key == "all" ? ClientSecretKeys.Staff : [key]).Where(k => recoveredUnreadableStore || current.Credentials.ContainsKey(k));
+        await ActivateAsync(operation, payload, cancellationToken, () => payload.ActivateInstallation(cleared));
     }
 
     public async Task ReconcileAsync(CancellationToken cancellationToken, bool customer = false)
@@ -262,12 +260,15 @@ public sealed class ClientSecretRotationService(
         store.ClearPending(customer);
     }
 
-    private async Task ActivateAsync(ClientSecretOperation operation, ClientSecretPayload payload, CancellationToken cancellationToken)
+    private async Task ActivateAsync(ClientSecretOperation operation, ClientSecretPayload payload, CancellationToken cancellationToken,
+        Action? stamp = null)
     {
         // Persist the encrypted journal first; an interrupted prepare can then be audited after restart.
         var customer = operation.Key == ClientSecretKeys.Customer;
         store.WritePending(new PendingClientSecretRotation { Operation = operation, Payload = payload }, customer);
         await WriteAuditAsync(operation, "prepare", cancellationToken);
+        // Access seen while Microsoft checked the secret still belongs to the previous one.
+        stamp?.Invoke();
 
         try
         {

@@ -25,7 +25,7 @@ public sealed class ClientSecretValue
     public Guid? ClientId { get; init; }
     public string Value { get; init; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; init; }
-    public DateTimeOffset ChangedAt { get; init; }
+    public DateTimeOffset ChangedAt { get; set; }
     public override string ToString() => "[redacted client secret]";
 }
 

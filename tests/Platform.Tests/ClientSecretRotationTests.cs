@@ -24,6 +24,19 @@ public sealed class ClientSecretRotationTests
         Assert.Equal("override", after.Credentials[0].Source);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Access_seen_while_a_secret_is_checked_never_counts_for_the_new_one(bool installation)
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var result = await f.ReplaceAsync(ClientSecretKeys.AzureAd, Guid.NewGuid().ToString());
+        if (installation) result = await f.Service.ChangeOverrideAsync(ClientSecretKeys.AzureAd, result.Revision, Guid.NewGuid(), null, token);
+        Assert.True(result.Credentials[0].ChangedAt > f.Validator.SeenDuring);
+        Assert.Equal(result.Credentials[0].ChangedAt, (await f.Service.GetMetadataAsync(token)).Credentials[0].ChangedAt);
+    }
+
     [Fact]
     public async Task Installation_binding_uses_a_dedicated_derived_key()
     {
@@ -687,15 +700,17 @@ internal sealed class FakeSecretValidator : IClientSecretValidator
     public string? LastValidated { get; private set; }
     public bool Reject { get; set; }
     public int Calls { get; private set; }
-    public Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null)
+    public DateTimeOffset? SeenDuring { get; private set; }
+    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null)
     {
         LastValidated = value;
         Calls++;
+        await Task.Delay(5, cancellationToken);
+        SeenDuring = DateTimeOffset.UtcNow;
         if (Reject)
         {
             throw new ClientSecretException("CREDENTIAL_VALIDATION_FAILED", "Synthetic provider rejection.", 400);
         }
-        return Task.CompletedTask;
     }
 }
 
