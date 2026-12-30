@@ -6,7 +6,7 @@ import { createServer, maxHeaderSize } from "node:http"
 import { Auth } from "@auth/core"
 import { refreshLimit } from "./customer-refresh.ts"
 import { decode, encode } from "next-auth/jwt"
-import { customerApp, customerConfig, customerStatus, clearOtherSession, needsConsent } from "./customer-auth.ts"
+import { customerApp, customerConfig, customerStatus, clearOtherSession, endRefusedStaffSession, needsConsent } from "./customer-auth.ts"
 
 const app = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: randomBytes(32).toString("hex") }
 const first = "11111111-1111-1111-1111-111111111111"
@@ -332,4 +332,15 @@ test("going back to a customer app cannot revive its previous cookie or refresh 
   assert.equal(calls, 1)
   await restored.callbacks.jwt({ token })
   assert.equal(calls, 2)
+})
+
+test("a refused staff sign-in also ends the staff session that was open before", () => {
+  const origin = "https://console.example.test"
+  const request = new Request(origin, { headers: { cookie: "__Secure-authjs.session-token.0=a; __Host-authjs.session-token=b; __Host-customer.session=c; other=d" } })
+  const cleared = location => endRefusedStaffSession(request, new Response(null, { status: 302, headers: location ? { location } : {} }))
+    .headers.getSetCookie().map(line => { assert.match(line, /=; Max-Age=0; Path=\/; HttpOnly; SameSite=Lax; Secure$/); return line.split("=")[0] })
+  for (const code of ["StaffMembership", "StaffGuest", "StaffAccess"])
+    assert.deepEqual(cleared(origin + "/msp/login?error=" + code), ["__Secure-authjs.session-token.0", "__Host-authjs.session-token"])
+  for (const location of [undefined, origin + "/signed-in?staff=1", origin + "/msp/login", origin + "/msp/login?error=OAuthCallbackError"])
+    assert.deepEqual(cleared(location), [])
 })

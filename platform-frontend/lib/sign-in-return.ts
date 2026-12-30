@@ -6,6 +6,16 @@ export const staffLogin = ADMIN_PREFIX + "/login"
 // Auth.js passes the address of a refused sign-in through its redirect callback. Only these exact ones survive.
 const staffRefusals = new Set(["StaffMembership", "StaffGuest", "StaffAccess"].map(code => `${staffLogin}?error=${code}`))
 
+export function isStaffRefusal(location: string | null) {
+  if (!location) return false
+  try {
+    const { pathname, search } = new URL(location, "http://localhost")
+    return staffRefusals.has(pathname + search)
+  } catch {
+    return false
+  }
+}
+
 function destinations(variant: Side) {
   return new Set(Object.values(buildLinks({ variant, roles: [] }))
     .map(link => link.split(/[?#]/, 1)[0])

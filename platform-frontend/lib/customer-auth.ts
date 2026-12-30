@@ -1,4 +1,4 @@
-import { authDestination } from "./sign-in-return.ts"
+import { authDestination, isStaffRefusal } from "./sign-in-return.ts"
 import { readCustomerApp } from "./client-secrets/store.mjs"
 import { createHmac, createPublicKey, verify } from "node:crypto"
 import { customFetch } from "@auth/core"
@@ -42,8 +42,20 @@ export function customerCookies(secure: boolean, prefix = "customer") {
   }
 }
 
+const staff = /^(?:__Secure-|__Host-)?authjs\.session-token(?:\.\d+)?$/
+const expired = (name: string) => name + "=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax" + (name.startsWith("__") ? "; Secure" : "")
+
+/** After a refused staff sign-in nobody stays signed in as staff, also not the person before on a shared browser. */
+export function endRefusedStaffSession(request: Request, response: Response) {
+  if (isStaffRefusal(response.headers.get("location")))
+    for (const pair of request.headers.get("cookie")?.split(";") ?? []) {
+      const name = pair.trim().split("=", 1)[0]
+      if (staff.test(name)) response.headers.append("Set-Cookie", expired(name))
+    }
+  return response
+}
+
 export function clearOtherSession(request: Request, response: Response, customer: boolean) {
-  const staff = /^(?:__Secure-|__Host-)?authjs\.session-token(?:\.\d+)?$/
   const portal = /^(?:__Host-)?customer\.session(?:\.\d+)?$/
   const completed = response.headers.getSetCookie().find(line => {
     const [name, value] = line.split(";", 1)[0].split("=")
@@ -56,7 +68,7 @@ export function clearOtherSession(request: Request, response: Response, customer
       // not become active again if the administrator switches back later.
       const previous = !customer && staff.test(name) && name.startsWith("__Host-") !== completed.startsWith("__Host-")
       if (previous || (customer ? staff : portal).test(name))
-        response.headers.append("Set-Cookie", name + "=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax" + (name.startsWith("__") ? "; Secure" : ""))
+        response.headers.append("Set-Cookie", expired(name))
     }
   }
   return response

@@ -74,14 +74,14 @@ internal static class StaffCutover
         catch (Exception) { return false; }
     }
 
-    // Nobody can have signed in while users, customers and audit events are empty. This also lets an
+    // Nobody can have signed in while users and customers are empty and only the first migration wrote audit events. This also lets an
     // interrupted first installation finish. Tables without our migration history belong to somebody else.
     private static async Task<bool> UnusedAsync(PlatformDbContext db)
     {
         Task<bool> Ask(string sql) => db.Database.SqlQueryRaw<bool>(sql).SingleAsync();
         if (await Ask("""SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public') AS "Value" """)) return true;
         if (!await Ask("""SELECT to_regclass('public."__EFMigrationsHistory"') IS NOT NULL AS "Value" """)) return false;
-        foreach (var (table, rows) in new[] { ("users", "true"), ("customers", "true"), ("audit_events", $"action <> '{Marker}'") })
+        foreach (var (table, rows) in new[] { ("users", "true"), ("customers", "true"), ("audit_events", $"action NOT IN ('{Marker}', 'access.initialized')") })
             if (await Ask($"""SELECT to_regclass('public.{table}') IS NOT NULL AS "Value" """) &&
                 await Ask($"""SELECT EXISTS (SELECT FROM public.{table} WHERE {rows}) AS "Value" """)) return false;
         return true;

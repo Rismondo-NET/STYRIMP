@@ -208,7 +208,9 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         Assert.True(await Migrate(fresh));
         await Run(fresh, "DELETE FROM audit_events");
         Assert.True(await Migrate(fresh));
-        // The client ID was corrected before anybody signed in.
+        // The client ID was corrected before anybody signed in. The migrate command also starts the access record.
+        await fresh.UseDatabaseAsync(async d => { await d.Access.RunAsync("migrate", token: Token); return true; });
+        Assert.True(await fresh.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.Action == "access.initialized", Token)));
         Assert.True(await Migrate(fresh));
 
         await fresh.UseDatabaseAsync(async d =>
