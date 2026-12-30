@@ -8,6 +8,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+import updater
+
 
 PREPARATION = "v0.4.20"
 CUTOVER = "v0.4.21"
@@ -86,9 +89,9 @@ def inspect(expected, commit):
     own = next(tag for tag in expected if not tag.startswith("images-"))
     # A faster cutover build must never publish before the preparation release.
     if number(own) >= number(CUTOVER):
-        name = source_name(PREPARATION[1:])
-        files = stable.get(PREPARATION, {}).get("assets", [])
-        if len(files) != 2 or {a["name"] for a in files if a["state"] == "uploaded"} != {name, name + ".sha256"}:
+        # The installed console must accept this release, so ask with its own rules.
+        offer = updater.candidate(stable.get(PREPARATION, {}))
+        if not offer or offer["filename"] != source_name(PREPARATION[1:]):
             raise SystemExit(f"Publish {PREPARATION} with its archive and checksum first")
     # A late repeat of an old draft must not become the latest release.
     if own not in stable and any(number(tag) > number(own) for tag in stable):

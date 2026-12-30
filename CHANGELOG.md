@@ -2,7 +2,7 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
-## 0.4.20 · unreleased
+## 0.4.20 · 30.12.2026
 
 ### Fixed
 
@@ -11,7 +11,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Before updating
 
-- **From 0.4.19 in the console**, first complete the **Staff check** under **Settings > App registrations**. Without it the update stops and 0.4.19 keeps running. A manual update does not need the check. See [From 0.4.19 to 0.4.20](docs/INSTALL.md#from-0419-to-0420). Guest sign-in keeps working in this version.
+- **From 0.4.19 in the console**, first complete the **Staff check** under **Settings > App registrations**. Without it the update stops and 0.4.19 keeps running. A manual update does not need the check. See [From 0.4.19 to 0.4.20](https://github.com/Rismondo-NET/STYRIMP/blob/v0.4.20/docs/INSTALL.md#from-0419-to-0420). Guest sign-in keeps working in this version.
 
 ### Changed
 
