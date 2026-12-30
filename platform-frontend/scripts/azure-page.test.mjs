@@ -42,6 +42,7 @@ const table = component("licenses/RequestsTable", {
   "@/components/ui/search": component("ui/search", ui),
   "@/lib/dashboard-data": { awaitsApproval, isApprovedRequest },
   "@/lib/renewal-requests": renewals,
+  "@/lib/server-clock": { useServerNow: () => Date.now() },
   "@/lib/busy": { useBusy: () => {} },
   "@/lib/datetime": { formatDateTime },
   "./catalog": { findCatalogOfferByAction: () => null },
