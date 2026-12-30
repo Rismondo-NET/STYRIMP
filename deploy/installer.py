@@ -395,9 +395,10 @@ def install(args):
         cleanup()
         if resume != (JOURNAL.is_dir() or REMOVED.exists()) or (not resume and ENV.exists()) or set(journals()) - {"install-journal"}:
             raise Problem("Installation state changed. Check status and retry.")
+        # The apps were checked with these answers. Another run may have corrected them since.
+        if resume and (not saved_path.exists() or config(saved_path) != saved):
+            raise Problem("Saved answers changed. Restart setup to check the latest values.")
         if resume and saved != answers:
-            if config(saved_path) != saved:
-                raise Problem("Saved answers changed. Restart setup to check the latest values.")
             lines = saved_path.read_text().splitlines()
             for i, line in enumerate(lines):
                 key = line.partition("=")[0]
