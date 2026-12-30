@@ -1146,6 +1146,8 @@ Responses are `Cache-Control: no-store`.
 
 `GET` returns `{ items: [{ productId, skuId }] }` in the order they were added, limited to offers in the
 customer's current catalogue (the same read as `licenses/catalog`). An unreadable list returns the same 503.
+`GET …/favourites?view=unavailable` returns the same shape for the saved offers that are not in the current catalogue,
+so the person can see what still counts toward the limit and remove it. Any other `view` value returns 400.
 
 `PUT` adds one offer and `DELETE` removes one. Both take `{ "productId": "…", "skuId": "…" }` (JSON, 4 KB at most)
 in the catalogue's normalized form: the product ID in upper case, a numeric SKU ID without leading zeroes. Equivalent
@@ -1158,8 +1160,8 @@ audit event is written only when a row really changed.
 - `DELETE` needs no catalogue. It also removes an offer that has left it, but an unknown customer still returns 404 and a suspended one 403.
 - All three return 403 without the right role, customer scope or module.
 
-A favourite whose offer leaves the catalogue stays stored, is not listed and counts toward the limit. It
-is listed again when the offer returns. Favourites are deleted with their user or customer.
+A favourite whose offer leaves the catalogue stays stored, is not listed in the default view and counts toward the limit. It
+is listed in the `unavailable` view, and again in the default view when the offer returns. Favourites are deleted with their user or customer.
 
 ### Read-only Partner Center discovery
 

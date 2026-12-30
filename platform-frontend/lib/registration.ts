@@ -135,17 +135,22 @@ export function insertRows(rows: Row[], source: string, mode: Mode, at?: { index
   const first = text.split(/[\r\n]/, 1)[0]
   const separator = at || first.includes("\t") ? "\t" : first.includes(";") ? ";" : ","
   const data = records(text, separator)
-  const headings = data[0]?.map(value => value.trim().toLowerCase()) ?? []
+  const titles = data[0]?.map(value => value.trim()) ?? []
+  const headings = titles.map(value => value.toLowerCase())
   const keys = headings.map(value => aliases.get(value))
   const assignedUser = headings.includes("assigned user")
   const named = !at || keys.some(Boolean) || assignedUser
   if (named) {
     data.shift()
-    const known = keys.filter(Boolean)
-    const unsupported = headings.some((name, i) => !keys[i] && name !== "assigned user" &&
-      (name || data.some(record => record[i])))
-    if (!known.length || unsupported || new Set(known).size !== known.length)
-      throw new Error("Check for unknown or repeated columns. Use the template. No rows changed.")
+    const known = keys.filter((key): key is Field => Boolean(key))
+    const quote = (value: string) => `"${value.replace(/[\u0000-\u001f]/g, " ").slice(0, 40)}"`
+    const unsupported = titles.filter((title, i) => !keys[i] && headings[i] !== "assigned user" && (title || data.some(record => record[i])))
+    // Say which column is the problem, so the file can be fixed without guessing.
+    if (unsupported.length)
+      throw new Error(`${unsupported.length === 1 ? "Column" : "Columns"} ${unsupported.map(title => title ? quote(title) : "without a heading").join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported. Use the template. No rows changed.`)
+    const repeated = known.filter((key, i) => known.indexOf(key) !== i)
+    if (repeated.length) throw new Error(`Column ${quote(labels[repeated[0]])} appears more than once. Keep one. No rows changed.`)
+    if (!known.length) throw new Error("No column heading matches the template. Use the template. No rows changed.")
   }
   if (!data.length) throw new Error("Include at least one device row.")
   // Headed data describes new devices. Never combine it with an existing identity.

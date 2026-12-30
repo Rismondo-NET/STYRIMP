@@ -64,7 +64,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const selectedCustomer = selection.customer?.id ?? ""
   const [actions, setActions] = useState(() => {
     if (state === "empty") return []
-    if (isOrders && ["inventory", "partial", "expired"].includes(state ?? "")) return Array.from({ length: 1000 }, (_, index) => ({
+    if (isOrders && ["inventory", "partial", "expired", "decision-denied", "decision-conflict"].includes(state ?? "")) return Array.from({ length: 1000 }, (_, index) => ({
       ...previewActions[1], id: `order-${index}`, productTitle: `Subscription ${index + 1}${index % 4 ? "" : " for the regional customer support and engineering teams"}`,
     }))
     if (isOrders && state === "decisions") return ["approved", "rejected", "cancelled", "executed", "failed"].map((status, index) => ({
