@@ -1,0 +1,37 @@
+.dialog { margin: auto; padding: 0; width: min(36rem, calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow: hidden; }
+.dialog::backdrop { background: var(--console-overlay); }
+.dialog form { display: flex; flex-direction: column; max-height: inherit; }
+.dialog form > div:nth-child(2) { overflow-y: auto; display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
+.dialog form > div:last-child { flex-wrap: wrap; }
+.dialog .promise { flex: none; margin: 0 24px 16px; }
+.dialog p, .dialog fieldset { margin: 0; }
+.dialog fieldset { border: 0; padding: 0; min-width: 0; display: grid; gap: var(--space-2); }
+.dialog legend { padding: 0; margin-bottom: var(--space-2); font-weight: var(--weight-semibold); }
+.dialog textarea { width: 100%; min-height: 96px; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.choice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; min-height: 44px; background: var(--card); }
+.choice:has(input:checked) { border-color: var(--primary); }
+.choice:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.choice input { margin-top: 3px; flex-shrink: 0; }
+.choice span { display: grid; gap: 2px; min-width: 0; }
+.choice small, .muted { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.kinds { display: grid; gap: var(--space-2); }
+.checklist { display: grid; gap: var(--space-2); border: 0; padding: 0; margin: 0; min-width: 0; flex: 1; }
+.checklist legend { padding: 0; margin-bottom: var(--space-2); color: var(--muted-foreground); }
+.check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; line-height: 1.4; }
+.check input { flex-shrink: 0; margin-top: 3px; width: 20px; height: 20px; }
+.value { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.task { font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.facts { display: grid; gap: var(--space-2); flex: 1; min-width: 0; }
+.fact { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.fact > span:first-child { color: var(--muted-foreground); min-width: 0; }
+.fact > span:nth-child(2) { overflow-wrap: anywhere; min-width: 0; flex: 1; text-align: right; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.remove { margin-top: var(--space-4); }
+@media (max-width: 700px) {
+  .choices { grid-template-columns: minmax(0, 1fr); }
+  .dialog :is(button, select, input:not([type=radio])) { min-height: 44px; }
+  .actions button { min-height: 44px; }
+}
+.page :global(.license-pill) { white-space: normal; line-height: 1.35; max-width: 100%; }

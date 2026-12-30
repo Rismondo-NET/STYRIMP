@@ -39,7 +39,7 @@ function answer(request, response) {
   if (url.pathname === "/api/me" && state.meStatus) return send(state.meStatus, {})
   if (url.pathname === "/api/auth/sync-login" && state.syncReady) return send(200, { userId: "u" })
   if (state.refusal) return send(403, { message: state.refusal })
-  if (url.pathname === "/api/me") return send(200, { userId: "u", customerId: state.partner ? null : customer, oid: "o", homeTenantId: tenant, displayName: "Test", email: null, roles: state.roles,
+  if (url.pathname === "/api/me") return send(200, { userId: "u", customerId: state.partner ? null : customer, oid: "o", homeTenantId: tenant, displayName: "Test", email: null, roles: state.roles, mayRequestChanges: Boolean(state.changes),
     customer: state.partner ? null : { id: customer, name: "Fictional", tenantId: tenant, status: "active", licensesSyncEnabled: false, licensesCommerceMode: "approval_required" } })
   if (url.pathname === "/api/v1/admin/customers/selection") {
     const id = url.searchParams.get("customerId")
@@ -58,7 +58,8 @@ function answer(request, response) {
   if (state.partner && request.method === "GET" && /^\/api\/v1\/admin\/(updates|notifications|certificate|general|backups|billing\/settings)$/.test(url.pathname))
     return send(503, {})
   if (state.moduleReadFailed && url.pathname === `/api/v1/customers/${customer}/modules`) return send(503, {})
-  if (url.pathname.endsWith("/modules")) return send(200, Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })))
+  if (url.pathname.endsWith("/modules")) return send(200, [...Object.keys(views).map(key => ({ key, enabled: opens(key), summary: {} })),
+    ...(state.changes ? [{ key: "change-requests", enabled: true, summary: {} }] : [])])
   if (state.noSubscription && url.searchParams.has("subscriptionId")) return send(404, { message: "This subscription has no usage in this month." })
   if (url.pathname.endsWith("/azure/costs")) return state.partner || opens("azure-costs")
     ? send(200, { month: null }) : send(403, { message: "This module is not enabled for your customer." })
@@ -158,7 +159,7 @@ test("a guest suspension explains the refusal from either portal and after sign-
   }
 })
 
-const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
+const adminPages = ["overview", "orders", "change-requests", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
 for (const path of adminPages) test(`a partner whose role was removed opens /msp/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
   const page = await get(`/msp/${path}`)
@@ -779,4 +780,18 @@ test("optional organisation login, portal access withdrawal and console separati
     token: { roles: state.roles, accessToken: "staff", accessTokenExpiresAt: Date.now() + 3600000 } })
   assert.equal((await page("/api/v1/admin/customers", both)).status, 200)
   assert.equal((await page("/dashboard", both)).headers.get("location"), "/msp/overview")
+})
+
+test("Change requests open for a customer person with the module and the right, and say why not otherwise", async () => {
+  const text = page => page.body.match(/<main[\s\S]*?<\/main>/)?.[0].replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ") ?? ""
+  state = { roles: ["Customer.Viewer"], modules: [], changes: true }
+  let page = await get("/change-requests")
+  assert.equal(page.status, 200)
+  assert.match(page.body.match(/<nav[\s\S]*?<\/nav>/g)?.join("") ?? "", /href="\/change-requests"/)
+  assert.doesNotMatch(text(page), /not available/)
+  state = { roles: ["Customer.Viewer"], modules: [] }
+  page = await get("/change-requests")
+  assert.equal(page.status, 200)
+  assert.doesNotMatch(page.body.match(/<nav[\s\S]*?<\/nav>/g)?.join("") ?? "", /href="\/change-requests"/)
+  assert.match(text(page), /Change requests are not available/)
 })

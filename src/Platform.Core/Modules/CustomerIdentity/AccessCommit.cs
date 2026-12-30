@@ -53,10 +53,11 @@ internal sealed class AccessCommit(AccessRecordStore store) : DbTransactionInter
             state.HeldAt != null && state.RecordApplied && state.Unmatched.Length == 0 &&
             file.Record?.Installation == state.Installation && file.Record.Counter <= state.Counter;
         // A staff edit must not bring a restored counter level with the record and conceal the restore.
-        if (!publish && state.HeldAt == null)
+        // The same applies to a restored backup that was already paused.
+        if (!publish && (state.HeldAt == null || file.Record?.Counter > state.Counter))
         {
-            await db.Database.ExecuteSqlRawAsync("""
-                UPDATE access_state SET held_at = now(), reason = 'Record missing, damaged or inconsistent',
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE access_state SET held_at = coalesce(held_at, now()), reason = {AccessRecovery.Mismatch},
                     record_applied = false, new_guests = false
                 """, token);
         }

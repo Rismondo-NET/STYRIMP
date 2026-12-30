@@ -49,6 +49,7 @@ export function useCustomerPages(request: typeof fetch) {
     direction: sort.descending ? "desc" : "asc" })
   const server = useServerPages<Customer, Page>("/api/v1/admin/customers/page", query.toString(), request)
   const [last, setLast] = useState<Page>()
+  if (server.denied && last) setLast(undefined)
   if (server.page && server.page !== last) setLast(server.page)
   return { search, setSearch, view, setView, ordering, setOrdering, sync, setSync, moduleKey, setModule,
     sort, setSort, server, customerCount: last?.customerCount, counts: last?.counts ?? {} }
@@ -78,7 +79,7 @@ export default function CustomerInventory({ request, userId, list, access, addre
     { key: "tenant", label: "Tenant ID", width: 260, min: 140, max: 460, text: row => row.tenantId },
   ]
   return <InventoryTable noun="customers" label="Customers" storageKey={`styrimp:inventory:customers:${userId}`}
-    rows={server.page?.items ?? []} retainDetail total={server.page?.total ?? 0}
+    rows={server.page?.items ?? []} retainDetail={!server.denied} total={server.page?.total ?? 0}
     server={{ ...server, nextCursor: server.page?.nextCursor ?? null }}
     order={{ sort, change: next => setSort(next ?? initialSort) }} columns={columns} defaults={defaults}
     category={{ initial: "", value: view, counts, options: { "": "All", ...options }, label: "Customer status", change: setView }}

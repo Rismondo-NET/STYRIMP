@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
+import { checkChangeRequests } from "./check-change-requests.mjs"
 import { checkRenewals } from "./check-renewals.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
@@ -286,6 +287,7 @@ await withPreview(async newTab => {
   await checkRegistration(other)
   await checkAutopilotLists(other)
   await checkCustomerRequests(other)
+  await checkChangeRequests(other)
   await checkRenewals(other)
   await checkCustomers(other)
   await checkBackdrop(other)

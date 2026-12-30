@@ -8,6 +8,7 @@ public enum IdentityChange { Approve, Reject, ChangeRole, Suspend, Reactivate, R
 /// <summary>What the database says at the time of one request.</summary>
 public sealed record AccessFacts(IdentityState State, string? Role, bool HasUser, bool SameTenant, bool CustomerActive, bool SignInEnabled, bool Hold)
 {
+    public bool MayRequestChanges { get; init; }
     public Guid CustomerId { get; init; }
     public Guid? UserId { get; init; }
     public string DisplayName { get; init; } = "";

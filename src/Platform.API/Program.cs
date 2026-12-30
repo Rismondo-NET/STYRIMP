@@ -403,6 +403,7 @@ static string[] ReadRoles(ClaimsPrincipal user)
 {
     return user.FindAll("roles").Select(c => c.Value)
         .Concat(user.FindAll(ClaimTypes.Role).Select(c => c.Value))
+        .Where(value => !value.Equals(CustomerRoles.ChangeRequester, StringComparison.OrdinalIgnoreCase))
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
@@ -726,7 +727,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
                 name = item.Name,
                 tenantId = item.TenantId,
                 status = item.Status,
-                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext.Roles),
+                disabledModules = CustomerModuleRoutes.CustomerDisabled(item.AllowedModules, item.DisabledModules, requestContext),
                 licensesSyncEnabled = licenses && item.LicensesSyncEnabled,
                 licensesLastSyncAttemptAt = licenses ? item.LicensesLastSyncAttemptAt : null,
                 licensesLastSyncSuccessAt = licenses ? item.LicensesLastSyncSuccessAt : null,
@@ -746,6 +747,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
         displayName = requestContext.DisplayName,
         email = requestContext.Email,
         roles = requestContext.Roles,
+        mayRequestChanges = requestContext.MayRequestChanges,
         customer
     });
 };
@@ -774,6 +776,15 @@ var modulesHandler = (HttpContext context) =>
                 label = "Total devices",
                 value = 0
             }
+        },
+        new
+        {
+            key = "change-requests",
+            title = "Change requests",
+            description = "Request changes to users, licenses, shared mailboxes and distribution groups",
+            href = "/change-requests",
+            enabled = requestContext.CanOpen("change-requests"),
+            comingSoon = false
         },
         new
         {
@@ -872,6 +883,7 @@ app.MapGet("/health/ready", async (PlatformDbContext dbContext, IOptions<FileSto
 app.MapLicenseRoutes();
 app.MapCustomerSignInAdminRoutes(JsonMessage);
 app.MapCustomerIdentityRoutes(JsonMessage);
+app.MapChangeRequestRoutes(JsonMessage);
 app.MapInventoryRoutes(HasPartnerRole);
 app.MapFlytimpRoutes(HasPartnerRole, JsonMessage);
 app.MapCustomerListRoutes(JsonMessage);

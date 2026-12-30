@@ -263,6 +263,28 @@ Approval alone changes nothing at Microsoft. STYRIMP never carries out the chang
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
 
+### Request Microsoft 365 changes
+
+A partner administrator can enable **Change requests** for one customer and explicitly grant
+**May request changes** to a person with an approved customer sign-in and a customer role.
+Both switches start off. Guest sign-in cannot use this permission. If customer access is
+paused, for example after a restore, everybody loses the permission. Give it again after opening access. Anyone with access can read
+all requests for that customer. Requests are under **Change requests** in the customer portal and the partner console.
+
+Enter the address and the requested change. Never include a password or other secret in a name,
+note or decision. A new request waits for partner review. Its author can withdraw it while pending.
+A rejection includes a reason. Approval alone changes nothing at Microsoft.
+If a check shows that an approved change cannot be made safely, reject the request and
+explain why. This frees the address or target for another request. Only confirm completion
+after verifying the result in Microsoft 365.
+
+Partner administrators should verify the tenant and addresses in Microsoft 365, check every
+safeguard for the requested change, make the change manually and verify the result before
+marking it complete. STYRIMP cannot verify directory accounts, permissions or free seats.
+The license list shows owned seats at the last sync. Never purchase seats to fulfil a request.
+For a new account, arrange secure password handover separately. Keep shared mailbox sign-in
+blocked and check licensing for storage, archive and hold. Leave at least one group owner.
+
 ## 10. Register Windows Autopilot devices
 
 Open **Devices** for the customer and choose **Register devices**. If registration is unavailable,

@@ -1,7 +1,7 @@
 import { canManagePortalModules, customerCanView } from "./roles.ts"
 import { settingGroups, settingLink } from "./settings-catalogue.ts"
 
-export type NavKey = "overview" | "licenses" | "azure" | "devices" | "orders" | "activity" | "customers" | "billing" | "settings"
+export type NavKey = "overview" | "licenses" | "azure" | "devices" | "orders" | "changes" | "activity" | "customers" | "billing" | "settings"
 export type NavItem = { key: NavKey; label: string; href?: string; /** The start of the label, for the narrow sidebar. */ short?: string }
 export type NavGroup = { label: string | null; items: NavItem[] }
 export type CommandIcon = NavKey | "action" | "customer"
@@ -18,6 +18,7 @@ const pageDescriptions: Record<NavKey, string> = {
   azure: "Azure plans and their subscriptions",
   devices: "Autopilot devices and groups",
   orders: "License and Azure requests",
+  changes: "People, licenses, mailboxes and groups",
   activity: "Who changed what, and when",
   customers: "Access, modules and users",
   billing: "Estimated charges and renewals",
@@ -30,6 +31,8 @@ export type NavigationInput = {
   licensesEnabled?: boolean
   azureEnabled?: boolean
   billingEnabled?: boolean
+  /** Customer pages: the module is on and this person has the right to request changes. */
+  changesEnabled?: boolean
   /** Customer pages only. Partner staff reach devices through their own routes. Undefined when it could not be read. */
   autopilotEnabled?: boolean
   /** How the customer may order licenses. */
@@ -63,6 +66,7 @@ export function buildLinks({ variant, customerId = null, unavailableId, preview 
     billing: withQuery(preview ? `/preview/${variant}-billing` : admin ? `${ADMIN_PREFIX}/billing` : "/billing", customer),
     subscriptions: withQuery(paths.licenses, { ...customer, tab: "subscriptions" }),
     activity: preview ? withQuery("/preview/activity", { variant, ...customer }) : withQuery(admin ? `${ADMIN_PREFIX}/activity` : "/activity", customer),
+    changes: withQuery(preview ? `/preview/${variant}-change-requests` : admin ? `${ADMIN_PREFIX}/change-requests` : "/change-requests", customer),
     orders: withQuery(preview ? `/preview/${variant}-orders` : admin ? `${ADMIN_PREFIX}/orders` : "/orders", customer),
     devices: withQuery(paths.devices, customer),
     registerDevice: withQuery(paths.devices, { ...customer, upload: "single" }),
@@ -142,6 +146,7 @@ export function buildNavigation(input: NavigationInput): NavGroup[] {
   const licenses = admin ? partnerAdmin : input.licensesEnabled
   const azure = admin ? partnerAdmin : input.azureEnabled === true
   const billing = admin ? partnerAdmin : input.billingEnabled === true
+  const changes = admin ? partnerAdmin : input.changesEnabled === true
   const devices = admin || (input.autopilotEnabled !== false && customerCanView(input.roles, "devices"))
   const history = admin || Object.values(customerActivityAreas(input)).some(Boolean)
   const groups: NavGroup[] = [
@@ -153,6 +158,7 @@ export function buildNavigation(input: NavigationInput): NavGroup[] {
     ] },
     { label: "Operations", items: [
       ...(licenses || azure ? [{ key: "orders", label: "Orders", href: links.orders } as const] : []),
+      ...(changes ? [{ key: "changes", label: "Change requests", short: "Change", href: links.changes } as const] : []),
       ...(history ? [{ key: "activity", label: "Activity", href: links.activity } as const] : []),
     ] },
     { label: "Administration", items: [
@@ -207,7 +213,7 @@ export function withoutDeviceChanges(commands: readonly Command[]) {
 }
 
 const aliases: Record<string, string> = {
-  Activity: "history audit events", Devices: "hardware csv upload", Notifications: "smtp email",
+  Activity: "history audit events", "Change requests": "users mailbox shared group distribution license person", Devices: "hardware csv upload", Notifications: "smtp email",
   "App registrations": "client secret client secrets entra password expiry", Customers: "tenant organisation", Orders: "approvals",
   "Register Autopilot device": "csv upload", Certificate: "tls https",
   "Markup and customers": "customer pricing margin", "Price lists": "billing import csv", "API access": "token", Backups: "restore retention",

@@ -34,6 +34,7 @@ public static class ActivityActions
         ["guest.reinstated"] = new("users", ActivityAudience.Administrator, "Reinstated guest access."),
         ["new_guests.changed"] = new("users", ActivityAudience.Administrator, "Changed whether new guests are set up."),
         ["customer_identity.requested"] = new("users", ActivityAudience.Administrator, "Requested customer sign-in."),
+        ["change_request.changed"] = new("requests", ActivityAudience.Administrator, "Changed a Microsoft 365 request."),
         ["customer_identity.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in access."),
         ["customer_identity.returned"] = new("users", ActivityAudience.Administrator, "Restored guest sign-in."),
         ["user.provisioned"] = new("users", ActivityAudience.Customer, "Created a user account."),

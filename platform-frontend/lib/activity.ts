@@ -2,7 +2,7 @@ import { formatDate, parseDate, viennaTime } from "./datetime.ts"
 import { buildConsoleLinks, customerActivityAreas, type NavigationInput } from "./navigation.ts"
 
 export const areas = {
-  devices: "Devices", licenses: "Licenses", billing: "Billing", customers: "Customers", users: "Users", settings: "Settings", other: "Other",
+  devices: "Devices", licenses: "Licenses", requests: "Change requests", billing: "Billing", customers: "Customers", users: "Users", settings: "Settings", other: "Other",
 }
 
 export const results = {

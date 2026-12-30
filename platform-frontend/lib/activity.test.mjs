@@ -56,7 +56,7 @@ test("the area filter offers only what the reader can see", () => {
   assert.deepEqual(visibleAreas({ ...azure, licensesEnabled: true }), [["licenses", "Licenses"]])
   assert.deepEqual(keys({ variant: "customer", roles: ["Customer.Admin"], autopilotEnabled: true, licensesEnabled: true }), ["devices", "licenses", "users"])
   assert.deepEqual(keys({ variant: "admin", roles: ["Partner.DeviceOperator"] }), ["devices"])
-  assert.equal(keys({ variant: "admin", roles: ["Partner.Admin"] }).length, 7)
+  assert.equal(keys({ variant: "admin", roles: ["Partner.Admin"] }).length, 8)
 })
 
 test("live requests open the matching order and started events are named", () => {
@@ -66,4 +66,10 @@ test("live requests open the matching order and started events are named", () =>
   assert.equal(activityHref({ variant: "customer", azureEnabled: true, roles: ["Customer.Viewer"] }, item), "/orders?requestId=id%26x")
   assert.equal(results.requested, "Started")
   assert.throws(() => activityPath("admin", null, "from=31.02.2026"), RangeError)
+})
+
+test("only partner administrators can filter change request activity", () => {
+  const filter = roles => visibleAreas({ variant: "admin", roles }).find(([key]) => key === "requests")
+  assert.deepEqual(filter(["Partner.Admin"]), ["requests", "Change requests"])
+  assert.equal(filter(["Partner.DeviceOperator"]), undefined)
 })

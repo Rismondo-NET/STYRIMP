@@ -259,7 +259,7 @@ export async function checkBackdrop({ visit, resize, evaluate, wait, send, schem
   await wait("!document.querySelector('.modal-backdrop')")
   await wait("document.activeElement === " + named("How to check"))
   await evaluate(named("Review Sample Workshop") + ".focus(); " + named("Review Sample Workshop") + ".click()")
-  await wait('document.querySelector("dialog[open] h2")')
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("May request changes")')
   await click(...await backdropPoint())
   await wait("!document.querySelector('dialog[open]')")
   await evaluate(named("Review Sample Workshop") + ".focus(); " + named("Review Sample Workshop") + ".click()")

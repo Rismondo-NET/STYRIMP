@@ -31,6 +31,7 @@ export function useSubscriptionPages(base: string | null, list: boolean, view: {
   const server = useServerPages<Item, Page>(base + "/page", query.toString(), send, { enabled: !!base && list })
   // The number in the page header does not depend on the filters. Keep it while the next page loads.
   const [current, setCurrent] = useState<number>()
+  if (server.denied && current !== undefined) setCurrent(undefined)
   if (server.page && server.page.current !== current) setCurrent(server.page.current)
   const reload = useEffectEvent(() => { if (base && list) void server.refresh() })
   const previous = useRef(synced)

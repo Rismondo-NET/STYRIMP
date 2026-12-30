@@ -19,6 +19,8 @@ export type MeResponse = {
   displayName: string
   email: string | null
   roles: string[]
+  /** The right to request changes, given per person by a partner administrator. */
+  mayRequestChanges?: boolean
   customer?: {
     id: string
     name: string

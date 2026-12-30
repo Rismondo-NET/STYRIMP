@@ -23,6 +23,7 @@ export default function OrdersPage({ userId, audience, customerId, requestId, ne
   const { view, setView, server } = useRequestList({ audience, customerId, azure, requestId, send },
     requestView({ status: params.get("status"), search: params.get("search"), type: params.get("type") }))
   const [standing, setStanding] = useState(server.standing)
+  if (server.denied && standing) setStanding(undefined)
   if (server.standing && server.standing !== standing) setStanding(server.standing)
 
   return <div className="portal-page-stack license-console-page">

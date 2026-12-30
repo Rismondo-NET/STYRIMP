@@ -69,4 +69,15 @@ test("an older list answer never replaces a request that was just saved", async 
   answers[0]("old")
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(Array.from(render().page.items, row => row.id), ["new"])
+  for (const status of [503, 401, 403]) {
+    const read = () => Promise.resolve({ ok: false, status, json: async () => ({}) })
+    slot = 0
+    await serverPages("/actions/page", "", read).retry()
+    assert.equal(render().denied, status !== 503)
+    assert.equal(render().page?.items[0]?.id, status === 503 ? "new" : undefined)
+    const reload = render().refresh()
+    answers.at(-1)("new")
+    await reload
+    assert.equal(render().denied, false)
+  }
 })
