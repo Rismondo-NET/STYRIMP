@@ -13,12 +13,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Recovery over SSH.** Restore the previous app or return to the original registration. A normal Partner Center switch waits until running device operations have finished. Recovery over SSH never waits; it shows how many are running.
 - **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. The balance can also include payments on account. Microsoft invoices stay separate.
 - **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
-
 - **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 - **Customer tags.** Partner administrators label customers, filter the list by tag or by no tag, search tags and export the matching customers as CSV. Customers never see tags. The update adds one column to the database.
 - **Non-binding quotations.** Save an estimate, review the draft in Billing and send it to the customer portal. Customers can download the saved PDF and accept or decline. Partner administrators can turn an acceptance into local license requests. No email or order is sent. The update adds one table.
 - **Next steps on Overview.** After setup closes, Overview lists what is still open: upload a price list and set a markup, turn on customer sign-in, review the first request. Each step has its button and appears only when STYRIMP could check it. **Hide next steps** removes the panel in this browser, and it returns when another step opens.
-- **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 
 ### Changed
 
@@ -26,7 +24,6 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **First sign-in and first approval say what to do next.** The page for a staff account without a role names the Entra steps for the first administrator. A person waiting for approval sees their account and organisation, and is told that STYRIMP sends no email about the decision. Approving a request reminds you to tell the person. An empty request list says when it stays empty because no customer has sign-in on.
 - **The setup list uses the names of the pages.** The price step reads **Upload price list**, offers **Set markup**, and says that customers see prices after both. The notice for a shop without markup links to the default markup under Settings and no longer points to Billing.
 - **Enter no longer discards your setup answers.** At the last question of the guided setup, Enter asks again, and only `cancel` ends it. Declining Docker returns to the summary. The README leads from the check to the first sign-in.
-
 
 ### Prepare for the next update
 
