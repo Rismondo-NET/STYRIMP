@@ -128,6 +128,11 @@ public static class ActivityActions
         ["billing.price_list.restored"] = new("billing", ActivityAudience.Partner, "Restored a previous price list.", "priceLists"),
         ["billing.price_list.failed"] = new("billing", ActivityAudience.Partner, "Could not import a price list.", "priceLists"),
 
+        ["client_secret.trial_started"] = new("settings", ActivityAudience.Administrator, "Started an MSP trial sign-in.", "settings"),
+        ["client_secret.trial_passed"] = new("settings", ActivityAudience.Administrator, "Verified the proposed MSP app.", "settings"),
+        ["client_secret.trial_failed"] = new("settings", ActivityAudience.Administrator, "The MSP trial sign-in failed.", "settings"),
+        ["client_secret.confirmed"] = new("settings", ActivityAudience.Administrator, "Confirmed the new MSP app.", "settings"),
+        ["client_secret.reverted_unconfirmed"] = new("settings", ActivityAudience.Administrator, "Restored the previous MSP app after no administrator signed in.", "settings"),
         ["client_secret.reviewed"] = new("settings", ActivityAudience.Administrator, "Reviewed an app replacement.", "settings"),
         ["client_secret.checked"] = new("settings", ActivityAudience.Administrator, "Checked an app secret with Microsoft.", "settings"),
         ["client_secret.prepare"] = new("settings", ActivityAudience.Administrator, "Prepared a credential change.", "settings"),

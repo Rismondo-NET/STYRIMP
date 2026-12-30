@@ -68,7 +68,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    **Read the token version.** Open **Manifest** and find `requestedAccessTokenVersion` inside `api` (`accessTokenAcceptedVersion` in the older manifest format). Leave it as it is.
    - Microsoft documents: `null` and `1` issue v1.0 access tokens, `2` issues v2.0 tokens ([Access tokens](https://learn.microsoft.com/entra/identity-platform/access-tokens#token-formats)).
-   - The code implies: STYRIMP's API accepts both. It uses Microsoft.Identity.Web with default settings. A v1.0 token must name `api://<client ID>` as audience, a v2.0 token the bare client ID. Entra issues exactly that for the scope from step 3.
+   - The code implies: STYRIMP accepts both versions. The API checks for a single audience matching the active MSP app, either `api://<client ID>` or the bare client ID.
 
 5. **Create the two app roles.** Open **App roles** and choose **Create app role** once per row. For each: **Allowed member types** **Users/Groups**, **Do you want to enable this app role?** checked, then **Apply**.
 
@@ -154,9 +154,11 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 - If the installation secret has no date, choose **Record expiry date** and enter it. The secret itself stays unchanged. After a replacement the same action is called **Correct expiry date**.
 - To use a new secret, choose **Replace secret**. See [Rotate the secret without downtime](#rotate-the-secret-without-downtime).
 
-The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
+To change the client ID on 0.4.21 or later, [replace the staff app](#replace-the-staff-app). The tenant stays the same. STYRIMP never shows the secret.
 
 ## Change the MSP app on the installed version
+
+Use these steps on 0.4.19 before upgrading, or to correct the installation settings. An active replacement takes precedence over these settings. For recovery with a replacement, see [Recover over SSH](#recover-over-ssh).
 
 Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
 
@@ -202,6 +204,25 @@ Keep the working registration and a protected backup of the installation setting
 
 Microsoft's wording and codes can change. Use them as a hint.
 
+## Replace the staff app
+
+Use **Replace secret** when only the secret changes. For a different client ID, keep the current app and its secret working and keep SSH access available.
+
+Ask all staff to sign in once after upgrading to 0.4.21 and before switching apps, or they will get a new user record without their saved views and favourites.
+
+If Entra gives a member listed under **Restricted or customer-linked records** a staff role on the new app, they get a new staff record after the switch and the old restriction does not carry over.
+
+1. Set up a second single-tenant app in the same partner directory using the steps above. Check the Application ID URI, `access_as_user`, the `acct` access token claim, both staff roles, delegated permissions, admin consent and every staff Web redirect. In **Enterprise apps > Users and groups**, assign yourself Partner Admin and assign each staff member their role. STYRIMP cannot see assignments.
+2. In **Settings > App registrations > STYRIMP - MSP > Replace app**, enter the new client ID, secret **Value** and expiry date. Choose **Check app**. The current app stays active. Check the proposed manifest and review the impact. **Discard preparation** cancels the change.
+3. Choose **Start trial sign-in** and use your current member account. This verifies the current host only. Check the other redirects separately, including any external application proxy address. If Microsoft shows an error page, return to the console, correct the registration and start again. The trial creates no session.
+4. Open **Review replacement > Review impact**. Check the list of staff still using the old sign-in ID and ask them to sign in before switching. The person who passed the trial has 15 minutes to choose **Switch app**. All staff sign in again. Customer sessions, API credentials and certificates stay in place.
+5. Sign in as a member with **Partner.Admin** by the time shown on the staff login page. Without that sign-in within 30 minutes, STYRIMP automatically returns to the previous app. Keep both apps valid during this interval.
+6. Verify staff access on each host. To go back later, choose **Manage replacement > Review impact**, run a trial with the previous app and choose **Restore previous app**. Otherwise choose **Finish replacement** to remove the saved previous pair. Retire the old secret and registration in Entra only when you no longer need them for rollback.
+
+If the deadline passes before confirmation, staff sign-in and existing staff sessions stop working until the previous app is restored. Customer sign-in continues. If the automatic return stalls, check that the server can write to the credential volume. Over SSH, use `client-secrets.sh review` and then `back` for `AZURE_AD_CLIENT_SECRET` with the revision from the review.
+
+If sign-in fails, see [SSH recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Version 0.4.19 always uses the original staff app, even after Finish.
+
 ## Rotate the secret without downtime
 
 Do this before the expiry date. STYRIMP reminds partner administrators from 30 days before a known date.
@@ -218,7 +239,7 @@ Before you start, open **Certificates & secrets > Client secrets** and find the 
 3. **See that access works.** Keep your current STYRIMP session open: it is your way back. Open a private browser window, sign in there and open **Settings > App registrations**. Wait until **Your current sign-in** shows a time in that window. Running sessions renew with the new secret without a restart. If the sign-in fails, use the open session to choose **Use installation secret** or replace the secret again.
 4. **Delete the old secret** in Entra, only after step 3 worked: **Certificates & secrets > Client secrets**, the row whose description and Secret ID you noted for the old secret, **Delete**. If you cannot tell for certain which row it is, leave it and let it expire.
 
-The way back: as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
+For the original app without a pending replacement, as long as the old installation secret still exists in Entra, **Use installation secret** switches back to it after a check. Once you deleted it in step 4, that way is gone, and STYRIMP keeps the new secret. A replaced secret stays in STYRIMP's encrypted store. The installation file on the server still holds the old value, which then no longer works.
 
 ## Recover over SSH
 
@@ -259,8 +280,8 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
-| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
-| `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
+| `clear-app KEY` | Only the selected app replacement | Original app, including its saved override |
+| `clear apps` | Partner Center and Customer Portal replacements | Original apps, including saved overrides |
 | `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app. Also the accounting token, but only if it cannot be read | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
@@ -269,12 +290,13 @@ Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP
 - For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals and roles stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
-The script keeps the MSP client ID and all tenant IDs unchanged. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
+The `replace` command keeps the MSP client ID and all tenant IDs unchanged. The separate [app recovery commands](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) can change the active app. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
 
 [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) in the installation guide has the full reference.
 
 ## What only a live tenant can confirm
 
+- Check that one real MSP access token carries exactly one `oid` matching the member’s directory object ID. Keep the token private.
 - That a real MSP access token includes `acct` after step 4, and how the `idp` claim identifies federated members.
 - That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the sign-in after **Assignment required? Yes**, for an assigned person who is not a Global Administrator.
 - Microsoft's exact menu names, messages and error codes.

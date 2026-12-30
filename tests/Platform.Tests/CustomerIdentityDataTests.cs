@@ -68,10 +68,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.NotEqual(s.Guest.Id, (await Get(id)).UserId);
         }
         Assert.Equal(CustomerRoles.Viewer, IdentityStates.RoleOf((await host.UseDatabaseAsync(db => Service(db).ReadAsync(s.Person, Token)))!));
-        using var client = host.CreateClient(s.Guest.EntraOid, s.Guest.HomeTenantId, CustomerRoles.Viewer);
-        var response = await client.PostAsync("/api/auth/sync-login", null, Token);
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains("Customers must sign in", await response.Content.ReadAsStringAsync(Token));
+        await AssertGuestRefused(s.Guest);
     }
 
     [Theory]
@@ -91,13 +88,17 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         Assert.Equal(keep ? s.Guest.EntraOid : null, approved.GuestKey);
     }
 
-    private async Task<HttpStatusCode> GuestLogin(User guest)
+    private async Task AssertGuestRefused(User guest)
     {
-        using var client = host.CreateClient(guest.EntraOid, guest.HomeTenantId, CustomerRoles.Viewer);
-        using var response = await client.PostAsync("/api/auth/sync-login", null, Token);
-        if (response.StatusCode == HttpStatusCode.Forbidden)
-            Assert.Contains("Customers must sign in", await response.Content.ReadAsStringAsync(Token));
-        return response.StatusCode;
+        // The pre-upgrade key is an opaque subject. A bearer presenting it as an oid
+        // fails authentication. A valid directory ID still cannot use the staff route.
+        using var old = host.CreateClient(guest.EntraOid, guest.HomeTenantId, CustomerRoles.Viewer);
+        using var malformed = await old.PostAsync("/api/auth/sync-login", null, Token);
+        Assert.Equal(HttpStatusCode.Unauthorized, malformed.StatusCode);
+        using var valid = host.CreateClient(Guid.NewGuid().ToString(), guest.HomeTenantId, CustomerRoles.Viewer);
+        using var refused = await valid.PostAsync("/api/auth/sync-login", null, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Contains("Customers must sign in", await refused.Content.ReadAsStringAsync(Token));
     }
 
     [Fact]
@@ -127,7 +128,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.Equal(s.Actor, saved.DecidedBy);
             Assert.Equal(before.LastSignInAt, saved.LastSignInAt);
             if (before.UserId != null || change == Approve) Assert.Equal(s.Guest.Id, saved.UserId);
-            Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
+            await AssertGuestRefused(s.Guest);
         }
         Assert.True((await Get(id)).GuestBlocked);
         Assert.Equal(s.Guest.EntraOid, (await Get(id)).GuestKey);
@@ -204,7 +205,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
             Assert.Null(await Request(s.Person));
             Assert.True(await Change(s, id, Suspended, Reactivate));
             Assert.Null(IdentityStates.RoleOf((await service.ReadAsync(s.Person, Token))!));
-            Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
+            await AssertGuestRefused(s.Guest);
             return true;
         });
     }
@@ -287,7 +288,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
                 staffInsert = host.UseDatabaseAsync(other => InsertGuest(other, new User
                     { EntraOid = s.Guest.EntraOid, HomeTenantId = s.Guest.HomeTenantId, CustomerId = null }));
                 // Both historical INSERTs wait. The retired login is refused before a database lookup.
-                Assert.Equal(HttpStatusCode.Forbidden, await GuestLogin(s.Guest));
+                await AssertGuestRefused(s.Guest);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(60));
                 while (await db.Database.SqlQueryRaw<int>("""

@@ -4,6 +4,10 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ## 0.4.21 · unreleased
 
+### New
+
+- **Replace the staff sign-in app.** In Settings > App registrations, check the new MSP app and run a trial sign-in. Switching signs staff out. Customers stay signed in. If no partner administrator signs in within 30 minutes, STYRIMP restores the previous app automatically. See [staff app replacement](docs/APP-MSP.md#replace-the-staff-app) and [SSH recovery](docs/INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
+
 ### Changed
 
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.

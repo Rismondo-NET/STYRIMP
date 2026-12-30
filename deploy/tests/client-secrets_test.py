@@ -140,10 +140,10 @@ class ClientSecretRecoveryTests(unittest.TestCase):
         self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
         self.assertEqual(call["args"][call["args"].index("--client-id") + 1], app)
 
-    def test_app_preparation_is_silent_and_msp_is_refused_before_docker(self):
-        code, output, calls = self.run_script(["prepare", KEY, "--reason", "Test"])
+    def test_app_preparation_is_silent_and_msp_switch_needs_a_trial(self):
+        code, output, calls = self.run_script(["switch", KEY, "--reason", "Test"])
         self.assertNotEqual(code, 0)
-        self.assertIn("MSP cannot be replaced", output)
+        self.assertIn("trial sign-in", output)
         self.assertEqual(calls, [])
         code, output, calls = self.run_script(
             ["prepare", "PARTNER_CENTER_CLIENT_SECRET", "--client-id", "10000000-0000-0000-0000-000000000001",
@@ -155,8 +155,21 @@ class ClientSecretRecoveryTests(unittest.TestCase):
         self.assertIn("prepare", call["args"])
         self.assertEqual(call["stdin"], SYNTHETIC_SECRET)
 
+    def test_msp_emergency_switch_requires_revision_and_warns(self):
+        revision = "10000000-0000-0000-0000-000000000001"
+        for key in ("CUSTOMER_PORTAL_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", KEY):
+            code, _, calls = self.run_script(["force-switch", key, "--reason", "Recovery"])
+            self.assertNotEqual(code, 0)
+            self.assertEqual(calls, [])
+        code, output, calls = self.run_script(["force-switch", KEY, "--revision", revision, "--reason", "Recovery"])
+        self.assertEqual(code, 0, output)
+        self.assertIn("without trial or automatic return", output)
+        call, = self.container_calls(calls)
+        self.assertIn("force-switch", call["args"])
+        self.assertIn(revision, call["args"])
+
     def test_clear_app_forwards_only_a_replaceable_key_without_prompting(self):
-        for key in (KEY, "all", "apps", "INVALID"):
+        for key in ("all", "apps", "INVALID"):
             code, _, calls = self.run_script(["clear-app", key, "--reason", "Recovery"])
             self.assertNotEqual(code, 0)
             self.assertEqual(calls, [])

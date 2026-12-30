@@ -177,3 +177,40 @@ test("an older staff session explains its missing sign-in time and staff fallbac
   assert.ok(labels.includes("Before this version was installed"))
   assert.ok(labels.some(label => typeof label === "string" && label.startsWith("Use installation secret brings back the installation secret")))
 })
+
+test("MSP impact separates restricted records and explains how new app roles affect them", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  const source = new URL("../components/client-secrets/AppReplacementDialog.tsx", import.meta.url)
+  const { outputText } = ts.transpileModule(fs.readFileSync(source, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  })
+  const exports = {}
+  let impact
+  vm.runInNewContext(outputText, {
+    exports, window: { location: { host: "console.example.test" } },
+    require(name) {
+      if (name === "react") return {
+        useEffect() {}, useRef: () => ({}), useState: initial => [initial === undefined ? impact : initial, () => {}],
+      }
+      if (name === "@/lib/datetime") return require("../lib/datetime.ts")
+      if (name === "@/lib/client-secrets/presentation") return presentation
+      if (name === "@/types/client-secrets") return require("../types/client-secrets.ts")
+      if (name === "./RegistrationGuide") return { Checker: () => null }
+      if (name.endsWith(".module.css")) return { default: {} }
+      if (name.startsWith("@/components/ui/")) return { default: "div", Button: "button", Input: "input" }
+      return require(name)
+    },
+  })
+  function render(key = "AZURE_AD_CLIENT_SECRET") {
+    const app = { key, replacement: { preparedId: "next" } }
+    return renderToStaticMarkup(exports.default({ app, redirects: [] }).props.children)
+  }
+  impact = { customers: 0, staff: 1, legacyStaff: ["Eligible member"] }
+  assert.doesNotMatch(render(), /Restricted or customer-linked/)
+  impact.restrictedLegacyStaff = ["Restricted member", "Linked member"]
+  const html = render()
+  assert.match(html, /Eligible member.*Restricted or customer-linked records \(2\)/)
+  assert.match(html, /staff role on the new app get a new staff record.*old restriction does not carry over/)
+  assert.match(html, /<li>Restricted member<\/li><li>Linked member<\/li>/)
+  assert.doesNotMatch(render("CUSTOMER_PORTAL_CLIENT_SECRET"), /Restricted member|Linked member/)
+})

@@ -12,17 +12,18 @@ Usage:
   sudo $0 replace KEY [--client-id GUID] --expires-at UTC_TIMESTAMP --reason "Recovery reason"
   sudo $0 prepare KEY --client-id GUID --expires-at UTC_TIMESTAMP --reason "Recovery reason"
   sudo $0 review KEY --reason "Recovery reason"
-  sudo $0 switch|discard|back|force-back|finish KEY --revision GUID --reason "Recovery reason"
+  sudo $0 switch|force-switch|discard|back|force-back|finish KEY --revision GUID --reason "Recovery reason"
   sudo $0 clear-app KEY --reason "Recovery reason"
   sudo $0 clear KEY|apps|all --reason "Recovery reason"
 
 KEY: AZURE_AD_CLIENT_SECRET, PARTNER_CENTER_CLIENT_SECRET or CUSTOMER_PORTAL_CLIENT_SECRET
 For replace, only the customer app needs --client-id. Use prepare to change an app.
-App changes support Partner Center and Customer Portal. Use review before switch.
+Use review before switching. For MSP, use the console trial or emergency force-switch.
+MSP force-switch skips the trial and automatic return. Keep SSH available until sign-in works.
 Only force-back skips the previous app check. Verify the previous app first.
 Replacement values are read silently from the terminal; never put them in arguments.
 clear KEY removes only the original override. Remove any replacement with clear-app KEY first.
-clear apps removes both replacements. clear all also resets all three original overrides.
+clear apps removes Partner Center and Customer Portal replacements. clear all resets all apps and original overrides.
 clear, clear-app and force-back report device operations and proceed even while work is running.
 EOF
 }
@@ -45,11 +46,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$action" in
-  prepare|review|switch|discard|back|force-back|finish|clear-app)
+  prepare|review|switch|force-switch|discard|back|force-back|finish|clear-app)
     case "$credential" in
-      AZURE_AD_CLIENT_SECRET) die "STYRIMP - MSP cannot be replaced yet. You can still replace its secret." ;;
-      PARTNER_CENTER_CLIENT_SECRET|CUSTOMER_PORTAL_CLIENT_SECRET) ;;
-      *) die "Choose Partner Center or Customer Portal." ;;
+      AZURE_AD_CLIENT_SECRET)
+        if [[ "$action" == switch ]]; then die "Use the console for a trial sign-in or force-switch for emergency recovery."; fi
+        if [[ "$action" == force-switch ]]; then warn "Emergency switch without trial or automatic return. Staff must sign in again. Keep SSH access open."; fi ;;
+      PARTNER_CENTER_CLIENT_SECRET|CUSTOMER_PORTAL_CLIENT_SECRET)
+        if [[ "$action" == force-switch ]]; then die "Only the MSP app supports force-switch."; fi ;;
+      *) die "Choose MSP, Partner Center or Customer Portal." ;;
     esac ;;
 esac
 if [[ "$action" == prepare || "$action:$credential" == replace:CUSTOMER_PORTAL_CLIENT_SECRET ]]; then
@@ -58,13 +62,13 @@ elif (( ${#client_args[@]} )); then
   die "Only a customer app replacement takes --client-id."
 fi
 case "$action" in
-  switch|discard|back|force-back|finish)
+  switch|force-switch|discard|back|force-back|finish)
     [[ ${revision_args[1]:-} =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || die "Run review first and enter its --revision." ;;
   *) (( ${#revision_args[@]} == 0 )) || die "This command does not take a revision." ;;
 esac
 case "$action:$credential" in
   prepare:*|replace:CUSTOMER_PORTAL_CLIENT_SECRET|replace:AZURE_AD_CLIENT_SECRET|replace:PARTNER_CENTER_CLIENT_SECRET) [ -n "$expires_at" ] || die "A replacement expiry date is required." ;;
-  clear-app:*|review:*|switch:*|discard:*|back:*|force-back:*|finish:*|clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:apps|clear:all) [ -z "$expires_at" ] || die "This command does not take an expiry date." ;;
+  clear-app:*|review:*|switch:*|force-switch:*|discard:*|back:*|force-back:*|finish:*|clear:CUSTOMER_PORTAL_CLIENT_SECRET|clear:AZURE_AD_CLIENT_SECRET|clear:PARTNER_CENTER_CLIENT_SECRET|clear:apps|clear:all) [ -z "$expires_at" ] || die "This command does not take an expiry date." ;;
   *) die "Choose an approved command and app key. See --help for recovery options." ;;
 esac
 [ -n "$reason" ] && [ "${#reason}" -le 500 ] || die "A non-secret recovery reason of up to 500 characters is required."

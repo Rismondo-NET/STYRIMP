@@ -771,6 +771,7 @@ case "$*" in
   "info -f "*) echo "$root" ;;
   *"-czf -"*) tar -czf - --files-from /dev/null ;;
   *" df -Pk "*) echo "x 1 1 99999999 1% /" ;;
+  *" api --client-secrets staff-binding") echo "${STAFF_BINDING-installation}" ;;
   *" psql "*)
     sql=$(cat)
     [[ -z "${NO_RENAME:-}" || "$sql" != *RENAME* ]] || exit 1
@@ -1164,7 +1165,7 @@ INSERT INTO customers VALUES (1,'active',:'client',true), (2,'active',:'client',
 INSERT INTO users VALUES (1,NULL,:'tenant',NULL), (2,NULL,:'client',NULL), (3,1,:'client',NULL),
  (4,1,:'client',now()), (5,2,:'client',NULL);
 INSERT INTO customer_identities VALUES (2,5,:'client','approved',NULL,false);
-CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz);
+CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz, target_id uuid);
 """
         def event(client, directory, days):
             detail = json.dumps(dict(clientId=client, tenantId=directory))
@@ -1230,6 +1231,28 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         fixture.write_text(setup + marker)
         self.invoke(PROOF_FIXTURE=str(fixture))
         self.assert_version("0.4.22")
+
+        # After switching, neither the original marker nor an earlier activation of the same ID counts.
+        (self.source / "VERSION").write_text("0.4.23")
+        replacement = "00000000-0000-0000-0000-000000000003"
+        generation = "00000000-0000-0000-0000-000000000004"
+        binding = replacement + "/" + generation
+        current = event(replacement, tenant, 1).replace("confirmed", "cutover")
+        fixture.write_text(setup + marker + current + f"UPDATE audit_events SET target_id = '{app}' WHERE detail->>'clientId' = '{replacement}';\n")
+        for value in (binding, "", "invalid"):
+            self.trace.write_text("")
+            result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                    env=dict(environment, STAFF_BINDING=value), text=True, timeout=30)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertNotIn(TOKEN, result.stdout + result.stderr)
+            self.assertNotIn("leaked", self.trace.read_text())
+            if not value:
+                self.assertIn("damaged msp-app.pending.json and no msp-app.json", result.stderr)
+                self.assertIn("clear-app AZURE_AD_CLIENT_SECRET", result.stderr)
+            self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
+        fixture.write_text(setup + current + f"UPDATE audit_events SET target_id = '{generation}';\n")
+        self.invoke(PROOF_FIXTURE=str(fixture), STAFF_BINDING=binding)
+        self.assert_version("0.4.23")
 
     def released_0419_console(self, proof):
         # The installed 0.4.19 script still expects the switch in 0.4.20. A release cannot change that.

@@ -10,6 +10,15 @@ public static class ClientSecretCommand
     {
         try
         {
+            // The installed updater reads the same activation as the API, including after a return.
+            if (args is ["--client-secrets", "staff-binding"])
+            {
+                var store = services.GetRequiredService<EncryptedClientSecretStore>();
+                var activation = store.Msp();
+                if (activation.ClientId == Guid.Empty || activation.ConfirmBy.HasValue || store.MspJournalPending()) return 1;
+                Console.WriteLine(activation.Generation == Guid.Empty ? "installation" : $"{activation.ClientId:D}/{activation.Generation:D}");
+                return 0;
+            }
             if (args is ["--client-secrets", "check"])
             {
                 // restore.sh asks before it replaces the store. Nothing is written and no value is printed.
@@ -20,15 +29,23 @@ public static class ClientSecretCommand
                 candidate.ReadPending(true);
                 candidate.CheckApps();
                 services.GetRequiredService<AccountingTokenStore>().CheckArchive();
+                var active = candidate.Msp();
                 Console.WriteLine("The encrypted client secrets can be read.");
+                if (active.ClientId != Guid.Empty) Console.WriteLine($"MSP client ID: {active.ClientId:D}.");
+                if (active.ConfirmBy != null) Console.WriteLine("This switch is unconfirmed. Restore returns to the previous MSP app.");
                 return 0;
             }
-            if (args.Length < 5 || args[0] != "--client-secrets" || args[1] is not ("replace" or "clear" or "clear-app" or "back" or "force-back" or "discard" or "finish" or "switch" or "prepare" or "review"))
+            if (args.Length < 5 || args[0] != "--client-secrets" || args[1] is not ("replace" or "clear" or "clear-app" or "back" or "force-back" or "force-switch" or "discard" or "finish" or "switch" or "prepare" or "review"))
             {
                 throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", Usage(), 400);
             }
             var command = args[1];
             var key = args[2];
+            if (command == "force-switch" && key != ClientSecretKeys.AzureAd)
+                throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", "Only the MSP app supports force-switch.", 400);
+            if (command == "force-switch") Console.Error.WriteLine("Emergency switch without trial or automatic return. Staff must sign in again. Keep SSH access open.");
+            if (command == "switch" && key == ClientSecretKeys.AzureAd)
+                throw new ClientSecretException("APP_TRIAL_REQUIRED", "Use the console for a trial sign-in or force-switch for emergency recovery.", 409);
             var app = command is not ("replace" or "clear" or "clear-app");
             if (app || command == "clear-app") ClientSecretRotationService.EnsureReplaceable(key);
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -48,7 +65,7 @@ public static class ClientSecretCommand
             var needsReview = app && command is not ("prepare" or "review");
             Guid reviewed = default;
             if (needsReview ? !Guid.TryParseExact(options.GetValueOrDefault("--revision"), "D", out reviewed) : options.ContainsKey("--revision"))
-                throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", "Use review first. Supply its --revision only for switch, back, force-back, discard or finish.", 400);
+                throw new ClientSecretException("CREDENTIAL_COMMAND_INVALID", "Use review first. Supply its --revision only for switch, force-switch, back, force-back, discard or finish.", 400);
             Guid? clientId = null;
             if (options.TryGetValue("--client-id", out var id))
             {
@@ -70,7 +87,9 @@ public static class ClientSecretCommand
                     clientId, value, expires, reason.Trim());
                 if (result.Impact is { } impact)
                 {
-                    Console.WriteLine(key == ClientSecretKeys.Customer
+                    Console.WriteLine(key == ClientSecretKeys.AzureAd
+                        ? $"Staff accounts: {impact.Staff}. All staff must sign in again. Customers stay signed in."
+                        : key == ClientSecretKeys.Customer
                         ? $"Sign-in enabled for {impact.Customers} customers. Approved people: {impact.Approved}. Everyone must sign in again. Get consent again in every directory."
                         : $"Customers: {impact.Customers}. Syncs, device changes, costs and invoices use the selected app. Write rights are not verified.");
                     if (key == ClientSecretKeys.PartnerCenter)

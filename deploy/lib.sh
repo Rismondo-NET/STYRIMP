@@ -374,6 +374,23 @@ staff_query() {
     -v tenant="$(env_value AZURE_AD_TENANT_ID)" -v client="$(env_value AZURE_AD_CLIENT_ID)" "$@" 2>/dev/null
 }
 
+# Only versions with the strict staff check can have a replacement. Read the
+# installed image, never the candidate. A missing or unreadable result holds the update.
+staff_activation_query() {
+  local mode="$1" binding client generation="" uuid='[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}'
+  shift
+  client="$(env_value AZURE_AD_CLIENT_ID)"
+  if [ "$mode" = later ]; then
+    binding="$(compose run --rm --no-deps -T api --client-secrets staff-binding </dev/null)" || return 1
+    if [ "$binding" != installation ]; then
+      [[ "$binding" =~ ^$uuid/$uuid$ ]] || return 1
+      client="${binding%/*}"
+      generation="${binding#*/}"
+    fi
+  fi
+  staff_query -v client="$client" -v generation="$generation" -v mode="$mode" "$@"
+}
+
 sign_in_inventory() {
   local result customers guests staff foreign app
   app="$(compose exec -T api sh -c '
@@ -417,11 +434,12 @@ staff_confirmed() {
     warn "The installed version is still running. Check AZURE_AD_TENANT_ID and PARTNER_CENTER_TENANT_ID in the installation environment. Both apps must use the same partner directory. See docs/APP-MSP.md before retrying."
     return 1
   fi
-  proof="$(staff_query -v mode="$1" <<'SQL'
+  proof="$(staff_activation_query "$1" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
 SELECT EXISTS (
   SELECT FROM audit_events WHERE result = 'success'
+    AND target_id IS NOT DISTINCT FROM nullif(:'generation', '')::uuid
     AND ((action = 'staff_membership.confirmed' AND created_at BETWEEN now() - interval '168 hours' AND now())
       OR (:'mode' = 'later' AND action = 'staff_membership.cutover'
           AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)))
@@ -435,7 +453,10 @@ SQL
   case "$proof" in
     t) return 0 ;;
     f) warn "Staff membership could not be confirmed. The installed version is still running. If you changed the MSP app, follow docs/APP-MSP.md and run compose up -d --no-deps web api first. Add acct to MSP access tokens. Sign out and sign in as a Partner.Admin member. Check Settings > App registrations and retry within seven days." ;;
-    *) warn "The installed version is still running. Could not read the staff check. Check database access and the app settings in the installation environment, then retry." ;;
+    *) warn "The installed version is still running. Could not read the staff check. Confirm the MSP switch or wait for automatic return. Check database access and the encrypted MSP app."
+       if [ "$1" = later ]; then
+         warn "If the first preparation left a damaged msp-app.pending.json and no msp-app.json, verify the original app and secret. Over SSH, use client-secrets.sh clear-app AZURE_AD_CLIENT_SECRET with --reason, then sign in again as a Partner.Admin member. See docs/INSTALL.md."
+       fi ;;
   esac
   return 1
 }

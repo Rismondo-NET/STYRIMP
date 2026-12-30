@@ -149,6 +149,8 @@ var clientId = azureAdSection["ClientId"] ?? throw new InvalidOperationException
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApi(azureAdSection);
 
+builder.Services.AddMspAuthentication(clientId);
+if (builder.Configuration["STYRIMP_VERSION"] != "update-trial") builder.Services.AddHostedService<MspSwitchWatch>();
 builder.Services.AddCustomerAuthentication(tenantId);
 builder.Services.AddSingleton(new CustomerRequestLimit(TimeProvider.System));
 builder.Services.AddAuthorization();
@@ -242,7 +244,7 @@ var app = builder.Build();
 if (args.Contains("--update-ready", StringComparer.Ordinal))
 {
     using var scope = app.Services.CreateScope();
-    Environment.ExitCode = await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
+    Environment.ExitCode = UpdateGuard.MspBusy(scope.ServiceProvider) || await UpdateGuard.IsBusyAsync(scope.ServiceProvider.GetRequiredService<PlatformDbContext>(),
         scope.ServiceProvider.GetRequiredService<DeviceOperationReader>(), CancellationToken.None) ? 1 : 0;
     if (Environment.ExitCode == 0 && builder.Configuration["STYRIMP_VERSION"] == "update-trial")
         await scope.ServiceProvider.GetRequiredService<PlatformDbContext>().Access.MarkUpdateAsync();
@@ -266,8 +268,22 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-    if (!await StaffCutover.MigrateAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(),
-        clientId, tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore, builder.Configuration["STYRIMP_VERSION"]))
+    var services = migrationScope.ServiceProvider;
+    bool ready;
+    try
+    {
+        ready = await StaffCutover.StartAsync(migrationDbContext, services.GetRequiredService<IAuditService>(),
+            services.GetRequiredService<EncryptedClientSecretStore>(), services.GetRequiredService<ClientSecretRotationService>(),
+            tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore,
+            Environment.GetEnvironmentVariable("STYRIMP_RESTORE_CREDENTIALS") == "1", builder.Configuration["STYRIMP_VERSION"]);
+    }
+    catch (ClientSecretException)
+    {
+        Console.Error.WriteLine("Cannot read the MSP app. Restore credentials or use client-secrets.sh clear-app AZURE_AD_CLIENT_SECRET over SSH.");
+        Environment.ExitCode = 1;
+        return;
+    }
+    if (!ready)
     {
         Console.Error.WriteLine(StaffCutover.Hold);
         Environment.ExitCode = 1;
@@ -364,7 +380,7 @@ app.Use(async (context, next) =>
             requestContext = await CustomerAuthentication.ResolveAsync(context, person);
         else
         {
-            var input = BuildAuthenticatedUserInput(context.User);
+            var input = BuildAuthenticatedUserInput(context);
             if (input is null)
             {
                 await WriteJsonAsync(context, StatusCodes.Status401Unauthorized, "You are not signed in.");
@@ -466,9 +482,12 @@ static string? TryExtractTenantIdFromIssuer(string? issuer)
     return null;
 }
 
-static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user, bool staffCallback = false)
+static AuthenticatedUserInput? BuildAuthenticatedUserInput(HttpContext context, bool staffCallback = false)
 {
-    var oid = FirstClaim(user, "oid", ClaimTypes.NameIdentifier, "http://schemas.microsoft.com/identity/claims/objectidentifier");
+    var user = context.User;
+    var objectId = MspAppAuthentication.DirectoryObjectId(user);
+    if (objectId == Guid.Empty) return null;
+    var oid = objectId.ToString();
     var tenants = user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray();
     var loginTid = tenants.Length == 1 ? tenants[0].Value : null;
     var idp = FirstClaim(user, "idp", "http://schemas.microsoft.com/identity/claims/identityprovider");
@@ -477,7 +496,7 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user,
     var displayName = FirstClaim(user, "name", ClaimTypes.Name) ?? email ?? oid;
     var roles = ReadRoles(user);
 
-    if (string.IsNullOrWhiteSpace(oid) || string.IsNullOrWhiteSpace(loginTid) || string.IsNullOrWhiteSpace(resolvedTenantId))
+    if (string.IsNullOrWhiteSpace(loginTid) || !Guid.TryParse(resolvedTenantId, out var home))
     {
         return null;
     }
@@ -485,7 +504,8 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user,
     return new AuthenticatedUserInput
     {
         EntraOid = oid,
-        TenantId = resolvedTenantId,
+        LegacySubject = context.Features.Get<StaffSubject>()?.Value,
+        TenantId = home.ToString(),
         LoginTenantId = loginTid,
         FreshStaffSignIn = staffCallback && StaffMembershipProof.FreshToken(user),
         AccountClaims = user.FindAll("acct").Select(c => c.Value).ToArray(),
@@ -786,6 +806,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
         email = requestContext.Email,
         roles = requestContext.Roles,
         mayRequestChanges = requestContext.MayRequestChanges,
+        staffAppConfirmBy = requestContext.IsPartnerUser ? context.Features.Get<MspActivation>()?.ConfirmBy : null,
         customer
     });
 };
@@ -968,7 +989,7 @@ app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToCustomers().Ope
 var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
 {
     // Only the web server's OIDC callback marks this request. The browser proxy never forwards this header.
-    var input = BuildAuthenticatedUserInput(context.User, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
+    var input = BuildAuthenticatedUserInput(context, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
     if (input is null)
     {
         app.Logger.LogWarning("Staff access refused: missing identity");
@@ -992,7 +1013,7 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     try
     {
         var currentUser = await identityAccessService.GetCurrentUserAsync(input, cancellationToken);
-        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken);
+        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken, input.FreshStaffSignIn);
         return Results.Ok(new
         {
             userId = currentUser.UserId,

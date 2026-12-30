@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { formatDateTime } from "@/lib/datetime"
 import { navIcons } from "@/components/nav-icons"
 import AlertProvider, { type OverviewSoftware } from "@/components/AlertProvider"
 import AttentionPanel from "@/components/AttentionPanel"
@@ -23,6 +24,7 @@ type PortalShellProps = {
     accountMethod?: string
     organisationAccount?: boolean
     userId?: string
+    staffAppConfirmBy?: string | null
     displayName?: string | null
     customerId?: string | null
     roles: string[]
@@ -105,6 +107,9 @@ export default function PortalShell({ variant, active, me, licensesEnabled = fal
         </div>
       </header>
       <main id="portal-content" className="portal-content" tabIndex={-1}>
+        {isAdmin && me.staffAppConfirmBy && <div className="notice-banner notice-banner-warning" role="status">
+          <p className="notice-message">The new staff app needs confirmation. A partner administrator must sign in by {formatDateTime(me.staffAppConfirmBy)} or STYRIMP will return to the previous app and sign staff out.</p>
+        </div>}
         {canManageSecrets ? <ClientSecretExpiryWarning preview={preview} initialStatus={preview ? previewClientSecrets : undefined} /> : null}
         {title ? <div className="portal-page-title"><div><h1>{title}</h1>{subtitle ? <p>{subtitle}</p> : null}</div></div> : null}
         {children}

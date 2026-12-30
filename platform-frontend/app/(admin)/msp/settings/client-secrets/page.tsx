@@ -22,6 +22,9 @@ export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
     fetchInternalJson<GeneralStatus>(generalPath).catch(() => null),
   ])
 
+  const params = await props.searchParams
+  const trialFailed = "trial" in params && params.trial === "failed" &&
+    !status.credentials.find(item => item.key === "AZURE_AD_CLIENT_SECRET")?.replacement?.trialError
   const missingHosts = []
   if (!general?.values?.externalHostname) missingHosts.push("external")
   if (!general?.values?.customerHostname) missingHosts.push("customer")
@@ -35,6 +38,7 @@ export default async function ClientSecretsAdminPage(props: PartnerPageProps) {
       {...shell}
     >
       <SettingsNav active="clientSecrets" />
+      {trialFailed && <p role="alert" className="notice-banner notice-banner-error">The trial could not be confirmed. Review the current staff app and start another trial.</p>}
       <ClientSecretsPage missingHosts={missingHosts} initialStatus={status} signedInAt={session.user.signedInAt} staffRedirects={customerRedirects(general, true)} portalRedirects={customerRedirects(general)} />
     </PortalShell>
   )

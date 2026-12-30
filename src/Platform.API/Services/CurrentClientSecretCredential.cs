@@ -19,7 +19,7 @@ public sealed class CurrentClientSecretCredential(string tenantId, string client
         {
             if (_credential is null || _revision != secret.Revision)
             {
-                _credential = credentialFactory?.Invoke(secret.Value) ?? new ClientSecretCredential(tenantId, clientId, secret.Value);
+                _credential = credentialFactory?.Invoke(secret.Value) ?? new ClientSecretCredential(tenantId, secret.ClientId ?? clientId, secret.Value);
                 _revision = secret.Revision;
             }
             return _credential;

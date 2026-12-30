@@ -5,16 +5,14 @@ import { hasOnlyKnownRoles } from "./roles"
 import { headers } from "next/headers"
 import { customerApp, customerConfig, customerCookies } from "./customer-auth"
 import NextAuth, { type NextAuthConfig } from "next-auth"
-import { readCurrentClientSecret } from "@/lib/client-secrets/store.mjs"
+import { MspRollbackPendingError, mspRollbackPending, readMspApp, staffSessionKey, type StaffApp } from "@/lib/client-secrets/store.mjs"
 
 const tenantId = process.env.AZURE_AD_TENANT_ID
-const clientId = process.env.AZURE_AD_CLIENT_ID ?? ""
 const issuer = `https://login.microsoftonline.com/${tenantId}/v2.0`
 const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`
-const apiScope = `api://${clientId}/access_as_user`
 const accessTokenRefreshBufferMs = 60_000
 
-if (!tenantId || !clientId) {
+if (!tenantId || !process.env.AZURE_AD_CLIENT_ID) {
   throw new Error("Missing Azure AD authentication environment variables.")
 }
 
@@ -45,12 +43,17 @@ function normalizeRoles(roles: unknown): string[] {
   return []
 }
 
-function staffRoles(accessToken: string) {
+function staffIdentity(accessToken: string) {
   const claims = decodeJwtPayload(accessToken)
   const partner = tenantId?.toLowerCase()
   if (!claims || !partner || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(partner) ||
       /^0[-0]+$/.test(partner) || typeof claims.tid !== "string" || claims.tid.toLowerCase() !== partner ||
       (claims.acct !== "0" && claims.acct !== 0)) return null
+
+  const ids = [claims.oid, claims["http://schemas.microsoft.com/identity/claims/objectidentifier"]]
+    .filter(value => value !== undefined)
+  if (ids.length !== 1 || typeof ids[0] !== "string" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ids[0]) || /^0[-0]+$/.test(ids[0])) return null
 
   // As in StaffMembership.Classify, an outside provider overrides the member claim.
   const providers = [claims.idp, claims["http://schemas.microsoft.com/identity/claims/identityprovider"]]
@@ -65,10 +68,11 @@ function staffRoles(accessToken: string) {
     } catch { return null }
   }
   const roles = normalizeRoles(claims.roles)
-  return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator") ? roles : null
+  return hasOnlyKnownRoles(roles) && roles.some(role => role === "Partner.Admin" || role === "Partner.DeviceOperator")
+    ? { oid: ids[0].toLowerCase(), roles } : null
 }
 
-/** Only wording. Access is decided by staffRoles and again by the API. */
+/** Only wording. Access is decided by staffIdentity and again by the API. */
 function staffRefusal(acct: unknown) {
   if (acct === "1" || acct === 1) return "StaffGuest"
   return acct === "0" || acct === 0 ? "StaffAccess" : "StaffMembership"
@@ -101,12 +105,12 @@ function getAccessTokenExpiry(accessToken: string): number | undefined {
 // expired client secret, is temporary for the user and keeps the session.
 const rejectedRefresh = new Set<unknown>(["invalid_grant", "interaction_required", "login_required", "consent_required"])
 
-async function refreshAccessToken(token: any) {
+async function refreshAccessToken(token: any, app: StaffApp) {
   // Without a refresh token the user signs in again. Auth.js ends the session for null.
   if (!token.refreshToken) return null
 
   try {
-    const { value: clientSecret } = await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")
+    const { clientId, clientSecret } = app
     const response = await fetch(tokenEndpoint, {
       method: "POST",
       headers: {
@@ -117,7 +121,7 @@ async function refreshAccessToken(token: any) {
         client_secret: clientSecret,
         grant_type: "refresh_token",
         refresh_token: token.refreshToken,
-        scope: `openid profile email offline_access ${apiScope}`,
+        scope: `openid profile email offline_access api://${clientId}/access_as_user`,
       }),
     })
 
@@ -180,11 +184,14 @@ export async function safeAuth() {
     const staff = await auth()
     return staff ? { ...staff, kind: "partner" as const } : null
   } catch (error) {
+    if (error instanceof MspRollbackPendingError) return null
     if (isRecoverableSessionError(error)) {
       console.warn("[auth] Recoverable session decode failure; treating request as signed out.")
       return null
     }
 
+    // A damaged staff store must leave the customer portal and sign-in page available.
+    try { await readMspApp() } catch { return null }
     throw error
   }
 }
@@ -198,7 +205,14 @@ const splitHost = (mode: string | null) => mode === "customer" || mode === "admi
 
 export const { handlers, auth, signIn, signOut } = NextAuth(async () => signInConfig(await portalMode()))
 
-const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
+const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => {
+  const app = await readMspApp()
+  return staffConfig(mode, app)
+}
+
+const staffConfig = (mode: string | null, app: StaffApp, { clientId, clientSecret } = app): NextAuthConfig => ({
+  secret: staffSessionKey(app),
+  logger: { error() { console.warn("[auth] Staff authentication failed.") } },
   ...(splitHost(mode) && { cookies: customerCookies(true, "authjs") }),
   trustHost: true,
   providers: [
@@ -208,18 +222,18 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
       type: "oidc",
       issuer,
       clientId,
-      clientSecret: (await readCurrentClientSecret("AZURE_AD_CLIENT_SECRET")).value,
+      clientSecret,
       checks: ["pkce", "state", "nonce"],
       idToken: true,
       authorization: {
         params: {
-          scope: `openid profile email offline_access ${apiScope}`,
+          scope: `openid profile email offline_access api://${clientId}/access_as_user`,
           prompt: "select_account",
         },
       },
       profile(profile: any) {
         return {
-          id: profile.oid ?? profile.sub,
+          id: profile.oid,
           name: profile.name ?? profile.preferred_username ?? null,
           email: profile.preferred_username ?? profile.email ?? null,
           image: null,
@@ -233,18 +247,19 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
     },
     // Say why before Auth.js drops the session. The jwt callback below still refuses the same tokens.
     signIn({ account }) {
-      if (mode === "customer" || !account?.access_token || staffRoles(account.access_token)) return true
+      // The confirmation deadline can pass during an OIDC exchange or refresh.
+      if (mspRollbackPending(app)) return false
+      if (mode === "customer" || !account?.access_token || staffIdentity(account.access_token)) return true
       const code = staffRefusal(decodeJwtPayload(account.access_token)?.acct)
       console.warn(`Staff sign-in refused: ${code}.`)
       return `${staffLogin}?error=${code}`
     },
     async jwt({ token, account, profile }: any) {
-      if (mode === "customer" || (account && !account.access_token)) return null
+      if (mode === "customer" || mspRollbackPending(app) || (account && !account.access_token)) return null
       if (account?.id_token) {
         const claims = decodeJwtPayload(account.id_token)
         token.idToken = account.id_token
         token.signedInAt = new Date().toISOString()
-        token.oid = typeof claims?.oid === "string" ? claims.oid : typeof claims?.sub === "string" ? claims.sub : undefined
         token.tid = typeof claims?.tid === "string" ? claims.tid : undefined
         token.rawClaims = extractClaimSet(claims)
         token.name = typeof claims?.name === "string" ? claims.name : typeof profile?.name === "string" ? profile.name : token.name
@@ -270,21 +285,21 @@ const signInConfig = async (mode: string | null): Promise<NextAuthConfig> => ({
       }
 
       // Check the original access token on old cookies too, before attempting a refresh.
-      const originalRoles = token.accessToken && staffRoles(token.accessToken)
-      if (!originalRoles) return null
+      const original = token.accessToken && staffIdentity(token.accessToken)
+      if (!original) return null
 
       const current = typeof token.accessTokenExpiresAt === "number" &&
-        Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token)
-      if (!current) return null
-      const roles = current === token ? originalRoles : staffRoles(current.accessToken)
-      if (!roles) return null
+        Date.now() < token.accessTokenExpiresAt - accessTokenRefreshBufferMs ? token : await refreshAccessToken(token, app)
+      if (!current || mspRollbackPending(app)) return null
+      const identity = current === token ? original : staffIdentity(current.accessToken)
+      if (!identity || identity.oid !== original.oid) return null
       // Only a new OIDC login can clear an old customer link. Replaying /signed-in
       // or refreshing a cookie never sends the callback header.
       if (account?.id_token && current === token) {
         const result = await finishSignIn(getPlatformApiUrl(), current.accessToken, fetch, true)
         current.staffSynced = result.state === "ready"
       }
-      return { ...current, roles }
+      return mspRollbackPending(app) ? null : { ...current, ...identity }
     },
     async session({ session, token }: any) {
       if (session.user) {

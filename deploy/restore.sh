@@ -146,7 +146,7 @@ store_stage='umask 077; mkdir .restore-new; tar -xzf - --no-same-owner --exclude
 store_swap="[ -d .restore-new ]; [ ! -e .restore-moved ]; mkdir .restore-old
   find . -mindepth 1 -maxdepth 1 $own -exec mv -t .restore-old {} +
   sync; : > .restore-moved; sync
-  find .restore-new -mindepth 1 -maxdepth 1 -exec mv -t . {} +; sync"
+  find .restore-new -mindepth 1 -maxdepth 1 ! -name client-secrets.lock -exec mv -t . {} +; sync"
 # Without the marker the entries in place are still the original ones. Each step is on disk before the next one relies on it.
 store_undo="if [ -e .restore-moved ]; then find . -mindepth 1 -maxdepth 1 $own -exec rm -rf {} +; sync; rm .restore-moved; sync; fi
   if [ -d .restore-old ]; then find .restore-old -mindepth 1 -maxdepth 1 -exec mv -t . {} +; rmdir .restore-old; fi
@@ -356,22 +356,6 @@ SQL
 compose exec -T postgres pg_restore -U "$user" -d "$staged" --no-owner --no-privileges --exit-on-error < "$db_dump"
 sql "$staged" <<< 'SELECT 1 / count(*) FROM "__EFMigrationsHistory"; SELECT count(*) FROM customers' > /dev/null 2>&1 \
   || die "This is not a STYRIMP database backup."
-if ! in_transaction; then
-  log "Bringing the copy to the installed version"
-  # Only the isolated copy is a staged restore. A failed update takes the separate rollback path.
-  warn "After restore, staff need the acct access token claim in STYRIMP - MSP. Customers must sign in through their organisation."
-  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
-elif [ "$before" = database ]; then
-  # Rollback replaces this installation's own database. Copy only its matching restart
-  # allowance from the live database, never settings from the dump or an upgrade event.
-  staff_query -v staged="$staged" <<'SQL' || die "Could not preserve the restart settings. Check database access and resume the update."
-SELECT format('ALTER DATABASE %I SET styrimp.restored_msp = %L', :'staged', binding)
-FROM (SELECT lower(:'client' || '/' || :'tenant') AS binding) AS configured
-WHERE current_setting('styrimp.restored_msp', true) = binding
-  AND pg_input_is_valid(:'client', 'uuid') AND pg_input_is_valid(:'tenant', 'uuid')
-\gexec
-SQL
-fi
 if [ -n "$storage_archive" ]; then
   log "Unpacking uploaded files next to the current ones"
   in_storage "$store_stage" < "$storage_archive"
@@ -382,8 +366,32 @@ if [ -n "$credentials_archive" ]; then
     find .restore-new -mindepth 1 -type d -exec chmod 2750 {} +; find .restore-new -type f -exec chmod 640 {} +; chmod 2750 .; sync" < "$credentials_archive"
   # shellcheck disable=SC2016
   secrets_root="$(compose run --rm --no-deps -T --entrypoint sh api -ec 'printf %s "${CLIENT_SECRETS_ROOT:?}"')"
-  compose run --rm --no-deps -T -e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" api --client-secrets check > /dev/null \
+  compose run --rm --no-deps -T -e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" api --client-secrets check \
     || die "The client credentials or accounting token in $credentials_archive cannot be read with the key in $STYRIMP_ENV_FILE. Set CLIENT_SECRETS_ENCRYPTION_KEY from the matching env backup, then restore again."
+fi
+
+if ! in_transaction; then
+  log "Bringing the copy to the installed version"
+  # Only the isolated copy is a staged restore. A failed update takes the separate rollback path.
+  warn "After restore, staff need the acct access token claim in STYRIMP - MSP. Customers must sign in through their organisation."
+  # Bind the restore marker to the app from this backup. Only the staged copy may be changed.
+  credentials_env=()
+  if [ -n "$credentials_archive" ]; then
+    credentials_env=(-e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" -e STYRIMP_RESTORE_CREDENTIALS=1)
+  fi
+  POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T "${credentials_env[@]}" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
+elif [ "$before" = database ]; then
+  # Rollback replaces this installation's own database. Copy only its matching restart
+  # allowance from the live database, never settings from the dump or an upgrade event.
+  mode=check
+  if [ -f "$SCRIPT_DIR/check-staff" ]; then mode="$(cat "$SCRIPT_DIR/check-staff")"; fi
+  staff_activation_query "$mode" -v staged="$staged" <<'SQL' || die "Could not preserve the restart settings. Check database access and resume the update."
+SELECT format('ALTER DATABASE %I SET styrimp.restored_msp = %L', :'staged', binding)
+FROM (SELECT lower(concat_ws('/', :'client', :'tenant', nullif(:'generation', ''))) AS binding) AS configured
+WHERE current_setting('styrimp.restored_msp', true) = binding
+  AND pg_input_is_valid(:'client', 'uuid') AND pg_input_is_valid(:'tenant', 'uuid')
+\gexec
+SQL
 fi
 
 record "swap $before $parts"
@@ -405,7 +413,7 @@ if ! in_transaction; then
     exit 1'
   if [ -n "$credentials_archive" ]; then
     # shellcheck disable=SC2016
-    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; for file in client-secrets.json customer-app.json app-replacements.json; do [ ! -e "$file" ] || cat "$file" > /dev/null; done'
+    trial run --rm --no-deps -T --entrypoint sh web -ec 'cd "${CLIENT_SECRETS_ROOT:?}"; for file in client-secrets.json customer-app.json app-replacements.json msp-app.json; do [ ! -e "$file" ] || cat "$file" > /dev/null; done'
   fi
 fi
 

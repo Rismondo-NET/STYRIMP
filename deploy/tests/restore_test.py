@@ -41,7 +41,7 @@ case "$action $*" in
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
   "run "*" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore")
     [ "$POSTGRES_DB" = styrimp_restore_new ] || exit 1
-    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -v binding="$BINDING" <<'SQL' || exit 1
+    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -v binding="${STAGED_BINDING:-$BINDING}" <<'SQL' || exit 1
 BEGIN;
 SELECT set_config('styrimp.restored_msp', :'binding', true);
 DO $restore$ BEGIN
@@ -52,8 +52,9 @@ COMMIT;
 SQL
     echo "migration details $TEST_SECRET"; [ -z "${DELAY:-}" ] || { /usr/bin/sleep "$DELAY"; echo "late details"; }; fail migrate; psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -c "INSERT INTO \"__EFMigrationsHistory\" VALUES ('installed'); ALTER TABLE customers ADD IF NOT EXISTS access_hold boolean DEFAULT true; UPDATE customers SET access_hold = true" ;;
   "run "*"--entrypoint sh api "*) shift 6; case "$*" in *STORAGE*tar*) fail storage ;; *CLIENT_SECRETS*tar*) fail credentials ;; esac; exec sh "$@" ;;
+  "run "*" api --client-secrets staff-binding") echo "${STAFF_BINDING-installation}" ;;
   "run "*" api --client-secrets check") for a in "$@"; do case "$a" in CLIENT_SECRETS_ROOT=*) export "$a" ;; esac; done
-    ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" ;;
+    ! grep -qs unreadable "$CLIENT_SECRETS_ROOT/client-secrets.json" "$CLIENT_SECRETS_ROOT/customer-app.json" "$CLIENT_SECRETS_ROOT/msp-app.json" ;;
   "run "*"--entrypoint sh web "*) shift 6; fail web; exec sh "$@" ;;
   "run "*"--entrypoint sh caddy "*) echo "probe details" >&2; fail ready; grep -qx api "$T/running" ;;
   "stop "*) for s in "$@"; do sed -i "/^$s\$/d" "$T/running"; done ;;
@@ -137,6 +138,7 @@ class Site:
             (path / name).write_text(name)
             (path / "sub/.hidden").write_text(name)
         (self.t / "secrets/customer-app.json").write_text(name)
+        (self.t / "secrets/msp-app.json").write_text(name)
         (self.t / "secrets/client-secrets.lock").touch()
         self.journal.unlink(missing_ok=True)
         shutil.rmtree(self.root / "backups", ignore_errors=True)
@@ -167,9 +169,10 @@ class Site:
             expected = {"same": name, name: name, "sub/.hidden": name}
             if folder == "secrets":
                 expected["customer-app.json"] = name
+                expected["msp-app.json"] = name
             if files != expected:
                 return f"{folder} {files}, database {name}"
-            if len(list(path.iterdir())) != (5 if folder == "secrets" else 3):
+            if len(list(path.iterdir())) != (6 if folder == "secrets" else 3):
                 return f"{folder} has leftovers"
         return name
 
@@ -198,7 +201,40 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(site.state(), "new")
         self.assertEqual(site.sql("styrimp", 'SELECT id FROM "__EFMigrationsHistory"'), ["first", "installed"])
         self.assertEqual((site.t / "secrets/client-secrets.lock").stat().st_ino, inode)
+        calls = (site.t / "calls").read_text()
+        self.assertIn("msp-app.json", calls)
+        self.assertIn("STYRIMP_RESTORE_CREDENTIALS=1", calls)
         self.assertEqual([(site.t / "secrets" / name).stat().st_mode & 0o7777 for name in (".", "new", "sub")], [0o2750, 0o640, 0o2750])
+
+    def test_restore_and_undo_restart_the_matching_msp_generation_before_sign_in(self):
+        site = self.site
+        original = BINDING + "/00000000-0000-0000-0000-000000000003"
+        staged = BINDING + "/00000000-0000-0000-0000-000000000004"
+        site.sql("postgres", f"ALTER DATABASE styrimp SET styrimp.restored_msp = '{original}'")
+        site.sql("styrimp", """INSERT INTO "__EFMigrationsHistory" VALUES ('installed')""")
+        self.assert_old(site.restore(FAIL="web", BINDING=original, STAGED_BINDING=staged, CHECK_RESTART="1"),
+                        "The previous data is unchanged and in use")
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [original])
+        self.assertIn("up -d\n", (site.t / "calls").read_text())
+        result = site.restore(BINDING=staged, CHECK_RESTART="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [staged])
+        self.assertEqual(site.state(), "new")
+
+    def test_rollback_preserves_only_the_active_replacement_restart_allowance(self):
+        site = self.site
+        env = site.root / "styrimp.env"
+        env.write_text(env.read_text() + f"AZURE_AD_CLIENT_ID='{CLIENT}'\nAZURE_AD_TENANT_ID='{TENANT}'\n")
+        (site.root / "current/deploy/check-staff").write_text("later")
+        client = "00000000-0000-0000-0000-000000000003"
+        generation = "00000000-0000-0000-0000-000000000004"
+        binding = f"{client}/{TENANT}/{generation}"
+        for active in (generation, CLIENT):
+            site.sql("postgres", f"ALTER DATABASE styrimp SET styrimp.restored_msp = '{binding}'")
+            result = site.run(site.dump, "--yes", STYRIMP_IN_TRANSACTION="1", STAFF_BINDING=f"{client}/{active}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(site.sql("styrimp", "SELECT current_setting('styrimp.restored_msp', true) IS NULL"),
+                             ["f" if active == generation else "t"])
 
     def test_pre_cutover_database_restores_without_proving_staff_for_the_next_update(self):
         site = self.site
@@ -212,7 +248,7 @@ PARTNER_CENTER_TENANT_ID='{TENANT}'
         # A legacy database with both April baseline IDs and no staff confirmation.
         site.sql("styrimp", """TRUNCATE "__EFMigrationsHistory";
             INSERT INTO "__EFMigrationsHistory" VALUES ('20260414214951_AddBaselineTables'), ('20260416064336_AddBaselineTables');
-            CREATE TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz);""")
+            CREATE TABLE audit_events(action text, result text, detail jsonb, created_at timestamptz, target_id uuid);""")
         subprocess.run([BIN / "pg_dump", "-U", "styrimp", "-Fc", "-f", site.dump, "styrimp"], check=True, env=site.environment)
         site.note_checksums()
         site.reset()
@@ -467,8 +503,19 @@ exec /usr/bin/install "$@"
         result = site.restore()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((site.t / "secrets/customer-app.json").exists())
+        self.assertFalse((site.t / "secrets/msp-app.json").exists())
         archive, = site.copies()[0].glob("*-client-secrets-*.tar.gz")
-        self.assertEqual(subprocess.check_output(["tar", "-xOzf", archive, "./customer-app.json"]), b"old")
+        for file in ("./customer-app.json", "./msp-app.json"):
+            self.assertEqual(subprocess.check_output(["tar", "-xOzf", archive, file]), b"old")
+
+    def test_unreadable_msp_app_is_refused_before_switch(self):
+        site = self.site
+        with tempfile.TemporaryDirectory() as folder:
+            (pathlib.Path(folder) / "msp-app.json").write_text("unreadable")
+            subprocess.run(["tar", "-czf", site.secrets, "-C", folder, "."], check=True)
+        site.note_checksums()
+        self.assert_old(site.restore(), "cannot be read with the key in")
+        self.assertNotIn(" stop ", (site.t / "calls").read_text())
 
     def test_unreadable_customer_app_is_refused_before_switch(self):
         site = self.site

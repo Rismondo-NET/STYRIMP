@@ -39,6 +39,9 @@ export function entraLink(id: string | null) {
 
 export function nextStep(item: ClientSecretStatus) {
   if (item.unreadable) return "Check the storage key or restore a credential backup."
+  if (item.replacement?.confirmBy) return "Sign in as a partner administrator by " + formatDateTime(item.replacement.confirmBy) + " to keep this app."
+  if (item.key === "AZURE_AD_CLIENT_SECRET" && item.replacement?.state === "prepared")
+    return "Review the replacement and complete a trial sign-in."
   if (item.expired) return "Replace the expired secret."
   if (!item.configured || !entraLink(item.clientId) || !entraLink(item.tenantId))
     return item.key === "CUSTOMER_PORTAL_CLIENT_SECRET" ? "Set up only if customers use their own organisation." : "Complete the installation settings."

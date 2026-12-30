@@ -1,16 +1,17 @@
 "use client"
 
-import { useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import Modal from "@/components/ui/modal"
 import { customerAppProblem, secretExpiry } from "@/lib/client-secrets/presentation"
-import { formatDate } from "@/lib/datetime"
+import { formatDate, formatDateTime } from "@/lib/datetime"
 import { CLIENT_SECRET_LABELS, type AppImpact, type ClientSecretStatus, type ClientSecretsResponse } from "@/types/client-secrets"
 import { Checker } from "./RegistrationGuide"
 import styles from "./RegistrationGuide.module.css"
 
 type Props = {
+  preview?: boolean
   app: ClientSecretStatus
   revision: string
   redirects: string[]
@@ -27,7 +28,7 @@ const outcomes = {
   finish: "Replacement finished. The previous pair is no longer available here.",
 }
 
-export default function AppReplacementDialog({ app, revision, redirects, request, close, update, done }: Props) {
+export default function AppReplacementDialog({ preview, app, revision, redirects, request, close, update, done }: Props) {
   const [impact, setImpact] = useState<AppImpact>()
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -38,7 +39,18 @@ export default function AppReplacementDialog({ app, revision, redirects, request
   const prepared = app.replacement?.preparedId
   const previous = app.replacement?.previousId
   const entering = !prepared && !previous
-  const blocked = !customer && impact?.deviceOperations !== 0
+  const staff = app.key === "AZURE_AD_CLIENT_SECRET"
+  const pending = app.replacement?.confirmBy
+  const until = app.replacement?.provenUntil
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!until) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Date.parse(until) - Date.now()))
+    return () => clearTimeout(timer)
+  }, [until])
+  const proven = until && Date.parse(until) > now
+  const expiry = prepared ? app.replacement?.preparedExpiry : app.replacement?.previousExpiry
+  const blocked = !staff && !customer && impact?.deviceOperations !== 0
 
   function fail(message: string) {
     setError(message)
@@ -61,10 +73,30 @@ export default function AppReplacementDialog({ app, revision, redirects, request
         update(data.settings)
         setImpact(data.impact)
         requestAnimationFrame(() => heading.current?.focus())
+      } else if (staff && !preview && (step === "switch" || step === "back")) {
+        window.location.replace("/msp/login?returnTo=/msp/settings/client-secrets")
       } else done(data.settings, outcomes[step])
     } catch {
       fail("Could not confirm the change. Reload App registrations before trying again.")
     } finally { setBusy(false) }
+  }
+
+  async function trial() {
+    if (busy) return
+    setBusy(true)
+    setError("")
+    try {
+      const response = await request("/api/msp-app-trial", {
+        method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevision: revision }),
+      })
+      const data = await response.json()
+      if (!response.ok) return fail(data.message || "Reload App registrations and try again.")
+      if (preview) update(data.settings)
+      else if (new URL(data.url).origin === "https://login.microsoftonline.com") window.location.assign(data.url)
+      else fail("Check the Microsoft sign-in address and try again.")
+    } catch { fail("Could not start the trial. Reload App registrations and try again.") }
+    finally { setBusy(false) }
   }
 
   function prepare(event: FormEvent<HTMLFormElement>) {
@@ -89,8 +121,9 @@ export default function AppReplacementDialog({ app, revision, redirects, request
         : finish ? <Button disabled={busy} onClick={() => void change("finish")}>Finish replacement</Button>
         : <>
           {prepared && <Button variant="outline" disabled={busy} onClick={() => void change("discard")}>Discard preparation</Button>}
-          {previous && <Button variant="outline" disabled={busy} onClick={() => { setFinish(true); setError(""); requestAnimationFrame(() => heading.current?.focus()) }}>Finish replacement</Button>}
-          {!impact || blocked ? <Button disabled={busy} onClick={() => void change("review")}>Review impact</Button>
+          {previous && !pending && <Button variant="outline" disabled={busy} onClick={() => { setFinish(true); setError(""); requestAnimationFrame(() => heading.current?.focus()) }}>Finish replacement</Button>}
+          {pending ? null : !impact || blocked ? <Button disabled={busy} onClick={() => void change("review")}>Review impact</Button>
+            : staff && !proven ? <Button disabled={busy} onClick={() => void trial()}>Start trial sign-in</Button>
             : <Button disabled={busy} onClick={() => void change(previous ? "back" : "switch")}>{previous ? "Restore previous app" : "Switch app"}</Button>}
         </>}
     </>}>
@@ -99,6 +132,7 @@ export default function AppReplacementDialog({ app, revision, redirects, request
       {busy && <p role="status">Checking app settings…</p>}
       {entering ? <form method="post" className="modal-form" id="app-replacement" onSubmit={prepare}>
         <p>Register a separate app in the same partner directory. Keep the current app and its secret working until you verify the new one.</p>
+        {staff && <p>Use a single-tenant app. Add the access_as_user scope, the acct access token claim, both staff roles and all Web redirect addresses. Grant consent and assign Partner Admin to yourself before the trial.</p>}
         <label>New client (application) ID<Input name="clientId" required maxLength={36} disabled={busy} /></label>
         <label>New secret value<Input type="password" autoComplete="new-password" name="value" required maxLength={8192} disabled={busy} /></label>
         <label>Expiry date<Input name="expiry" required placeholder="DD.MM.YYYY" disabled={busy} /></label>
@@ -107,12 +141,34 @@ export default function AppReplacementDialog({ app, revision, redirects, request
         <h4 ref={heading} tabIndex={-1}>{finish ? "Remove the option to go back?" : impact ? "Impact of switching apps" : "Current and proposed apps"}</h4>
         <p>Current client ID · <code>{app.clientId}</code></p>
         <p>{previous ? "Previous" : "New"} client ID · <code>{previous ?? prepared}</code></p>
-        {finish ? <p>Verify {customer ? "customer sign-in" : "a sync"} first. STYRIMP will forget the previous pair for this replacement. Both registrations remain in Entra.</p> : <>
+        {finish ? <p>Verify {staff ? "staff sign-in" : customer ? "customer sign-in" : "a sync"} first. {staff && "After this step, recovery requires SSH."} STYRIMP will forget the previous pair for this replacement. Both registrations remain in Entra.</p> : <>
           {prepared && <p>Checked with Microsoft · Expires {formatDate(app.replacement?.preparedExpiry, "on an unknown date")}</p>}
-          {customer && prepared && <details><summary>Check manifest for the new app</summary><div className={styles.body}>
+          {staff && previous && <p>Previous secret expires {formatDate(expiry, "on an unknown date")}</p>}
+          {staff && expiry && Date.parse(expiry) <= now + 30 * 86400000 && <p className="field-error-text">This secret expires within 30 days or has already expired. Check its date before switching.</p>}
+          {(customer || staff) && prepared && <details><summary>Check manifest for the new app</summary><div className={styles.body}>
             <Checker app={{ ...app, clientId: prepared }} redirects={redirects} />
           </div></details>}
-          {impact && (customer ? <>
+          {pending && <p>Waiting for an administrator to sign in by {formatDateTime(pending)}. Otherwise STYRIMP returns to the previous app.</p>}
+          {impact && (staff ? <>
+            <p>All {impact.staff ?? "known"} staff accounts must sign in again. Assign roles only to staff who should keep access. Customers stay signed in.</p>
+            {impact.legacyStaff?.length ? <details open>
+              <summary>Staff still using the old sign-in ID ({impact.legacyStaff.length})</summary>
+              <p>Ask these people to sign in once before switching to keep their saved views and favourites. Review the impact again after they sign in.</p>
+              <ul>{impact.legacyStaff.map((name, index) => <li key={index}>{name}</li>)}</ul>
+            </details> : null}
+            {impact.restrictedLegacyStaff?.length ? <details open>
+              <summary>Restricted or customer-linked records ({impact.restrictedLegacyStaff.length})</summary>
+              <p>Check Entra assignments. Members with a staff role on the {previous ? "previous" : "new"} app get a new staff record after the switch. The old restriction does not carry over.</p>
+              <ul>{impact.restrictedLegacyStaff.map((name, index) => <li key={index}>{name}</li>)}</ul>
+            </details> : null}
+            <p>Sign-ins in the last 90 days · {impact.recentSignIns ?? "Not recorded"}</p>
+            <p>Sign in once with the {previous ? "previous" : "new"} app. This checks your role and membership without creating a session. The trial tests only {window.location.host}.</p>
+            {redirects.map(uri => <p key={uri}><code>{uri}</code> · {new URL(uri).host === window.location.host ? "Current address" : "Not tested by the trial"}</p>)}
+            <p>If Microsoft shows an error page, check the redirect address and admin consent, then start again.</p>
+            {proven && <><p role="status">Trial passed. {previous ? "Go back" : "Switch"} by {formatDateTime(until)}.</p>
+              <Button variant="outline" disabled={busy} onClick={() => void trial()}>Repeat trial sign-in</Button></>}
+            <p>{previous ? "Going back signs all staff out." : "Switching signs you out. Sign in as a partner administrator within 30 minutes or STYRIMP returns to the previous app."}</p>
+          </> : customer ? <>
             <p>Customers with sign-in on · {impact.customers ?? "Unknown"}<br />Approved people · {impact.approved ?? "Unknown"}</p>
             <p>Everyone using organisation sign-in must sign in again. Get consent again in every customer directory. Consent is not verified. Approvals and roles stay in place.</p>
           </> : <>

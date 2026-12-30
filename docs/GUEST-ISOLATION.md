@@ -8,7 +8,7 @@ Guests can still sign in, so each person can move without losing access.
 
 1. As a partner administrator, open **Settings > Customer sign-in** and choose **Review guests**. The number beside a customer lists only its guests. Note who still needs access.
 2. Check that the customer’s tenant ID is correct. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), turn on organisation sign-in for the customer and obtain consent from the customer’s administrator.
-3. Ask each person to sign in at `/` with their organisation account. Under **Manage access**, verify who requested access and assign a role. To keep the same record, choose **Existing guest of** followed by the customer’s name and select the person. A name or email address alone cannot confirm a match. Approval ends guest sign-in for that record. If the guest is suspended, choose **New person** instead.
+3. Ask each person to sign in at `/` with their organisation account. Under **Manage access**, verify who requested access and assign a role. To keep the same record, choose **Existing guest of** followed by the customer’s name and select the person. A name or email address alone cannot confirm a match. Approval ends guest sign-in for that record. If the guest is suspended, reinstate them first to keep the record, or choose **New person**. You can no longer reinstate a guest after the update.
 4. Ask the person to confirm that they see their own customer and services with the organisation account. Then turn off **New guests** and update.
 
 ## After updating to 0.4.21 or later

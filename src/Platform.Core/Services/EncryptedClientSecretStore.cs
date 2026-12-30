@@ -56,7 +56,7 @@ public sealed partial class EncryptedClientSecretStore : IRuntimeClientSecrets
     public CurrentClientSecret GetCurrent(string key)
     {
         EnsureSupported(key);
-        var apps = key == ClientSecretKeys.AzureAd ? null : ReadApps();
+        var apps = ReadApps(key == ClientSecretKeys.AzureAd);
         var app = apps?.Apps.GetValueOrDefault(key);
         var original = app?.Current == null ? Read(key == ClientSecretKeys.Customer) : new();
         var pair = Resolve(key, original, app) ?? throw new ClientSecretException("CREDENTIAL_NOT_CONFIGURED",

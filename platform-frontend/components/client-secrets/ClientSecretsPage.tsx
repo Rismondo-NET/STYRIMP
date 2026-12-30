@@ -165,7 +165,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         if (customer && replacement !== "unreadable") modes.push("installation")
       } else {
         if (ready) modes.push("check", "replace", "expiry")
-        if ((partner || customer) && ready && status.rotationEnabled) modes.push("switch")
+        if (ready && status.rotationEnabled) modes.push("switch")
         if (canRevert) modes.push("installation")
       }
       return <section key={key} className="registration" id={customer ? "customer-app-entry" : undefined} aria-labelledby={key}>
@@ -198,6 +198,8 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
         {credential.replacement?.originalUnreadable && <p className="field-error-text">The original credential file cannot be read. Restore it from a backup before clearing this replacement.</p>}
         {replacement === "unreadable" && <p className="field-error-text">App replacements cannot be read. Restore a backup or use SSH recovery.</p>}
         {key === "AZURE_AD_CLIENT_SECRET" && <>
+          {credential.replacement?.trialError && <p role="alert" className="field-error-text">{credential.replacement.trialError}</p>}
+          {credential.replacement?.provenUntil && <p>Trial sign-in passed. Review the impact and switch by {formatDateTime(credential.replacement.provenUntil)} or run the trial again.</p>}
           <p><strong>Staff check</strong> · {access?.staffConfirmedAt ? "Confirmed on " + formatDate(access.staffConfirmedAt) : access ? "Not confirmed" : "Not available"}</p>
           {access && (!access.staffConfirmedAt || access.staffConfirmationCurrent === false) && <p>To renew the staff check, sign out and sign in again as a partner administrator who is a directory member.</p>}
         </>}
@@ -214,7 +216,7 @@ export default function ClientSecretsPage({ initialStatus, request = fetch, prev
       </section>
     })}
     {selected && action === "switch" ?
-      <AppReplacementDialog app={selected} revision={selected.revision ?? status.revision} redirects={portalRedirects}
+      <AppReplacementDialog app={selected} revision={selected.revision ?? status.revision} preview={preview} redirects={selected.key === "AZURE_AD_CLIENT_SECRET" ? staffRedirects : portalRedirects}
         request={request} close={closeDialog} update={update} done={(result, message) => {
           update(result)
           setSelectedKey(null)
