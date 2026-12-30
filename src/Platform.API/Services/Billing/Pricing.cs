@@ -61,9 +61,8 @@ internal static class Pricing
 
     internal static decimal RoundPrice(decimal value) => decimal.Round(value, 2, MidpointRounding.AwayFromZero);
 
-    internal static Breakdown? Calculate(PriceListItem item, decimal? markup, int quantity)
-    {
-        var periods = (item.TermDuration, item.BillingPlan) switch
+    internal static int BillingPeriods(PriceListItem item) =>
+        (item.TermDuration, item.BillingPlan) switch
         {
             ("P1M", "MONTHLY") or ("P1Y", "ANNUAL") or ("P3Y", "TRIENNIAL") => 1,
             ("P1Y", "MONTHLY") => 12,
@@ -71,6 +70,10 @@ internal static class Pricing
             ("P3Y", "ANNUAL") => 3,
             _ => 0
         };
+
+    internal static Breakdown? Calculate(PriceListItem item, decimal? markup, int quantity)
+    {
+        var periods = BillingPeriods(item);
         if (periods == 0 || !ValidMarkup(markup) || quantity <= 0) return null;
         decimal Round(decimal amount) => RoundPrice(amount / periods);
         decimal? unit = markup == null ? null : Round(item.UnitPrice * (1m + markup.Value / 100m));

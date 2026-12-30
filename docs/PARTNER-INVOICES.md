@@ -1,0 +1,138 @@
+# Microsoft invoices
+
+**Billing > Microsoft invoices** shows what Microsoft charges you, the partner: the monthly
+invoices that Microsoft sends to your company, with every line, a comparison with the seats
+and prices STYRIMP knows, and a report of unusual costs. It is not an invoice to a customer.
+Only partner administrators (`Partner.Admin`) can see it. Customers, customer users and
+partner device operators never see the page, its data or its search entry.
+
+STYRIMP reads the invoices automatically. This optional connection starts off. Live Microsoft
+behaviour has not been verified. In particular, Microsoft's invoice list may lack a current
+invoice. Compare it with Partner Center, and [import a missing invoice by number](#import-one-invoice).
+
+## Entra administrator
+
+The import uses the same permission as the Azure cost sync: the Microsoft Graph application
+permission `PartnerBilling.Read.All` on the Partner Center integration app, shown in Entra as
+**STYRIMP - Partner Center**, with tenant-wide admin consent. It gives read-only access to
+billing data of the **whole partner account**. Follow [the steps for Azure costs](AZURE-COSTS.md#entra-administrator)
+once. If consent is already granted for Azure costs, nothing more is needed. The list of
+invoices is read from Partner Center with the same integration app.
+
+## Partner administrator
+
+1. Enable background jobs in **Settings > General** and allow the [outgoing connections](INSTALL.md)
+   from the API.
+2. Open **Billing > Microsoft invoices**, turn on **Import Microsoft invoices daily** and
+   choose **Check now**.
+3. Check **Status**, **Last successful import** and the list. Open an invoice to see its lines.
+
+The worker checks for due work every five minutes. After a complete check the next one is
+due at 04:00 UTC. The import shares one export slot with the Azure cost sync, so the two never
+run at the same time, and it waits while an Azure export is in progress.
+
+**First run.** STYRIMP reads the invoices of the current month and the 23 months before it,
+newest first, one invoice at a time. It asks Microsoft to prepare each file and waits as long
+as Microsoft asks. The history therefore fills in over several hours or days, not at once.
+**Check now** is available again after a delay that Microsoft asked for has passed.
+
+Turning the import off stops new requests. Invoices already imported stay available and the
+24-month cleanup keeps running. Entra consent is not changed.
+
+### Import one invoice
+
+If Microsoft's list lacks an invoice, choose **Import one invoice** and enter the invoice
+number and its issue date (DD.MM.YYYY) from Partner Center. The date must be within the last
+24 months. An amendment has its own invoice number. Credit, adjustment and void notes are
+separate documents with their own dates. STYRIMP refuses numbers it knows to be unsupported.
+An invoice that is not on Microsoft's list has no listed total to check against, so it stays
+**Not verified**. The next daily check imports it again with the listed total if the list shows
+it later. The request starts on the next five-minute run.
+
+## Reading the invoices
+
+The list shows the invoice number, issue date, total with its currency, the number of lines
+and a state. Invoices in different currencies are never added up.
+
+| State | Meaning |
+| --- | --- |
+| Checked against Microsoft's list | The lines add up exactly to the total (or the subtotal) that Microsoft's list shows for this invoice, with the same date and currency. |
+| Not verified | The lines are shown as imported, but they were not matched to a listed amount. The comparison cannot rely on them. |
+
+Open an invoice for its lines. The first 50 load with the page and the next 50 load when you
+scroll down. If an import replaces the invoice while you scroll, the page restarts
+at the first 50 lines with your filters. If loading fails, use **Retry loading lines**.
+When automatic loading is unavailable, use the button below the lines.
+Filter by customer and by charge type. Capitalization does not affect the filter. A charge type is shown in plain words, for
+example **Billing period charge** for `cycleCharge`, with Microsoft's own word below it. A word
+STYRIMP does not know is shown unchanged. Every line shows its customer, product, charge
+period, quantity, unit price, subtotal, tax and total. Credits are negative. A customer that
+is not in STYRIMP is shown as **Unknown customer** with the start of its tenant ID.
+
+**Export CSV** downloads all lines that match the current filter, including the lines you have
+not scrolled to. It includes the pricing currency and exchange rate. Every export is recorded in **Activity**. Text cells are protected against
+spreadsheet formulas.
+
+## Comparison
+
+If Microsoft changes the listed date, currency or amount, the previous import stays
+**Not verified** until a replacement is checked successfully. A failed retry leaves
+the previous lines available for inspection. An invoice that later disappears from the list keeps
+its last result, because Microsoft's list may be incomplete.
+
+STYRIMP keeps the first seat quantity observed for each subscription on each UTC day.
+Later syncs update the monthly seat comparison without overwriting that evidence.
+Days without a reading remain unknown. Older monthly snapshots can establish only
+the day on which they were read.
+
+The **Comparison** tab of an invoice compares, per customer and subscription, the billed
+subtotal before tax with the amount STYRIMP expects from the opening-day seat count, the price
+list of the purchase month, the term and the billing plan. It can only check a regular seat
+charge for which it has all of this. The result for a subscription is one of three:
+
+| Result | Meaning |
+| --- | --- |
+| Matches | The billed amount equals the expected amount within one cent per invoice line. |
+| Difference | The billed amount is higher or lower than the expected amount by more than that. It is a hint to look at the lines in Partner Center. It does not say that Microsoft or STYRIMP is wrong. |
+| Cannot be checked | STYRIMP lacks evidence. The reason is shown: for example the invoice is not verified, the customer is not known, credits or adjustments are involved, the seat count of the opening day or the price is missing, or the term or billing plan cannot be confirmed. This is not a warning. |
+
+A customer's result and the invoice result take **Cannot be checked** first, then **Difference**.
+Billed, expected and difference are before tax. Tax is shown separately. Credits, promotions,
+mid-term seat changes without dated events, Azure usage and charges that start before STYRIMP
+had seat data cannot be checked.
+
+## Unusual costs
+
+**Unusual costs** looks at one finished month. For each known customer and currency it compares
+the month with the median of the three months before it. A customer is listed when the cost is
+more than 50 percent and more than 100 (in the billing currency) above that median, or when it
+has at least five seats more. The drawer shows what changed, the charges that differ from the
+latest earlier month at the usual cost, and the lines behind the change with their charge types,
+so one-time purchases are easy to recognise.
+
+The report appears only when STYRIMP has imported and verified four consecutive finished
+months, Microsoft's invoice list could be read, and the last successful check is less than
+48 hours old. Otherwise the page says why and shows no list. A quiet report does not prove that
+Microsoft listed every invoice. Legacy recurring invoices are left out.
+
+## Keeping the data
+
+STYRIMP keeps the invoices and lines of the current month and the 23 before it. The cleanup
+runs daily, also while the import is off, removes one expired issue month per day and records
+only the counts in **Activity**. If the clocks of the application and the database differ by
+more than an hour, cleanup waits until they are corrected. The data stays at Microsoft.
+A void note removes the invoice it voids and its lines.
+
+| Status or symptom | What to do |
+| --- | --- |
+| Off | Complete consent, then turn the import on. |
+| Waiting for first import or Queued | Allow a worker cycle. Check background jobs if it stays queued. |
+| Importing | Wait for Microsoft to prepare the file. An interrupted import resumes. |
+| Up to date | Compare the list with Partner Center. A missing invoice can be imported by number. |
+| Import failed: the invoice list could not be read | Try again later, or import the invoice by number. Microsoft's list may not show current invoices. |
+| Import failed: check the integration app and billing permission | Recheck the app ID, the Application permission and the tenant consent in [Azure costs](AZURE-COSTS.md#entra-administrator), and the current secret. Then choose **Check now**. |
+| Import failed: some invoice data could not be verified | Check the invoice in Partner Center. A file may be empty, damaged or not match the listed total. The invoice is skipped until the next check. |
+| Microsoft asked STYRIMP to wait | Wait until the shown time. **Check now** and **Import one invoice** are available afterwards. |
+| An invoice is Not verified | It was imported by number or does not match the listed total. Check the next daily import. |
+| No unusual costs report | Import four consecutive finished months and wait for a successful check. |
+| **Check now** is refused | Turn the import on, enable background jobs and wait for a running export or the one-minute pause. |

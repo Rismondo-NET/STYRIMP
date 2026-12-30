@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Platform.Core.Modules.Customers;
@@ -10,9 +11,47 @@ public sealed record SeatSubscription(Guid CustomerId, string SubscriptionId, st
     public bool Counts => string.Equals(Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) && !IsAzurePlan && !IsUsageBased;
 }
 
-// Version 1 stores active seat subscriptions only. Ownership comes from the table key.
+public sealed record SeatRun(DateOnly From, DateOnly To, int? Quantity, string? SkuKey);
+
+// Version 1 readers ignore the extra fields. A departed subscription contributes zero to their totals.
 public sealed record StoredSeat([property: JsonRequired] string SubscriptionId, [property: JsonRequired] string? SkuKey,
-    [property: JsonRequired] string? Name, [property: JsonRequired] int? Quantity);
+    [property: JsonRequired] string? Name, [property: JsonRequired] int? Quantity, SeatRun[]? Runs = null, bool Departed = false)
+{
+    // Null means that this version cannot read the stored row.
+    public static StoredSeat[]? Read(int format, string json)
+    {
+        if (format != 1) return null;
+        try
+        {
+            var rows = JsonSerializer.Deserialize<StoredSeat?[]>(json);
+            return rows == null || rows.Any(r => r?.SubscriptionId == null) ||
+                rows.DistinctBy(r => r!.SubscriptionId, StringComparer.OrdinalIgnoreCase).Count() != rows.Length ? null : rows!;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public static StoredSeat[] Merge(IEnumerable<StoredSeat> current, DateOnly day, StoredSeat[] previous, DateOnly priorDay)
+    {
+        var old = previous.ToDictionary(r => r.SubscriptionId, StringComparer.OrdinalIgnoreCase);
+        var merged = new List<StoredSeat>();
+        SeatRun[] History(StoredSeat r) => r.Runs ?? [new(priorDay, priorDay, r.Quantity, r.SkuKey)];
+        foreach (var row in current)
+        {
+            var runs = old.Remove(row.SubscriptionId, out var prior) ? History(prior) : [];
+            if (runs.Length == 0 || runs[^1].To < day)
+            {
+                if (runs.Length > 0 && runs[^1].To == day.AddDays(-1) && runs[^1].Quantity == row.Quantity &&
+                    runs[^1].SkuKey == row.SkuKey)
+                    runs = [.. runs[..^1], runs[^1] with { To = day }];
+                else runs = [.. runs, new(day, day, row.Quantity, row.SkuKey)];
+            }
+            merged.Add(row with { Runs = runs });
+        }
+        foreach (var row in old.Values)
+            merged.Add(row with { Quantity = 0, Departed = true, Runs = History(row) });
+        return merged.ToArray();
+    }
+}
 
 public sealed record SeatObservation(Guid CustomerId, DateTimeOffset ReadAt, bool Complete, IReadOnlyList<SeatSubscription> Rows)
 {

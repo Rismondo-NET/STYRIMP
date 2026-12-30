@@ -11,10 +11,10 @@ namespace Platform.API.Services.Billing;
 
 internal sealed class AzureCostImport(PlatformDbContext db)
 {
-    private static readonly string[] Dates = ["M/d/yyyy", "yyyy-MM-dd", "M/d/yyyy'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"];
+    internal static readonly string[] Dates = ["M/d/yyyy", "yyyy-MM-dd", "M/d/yyyy'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"];
 
     // GZipStream alone can return EOF for a truncated member. Verify both footer fields.
-    private static void Read(Stream part, Action<ReadOnlyMemory<byte>> accept, CancellationToken token)
+    internal static void Read(Stream part, Action<ReadOnlyMemory<byte>> accept, CancellationToken token)
     {
         part.Seek(-8, SeekOrigin.End);
         Span<byte> footer = stackalloc byte[8];

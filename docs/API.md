@@ -2325,3 +2325,61 @@ def verify(headers, body, secret):
     return (len(key) == 32 and hmac.compare_digest(expected, headers["webhook-signature"])
             and json.loads(body)["id"] == event_id)
 ```
+
+## Microsoft partner invoices
+
+All paths below start with `/api/v1/admin/billing/partner-invoices`. Exact
+`Partner.Admin` is required. Responses are private and marked `no-store`.
+Dates are ISO calendar dates, timestamps are UTC, identifiers for tenants and
+customers are UUIDs. Money and quantities are JSON decimal numbers. Use decimal
+arithmetic. A trailing question mark below means the value can be null.
+
+| Method | Path | Request and result |
+| --- | --- | --- |
+| GET | `/sync` | Sync object |
+| PUT | `/sync` | JSON `{revision, enabled}` returns the sync object |
+| POST | `/sync/run` | JSON `{revision}` checks the list. Add both `invoiceNumber` and `invoiceDate` to queue a specific export. Returns 202 without a body. |
+| GET | base | Invoice array, newest issue date first |
+| GET | `/{number}` | `{invoice, page, total, lines}` where total is the filtered row count and lines contains up to 50 line objects ordered by lineNumber. Optional integer page starts at 1. |
+| GET | `/{number}/csv` | Audited UTF-8 CSV attachment of all matching rows |
+| GET | `/{number}/reconciliation` | Reconciliation object |
+| GET | `/unusual?month=YYYY-MM-01` | Change report for a closed month |
+
+Both line and CSV reads accept optional query filters `customerId`,
+`tenantId`, `subscriptionId` and `chargeType` together. Charge types ignore case. Other filters are exact. CSV includes pricing currency and exchange rate. The number starts with
+an ASCII letter or digit and contains up to 80 letters, digits, underscores or
+hyphens. Invalid input returns 400, an unknown invoice 404 and a stale revision
+409. A manual run also returns 409 during a provider delay, pending export,
+one-minute cooldown or when sync or background jobs are off. Refresh sync state
+after changes. A queued request runs on the next available five-minute tick.
+
+- Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
+  `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
+  `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
+  `problem?` and `message?`. A problem is a short code. Show the message to staff.
+- Invoice returns strings `invoiceNumber`, `currency`, date `invoiceDate`,
+  integer `lineCount`, decimals `subtotal`, `tax`, `total`, timestamp
+  `importedAt`, boolean `complete` (verified against the list) and string
+  `matchedAmount?` (total, subtotal or null when unverified). Total takes
+  precedence if both sums match. Each amendment has its own invoice number.
+- Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,
+  strings `subscriptionId`, `productId`, `skuId`, `productName`, `skuName`,
+  `chargeType`, decimals `quantity?`, `billableQuantity?`, `effectiveUnitPrice?`,
+  `subtotal`, `tax`, `total`, dates `chargeStart?`, `chargeEnd?`,
+  `subscriptionStart?`, `subscriptionEnd?`, strings `term`, `billingFrequency`,
+  timestamp `orderDate?`, strings `creditReason`, `pricingCurrency`, decimal
+  `exchangeRate?` and string `adjustment` (adjusted or empty). Missing text is empty.
+- Reconciliation returns `{invoiceNumber, currency, result, reason, customers}`.
+  Each customer is `{tenantId, result, reason, subscriptions}`. Each subscription
+  is `{subscriptionId, result, billed?, expected?, delta?, tax?, tolerance, reason}`.
+  Results are match, difference or cannotCheck. The last takes precedence.
+  Delta is billed subtotal minus estimated cost. Tax is separate.
+- Change report returns `{complete, reason, changes}`. Complete describes list
+  coverage. Each change is `{customerId, tenantId, currency, cost?, seats?, baseline?, contributions, lines}`.
+  Cost and seats, when flagged, are `{current, median, delta, reason}`. Lines
+  are current contributions in descending subtotal order, each
+  `{invoiceNumber, lineNumber, chargeType, subtotal, subscriptionId, productId, skuId}`.
+  Baseline is the most recent prior month at the cost median. Contributions
+  show nonzero subtotal changes against it by
+  `{subscriptionId, productId, skuId, chargeType, delta}`, including charges
+  that disappeared. With no cost baseline the array is empty.

@@ -1,0 +1,27 @@
+.page { min-width: 0; }
+.intro { color: var(--muted-foreground); max-width: 72ch; }
+.setup { display: grid; gap: var(--space-4); min-width: 0; }
+.setup h2 { margin-bottom: 8px; }
+.setup p + p { margin-top: 8px; }
+.form { display: grid; gap: var(--space-3); }
+.form label { display: grid; gap: 6px; min-width: 0; }
+.form :global(.ui-input) { width: 100%; max-width: none; }
+.muted { color: var(--muted-foreground); font-size: var(--font-size-label); }
+.lines, .comparison { display: grid; gap: var(--space-3); min-width: 0; }
+.filters { align-items: end; }
+.filters :global(.ui-input) { width: 220px; max-width: 100%; }
+.filters select { width: 220px; }
+.more { color: var(--muted-foreground); font-variant-numeric: tabular-nums; min-height: 24px; }
+.retry, .result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.changes { list-style: none; margin: 0 0 12px; padding: 0; display: grid; }
+.changes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--table-row-border); overflow-wrap: anywhere; }
+.changes strong { grid-column: 2; grid-row: 1; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.changes span { grid-column: 1; grid-row: 1; }
+.changes small { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--font-size-label); }
+@media (max-width: 700px) {
+  .filters :global(.ui-input), .filters select { width: 100%; }
+  .actions { margin-left: 0; }
+  .retry :global(.ui-button), .setup :global(.ui-button) { min-height: 44px; }
+  .form :global(.ui-input) { min-height: 44px; }
+}

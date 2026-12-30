@@ -775,6 +775,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         ];
         Assert.Equal(expected, paths);
         var marked = endpoints.First(e => e.Metadata.GetMetadata<OpenToCustomersMetadata>() != null);
+        Assert.False(CustomerAuthentication.Allows("/api/v1/admin/billing/partner-invoices", marked));
         Assert.False(CustomerAuthentication.Allows("/API/admin/example", marked));
         Assert.False(CustomerAuthentication.Allows("/API/v1/admin/example", marked));
         Assert.False(CustomerAuthentication.Allows("/api/v1/new", new Endpoint(null, EndpointMetadataCollection.Empty, "new")));
