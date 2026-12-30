@@ -46,7 +46,7 @@ internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audi
             devices = customer.AutopilotPartnerCenterSyncEnabled && customer.AllowedModules.Contains("autopilot");
             licenses = customer.LicensesSyncEnabled && customer.AllowedModules.Contains("licenses");
             if (!devices && !licenses) return FirstSyncStart.NothingToSync;
-            await audit.WriteAsync(target, actor, Marker, "customer", target, "success", new { devices, licenses }, token);
+            await audit.WriteAsync(target, actor, "setup.first_sync.started", "customer", target, "success", new { devices, licenses }, token);
             await tx.CommitAsync(token);
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
@@ -64,17 +64,18 @@ internal sealed class FirstCustomerSync(PlatformDbContext db, IAuditService audi
         {
             // The marker stays and is not repeated. Setup shows that nothing was queued; the hourly sync reads the customer anyway.
             logger.LogWarning("The first sync could not be queued ({Type}).", ex.GetType().Name);
-            await RecordAsync(NotQueued, target, actor, "failure", devices, licenses);
+            await RecordAsync(false, target, actor, devices, licenses);
             return FirstSyncStart.Unavailable;
         }
-        await RecordAsync(Queued, target, actor, "success", devices, licenses);
+        await RecordAsync(true, target, actor, devices, licenses);
         return FirstSyncStart.Started;
     }
 
     /// <summary>The outcome event carries no exception text. If it cannot be written, setup shows that the outcome is unconfirmed.</summary>
-    private async Task RecordAsync(string action, Guid target, Guid actor, string result, bool devices, bool licenses)
+    private async Task RecordAsync(bool queued, Guid target, Guid actor, bool devices, bool licenses)
     {
-        try { await audit.WriteAsync(target, actor, action, "customer", target, result, new { devices, licenses }, CancellationToken.None); }
+        try { await audit.WriteAsync(target, actor, queued ? "setup.first_sync.queued" : "setup.first_sync.not_queued", "customer", target,
+            queued ? "success" : "failure", new { devices, licenses }, CancellationToken.None); }
         catch (Exception ex) { logger.LogWarning("The first sync outcome could not be recorded ({Type}).", ex.GetType().Name); }
     }
 }
