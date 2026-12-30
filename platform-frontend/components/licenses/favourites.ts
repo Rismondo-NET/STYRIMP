@@ -169,4 +169,3 @@ export function removalFailure({ removed, failed, message }: Removal) {
 export function removalNotice(removed: number) {
   return removed === 1 ? "Removed from favourites." : `Removed ${removed} favourites.`
 }
-
