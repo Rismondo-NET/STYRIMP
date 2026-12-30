@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"scripts/*.test.mjs\" \"lib/*.test.mjs\" \"lib/client-secrets/*.test.mjs\"",
-    "test:console": "node --experimental-strip-types --test scripts/console-access.mjs scripts/standalone-packages.mjs",
+    "test:console": "node --experimental-strip-types --test --test-timeout=180000 scripts/console-access.mjs scripts/standalone-packages.mjs",
     "test:client-secrets": "node --test lib/client-secrets/*.test.mjs",
     "test:autopilot": "node --experimental-strip-types --test lib/autopilot-data.test.mjs lib/csv-export.test.mjs",
     "check:console": "node scripts/check-console.mjs",
