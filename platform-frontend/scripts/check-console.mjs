@@ -11,17 +11,20 @@ import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
 import { checkAppReplacement } from "./check-app-replacement.mjs"
+import { checkFirstRun } from "./check-first-run.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { checkCustomerRequests } from "./check-customer-requests.mjs"
 import { checkChangeRequests } from "./check-change-requests.mjs"
-import { checkRenewals } from "./check-renewals.mjs"
+import { checkApprovedVisible, checkRenewals, checkRenewalPlanner } from "./check-renewals.mjs"
+import { checkReturnWindows } from "./check-return-windows.mjs"
 import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
 import { checkFavourites } from "./check-favourites.mjs"
+import { checkSecurityChecks } from "./check-security-checks.mjs"
 import { withPreview } from "./console-browser.mjs"
 
 const file = readFileSync(new URL("../../tools/console-reference.json", import.meta.url))
@@ -273,6 +276,8 @@ await withPreview(async newTab => {
   }
   await other.visit("admin-billing?tab=usage&customerId=cust-1")
   assert.equal(await other.evaluate('document.querySelector(".portal-context").innerText'), "MSP settings · All customers")
+  await other.visit("admin-billing?tab=invoices&view=history&customerId=cust-1")
+  assert.ok(await other.evaluate('Boolean(document.querySelector(".portal-context button"))'), "Billed cost offers the customer selector")
   await other.visit("client-secrets?state=expired")
   assert.ok(await other.evaluate('!document.body.innerText.includes("Review client secrets")'))
   await other.visit("dashboard?state=error")
@@ -297,18 +302,23 @@ await withPreview(async newTab => {
   await checkCustomerRequests(other)
   await checkChangeRequests(other)
   await checkRenewals(other)
+  await checkApprovedVisible(other)
+  await checkRenewalPlanner(other)
+  await checkReturnWindows(other)
   await checkCustomers(other)
   await checkCustomerTags(other)
   await checkBackdrop(other)
   await checkSeatComparison(other)
   await checkFavourites(other)
   await checkPartnerInvoices(other)
+  await checkSecurityChecks(other)
   await checkAccounting(other)
   await checkQuotations(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)
   await checkAppReplacement(other)
+  await checkFirstRun(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)

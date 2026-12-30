@@ -6,8 +6,8 @@ All pictures show fictional data. To click through the pages first, start the [d
 
 ```mermaid
 flowchart LR
-  A[Prepare<br>VM, DNS name, certificate] --> B[Register<br>two apps]
-  B --> C[Install<br>check, then guided setup]
+  A[Prepare<br>Check VM, print addresses] --> B[Register<br>two apps]
+  B --> C[Install<br>Guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
   E --> F[STYRIMP - Customer Portal for customer access<br>turn on sign-in, then send consent link]
@@ -21,12 +21,41 @@ flowchart LR
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
 | Guest tools | systemd, OpenSSL 3, Python 3.9+ with Europe/Vienna time zone data, Bash and standard Linux tools |
 | Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. While it runs, STYRIMP needs login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com, and GitHub for updates. See [network requirements](INSTALL.md#start-here) |
-| A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: STYRIMP - MSP needs the redirect address built from it |
+| A DNS name | For example `console.example.org`, pointing to the VM. Setup uses it to print the redirect addresses |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
-Have these values ready before you start the installer. Part 2 shows where each one comes from. The installer also asks for the expiry date of both secrets, so that STYRIMP can remind you.
+A small Debian or Ubuntu system often lacks `sudo` and other tools these commands need. As root, install them first:
+
+```bash
+apt-get update && apt-get install -y sudo python3 openssl tzdata curl ca-certificates
+```
+
+Download the archive and checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Replace X.Y.Z with the version. Stop if the checksum command does not say `OK`.
+
+```bash
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tgz
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tgz.sha256
+sha256sum --check styrimp-X.Y.Z.tgz.sha256 &&
+  tar -xzf styrimp-X.Y.Z.tgz &&
+  cd styrimp-X.Y.Z &&
+  sudo ./deploy/install.sh --prepare
+```
+
+Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If the script reports a problem with both on, update the host, restart the container and run the script again. It keeps an installed Docker and repeats the test. If local Docker still cannot run there, ask your hosting team for a dedicated Linux VM.
+
+Enter the console DNS name and HTTPS port. Leave the external DNS name empty unless you use a different name through application proxy. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
+
+These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo` in every command, including `--prepare`. See [Installation and operation](INSTALL.md#start-here).
+
+## 2. Register two apps
+
+Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
+
+For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. Use its own addresses from the sheet or add it after installation. Customer roles for that app are assigned in STYRIMP.
+
+Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 
 | Value | Source | Installer question |
 | --- | --- | --- |
@@ -36,42 +65,20 @@ Have these values ready before you start the installer. Part 2 shows where each 
 | Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
 | Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
 | Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
-| Partner tenant ID | The tenant ID of your partner directory, which must be the same as for STYRIMP - MSP. Press Enter to keep the proposed value | STYRIMP - Partner Center tenant ID |
-
-Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
-
-## 2. Register two apps
-
-Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Add `acct` to the MSP app’s access tokens. Assign `Partner.Admin` to a member of your partner directory. Staff sign in at `/msp`. Customer access requires a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
-1. Download the archive and its checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Verify and unpack them:
+From the same release folder, start guided setup. Add `--install-docker` if needed.
 
-   ```bash
-   sha256sum --check styrimp-X.Y.Z.tgz.sha256 &&
-     tar -xzf styrimp-X.Y.Z.tgz &&
-     cd styrimp-X.Y.Z
-   ```
+```bash
+sudo ./deploy/install.sh
+```
 
-   Stop if the first command does not say `OK`.
-2. Check the VM. This changes nothing. Fix every line that starts with `blocked`. On a VM, step 3 can install Docker if that is all that is missing. In a system container, install Docker Engine and the Compose plugin yourself from download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the check again. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
+1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup fills in the usual defaults, generates the encryption key and lists everything in the summary. It asks about a default only if that does not fit, for example when port 80 is taken. Both apps must be in the same partner directory.
+2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to delete the saved answers, Ctrl+C to continue later or `install` to approve. Enter alone asks again.
+3. After installation, copy `styrimp.env` from the installation folder to a safe place as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 
-   ```bash
-   sudo ./deploy/install.sh --check
-   ```
-
-3. Start the guided setup. Use `--install-docker` only on a VM missing Docker.
-
-   ```bash
-   sudo ./deploy/install.sh
-   ```
-
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
-4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
-5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For STYRIMP - Customer Portal, open **Settings > App registrations**.
-
-If setup stops halfway, run the same command again. It continues where it stopped.
+If setup stops, run the same command again. During the questions, setup saves your answers except secrets and their expiry dates. Keep these with Enter or type `restart` when offered to start over. Supply secrets, their dates, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
 
 ## 4. Sign in
 
@@ -87,12 +94,12 @@ Open the console address printed by setup at `/msp/login` and choose **Sign in w
 | A certificate warning | Stop. Check that the certificate covers the DNS name and that your computer trusts its issuer. With the installer's lab certificate, first follow [First sign-in and first task](INSTALL.md#first-sign-in-and-first-task): retrieve the public root and compare its fingerprint before you trust it |
 | "Redirect URI mismatch" from Microsoft | Compare the redirect URI in Entra with the one printed by setup, including the port |
 | Microsoft asks for admin approval or shows a consent message | Grant admin consent in STYRIMP - MSP ([step 8](APP-MSP.md#register-the-app)) |
-| "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again |
+| "Your account signed in but has no STYRIMP role" | Assign the role in Entra, sign out and sign in again. For the first administrator: **Enterprise apps > STYRIMP - MSP > Users and groups**, add your account with **Partner Admin**. The page shows these steps too |
 | "Sign-in did not finish" | Try again. If it repeats, run `sudo ./deploy/status.sh` and compare the app registration with [the usual errors](APP-MSP.md#usual-errors) |
 
 On **Overview**, partner administrators see **Finish setup**. Choose **Find customers** to open the Partner Center list. You can also use **Customers > Add customer**. Opening Overview itself only checks saved results. You can take the backup first. If a step says **Could not check**, open its page and check the service before trying again.
 
-The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. **Settings > Price lists** and **Settings > Customer sign-in** remain available for optional steps.
+The list closes once Partner Center has responded, one customer has been added and synced, and the host has a verified backup. Adding another customer does not restart setup. Overview then shows **Next steps** for what is still open: **Upload price list**, **Set markup**, **Turn on sign-in** and **Review requests**. A step appears only when STYRIMP could check it and it can be done. Choose **Hide next steps** to remove the panel in this browser. It returns when another step opens.
 
 ## 5. Turn on backups
 
@@ -138,7 +145,7 @@ If the list cannot be read, choose **Enter tenant ID manually**. STYRIMP checks 
 
 ### Label customers with tags
 
-Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Open a customer and choose **Edit tags**, type a tag and press Enter, or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
+Tags are your own labels, for example a region, a contract or a status. Only partner administrators see them. Customers never do. In **Customers**, choose **Columns** and add **Tags** to see them in the list. Select a customer to open its details at the side, choose **Edit tags**, type a tag and press Enter (or choose **Add tag**), or choose one already in use. Choose **Save tags**. Up to 10 tags of 32 characters each. A tag spelled differently on another customer takes the existing spelling. Remove a tag in the same editor to undo it. A tag nobody uses disappears from the suggestions.
 
 **Add filter > Tag** shows customers with any of up to five chosen tags, or **No tags**. Search also finds tags. **Export all matching** saves a CSV of the customers that match your search and filters, with the columns you chose.
 
@@ -148,14 +155,14 @@ In [Partner Center](https://partner.microsoft.com/dashboard) open **Customers**,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/customers-dark.png">
-  <img alt="Customers page with a list of fictional customers and their services" src="images/customers-light.png">
+  <img alt="Customers page with fictional customers, their devices, portal access and tags" src="images/customers-light.png">
 </picture>
 
-On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, renewal dates and until when a subscription can be cancelled.
+On the customer page, open **Sync with Partner Center** and choose **Sync now** for each permitted service. Devices have their own sync. Licenses and Azure share the subscription sync. Open **Licenses > Subscriptions** to check the results. The list shows seats, current term dates, auto-renew settings and cancellation deadlines. Partner administrators can add the filter **Return window open** to list the subscriptions that can still be cancelled or reduced, nearest deadline first. Overview and the bell name the ones that close within 48 hours (up to three, then "and N more"), with the deadline in Vienna time. The date is the one Microsoft stored at the last sync and says nothing about how many seats can be returned. Prepare a change for the subscription to read that number from Microsoft. If the last sync is older than 48 hours, STYRIMP asks for a sync instead of showing a window.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/subscriptions-dark.png">
-  <img alt="Subscriptions with renewal date and cancellation deadline" src="images/subscriptions-light.png">
+  <img alt="Subscriptions with current term and cancellation deadline" src="images/subscriptions-light.png">
 </picture>
 
 ### Compare monthly seats
@@ -177,7 +184,7 @@ A new customer starts with **Devices** and the billing reports you chose. The st
 
 1. Open **Settings > Region**. The default is Austria and EUR. The customer's country selects the price list. The currency applies to every customer and must be the one Microsoft bills you in. STYRIMP converts nothing. Otherwise customers see "Price on request".
 2. Download the license price list for the customer's country from Partner Center (**Pricing**, new commerce, license-based) and upload it under **Settings > Price lists**. Check **Recent imports** and resolve any review before you rely on prices. [Price lists](PRICE-LISTS.md) explains the format.
-3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup.
+3. Under **Settings > Markup and customers**, enter a license markup and choose **Save markup**. Enter 0 for no markup. Without a markup the store shows "Price on request" and says so with a link to this page.
 4. In **Customers**, choose **Open customer** for the customer. Under **Portal permissions** switch on **Licenses** and **Store prices**. Under **Ordering and prices**, set **License requests** to **Approval required** so that you approve each request first.
 
 <picture>
@@ -190,7 +197,18 @@ for the customer and save an estimate in **Billing → Licenses**. Review and
 send it from **Billing → Quotations**. Customers answer in the portal.
 An accepted quotation needs a separate staff action to create local requests.
 
+In the license shop, select the star next to a license to keep it, and switch on
+**Favourites** to show only those. Favourites are saved per person and customer, so
+they follow you to every device. See [License shop](PRICE-LISTS.md#license-shop).
+
 For optional [Azure costs](AZURE-COSTS.md), arrange consent for STYRIMP - Partner Center, enable **Billing > Azure sync** and select **Sync now**. Azure billing starts off for existing customers. Switch on **License billing** and **Azure billing** per customer under **Portal permissions**. Without an Azure markup, the license markup applies.
+
+### Optional customer invoices
+
+If you keep invoices in an accounting system, STYRIMP can show them read-only under **Billing > Customer invoices**.
+A partner administrator sets up the connection in **Settings > Accounting**, links each customer's number and turns on
+**Invoices** under **Portal permissions** for the customers who may see them. See [Customer invoices](ACCOUNTING.md).
+STYRIMP issues no invoices and takes no payments.
 
 ### Optional software reporting
 
@@ -207,7 +225,7 @@ turns sharing off. After unlinking, revoke the credential in FLYTIMP too.
 ### Organisation sign-in
 
 1. Set up [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md). Keep the app, secret and expiry in **Settings > Customer sign-in**. Setup leaves each customer’s switch unchanged. An app configured at installation works without encrypted storage. Saving the app in the console requires encrypted storage. Open **Customers**, choose **Open customer** and turn on **Customer sign-in** above **Portal permissions**. For a new customer, this alone gives nobody access. People need approval and a role. When you turn sign-in back on, previously approved people regain access. Members cannot consent to the app themselves: until the customer’s administrator consents, they see **Administrator approval needed**.
-2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. After you approve them, they choose **Check again** or sign in again.
+2. Check the tenant ID and app client ID. Choose **Copy consent link** (available only while sign-in is on) and send it to the customer’s administrator. After consent, ask each person to sign in with their own organisation account. They then see **Pending approval** with their account and organisation, which they can pass to you. STYRIMP emails you about a request only when **Settings > Notifications** has a mail server and a recipient. It never emails the person about your decision, so tell them to choose **Check again** or sign in again after you approve them. A person of a customer whose sign-in is off, or of an unknown organisation, sees **Access refused** and creates no request.
 3. Choose **Manage access** to open requests for this customer. Verify the customer and the person, then assign a role and approve the request in STYRIMP. Check that the person sees only the permitted services.
 
 **Administrator consent** reads **Not verified**. STYRIMP cannot verify tenant-wide consent from a returned link, a request or a sign-in. **Last sign-in attempt seen** includes people who authenticated to request access, even if they could not enter the portal. **Successful portal sign-in** reads **Not recorded**. STYRIMP cannot tell whether an attempt resulted in portal access. **Last request seen** shows when a recorded request was created. A restored restriction alone does not count as a request. Both times are historical, in Vienna time. They may belong to an earlier app because the records have no app ID.
@@ -220,27 +238,92 @@ If Overview reports a missing or unreadable app, check **Settings > Customer sig
 
 ## 9. Handle a request
 
-A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Approve it, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
+A customer adds a product or a change to the cart and submits it. It appears in **Orders**. Choose **Approve request**, place the order in Partner Center and choose **Mark completed**. STYRIMP does not order anything itself.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/orders-dark.png">
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
 </picture>
 
+### Plan upcoming renewals
+
+In the partner console, open **Licenses > Subscriptions > Add filter > Term end** and choose
+30, 60 or 90 days. **Columns** lets you arrange the planner. **End of term** shows the
+scheduled action and check time for visible rows. Each check covers up to 50 subscriptions.
+Narrow the search for more. **Not checked** means a reading expired or the check was
+skipped. Choose **Check again** to refresh the visible rows. If Microsoft asks you to
+wait, the button becomes available when the wait ends. Check **Unknown** in Partner Center.
+
+**Seats last month** shows active seats, including trials, from the last complete sync
+in the previous calendar month. It does not measure usage. **Not recorded** means no
+reliable count was saved.
+
+Follow **View open request** to Orders, or choose **Record renewal request** to review
+the renewal date and current seats. Enter a lower total or choose **Cancellation**.
+Only submitting records a request. Closing the dialog leaves the cart untouched.
+Sync licenses first if the subscription was missing from the last successful sync or
+that sync is over 48 hours old. Suspended customers show the open request status only.
+
 ### Reduce seats or end a subscription at renewal
 
-Open the subscription, choose **Change seats** or **Cancel subscription** and check
-the date beside **At renewal**. For a reduction, enter the new total with at least
-one seat remaining. Choose **Now** for an immediate request. If the date is unavailable,
-sync licenses and check automatic renewal and any open request in **Orders**.
+In **Licenses > Subscriptions**, choose **Request change** on the subscription. In the
+request cart, set **Change type** to **Seat change** or **Cancellation** and check the
+date beside **At renewal**. For a reduction, enter the new total in **Seats** with at least
+one seat remaining. Choose **Now** for an immediate request. Then choose **Review and submit**.
+If the date is unavailable, sync licenses and check for open requests in **Orders**.
+With auto-renew off you can still request cancellation at renewal. Reducing seats at
+renewal requires auto-renew to be on.
+
+Partner administrators can open an active subscription under **Licenses > Subscriptions**
+to check **End of term** and **Returnable seats**. The list shows the current term and
+auto-renew setting. **Unknown** means you need to check in Partner Center.
+
+For cancellation at renewal, set the end of term to **Cancel** in Partner Center.
+Switching off auto-renew alone can move an eligible subscription to a paid
+[extended service term](https://learn.microsoft.com/partner-center/customers/extended-service-terms).
+Microsoft bills it monthly at about 3% above the monthly rate, or 23% extra when
+there is no monthly plan. The drawer shows **Cancels at term end** only when
+Microsoft reports an explicit cancellation.
 
 Staff can approve a renewal request in **Orders**. Check the subscription, seat count
 and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
-Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
+If auto-renew is off for a cancellation, confirm in a note that the end of term is set
+to **Cancel**. Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
 
 **Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
 visible even if a later sync matches. Check what is already scheduled before rejecting
 or withdrawing the request, or add a note describing the schedule when completing it.
+
+### Check an approved license change
+
+In **Orders**, open a request marked **Already visible**. **Partner Center already shows
+this change** means a sync after approval found the requested seat count or status.
+Check the value and time before you choose **Mark completed**. For a renewal, the hint
+appears only after the term ends. Add a note if the request needs review.
+
+STYRIMP never marks a request completed for you. If the hint is missing, check Partner
+Center before making a change. The last sync may be too old or the evidence unclear.
+
+### Check a completed license change
+
+In **Orders**, choose **Completed** and open the request. Staff see the **Partner Center check**
+for changes to existing license subscriptions. STYRIMP checks the next successful sync
+and reads the scheduled action for changes at renewal.
+
+- **Matches at last check** shows when the schedule matched. STYRIMP keeps checking
+  until renewal because the schedule can change. It then waits for the next license sync.
+- **Not visible yet** means STYRIMP is waiting for evidence. Refresh licenses if the
+  sync is out of date.
+- **Ended, waiting for deletion** means Microsoft reports the subscription as
+  disabled or expired. STYRIMP keeps checking each sync for deletion.
+- **Differs** stays in Overview until a check matches. For example, a subscription
+  requested for cancellation is still active the day after renewal. Check Partner
+  Center. STYRIMP keeps checking even if staff complete another order.
+- **Confirmed by Partner Center** means the change took effect. For a renewal,
+  STYRIMP checks the new term and seat count or verifies deletion for the requested
+  term. Only then does the customer see **Confirmed by Microsoft**.
+- **Cannot be checked** means the records do not establish what happened.
+  Check the subscription history in Partner Center.
 
 ### Request Microsoft 365 changes
 
@@ -316,9 +399,23 @@ making any further changes. Active operations refresh automatically every ten se
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |
+| Review security | **Settings > Security checks** lists app expiry dates, backups, mail encryption, API credentials and customer access. Open a row for the evidence and the next step. It covers this installation, not your customers' Microsoft tenants |
 | Renew the certificate | **Settings > Certificate** or [on the server](INSTALL.md#certificates) |
 | Replace a client secret | **Settings > App registrations**, without downtime: see the rotation section of [STYRIMP - MSP](APP-MSP.md#rotate-the-secret-without-downtime), [STYRIMP - Partner Center](APP-PARTNER-CENTER.md#rotate-the-secret-without-downtime) or [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md#rotate-the-secret-without-downtime). The console warns 30 days before a known expiry date. If no partner administrator can sign in, [recover over SSH](APP-MSP.md#recover-over-ssh) |
 | Move to another server | [Moving to another host](INSTALL.md#moving-to-another-host) |
+
+### Review security checks
+
+As a partner administrator, open **Settings > Security checks**. This reviews the installation and local customer access.
+It does not inspect Microsoft tenants. Choose a result or search for a check, then open a row for the evidence,
+time, scope and a link to the next step. **Not known** means the available records cannot answer the question.
+For example, a backup run older than 48 hours needs a fresh result. [Test a restore](#test-a-restore) separately.
+Reload after making changes to see the new results.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/security-checks-dark.png">
+  <img alt="Security checks page with the result and evidence of each check" src="images/security-checks-light.png">
+</picture>
 
 ## If something does not work
 

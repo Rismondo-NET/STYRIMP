@@ -57,7 +57,10 @@ def release(data, version=VERSION, suffix="tar.gz", release_id=45):
 def tagged_script(version, name="updater.py"):
     result = subprocess.run(["git", "show", f"v{version}:deploy/{name}"], cwd=DEPLOY, capture_output=True)
     if result.returncode:
-        raise unittest.SkipTest("Release tags unavailable in this checkout")
+        shallow = subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"], cwd=DEPLOY)
+        if shallow.strip() == b"true":
+            raise unittest.SkipTest("Release tags unavailable in a shallow checkout")
+        raise AssertionError(f"Missing release helper v{version}:deploy/{name}")
     return result.stdout
 
 
@@ -262,6 +265,12 @@ class Protocol(Temporary):
             for installed in ("0.4.18", "0.4.19-dev.abc1234"):
                 self.assertEqual(github.latest(installed)["version"], "0.4.19")
             self.assertEqual(github.latest("0.4.19")["version"], "0.4.21")
+
+    def test_missing_release_helper_fails_in_a_full_checkout(self):
+        missing = subprocess.CompletedProcess([], 1)
+        with patch.object(subprocess, "run", return_value=missing), patch.object(subprocess, "check_output", return_value=b"false"):
+            with self.assertRaisesRegex(AssertionError, "Missing release helper"):
+                tagged_script("0.4.18")
 
     def test_released_updaters_download_only_preparation(self):
         feed = ReleaseFeed()
@@ -788,6 +797,9 @@ esac
         self.env.write_text(f"""SKYE_VERSION='{self.old}'
 POSTGRES_DB='skye'
 POSTGRES_USER='skye'
+AZURE_AD_TENANT_ID='00000000-0000-0000-0000-000000000001'
+PARTNER_CENTER_TENANT_ID='00000000-0000-0000-0000-000000000001'
+AZURE_AD_CLIENT_ID='00000000-0000-0000-0000-000000000002'
 UPDATE_GITHUB_TOKEN='{TOKEN}'
 DEVICES_PROVIDER_WRITES_ENABLED='true'
 BACKGROUND_JOBS_ENABLED='false'
@@ -1077,7 +1089,10 @@ UPDATE_GITHUB_TOKEN={TOKEN}
                         result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
                                                 env=dict(self.environment, PROOF=proof), text=True, timeout=30)
                         self.assertEqual(result.returncode, 42)
-                        self.assertIn("acct", result.stderr)
+                        if old == "0.4.19" and proof == "unreadable":
+                            self.assertIn("database access", result.stderr)
+                        else:
+                            self.assertIn("acct", result.stderr)
                         if old == "0.4.18":
                             self.assertIn("Install 0.4.19 first", result.stderr)
                         else:
@@ -1127,8 +1142,7 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
             return f"INSERT INTO audit_events VALUES ('staff_membership.confirmed','success','{detail}',now() - interval '{days} days');\n"
         for old in ("0.4.18", "0.4.19"):
             self.reset()
-            self.env.write_text(self.env.read_text().replace(self.old, old) +
-                                f"AZURE_AD_CLIENT_ID='{app}'\nAZURE_AD_TENANT_ID='{tenant}'\n")
+            self.env.write_text(self.env.read_text().replace(self.old, old))
             before = self.env.read_bytes()
             marker = event(app, tenant, 1).replace("confirmed", "cutover")
             for data in ("", marker, event(app, tenant, 8), event(tenant, tenant, 1), event(app, app, 1),
@@ -1168,6 +1182,15 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         (self.source / "VERSION").write_text("0.4.21")
         original = self.env.read_text()
         fixture.write_text(setup + marker + event(app, tenant, 1))
+        # A valid proof for the MSP directory cannot cover a different Partner Center tenant.
+        self.env.write_text(original.replace(f"PARTNER_CENTER_TENANT_ID='{tenant}'", f"PARTNER_CENTER_TENANT_ID='{app}'"))
+        self.trace.write_text("")
+        result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                env=environment, text=True, timeout=30)
+        self.assertEqual(result.returncode, 42)
+        self.assertIn("same partner directory", result.stderr)
+        self.assertNotIn(app, result.stderr)
+        self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
         for changed in (app, tenant):
             self.env.write_text(original.replace(changed, "00000000-0000-0000-0000-000000000003"))
             self.trace.write_text("")
@@ -1223,6 +1246,12 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         self.assertFalse(status["lastResult"]["rolledBack"])
         self.assertNotRegex(self.trace.read_text(), "build --pull|stop -t|pg_dump|--exit-code-from")
         self.assert_version("0.4.19")
+        status = install("0.4.20", "t", DRAIN_PROOF="f")
+        self.assertEqual(status["cause"], "staff_membership")
+        self.assertFalse(status["lastResult"]["rolledBack"])
+        self.assertIn("build --pull", self.trace.read_text())
+        self.assertNotRegex(self.trace.read_text(), "--update-ready|stop -t|pg_dump|--exit-code-from")
+        self.assert_version("0.4.19")
         status = install("0.4.20", "t", FAIL="migrate")
         self.assertEqual(status["cause"], "migrate")
         self.assertTrue(status["lastResult"]["rolledBack"])
@@ -1236,6 +1265,25 @@ CREATE TEMP TABLE audit_events(action text, result text, detail jsonb, created_a
         self.assertIn("build --pull", calls)
         self.assertNotRegex(calls, "--update-ready|stop -t|pg_dump|--exit-code-from")
         self.assertEqual((self.private / "operation/failure").read_text().strip(), "staff_membership")
+        self.assert_version(self.old)
+
+    def test_interrupted_recheck_never_starts_downtime(self):
+        self.cutover_from("0.4.19")
+        self.invoke(PROOF="t", DRAIN_PROOF="f", CUT="failed", expect=False)
+        self.assertEqual(self.journal.read_text().strip(), "failed")
+        calls = self.invoke("--resume", PROOF="t", expect=False)
+        self.assertEqual((self.private / "operation/failure").read_text().strip(), "staff_membership")
+        self.assertNotRegex(calls, "--update-ready|stop -t|pg_dump|--exit-code-from")
+        self.assert_version(self.old)
+
+    def test_later_hold_explains_how_to_reload_the_msp_app(self):
+        self.cutover_from("0.4.20")
+        (self.source / "VERSION").write_text("0.4.21")
+        result = subprocess.run(["bash", self.source / "deploy/update.sh"], capture_output=True,
+                                env=dict(self.environment, PROOF="f"), text=True, timeout=30)
+        self.assertEqual(result.returncode, 42)
+        self.assertIn("compose up -d --no-deps web api", result.stderr)
+        self.assertNotIn("0.4.19", result.stderr)
         self.assert_version(self.old)
 
     def test_cutover_resume_rolls_back_before_commit_and_finishes_after_commit(self):

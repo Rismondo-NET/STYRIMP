@@ -69,6 +69,8 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                     else if (row.Decision == null && (!settings.Enabled ||
                         !settings.Recipients.Contains(row.Recipient, StringComparer.OrdinalIgnoreCase)))
                         problem = "Delivery stopped because this address no longer receives staff notifications.";
+                    else if (row.Reminder != null && (!customer.AllowedModules.Contains("licenses") || !customer.LicensesSyncEnabled))
+                        problem = "Delivery stopped because licenses or license sync is off.";
                     else if (row.Reminder != null && RenewalWorkflow.Stage(request, now) != row.Reminder)
                         problem = "This reminder is no longer current. Check Orders for the latest status.";
                 }

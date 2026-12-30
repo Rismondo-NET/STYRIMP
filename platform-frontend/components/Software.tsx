@@ -1,7 +1,8 @@
 "use client"
 
 import { createContext, useContext, type ReactNode } from "react"
-import type { AttentionItem } from "@/lib/overview-attention"
+import { liveAttention, windowChanges, type AttentionItem } from "@/lib/overview-attention"
+import { useServerNow } from "@/lib/server-clock"
 import { useQuery } from "@tanstack/react-query"
 import { CircleAlert, CircleCheck, CircleMinus, CircleX } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -72,8 +73,11 @@ export function SoftwareOverview({ id, partner, href, fixture, children }: {
   return <SoftwareContext.Provider value={{ data, isError, href, issue }}>{children}</SoftwareContext.Provider>
 }
 
-export function useSoftwareAlerts(items: AttentionItem[]) {
+export function useSoftwareAlerts(source: AttentionItem[]) {
   const { issue } = useContext(SoftwareContext)
+  // Return window alerts hold only as long as their deadlines and their sync are current, also while the page stays open.
+  const now = useServerNow(source.find(item => item.live)?.live?.facts.readAt, windowChanges(source))
+  const items = liveAttention(source, now)
   if (!issue) return items
   return issue.state === "error" ? [issue, ...items] : [...items, issue]
 }

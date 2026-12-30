@@ -24,11 +24,13 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
 | --- | --- |
-| The final DNS name of the console, and its HTTPS port if not 443 | The redirect address is built from it |
+| The addresses from setup or the console | Sign-in needs an exact match, including any custom HTTPS port |
 | The external host name, if you publish the console through Entra application proxy under another name | It needs its own redirect address |
 | A safe place for the secret Value and its expiry date | Microsoft shows the Value once |
 
@@ -41,7 +43,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    | Field | Value |
    | --- | --- |
    | Name | `STYRIMP - MSP` |
-   | Supported account types | **Single tenant only - <your tenant>** (older portals: **Accounts in this organizational directory only**) |
+   | Supported account types | **Single tenant only - \<your tenant>** (older portals: **Accounts in this organizational directory only**) |
    | Redirect URI | Leave empty. You add it in step 6 |
 
    Choose **Register**. You see the **Overview** page. Copy **Application (client) ID** and **Directory (tenant) ID**.
@@ -92,9 +94,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
    **STYRIMP - MSP is not under My APIs?** Microsoft documents that an API is listed only when an owner is assigned to it ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Open **Owners** and add yourself. Check in **Expose an API** that the scope `access_as_user` exists and its **State** is Enabled. Then search for the client ID under **APIs my organization uses** and compare it with **Overview**.
 
-8. **Grant admin consent.** On the same page choose **Grant admin consent for <directory name>** and confirm with **Yes**.
+8. **Grant admin consent.** On the same page choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
 
-   You see "Granted for <directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
+   You see "Granted for \<directory name>" with a green check next to every permission. Without it, sign-in stops at a Microsoft consent or permission message.
 
 9. **Create the secret.** See [Create the secret](#create-the-secret).
 
@@ -124,13 +126,7 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
 
 ## Redirect addresses
 
-Register each address as **Web**. **Settings > App registrations** shows the exact list for your installation with copy buttons. Without a console yet, build them by hand:
-
-| Host | Address |
-| --- | --- |
-| Console | `https://<console host>/api/auth/callback/azure-ad` |
-| Console on a port other than 443 | `https://<console host>:<port>/api/auth/callback/azure-ad` |
-| External host name (application proxy) | `https://<external host>/api/auth/callback/azure-ad` |
+Register each address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
 
 Nothing follows `azure-ad`, not even a slash. Leave the customer-only host off this app. Register that address on STYRIMP - Customer Portal.
 
@@ -160,6 +156,23 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 
 The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
 
+## Change the MSP app on the installed version
+
+Keep the working registration and a protected backup of the installation settings until a new administrator sign-in succeeds. Allow a brief interruption while the web and API services restart. Complete any interrupted update or restore first.
+
+1. Prepare the replacement in the same partner directory as Partner Center. Check the redirect addresses, `acct` access token claim, consent and `Partner.Admin` assignment to a directory member.
+2. Check for a saved MSP secret in **Settings > App registrations**. It takes precedence over the installation secret. If one is saved, choose **Use installation secret** while the original app is still configured. If that check fails, set a valid installation secret for the original app, reload the services as in step 4 and try again. Confirm the original sign-in works before proceeding.
+3. Find the [installation path and environment file](INSTALL.md#start-here). Use `sudoedit` to set `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` and `AZURE_AD_CLIENT_SECRET_EXPIRY` for the new app. Keep the single quotes around each value. Check that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` both name the partner directory where the apps are registered. Correct any mismatch before continuing.
+4. With PostgreSQL running, reload the two services from the **installed** release.
+
+   ```bash
+   ROOT=/opt/styrimp   # use your installation path
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" bash -c '. "$STYRIMP_INSTALL_ROOT/current/deploy/lib.sh"; compose up -d --no-deps web api'
+   ```
+
+   Editing the file alone leaves the services on the old app. A full start runs the migration check before the API can start. Using `--no-deps` here keeps the current database in place and leaves all staff access checks active.
+5. In a private window, sign in at `/msp/login` as a member with `Partner.Admin`. Check the new app and **Staff check** date under **Settings > App registrations**. Retry the update within seven days. If sign-in fails, restore the working settings and repeat step 4 before investigating.
+
 ## Check that it works
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.
@@ -178,9 +191,9 @@ The client ID and tenant ID can only be changed on the server. STYRIMP never sho
 | Microsoft shows `AADSTS50011`, a redirect address mismatch | The address is missing or differs | Copy it from [Redirect addresses](#redirect-addresses). Check `https`, the port and that nothing follows `azure-ad` |
 | Microsoft asks for admin approval, or shows `AADSTS65001` | Step 7 or 8 is missing | Add `access_as_user` and grant admin consent |
 | Microsoft shows `AADSTS50105`, the user is not assigned | Assignment is required and the person has none | Assign a role as in step 11. [Microsoft's page](https://learn.microsoft.com/troubleshoot/entra/entra-id/app-integration/error-code-aadsts50105-user-not-assigned-role) |
-| The staff sign-in page opens again | No recognised staff role | Assign a role from step 5 to a directory member, then sign in again |
-| Staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
-| Guest sign-in has ended | The account is a guest or uses an outside identity provider | Use a partner directory member account. Customers sign in at `/` through their own organisation |
+| This account has no access to the partner console | No recognised staff role, a second role, or an outside identity provider | Assign a role from step 5 to a directory member, then sign in again |
+| Your staff membership could not be verified | The access token lacks a single valid `acct` claim | In **Token configuration**, add `acct` once to **Access** tokens as in step 4, then sign in again |
+| Guest accounts cannot open the partner console | The account is a guest in the partner directory | Use a partner directory member account. Customers sign in at `/` through their own organisation |
 | The console signs in and then fails with 401 | Wrong audience or issuer in the token | See step 4. Check that the Application ID URI is `api://<client ID>` |
 | Microsoft shows `AADSTS7000215`, or STYRIMP says "Microsoft says this is not a valid secret for application …" | The Secret ID was copied instead of the Value, or the secret belongs to another app | Create a new secret and copy the **Value** |
 | Microsoft shows `AADSTS7000222`, or STYRIMP says "This client secret has expired in Entra" | The secret ran out | Create a new one. If no partner administrator can sign in, [recover over SSH](#recover-over-ssh) |

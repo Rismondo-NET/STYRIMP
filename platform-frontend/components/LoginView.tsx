@@ -7,7 +7,7 @@ export default function LoginView({ staff, disabled, notice, returnTo, errorMess
     <main className="login-page">
       <section className="login-panel" aria-labelledby="login-title">
         <Brand />
-        <h1 id="login-title" className="login-title">{staff ? "Partner staff sign-in" : "Customer sign-in"}</h1>
+        <h1 id="login-title" className="login-title">{staff ? "Partner staff sign-in" : "Your inbox isn't a service portal."}</h1>
         {errorMessage ? <div className="login-error" role="alert">{errorMessage}</div> : null}
         {notice && <p className="login-support" role="status">{notice}</p>}
         {!disabled && <LoginButton staff={staff} returnTo={returnTo} customerHost={customerHost} organisation={organisation} preview={preview} />}

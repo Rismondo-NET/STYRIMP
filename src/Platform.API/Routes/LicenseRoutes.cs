@@ -43,8 +43,10 @@ public static partial class LicenseRoutes
                 return Results.Json(new { message = "You do not have access to the partner console." }, statusCode: StatusCodes.Status403Forbidden);
             }
 
-            if (renewal is not (null or "30" or "60" or "90" or "ending" or "renewing"))
+            if (renewal is not (null or "30" or "60" or "90" or "ending" or "renewing" or ReturnWindows.Filter))
                 return Results.Json(new { message = "Choose a valid renewal filter." }, statusCode: 400);
+            if (renewal == ReturnWindows.Filter && !requestContext.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return Results.Json(new { message = "You do not have access to return windows." }, statusCode: StatusCodes.Status403Forbidden);
             if (status is not (null or "all" or "active" or "suspended" or "deleted") ||
                 (customerId is null && context.Request.Query.ContainsKey("customerId")))
                 return Results.Json(new { message = "Choose a customer and a valid subscription status." }, statusCode: 400);
@@ -90,6 +92,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the catalog request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -127,6 +133,10 @@ public static partial class LicenseRoutes
             catch (InvalidOperationException ex)
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
             }
             catch (PartnerCenterAuthorizationException)
             {
@@ -167,6 +177,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the availability request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -202,6 +216,10 @@ public static partial class LicenseRoutes
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
             }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             catch (PartnerCenterAuthorizationException)
             {
                 return Results.Json(new { message = "Partner Center rejected the SKU request. Please check the Partner Center integration permissions." }, statusCode: StatusCodes.Status502BadGateway);
@@ -236,6 +254,10 @@ public static partial class LicenseRoutes
             catch (InvalidOperationException ex)
             {
                 return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+            {
+                return Results.Json(new { message = PartnerCenterBusy.Answer(context, ex) }, statusCode: StatusCodes.Status429TooManyRequests);
             }
             catch (PartnerCenterAuthorizationException)
             {
@@ -278,7 +300,7 @@ public static partial class LicenseRoutes
 
             try
             {
-                var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), cancellationToken);
+                var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), staff: false, cancellationToken);
                 return Results.Ok(result);
             }
             catch
@@ -292,21 +314,23 @@ public static partial class LicenseRoutes
             {
                 if (!HasPartnerRole(context.GetRequiredResolvedRequestContext().Roles))
                     return Task.FromResult(Results.Json(new { message = "You do not have access to the partner console." }, statusCode: 403));
-                return ReadSeatsAsync(customerId, subscriptionId, context, seats);
+                return ReadSeatsAsync(customerId, subscriptionId, context, seats, staff: true);
             }).RequireAuthorization();
 
-        app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats", ReadSeatsAsync)
+        app.MapGet("/api/v1/customers/{customerId:guid}/licenses/subscriptions/{subscriptionId:guid}/reducible-seats",
+            (Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats) =>
+                ReadSeatsAsync(customerId, subscriptionId, context, seats, staff: false))
             .RequireAuthorization().RequireCustomerScope().OpenToCustomers().RequireModule("licenses");
 
         return app;
     }
 
-    private static async Task<IResult> ReadSeatsAsync(Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats)
+    private static async Task<IResult> ReadSeatsAsync(Guid customerId, Guid subscriptionId, HttpContext context, ReducibleSeatsService seats, bool staff)
     {
         context.Response.Headers.CacheControl = "no-store";
         try
         {
-            return Results.Ok(await seats.ReadAsync(customerId, subscriptionId, context.GetRequiredResolvedRequestContext().CanOpen("azure"), context.RequestAborted));
+            return Results.Ok(await seats.ReadAsync(customerId, subscriptionId, context.GetRequiredResolvedRequestContext().CanOpen("azure"), context.RequestAborted, staff));
         }
         catch (ReducibleSeatsException ex)
         {

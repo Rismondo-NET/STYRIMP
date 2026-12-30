@@ -8,6 +8,28 @@ export async function checkCustomers({ visit, resize, evaluate, wait }) {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, "${value}")
     field.dispatchEvent(new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true }))
   })()`)
+  // A header word never breaks in the middle, at phone, foldable and desktop widths.
+  for (const width of [390, 690, 1440]) {
+    await resize(width)
+    await visit("customers")
+    await wait('document.querySelector("thead th button")')
+    await evaluate("document.fonts.ready.then(() => true)")
+    const headers = await evaluate(`(() => [...document.querySelectorAll("thead th")].map(th => {
+      const tops = new Set()
+      const words = document.createTreeWalker(th, NodeFilter.SHOW_TEXT)
+      for (let node; (node = words.nextNode());) {
+        if (!node.textContent.trim() || node.parentElement.closest(".sr-only")) continue
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        for (const box of range.getClientRects()) if (box.width > 0) tops.add(Math.round(box.top / 6))
+      }
+      return { text: th.textContent.trim(), lines: tops.size }
+    }).filter(header => header.text && header.text !== "Details"))()`)
+    assert.ok(headers.length > 0)
+    for (const { text, lines } of headers) assert.equal(lines, text.includes(" ") ? lines : 1, `${text} at ${width}px stays on one line`)
+    assert.ok(headers.some(header => header.text === "Customer"))
+    if (width >= 690) assert.ok(headers.some(header => header.text === "Devices"), "Devices column shown at " + width)
+  }
   for (const width of [1440, 390]) {
     await resize(width)
     await visit("customers?state=inventory")

@@ -20,3 +20,11 @@ test("an unknown code gets a message with the next step and never echoes the cod
     assert.ok(!message.includes(code))
   }
 })
+
+test("a refused staff sign-in says what to change, on the staff page only", () => {
+  assert.match(loginErrorMessage("StaffMembership", true), /optional claim acct once to Access tokens/)
+  assert.match(loginErrorMessage("StaffGuest", true), /member of the partner directory/)
+  assert.match(loginErrorMessage("StaffAccess", true), /Users and groups/)
+  for (const code of ["StaffMembership", "StaffGuest", "StaffAccess"])
+    assert.equal(loginErrorMessage(code), loginErrorMessage("Callback"))
+})

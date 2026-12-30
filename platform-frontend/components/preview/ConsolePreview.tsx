@@ -23,7 +23,8 @@ import type { LicenseCommerceActionSummary } from "@/types/customers"
 import LoginView from "@/components/LoginView"
 import RoleRequiredView from "@/components/RoleRequiredView"
 import { MissingMarkup } from "@/components/licenses/MissingMarkup"
-import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, inventorySubscriptions, previewSubscriptions, resolvePreviewMode } from "@/components/licenses/preview-fixtures"
+import { isPlanner } from "@/lib/renewal-planner"
+import { buildPreviewDrafts, buildPreviewMe, previewActions, renewalActions, previewCatalog, previewFavourites, previewPrices, previewSeats, previewPlan, inventorySubscriptions, previewReturnWindows, previewSubscriptions, resolvePreviewMode, windowPagesPreview, windowSubscriptions } from "@/components/licenses/preview-fixtures"
 import { autopilotCustomers, switcherPreviewCustomers, capabilities, devices, fixtureRequest, inventoryRequest, registrationRequest, groups } from "./fixtures"
 import SettingsNav from "@/components/SettingsNav"
 import ClientSecretsPage from "@/components/client-secrets/ClientSecretsPage"
@@ -49,6 +50,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const previewComparison = useMemo(() => seatPreview(state), [state])
   const sendRegistration = useMemo(() => registrationRequest(state), [state])
   const [sendSubscriptions] = useState(subscriptionPreview)
+  const [sendWindows] = useState(windowPagesPreview)
   const [clientSecrets] = useState(() => buildClientSecretsFixture(state))
   const [clientSecretsRequest] = useState(() => createClientSecretsFixtureRequest(clientSecrets, state))
   const isOrders = page.endsWith("-orders")
@@ -64,7 +66,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const selectedCustomer = selection.customer?.id ?? ""
   const [actions, setActions] = useState(() => {
     if (state === "empty") return []
-    if (isOrders && ["inventory", "partial", "expired"].includes(state ?? "")) return Array.from({ length: 1000 }, (_, index) => ({
+    if (isOrders && ["inventory", "partial", "expired", "decision-denied", "decision-conflict"].includes(state ?? "")) return Array.from({ length: 1000 }, (_, index) => ({
       ...previewActions[1], id: `order-${index}`, productTitle: `Subscription ${index + 1}${index % 4 ? "" : " for the regional customer support and engineering teams"}`,
     }))
     if (isOrders && state === "decisions") return ["approved", "rejected", "cancelled", "executed", "failed"].map((status, index) => ({
@@ -85,7 +87,7 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
   const refreshed = useMemo(() => previewSubscriptions.map(item => seats[item.partnerCenterSubscriptionId] == null ? item
     : { ...item, quantity: seats[item.partnerCenterSubscriptionId] }), [seats])
   const [retriedCatalog, setRetriedCatalog] = useState(false)
-  const [lastSyncAt, setLastSyncAt] = useState("2026-04-20T17:23:00Z")
+  const [lastSyncAt, setLastSyncAt] = useState(state === "windows-stale" ? "2026-04-17T10:00:00Z" : "2026-04-20T17:23:00Z")
   const initialDrafts = useMemo(() => mixedBasket ? buildPreviewDrafts() : [], [mixedBasket])
   const organisationAccount = audience === "customer"
   const me = { ...buildPreviewMe(audience, mode), organisationAccount, accountMethod: audience === "admin"
@@ -138,7 +140,8 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     return <OverviewView preview pricesEnabled={!admin && state !== "no-prices"} softwareFixture={softwareFixture(state)} readAt={state === "stale" ? "2026-04-24T11:00:00Z" : "2026-04-20T18:00:00Z"} variant={audience} me={me} customerId={selectedCustomer} customers={switcherCustomers}
       canRegisterDevices={capabilities.canUploadToExistingDeviceGroup} licensesEnabled={searchParams.get("licenses") !== "disabled"} azureEnabled customerStatus={customer.status}
       autopilotEnabled={searchParams.get("autopilot") !== "disabled"}
-      licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}
+      licenseSync={state === "unsynced" ? { licensesSyncEnabled: true } : { licensesSyncEnabled: state !== "partial", licensesLastSyncSuccessAt: state === "windows-stale" ? "2026-04-17T10:00:00Z" : "2026-04-20T17:23:00Z", licensesLastSyncStatus: "success" }}
+      returnWindows={admin ? previewReturnWindows(state) : null}
       devices={state === "error" ? failed : { data: { items: state === "empty" ? [] : uploads, totalCount: state === "empty" ? 0 : uploads.length, deviceGroupCount: groups.length, hasMore: false, nextCursor: null, message: null, unavailableDeviceGroups: state === "partial" ? [{ deviceGroupId: groups[0].deviceGroupId, deviceGroupName: groups[0].deviceGroupName, snapshotDeviceCount: 0, snapshotSyncedAt: null }] : [] }, error: null }}
       subscriptions={state === "error" ? failed : { data: state === "empty" || state === "unsynced" ? [] : state === "calm" ? previewSubscriptions.filter((item) => item.status === "active").map(item => ({ ...item, termEnd: null })) : previewSubscriptions, error: null }}
       requests={{ data: state === "empty" || state === "calm" ? [] : state === "renewals" ? [...renewalActions, ...previewActions] : previewActions, error: null }} />
@@ -194,18 +197,25 @@ export default function ConsolePreview({ page, mode: rawMode, mixedBasket }: { p
     </PortalShell>
   }
   const isLicenses = page.endsWith("licenses")
+  const subscriptions = isPlanner(admin, searchParams.get("renewal") ?? "")
+    ? refreshed.map(item => {
+      const row = previewPlan(item, actions, customer.status === "active")
+      if (state === "changed-offer") return { ...row, offerId: "REPLACEMENT:001:AT" }
+      if (state === "changed-sku") return { ...row, skuPartNumber: "REPLACEMENT" }
+      return row
+    }) : refreshed
   return <PortalShell preview attention={attention} pricesEnabled={!admin && state !== "no-prices"} variant={audience} active={isLicenses ? "licenses" : "devices"} licensesEnabled azureEnabled me={me} customerId={isLicenses ? selectedCustomer : page === "admin-devices" ? deviceCustomerId : undefined} customers={switcherCustomers}>
     {isLicenses ?
       <LicenseWorkbench key={selectedCustomer} audience={audience} tenantId={customer.tenantId} commerceMode={mode}
         previewComparison={previewComparison}
-        previewSender={state === "paged" ? sendSubscriptions : undefined}
-        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : refreshed} canManageActions={canOrder}
+        previewSender={state === "paged" ? sendSubscriptions : state === "windows-paged" ? sendWindows : undefined}
+        subscriptions={state === "empty" ? [] : state === "inventory" ? inventorySubscriptions : state?.startsWith("windows") ? windowSubscriptions : subscriptions} canManageActions={canOrder}
         preview previewTime={Date.parse("2026-04-20T18:00:00Z")} exportCustomerId={admin ? selectedCustomer : undefined} syncEnabled={admin ? syncEnabled : undefined}
         isLoading={state === "loading"}
         previewCatalog={state === "empty" ? { market: "AT", listMonth: null, items: [] } : state === "catalog-loading" ? undefined
           : state === "catalog-error" && !retriedCatalog ? null : previewCatalog}
         previewFavourites={previewFavourites(`${audience}:${selectedCustomer}`, state)} previewSeats={previewSeats} onRetryPreview={() => setRetriedCatalog(true)} previewPrices={state === "no-prices" ? undefined : state === "no-markup" ? () => ({ currency: "EUR", items: [] }) : previewPrices}
-        shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" /> : null}
+        shopNotice={state === "no-markup" && audience === "admin" ? <MissingMarkup href="/preview/pricing" customerHref="/preview/customer" /> : null}
         error={state === "error" ? "License data could not be loaded." : null}
         userId={me.userId} azureHref={`/preview/${audience}-azure?customerId=${selectedCustomer}`} lastSyncAt={lastSyncAt}
         headerActions={audience === "admin" ? <Button variant="outline" onClick={() => setLastSyncAt(new Date().toISOString())}>Sync now</Button> : null}

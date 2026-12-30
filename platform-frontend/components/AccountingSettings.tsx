@@ -136,7 +136,7 @@ export default function AccountingSettings({ initial, preview = false }: { initi
           {!feedbackFor && notice && <p role="status">{notice}</p>}
         </form>
       </section>
-      <div className="billing-heading"><div><h2>Customer numbers</h2><p>Select a customer to link their exact number. To show invoices in the portal, turn on Invoices in Portal access.</p></div></div>
+      <div className="billing-heading"><div><h2>Customer numbers</h2><p>Select a customer to link their exact number. To show invoices in the portal, turn on Invoices in Portal permissions.</p></div></div>
       {!saved.customers.length ? <p className="empty-panel">Add a customer before linking a number.</p> :
         <SettingsInventory<Row> table="accounting" label="Customer numbers" noun="customers" rows={saved.customers} busy={busy}
           icon={<Building2 size={20} aria-hidden="true" />} category="Link" status={status} secondary={row => row.status === "active" ? row.tenantId : "Suspended"}

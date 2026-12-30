@@ -13,7 +13,15 @@ console.log(`STYRIMP demo with fictional data
   Azure sync        http://127.0.0.1:${port}/preview/admin-billing?tab=usage
   Microsoft invoices http://127.0.0.1:${port}/preview/admin-billing?tab=invoices
   Billed cost       http://127.0.0.1:${port}/preview/admin-billing?tab=invoices&view=history
+  Customers         http://127.0.0.1:${port}/preview/customers?state=gallery
+  Quotations        http://127.0.0.1:${port}/preview/admin-billing?tab=quotations
+  Customer invoices http://127.0.0.1:${port}/preview/admin-billing?tab=customer-invoices
+  Accounting setup  http://127.0.0.1:${port}/preview/accounting
+  App registrations http://127.0.0.1:${port}/preview/client-secrets?state=configured
+  Change requests   http://127.0.0.1:${port}/preview/admin-change-requests
   Customer portal   http://127.0.0.1:${port}/preview/dashboard
+  License shop      http://127.0.0.1:${port}/preview/customer-licenses
+  Customer quotations http://127.0.0.1:${port}/preview/customer-quotations
   Sign-in page      http://127.0.0.1:${port}/preview/login
 Stop it with Ctrl+C.`)
 const server = spawn(process.execPath, [next, "dev", "--hostname", "127.0.0.1", "--port", port], {

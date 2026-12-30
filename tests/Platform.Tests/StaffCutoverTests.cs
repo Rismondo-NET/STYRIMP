@@ -35,7 +35,7 @@ public sealed class StaffCutoverTests(DatabaseFactory database) : LocalCustomerA
                 c => c.Remove("acct"), c => c["acct"] = "2", c => c["acct"] = new[] { "0", "0" },
                 c => c["acct"] = "1", c => c["idp"] = Issuer(foreign), c => c["idp"] = "live.com",
                 c => { c["acct"] = "1"; c["idp"] = Issuer(foreign); },
-                c => c["idp"] = new[] { Issuer(Partner), "mail" },
+                c => c["idp"] = new[] { Issuer(Partner), "mail" }, c => c["idp"] = new[] { Issuer(Partner), Issuer(Partner) },
                 c => c.Remove("roles"), c => c["roles"] = new[] { "Customer.Admin" },
                 c => c["roles"] = new[] { "Partner.Unknown" }, c => c["tid"] = foreign })
             {
@@ -86,6 +86,22 @@ public sealed class StaffCutoverTests(DatabaseFactory database) : LocalCustomerA
     }
 
     [Fact]
+    public async Task Staff_refusal_logs_only_the_reason_without_provisioning()
+    {
+        var before = await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(Token));
+        var key = Guid.NewGuid().ToString();
+        using var client = db.CreateClient(key, Partner, "Customer.Admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(Login, null, Token)).StatusCode);
+        Assert.Contains(db.Logs, line => line.Trim() == "Staff access refused: tenant or role");
+        using var unknown = db.CreateClient(key, Partner, "Partner.Unknown");
+        Assert.Equal(HttpStatusCode.Forbidden, (await unknown.PostAsync(Login, null, Token)).StatusCode);
+        Assert.Contains(db.Logs, line => line.Trim() == "Staff access refused: unknown role");
+        Assert.DoesNotContain(db.Logs, line => line.Contains(key) || line.Contains("Partner.Unknown"));
+        Assert.False(await db.UseDatabaseAsync(d => d.Users.AnyAsync(u => u.EntraOid == key, Token)));
+        Assert.Equal(before, await db.UseDatabaseAsync(d => d.AuditEvents.CountAsync(Token)));
+    }
+
+    [Fact]
     public async Task Missing_partner_configuration_never_provisions_or_resolves()
     {
         await db.UseDatabaseAsync(async d =>
@@ -109,11 +125,31 @@ public sealed class StaffCutoverTests(DatabaseFactory database) : LocalCustomerA
             await d.SaveChangesAsync(Token);
             return row;
         });
-        using var client = db.CreateClient(user.EntraOid, Partner, "Partner.Admin");
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        using var factory = new ApiFactory();
+        using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
+        HttpClient StaffClient(bool callback, int minutes = 0)
+        {
+            var client = Client(app, Jwt(Partner, claims =>
+            {
+                claims["oid"] = claims["sub"] = user.EntraOid;
+                claims["aud"] = claims["azp"] = Staff;
+                claims["iat"] = DateTimeOffset.UtcNow.AddMinutes(minutes).ToUnixTimeSeconds();
+            }));
+            if (callback) client.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+            return client;
+        }
+        foreach (var client in new[] { StaffClient(false), StaffClient(true, -11), StaffClient(true, 6) })
+        {
+            using (client)
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(Login, null, Token)).StatusCode);
+            }
+        }
         Assert.Equal(c.Id, await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == user.Id).Select(u => u.CustomerId).SingleAsync(Token)));
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(Login, null, Token)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Me, Token)).StatusCode);
+        using var fresh = StaffClient(true);
+        Assert.Equal(HttpStatusCode.OK, (await fresh.PostAsync(Login, null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await fresh.GetAsync(Me, Token)).StatusCode);
         Assert.True(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == user.Id && e.Action == "user.updated", Token)));
 
         var moved = await db.AddCustomerAsync();
@@ -136,13 +172,70 @@ public sealed class StaffMigrationTests : IAsyncLifetime
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Only_a_new_database_can_bootstrap_without_confirmation()
+    {
+        var client = Guid.NewGuid().ToString();
+        var tenant = DatabaseFactory.Partner;
+        await using var empty = new DatabaseFactory();
+        await empty.InitializeAsync(migrate: false);
+        Assert.True(await empty.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d),
+            client, tenant, tenant, false, "0.4.20")));
+        Assert.True(await empty.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, client, tenant)));
+        await host.AddLegacyCustomerAsync();
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d),
+            client, tenant, tenant, false, "update-trial")));
+        Assert.False(await host.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.Action == "staff_membership.cutover", Token)));
+    }
+
+    [Fact]
+    public async Task An_interrupted_first_installation_can_finish_but_a_used_or_foreign_database_is_held()
+    {
+        var tenant = DatabaseFactory.Partner;
+        await using var fresh = new DatabaseFactory();
+        await fresh.InitializeAsync(migrate: false);
+        Task<bool> Migrate(DatabaseFactory target, string? client = null) => target.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d,
+            new AuditService(d), client ?? Guid.NewGuid().ToString(), tenant, tenant, false, "0.4.20"));
+        Task<int> Run(DatabaseFactory target, string sql) => target.UseDatabaseAsync(d => d.Database.ExecuteSqlRawAsync(sql, Token));
+
+        // Interrupted before the first migration, between two migrations and before the marker was written.
+        await Run(fresh, """CREATE TABLE "__EFMigrationsHistory" ("MigrationId" varchar(150) PRIMARY KEY, "ProductVersion" varchar(32) NOT NULL)""");
+        Assert.True(await fresh.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, Guid.NewGuid().ToString(), tenant)));
+        await fresh.UseDatabaseAsync(async d =>
+        {
+            await d.Database.MigrateAsync(d.Database.GetMigrations().ElementAt(2), Token);
+            return true;
+        });
+        Assert.True(await Migrate(fresh));
+        await Run(fresh, "DELETE FROM audit_events");
+        Assert.True(await Migrate(fresh));
+        // The client ID was corrected before anybody signed in. The migrate command also starts the access record.
+        await fresh.UseDatabaseAsync(async d => { await d.Access.RunAsync("migrate", token: Token); return true; });
+        Assert.True(await fresh.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.Action == "access.initialized", Token)));
+        Assert.True(await Migrate(fresh));
+
+        await fresh.UseDatabaseAsync(async d =>
+        {
+            await new AuditService(d).WriteAsync(null, null, "user.provisioned", "User", null, "success", null, Token);
+            return true;
+        });
+        Assert.False(await Migrate(fresh));
+
+        await using var foreign = new DatabaseFactory();
+        await foreign.InitializeAsync(migrate: false);
+        await Run(foreign, "CREATE TABLE other (id int)");
+        Assert.False(await Migrate(foreign));
+        Assert.False(await foreign.UseDatabaseAsync(d => d.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('public.users') IS NOT NULL AS "Value" """).SingleAsync(Token)));
+    }
+
+    [Fact]
     public async Task Restored_database_restarts_without_creating_upgrade_proof()
     {
         var app = Guid.NewGuid().ToString();
         var tenant = DatabaseFactory.Partner;
         using var staff = await host.AddPartnerAsync();
         Task<bool> Migrate(string? version, bool stage = false, string? client = null, string? directory = null) =>
-            host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d), client ?? app, directory ?? tenant, stage, version));
+            host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d), client ?? app, directory ?? tenant, tenant, stage, version));
         await host.UseDatabaseAsync(async d =>
         {
             // An earlier installation still needs a migration. A hold must leave it untouched.
@@ -185,6 +278,7 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         var app = Guid.NewGuid().ToString();
         var tenant = DatabaseFactory.Partner;
         Task<bool> Ready() => host.UseDatabaseAsync(d => StaffCutover.ReadyAsync(d, app, tenant));
+        // Nobody uses this installation yet, so there is nobody to lock out.
         Assert.True(await Ready());
         await host.AddPartnerAsync();
         Assert.False(await Ready());
@@ -225,6 +319,10 @@ public sealed class StaffMigrationTests : IAsyncLifetime
         Assert.False(await Ready());
         await Proof(app, tenant, 1);
         Assert.False(await Ready());
+        await Proof(app, tenant, -7);
+        Assert.True(await Ready()); // The seven-day pre-stop check has just expired.
+        Assert.False(await host.UseDatabaseAsync(d => StaffCutover.MigrateAsync(d, new AuditService(d),
+            app, tenant, Guid.NewGuid().ToString(), false, "update-trial")));
         await Proof(app, tenant, -1);
         Assert.True(await Ready());
         await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => host.UseDatabaseAsync(async d =>

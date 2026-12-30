@@ -44,23 +44,25 @@ function Fact({ label, value, copy }: { label: string; value: ReactNode; copy?: 
 
 export default function ChangeRequestsPage(props: Props) {
   const [denied, setDenied] = useState(false)
-  const send = useCallback<ChangeSender>(async (path, init) => {
-    const response = await (props.send ?? fetch)(path, init)
+  const send = props.send ?? fetch
+  // Only a refused read replaces the page. A refused action keeps the page and says why where the action was taken.
+  const read = useCallback<ChangeSender>(async (path, init) => {
+    const response = await send(path, init)
     if (!init?.signal?.aborted && (response.status === 401 || response.status === 403)) setDenied(true)
     return response
-  }, [props.send])
-  // Unmount the whole view, including dialogs and drafts, on any access refusal.
+  }, [send])
+  // Unmount the whole view, including dialogs and drafts, when the list can no longer be read.
   if (denied) return <div role="alert" className="notice-banner notice-banner-error">
     Access to change requests was refused. Check your sign-in and permissions.{" "}
     <Button variant="outline" onClick={() => setDenied(false)}>Try again</Button>
   </div>
-  return <RequestList {...props} send={send} />
+  return <RequestList {...props} send={send} read={read} />
 }
 
-function RequestList({ userId, audience, customerId, canCreate, initial, send = fetch }: Props) {
+function RequestList({ userId, audience, customerId, canCreate, initial, send = fetch, read = send }: Props & { read?: ChangeSender }) {
   const admin = audience === "admin"
   const [view, setView] = useState(() => changeView(initial))
-  const server = useChangePages(audience, view, customerId, send)
+  const server = useChangePages(audience, view, customerId, read)
   const rows = server.items
   const counts = server.counts ?? emptyCounts
   const [busy, setBusy] = useState<string[]>([])
@@ -122,7 +124,13 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
         const [now] = await Promise.all([readNow(row), server.refresh()])
         setConflict({ row, now })
       } else if (!response.ok) {
-        setNotice({ message: (await response.json().catch(() => null))?.message || "The change could not be saved. Check the request and try again.", error: true })
+        const refused = response.status === 401 ? "Your sign-in has ended. Sign in again, then repeat the change. Nothing was saved."
+          : response.status === 403 ? "You can no longer make this change. Nothing was saved. Ask your partner administrator if you need access."
+          : "The change could not be saved. Check the request and try again."
+        const message = (await response.json().catch(() => null))?.message || refused
+        // A refusal can mean that access is gone. Read the list again: when that is refused too, the page is replaced at once.
+        if (response.status === 401 || response.status === 403) await server.refresh()
+        setNotice({ message, error: true })
       } else {
         setTicked(all => Object.fromEntries(Object.entries(all).filter(([id]) => id !== row.id)))
         await server.refresh()
@@ -254,7 +262,7 @@ function RequestList({ userId, audience, customerId, canCreate, initial, send = 
         : dialog.decision === "delete" ? <p>This permanently removes the request. The audit record remains.</p>
           : <p>Withdraw this request? Its history stays visible.</p>}
     </RequestDialog>}
-    {creating && customerId && <NewChangeRequest customerId={customerId} send={send} onClose={() => setCreating(false)}
+    {creating && customerId && <NewChangeRequest customerId={customerId} send={send} onClose={() => setCreating(false)} onRefused={() => void server.refresh()}
       onSent={status => { setCreating(false); setNotice({ message: sentMessage(status) }); void server.refresh() }} />}
   </div>
 }

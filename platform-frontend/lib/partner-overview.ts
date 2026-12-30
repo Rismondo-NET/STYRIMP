@@ -1,6 +1,6 @@
 import { formatDate, viennaDayNumber } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
-import { recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
+import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
@@ -11,6 +11,39 @@ export function needsSetup(setup: Setup) {
   return setup.missingExpiry === true || ![setup.connected, setup.customer, setup.synced, setup.backup].every(value => value === true)
 }
 
+export type OptionalStep = {
+  id: "prices" | "sign-in" | "approve"
+  label: string
+  note: string
+  done: boolean | null
+  action: string
+  href: string
+  /** A second place to go for the same step. */
+  also?: { label: string; href: string }
+  /** Why the step cannot be started yet. */
+  blocked?: string
+}
+
+type OptionalLinks = Pick<ReturnType<typeof buildLinks>, "priceLists" | "markup" | "customerSignIn" | "accessRequests" | "notifications">
+
+/** The steps after the required ones. Setup and the Next steps panel describe them in the same words. */
+export function optionalSteps(setup: Setup, links: OptionalLinks): OptionalStep[] {
+  const blocked = setup.configured ? setup.signIn === false ? "Turn on customer sign-in first." : undefined : "Set up STYRIMP - Customer Portal first."
+  return [
+    { id: "prices", label: "Upload a price list", done: setup.prices, href: links.priceLists, action: "Upload price list",
+      note: "Optional. Customers see prices after you upload a list and set a markup.", also: { label: "Set markup", href: links.markup } },
+    { id: "sign-in", label: "Let customer staff sign in", done: setup.signIn, href: links.customerSignIn,
+      action: setup.configured ? "Turn on sign-in" : "Set up customer app", note: "Optional. Without it, only partner staff use STYRIMP." },
+    { id: "approve", label: "Approve the first request", done: setup.approved, href: links.accessRequests, action: "Review requests", blocked,
+      note: "Optional. A request appears when a person signs in. Notifications can email you.", also: { label: "Open notifications", href: links.notifications } },
+  ]
+}
+
+/** What the Next steps panel offers once setup is finished. A step that could not be checked is left out, never shown as open, and a step that waits for another one is not listed before it. */
+export function nextSteps(setup: Setup, links: OptionalLinks) {
+  return optionalSteps(setup, links).filter(step => step.done === false && !step.blocked)
+}
+
 export function prioritize(items: AttentionItem[], readAt?: string) {
   for (const item of items) {
     if (!item.due || !readAt || !Number.isFinite(Date.parse(item.due))) continue
@@ -18,9 +51,7 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
     const remaining = days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`
     item.text += ` Next date ${formatDate(item.due)} (${remaining}).`
   }
-  const rank = (item: AttentionItem) => item.state === "error" ? 0
-    : /:(access|requests|to-order|renewal-review|renewal-due):/.test(item.id) ? 1 : item.due ? 3 : 2
-  return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""))
+  return items.sort(attentionOrder)
 }
 
 type OverviewCustomer = Pick<CustomerListItem, "id" | "name" | "status" | "allowedModules" | "autopilotPartnerCenterLastFailedAt" | "autopilotPartnerCenterLastSyncedAt">

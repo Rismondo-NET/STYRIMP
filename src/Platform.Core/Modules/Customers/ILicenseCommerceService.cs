@@ -13,15 +13,15 @@ public interface ILicenseCommerceService
 {
     Task<SubscriptionPage> PageSubscriptionsAsync(SubscriptionFilter filter, SubscriptionPosition? after, CancellationToken token);
     Task<SubscriptionOwnership> SubscriptionOwnershipAsync(Guid customerId, bool azure, CancellationToken token);
-    Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, CancellationToken token);
-    Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, CancellationToken cancellationToken = default);
+    Task<LicenseSubscriptionSummaryItem[]> LookupSubscriptionsAsync(Guid customerId, bool azure, string[] ids, bool staff, CancellationToken token);
+    Task<IReadOnlyCollection<LicenseSubscriptionSummaryItem>> ListSubscriptionsAsync(Guid customerId, bool canOpenAzure, bool staff, CancellationToken cancellationToken = default);
     Task<CustomerLicenseSubscriptionsSummary> SyncSubscriptionsAsync(Guid customerId, AuthenticatedUserContext? actor, CancellationToken cancellationToken = default, string trigger = "scheduled");
     Task<LicenseCommerceActionSummary> CreateActionAsync(Guid customerId, CreateLicenseCommerceActionInput input, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
     Task<IReadOnlyCollection<LicenseCommerceActionSummary>> ListActionsAsync(Guid customerId, AuthenticatedUserContext actor, bool azure, CancellationToken cancellationToken);
     Task<PartnerRequestList> ListPartnerRequestsAsync(AuthenticatedUserContext actor, Guid? requestId, CancellationToken cancellationToken);
     Task<RequestPage> PageRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, RequestPosition? after, Guid? requestId, CancellationToken token);
     Task<byte[]> ExportRequestsAsync(AuthenticatedUserContext actor, RequestFilter filter, string[] columns, CancellationToken token);
-    Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken);
+    Task<LicenseCommerceActionSummary?> ChangeActionAsync(Guid customerId, Guid actionId, AuthenticatedUserContext actor, bool azure, string decision, string? note, CancellationToken cancellationToken, DateTimeOffset? hintReadAt = null);
     Task<LicenseSubscriptionsExportResult> ExportSubscriptionsCsvAsync(AuthenticatedUserContext actor, Guid? customerId, string? status, string? search, string? renewal, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogProductSummary>> ListCatalogProductsAsync(string country, string targetView, string? targetSegment = null, string? search = null, int take = 50, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<LicenseCatalogSkuSummary>> ListCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);

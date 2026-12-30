@@ -9,8 +9,12 @@ using Platform.Core.Modules.CustomerIdentity;
 
 namespace Platform.Tests;
 
-public sealed class CustomerIdentityMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+// Each test changes the schema, so each gets a database of its own. The order must not matter.
+public sealed class CustomerIdentityMigrationTests : IAsyncLifetime
 {
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private const string Previous = "20261229063653_AddAzureMarkupToCustomersAndBillingSettings";
     private const string Current = "20261229104102_AddCustomerIdentities";

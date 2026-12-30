@@ -201,8 +201,9 @@ a {
 .table-skeleton {
   display: grid; gap: 0.75rem;
 }
+/* The padding makes the link at least 24px tall to point at, without changing the line it sits in. */
 .summary-link {
-  width: fit-content; color: var(--primary-strong); font-weight: var(--weight-semibold);
+  width: fit-content; padding-block: 3px; color: var(--primary-strong); font-weight: var(--weight-semibold);
 }
 .summary-link:where(:hover) {
   color: var(--primary-strong);
@@ -1042,6 +1043,12 @@ button, input, select, textarea { font-family: inherit; }
 .license-catalog-filters label { display: inline-flex; gap: 8px; align-items: center; min-height: 38px; white-space: nowrap; }
 .license-catalog-switches { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; grid-column: 1 / -1; }
 .license-favourite-notice { margin: 8px 0 0; color: var(--muted-foreground); font-size: var(--font-size-label); }
+.license-favourite-unavailable { margin-top: 8px; padding: 0 12px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); font-size: var(--font-size-label); }
+.license-favourite-unavailable > summary { display: list-item; list-style-position: inside; padding-block: 10px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+.license-favourite-unavailable > p { margin: 0 0 8px; color: var(--muted-foreground); }
+.license-favourite-unavailable > ul { display: grid; margin: 0 0 12px; padding: 0; list-style: none; }
+.license-favourite-unavailable li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 6px; border-top: 1px solid var(--table-row-border); }
+.license-favourite-unavailable .detail-mono { min-width: 0; overflow-wrap: anywhere; }
 .license-favourite {
   display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0;
   border-radius: var(--radius); background: transparent; color: var(--muted-foreground); cursor: pointer;
@@ -1075,6 +1082,7 @@ button, input, select, textarea { font-family: inherit; }
   .license-catalog-table .license-console-product-details summary { min-height: 44px; padding-block: 12px; }
 }
 @media (max-width: 700px) {
+  .license-favourite-unavailable > summary, .license-favourite-unavailable .ui-button { min-height: 44px; }
   .license-catalog-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .license-catalog-filters select { font-size: var(--font-size-body); padding-inline: 5px; }
 }

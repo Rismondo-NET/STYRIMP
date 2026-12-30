@@ -175,7 +175,7 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
         var home = other.Guest.HomeTenantId;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection([new("PartnerCenter:TenantId", home)]).Build();
         await host.UseDatabaseAsync(db => new IdentityAccessService(db, new AuditService(db), configuration, NullLogger<IdentityAccessService>.Instance)
-            .GetCurrentUserAsync(new() { EntraOid = other.Guest.EntraOid, TenantId = other.Guest.HomeTenantId, LoginTenantId = home, AccountClaims = ["0"], TokenRoles = ["Partner.DeviceOperator"] }, Token));
+            .GetCurrentUserAsync(new() { EntraOid = other.Guest.EntraOid, TenantId = other.Guest.HomeTenantId, LoginTenantId = home, AccountClaims = ["0"], TokenRoles = ["Partner.DeviceOperator"], FreshStaffSignIn = true }, Token));
         Assert.False(await Change(other, (await Request(other.Person))!.Id, Pending, Approve, other.Guest.Id));
     }
 

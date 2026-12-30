@@ -11,10 +11,10 @@ import {
 import type { ChangeSender } from "./useChangePages"
 import styles from "./ChangeRequests.module.css"
 
-type Props = { customerId: string; send: ChangeSender; onClose: () => void; onSent: (status: ChangeStatus) => void }
+type Props = { customerId: string; send: ChangeSender; onClose: () => void; onRefused: () => void; onSent: (status: ChangeStatus) => void }
 type Products = { state: "loading" } | { state: "failed" } | { state: "ready"; items: ChangeProduct[] }
 
-export default function NewChangeRequest({ customerId, send, onClose, onSent }: Props) {
+export default function NewChangeRequest({ customerId, send, onClose, onRefused, onSent }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   const [group, setGroup] = useState<GroupKey>()
@@ -67,6 +67,8 @@ export default function NewChangeRequest({ customerId, send, onClose, onSent }: 
         onSent(data.status)
       } else if (response.status >= 400 && response.status < 500) {
         setError(data?.message || "The request was not accepted. Check your entries and try again.")
+        // A refusal can mean that access is gone. The list behind this dialog is read again.
+        if (response.status === 401 || response.status === 403) onRefused()
       } else {
         setError("The request could not be confirmed. Send it again: STYRIMP will not create it twice.")
       }

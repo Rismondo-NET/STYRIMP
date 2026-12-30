@@ -25,6 +25,15 @@ using Platform.Core.Modules.Files;
 using Platform.Core.Services;
 using Platform.Devices.Modules.Autopilot;
 
+var stagedRestore = args.Contains("--stage-restore", StringComparer.OrdinalIgnoreCase);
+if (stagedRestore && (!args.Contains("--migrate", StringComparer.OrdinalIgnoreCase) ||
+    Environment.GetEnvironmentVariable("STYRIMP_STAGED_RESTORE") != "1"))
+{
+    Console.Error.WriteLine("Restore could not start safely. Use restore.sh from the installed version.");
+    Environment.ExitCode = 1;
+    return;
+}
+
 DotNetEnv.Env.Load();
 
 var accessCommand = args.FirstOrDefault() == "--access";
@@ -184,6 +193,7 @@ builder.Services.AddSingleton(new NotificationMail(new SmtpPasswordStore(builder
 builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddScoped<NotificationJob>();
 builder.Services.AddScoped<RenewalReminderJob>();
+builder.Services.AddScoped<LicenseVerificationJob>();
 builder.Services.AddScoped<DatabaseVersionCheck>();
 builder.Services.AddSingleton(new WebhookStore(builder.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]));
 builder.Services.AddHttpClient("Webhooks", client => client.Timeout = TimeSpan.FromSeconds(10))
@@ -258,7 +268,6 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-    var stagedRestore = args.Contains("--stage-restore") && Environment.GetEnvironmentVariable("STYRIMP_STAGED_RESTORE") == "1";
     MspActivation active;
     try
     {
@@ -273,7 +282,7 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
         return;
     }
     if (!await StaffCutover.MigrateAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(),
-        active.ClientId.ToString(), tenantId, stagedRestore, builder.Configuration["STYRIMP_VERSION"],
+        active.ClientId.ToString(), tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore, builder.Configuration["STYRIMP_VERSION"],
         active.Generation == Guid.Empty ? null : active.Generation))
     {
         Console.Error.WriteLine(StaffCutover.Hold);
@@ -292,6 +301,8 @@ if (hangfireServerEnabled)
     recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
+    recurringJobs.AddOrUpdate<LicenseVerificationJob>("license-request-verification",
+        job => job.RunAsync(CancellationToken.None), Cron.Hourly(45), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
     recurringJobs.AddOrUpdate<RenewalReminderJob>("license-renewal-reminders",
         job => job.RunAsync(CancellationToken.None), Cron.Hourly());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
@@ -323,6 +334,12 @@ app.Use(async (http, next) =>
         http.Response.StatusCode = 404;
         return;
     }
+    await next();
+});
+// Every Partner Center read of a request from a person shares one waiting budget. Jobs and automatic reads never pass here.
+app.Use(async (context, next) =>
+{
+    using var wait = InteractiveWait.Begin();
     await next();
 });
 app.UseAuthentication();
@@ -465,7 +482,7 @@ static string? TryExtractTenantIdFromIssuer(string? issuer)
     return null;
 }
 
-static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
+static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user, bool staffCallback = false)
 {
     var oid = FirstClaim(user, "oid", ClaimTypes.NameIdentifier, "http://schemas.microsoft.com/identity/claims/objectidentifier");
     var tenants = user.Claims.Where(c => c.Type is "tid" or "http://schemas.microsoft.com/identity/claims/tenantid").ToArray();
@@ -486,6 +503,7 @@ static AuthenticatedUserInput? BuildAuthenticatedUserInput(ClaimsPrincipal user)
         EntraOid = oid,
         TenantId = resolvedTenantId,
         LoginTenantId = loginTid,
+        FreshStaffSignIn = staffCallback && StaffMembershipProof.FreshToken(user),
         AccountClaims = user.FindAll("acct").Select(c => c.Value).ToArray(),
         IdentityProviders = user.Claims.Where(c => c.Type is "idp" or "http://schemas.microsoft.com/identity/claims/identityprovider")
             .Select(c => c.Value).ToArray(),
@@ -952,6 +970,7 @@ app.MapAppReplacementRoutes((status, code, message) => JsonError(status, code, m
 app.MapActivityRoutes();
 app.MapAttentionRoutes();
 app.MapSetupRoutes();
+app.MapSecurityCheckRoutes();
 app.MapAccessRecoveryRoutes();
 app.MapUpdateRoutes();
 app.MapCertificateRoutes();
@@ -964,14 +983,17 @@ app.MapGet("/api/v1/me", meHandler).RequireAuthorization().OpenToCustomers().Ope
 
 var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, IIdentityAccessService identityAccessService, CancellationToken cancellationToken) =>
 {
-    var input = BuildAuthenticatedUserInput(context.User);
+    // Only the web server's OIDC callback marks this request. The browser proxy never forwards this header.
+    var input = BuildAuthenticatedUserInput(context.User, context.Request.Headers["X-STYRIMP-Staff-Callback"] == "1");
     if (input is null)
     {
+        app.Logger.LogWarning("Staff access refused: missing identity");
         return JsonMessage(StatusCodes.Status401Unauthorized, "You are not signed in.");
     }
 
     if (input.TokenRoles.Count == 0)
     {
+        app.Logger.LogWarning("Staff access refused: missing role");
         return JsonMessage(StatusCodes.Status403Forbidden, "No application role is assigned to your account.");
     }
 
@@ -979,13 +1001,14 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     if (context.User.Claims.Any(c => c.Type is "roles" or ClaimTypes.Role &&
         c.Value is not ("Partner.Admin" or "Partner.DeviceOperator") && !CustomerRoles.All.Contains(c.Value, StringComparer.Ordinal)))
     {
+        app.Logger.LogWarning("Staff access refused: unknown role");
         return JsonMessage(StatusCodes.Status403Forbidden, "An application role is not recognised. Contact your administrator.");
     }
 
     try
     {
         var currentUser = await identityAccessService.GetCurrentUserAsync(input, cancellationToken);
-        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken);
+        await context.RequestServices.GetRequiredService<StaffMembershipProof>().TryRecordAsync(context.User, currentUser.UserId, cancellationToken, input.FreshStaffSignIn);
         return Results.Ok(new
         {
             userId = currentUser.UserId,
@@ -1000,6 +1023,10 @@ var syncLogin = app.MapPost("/api/auth/sync-login", async (HttpContext context, 
     catch (AccessRejectedException ex)
     {
         return JsonMessage(StatusCodes.Status403Forbidden, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonMessage(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Answer(context, ex));
     }
     catch
     {
@@ -1134,10 +1161,12 @@ app.MapPost("/api/v1/admin/customers/verify", async (HttpContext context, Create
 
     PartnerCenterCustomerResult verification;
     try { verification = await adapter.GetCustomerByTenantAsync(tenantId, token); }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex)) { return JsonMessage(429, PartnerCenterBusy.Answer(context, ex)); }
     catch { return JsonMessage(502, "Could not verify the tenant. Try again in a few minutes."); }
 
     try { CustomerVerification.RequirePartnerCenterId(verification); }
     catch (InvalidOperationException ex) { return JsonMessage(400, ex.Message); }
+    catch (CustomerVerificationUnavailableException ex) when (ex.RetryAfter != null) { return JsonMessage(429, PartnerCenterBusy.Answer(context, ex)); }
     catch (CustomerVerificationUnavailableException ex) { return JsonMessage(502, ex.Message); }
     return Results.Ok(new { name = verification.Name });
 }).RequireAuthorization();
@@ -1163,6 +1192,10 @@ app.MapPost("/api/admin/customers", async (HttpContext context, CreateCustomerRe
     catch (InvalidOperationException ex)
     {
         return JsonMessage(StatusCodes.Status400BadRequest, ex.Message);
+    }
+    catch (CustomerVerificationUnavailableException ex) when (ex.RetryAfter != null)
+    {
+        return JsonMessage(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Answer(context, ex));
     }
     catch (CustomerVerificationUnavailableException ex)
     {
@@ -1286,10 +1319,9 @@ app.MapPost("/api/v1/admin/customers/{customerId:guid}/licenses/sync/run", async
     {
         return JsonMessage(404, "Customer not found. Choose another customer.");
     }
-    catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
     {
-        if (ex.RetryAfter != null) context.Response.Headers.RetryAfter = ex.RetryAfter;
-        return JsonError(429, "PARTNER_CENTER_THROTTLED", "Partner Center is busy. Try again in a few minutes.");
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1315,7 +1347,7 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/subscriptions", a
 
     try
     {
-        var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), cancellationToken);
+        var result = await licenseCommerceService.ListSubscriptionsAsync(customerId, requestContext.CanOpen("azure"), staff: true, cancellationToken);
         return Results.Ok(result);
     }
     catch
@@ -1336,6 +1368,10 @@ app.MapPost("/api/admin/customers/{customerId:guid}/autopilot-partner-center-syn
     {
         var result = await syncService.SyncCustomerAsync(customerId, "manual", requestContext.UserId, cancellationToken);
         return result is null ? Results.NotFound(new { message = "Customer not found." }) : Results.Ok(result);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1447,7 +1483,12 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/
     }
     catch (PartnerCenterDeviceGroupOperationException ex)
     {
+        if (ex.StatusCode == StatusCodes.Status429TooManyRequests) context.Response.Headers.RetryAfter = RetryAdvice.Seconds(ex.RetryAfter);
         return JsonError(ex.StatusCode, ex.ErrorCode, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1478,7 +1519,12 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
     }
     catch (PartnerCenterDeviceGroupOperationException ex)
     {
+        if (ex.StatusCode == StatusCodes.Status429TooManyRequests) context.Response.Headers.RetryAfter = RetryAdvice.Seconds(ex.RetryAfter);
         return JsonError(ex.StatusCode, ex.ErrorCode, ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1504,6 +1550,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/device-groups"
         return result is null
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDeviceGroupsResponse(result));
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1534,6 +1584,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/device-g
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDeviceGroupsResponse(result));
     }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
+    }
     catch (PartnerCenterAuthorizationException)
     {
         return JsonError(StatusCodes.Status502BadGateway, "PARTNER_CENTER_AUTHORIZATION_FAILED", "Partner Center rejected the request. Check the permissions for STYRIMP - Partner Center.");
@@ -1562,6 +1616,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {
@@ -1595,6 +1653,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
+    }
+    catch (Exception ex) when (PartnerCenterBusy.Is(ex))
+    {
+        return JsonError(StatusCodes.Status429TooManyRequests, PartnerCenterBusy.Code, PartnerCenterBusy.Answer(context, ex));
     }
     catch (PartnerCenterAuthorizationException)
     {

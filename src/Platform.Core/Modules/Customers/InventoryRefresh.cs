@@ -52,6 +52,25 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
         lock (gate) if (until > pausedUntil) pausedUntil = until;
     }
 
+    // A verification pass has a fixed read budget. A shared pause ends the pass instead of sleeping or retrying.
+    public async Task<SubscriptionDetails?> ReadForVerificationAsync(Guid customerId, IPartnerCenterAdapter adapter,
+        string tenant, Guid subscriptionId, CancellationToken token)
+    {
+        current.Value = new Run(customerId, false, new(TimeSpan.Zero), null);
+        try
+        {
+            await BeforeRequestAsync(token);
+            return await adapter.GetSubscriptionDetailsAsync(tenant, subscriptionId, token);
+        }
+        catch (InventoryStoppedException stopped) when (stopped.Disabled) { return null; }
+        catch (InventoryStoppedException) { throw new PartnerCenterApiException("Partner Center is busy.", null, HttpStatusCode.TooManyRequests); }
+        catch (PartnerCenterApiException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            Pause(ex.RetryAfter, true);
+            throw;
+        }
+    }
+
     internal static bool IsAutomatic => current.Value != null;
 
     /// <summary>Whether a retry may sleep this long. Otherwise the read ends and reports the waiting time.</summary>
@@ -109,7 +128,7 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
     /// One read per customer and inventory, so the next one can use its result. Two device syncs would also insert the same
     /// new device twice. Manual license syncs are <paramref name="shared"/>: the later one replaces the earlier.
     /// </summary>
-    internal async Task<IDisposable> LockAsync(Guid id, bool devices, bool shared, CancellationToken token)
+    public async Task<IDisposable> LockAsync(Guid id, bool devices, bool shared, CancellationToken token)
     {
         var key = (id, devices);
         CustomerGate customer;
@@ -133,7 +152,8 @@ public sealed class InventoryRefresh(IServiceScopeFactory scopes, ILogger<Invent
                     }
                     changed = customer.Changed.Task;
                 }
-                await changed.WaitAsync(token);
+                // A manual sync waits only as long as its request may take. An automatic read has no such limit.
+                await InteractiveWait.EnterAsync(changed.WaitAsync, token);
             }
         }
         catch

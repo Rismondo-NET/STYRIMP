@@ -67,13 +67,13 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     assert.equal(body.atRenewal, true)
     assert.equal(body.renewalDate, "2026-05-09")
 
-    // A subscription that cannot be changed at renewal says why, and the request goes out without a date.
+    // With auto-renew off, a seat reduction goes out without a renewal date.
     await visit(audience + "-licenses?tab=subscriptions")
     await wait(row("Microsoft 365 E3"))
     await empty()
     await evaluate(`${button("Request change", row("Microsoft 365 E3"))}.click()`)
     await type("#request-cart .license-console-quantity-stepper input", "200")
-    await wait(text("#request-cart") + '.includes("Automatic renewal is off, so this subscription ends on its own on 15.05.2026.")')
+    await wait(text("#request-cart") + '.includes("A seat reduction at renewal requires auto-renew to be on.")')
     assert.equal(await evaluate(`document.querySelectorAll('${radios}').length`), 0)
     await evaluate('performance.clearMarks()')
     await evaluate(`${button("Review and submit", "document")}.click()`)
@@ -195,6 +195,8 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
     return { reject: await evaluate(`!!${button("Reject...", dialog)}`), approve: await evaluate(`!!${button("Approve", dialog)}`),
       schedule: await evaluate(`!!${button("Mark as scheduled...", dialog)}`), text: await evaluate(text("dialog[open]")) }
   }
+  assert.match((await buttons("renewal-2")).text, /Set the end of term to Cancel/)
+  assert.match((await buttons("renewal-7")).text, /Renews with 40 seats/)
   const review = await buttons("renewal-5")
   assert.deepEqual([review.reject, review.approve, review.schedule], [true, false, true], "waiting and in review")
   const unconfirmed = await buttons("renewal-10")
@@ -230,6 +232,10 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   const customer = await evaluate(text("dialog[open]"))
   assert.ok(customer.includes("Due soon") && customer.includes("Nothing changes at Microsoft before that."))
   assert.ok(!customer.includes("Partner Center, then mark it as scheduled"))
+  assert.doesNotMatch(customer, /paid extended term/)
+  await visit("customer-orders?state=renewals&requestId=renewal-7")
+  await wait(dialog)
+  assert.doesNotMatch(await evaluate(text("dialog[open]")), /Partner Center check|Renews with 40 seats/)
 
   // Overview: staff see what is due and what needs a check.
   await visit("admin-overview?customerId=cust-1&state=renewals")
@@ -242,4 +248,170 @@ export async function checkRenewals({ visit, resize, evaluate, wait, send }) {
   await visit("dashboard?state=renewals")
   await wait('document.querySelector("#attention")')
   assert.ok(!(await evaluate(text("main"))).includes("renewal request"), "customers get no renewal alerts")
+}
+
+export async function checkApprovedVisible({ visit, resize, scheme, evaluate, wait }) {
+  const hint = "Partner Center already shows this change"
+  const drawer = 'document.querySelector("dialog[open]")'
+  const chip = `document.querySelector('tbody [title="${hint}"]')`
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    for (const width of [390, 690, 1440]) {
+      await resize(width)
+      await visit("admin-orders?state=renewals&requestId=visible-seats")
+      await wait(drawer)
+      const details = await evaluate(drawer + ".innerText")
+      assert.match(details, /Checked\s+\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/)
+      for (const value of [hint, "14 seats", "Mark completed..."])
+        assert.ok(details.includes(value), theme + " " + width + " " + value)
+      assert.ok(await evaluate(`${drawer}.scrollWidth <= ${drawer}.clientWidth && document.documentElement.scrollWidth <= innerWidth`))
+      assert.doesNotMatch(details, /Approved, to order/)
+      await wait(chip)
+      assert.equal(await evaluate(chip + ".innerText"), "Already visible")
+    }
+  }
+  // Control the fictional page response while a retry is in flight.
+  await evaluate(`(() => {
+    const json = Response.json
+    Response.json = (page, init) => {
+      if (!page.items) return json(page, init)
+      if (window.failRead) return new Response(null, {status:503})
+      for (const row of [...page.items, page.linked]) {
+        if (row?.alreadyVisible) row.alreadyVisible.readAt = window.readAt
+      }
+      const result = json(page, init)
+      return window.holdRead ? new Promise(resolve => { window.releaseRead = () => resolve(result) }) : result
+    }
+    window.failRead = true
+    window.dispatchEvent(new Event('focus'))
+  })()`)
+  await wait(`!${chip} && document.body.innerText.includes("Retry page")`)
+  await evaluate(`window.failRead = false; window.holdRead = true; window.readAt = new Date(Date.now()-60000).toISOString(); window.dispatchEvent(new Event("focus"))`)
+  await wait("window.releaseRead")
+  assert.equal(await evaluate("!!" + chip), false)
+  await evaluate("window.holdRead = false; window.releaseRead()")
+  await wait(chip)
+  // The next response is about to turn 48 hours old. Without another read,
+  // both the chip and the drawer must lose the hint.
+  await evaluate('window.readAt = new Date(Date.now()-48*3600000+1200).toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(`${drawer}.innerText.includes(new Date(window.readAt).toLocaleDateString("de-AT",{timeZone:"Europe/Vienna",day:"2-digit",month:"2-digit",year:"numeric"}))`)
+  await wait(`!${chip} && !${drawer}.innerText.includes("${hint}")`)
+  await evaluate('window.readAt = new Date(Date.now()-60000).toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(chip)
+  await evaluate(`Array.from(${drawer}.querySelectorAll('button')).find(b => b.innerText === "Mark completed...").click()`)
+  await wait('document.querySelector("dialog[open] textarea")')
+  assert.ok((await evaluate(drawer + ".innerText")).includes(hint))
+  await evaluate('window.readAt = new Date().toISOString(); window.dispatchEvent(new Event("focus"))')
+  await wait(`${drawer}.innerText.includes(new Date(window.readAt).toLocaleTimeString("de-AT",{timeZone:"Europe/Vienna",hour:"2-digit",minute:"2-digit"}))`)
+  await evaluate('document.querySelector("dialog[open] .modal-footer [type=submit]").click()')
+  await wait('document.body.innerText.includes("Request marked as completed.")')
+  assert.ok(await evaluate('performance.getEntriesByName("completion "+window.readAt).length > 0'))
+  await visit("customer-orders?state=renewals&requestId=visible-seats")
+  await wait(drawer)
+  assert.doesNotMatch(await evaluate("document.body.innerText"), /Already visible|Partner Center already shows|Mark completed/)
+  await scheme("light")
+}
+
+// Exercise only the fictional console. The preview records would-be submissions as performance marks.
+export async function checkRenewalPlanner({ visit, resize, scheme, evaluate, wait }) {
+  const row = name => `[...document.querySelectorAll("tbody tr")].find(r => r.innerText.includes("${name}"))`
+  const plan = name => `[...${row(name)}.querySelectorAll('button')].find(b => b.innerText === "Record renewal request")`
+  const dialog = 'document.querySelector(".license-review-dialog[open]")'
+  const sent = 'performance.getEntriesByType("mark").filter(m => m.name.startsWith("basket "))'
+  const path = "admin-licenses?customerId=cust-1&tab=subscriptions&renewal=60"
+  for (const theme of ["light", "dark"]) {
+    await scheme(theme)
+    await visit(path)
+    await evaluate(`localStorage.removeItem("styrimp-theme"); document.documentElement.removeAttribute("data-theme")`)
+    for (const width of [1440, 690, 390]) {
+      await resize(width)
+      await wait(row("Business Premium"))
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+      assert.equal(await evaluate('[...document.querySelectorAll("tbody [role=status]")].filter(el => el.ariaLabel === "End of term" || el.innerText.includes("Checked")).length'), 0)
+      await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText === "Check again" && !b.disabled).click()')
+      const body = await evaluate('document.querySelector("tbody").innerText')
+      for (const label of ["Renews with changes (64 seats)", "Checked 20.04.2026", "Extended service term", "Not recorded", "Unknown", "Out of date"])
+        assert.ok(body.includes(label), label + " at " + width)
+      assert.ok(await evaluate(`${row("Business Premium")}.innerText.includes("63")`))
+      assert.ok(await evaluate(`${row("Microsoft 365 E3")}.querySelector("a").href.includes("customerId=cust-1&requestId=action-1")`))
+      assert.equal(await evaluate(`!!${plan("Microsoft 365 E3")} || !!${plan("Fictional Studio")}`), false)
+      assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"))
+      await evaluate('[...document.querySelectorAll("button")].find(b => b.innerText.startsWith("Columns ")).click()')
+      await wait('document.querySelector("dialog[open]")?.ariaLabel === "Edit columns"')
+      const columns = await evaluate('document.querySelector("dialog[open] article").innerText')
+      for (const label of ["End of term", "Seats last month", "Open request"]) assert.ok(columns.includes(label))
+      await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+      await wait('!document.querySelector("dialog[open]")')
+      await evaluate(`${row("Business Premium")}.querySelector('[aria-haspopup=dialog]').click()`)
+      await wait('document.querySelector("dialog[open]")?.innerText.includes("Seats last month")')
+      assert.ok(await evaluate(`!!document.querySelector('dialog[open] [role=status][aria-label="End of term"]')`))
+      await evaluate('document.querySelector("dialog[open] button[aria-label=Close]").click()')
+      await wait('!document.querySelector("dialog[open]")')
+      await evaluate(`${plan("Business Premium")}.click()`)
+      await wait(dialog)
+      assert.ok(await evaluate(dialog + '.innerText.includes("At renewal on 09.05.2026")'))
+      assert.equal(await evaluate(dialog + '.querySelector("input").value'), "68")
+      assert.equal(await evaluate(dialog + '.querySelector("select").value'), "change_quantity")
+      assert.ok(await evaluate(dialog + '.querySelector(".modal-footer .ui-button-default").disabled'))
+      assert.ok(await evaluate(dialog + '.scrollWidth <= ' + dialog + '.clientWidth'))
+      await evaluate(dialog + '.querySelector(".modal-footer button").click()')
+      await wait("!" + dialog)
+      assert.equal(await evaluate(sent + ".length"), 0)
+    }
+  }
+  await evaluate(`${plan("Business Premium")}.click()`)
+  await wait(dialog)
+  await evaluate(`(() => {
+    const field = ${dialog}.querySelector("input")
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "61")
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
+  await evaluate(dialog + '.querySelector(".modal-footer .ui-button-default").click()')
+  await wait(sent + ".length === 1")
+  const [request] = JSON.parse(await evaluate(sent + "[0].name.slice(7)"))
+  assert.equal(request.atRenewal, true)
+  assert.equal(request.renewalDate, "2026-05-09")
+  assert.equal(request.requestedQuantity, 61)
+  await wait(`${row("Business Premium")}.innerText.includes("View open request")`)
+  assert.equal(await evaluate(`!!${plan("Business Premium")}`), false)
+  await wait(`document.activeElement === ${row("Business Premium")}.querySelector('[aria-haspopup=dialog]')`)
+  await visit(path.replace("cust-1", "cust-preview-2"))
+  await wait(row("Microsoft 365 E3"))
+  assert.ok(await evaluate(`${row("Microsoft 365 E3")}.innerText.includes("Open request · Customer suspended")`))
+  assert.equal(await evaluate(`!!${row("Microsoft 365 E3")}.querySelector("a")`), false)
+  await visit(path.replace("&renewal=60", ""))
+  await wait(row("Business Premium"))
+  await evaluate('history.pushState(null, "", location.href + "&renewal=60")')
+  await wait(plan("Business Premium"))
+  await evaluate(`${plan("Business Premium")}.click()`)
+  await wait(dialog)
+  await evaluate("history.back()")
+  await wait("!" + dialog)
+  await evaluate("history.forward()")
+  await wait(plan("Business Premium"))
+  assert.equal(await evaluate("!!" + dialog), false)
+  for (const change of ["changed-offer", "changed-sku"]) {
+    await evaluate(`${plan("Business Premium")}.click()`)
+    await wait(dialog)
+    await evaluate(`history.pushState(null, "", location.href + "&state=${change}")`)
+    await wait(dialog + '.innerText.includes("The subscription changed")')
+    assert.ok(await evaluate(dialog + '.querySelector(".modal-footer .ui-button-default").disabled'))
+    await evaluate(dialog + '.querySelector(".modal-footer button").click()')
+    await wait("!" + dialog)
+    await evaluate("history.back()")
+    await wait('!location.search.includes("changed-")')
+  }
+  await visit(path + "&basket=mixed&state=changed-offer")
+  await wait('document.querySelector("#request-cart [role=alert]")?.innerText.includes("Remove the draft and add the subscription again")')
+  assert.ok(await evaluate('[...document.querySelectorAll("#request-cart button")].find(b => b.innerText === "Review and submit").disabled'))
+  await evaluate('[...document.querySelectorAll("#request-cart button")].find(b => b.innerText === "Clear drafts").click()')
+  await visit(path + "&mode=view_only")
+  await wait(row("Business Premium"))
+  assert.ok(await evaluate('document.querySelector("tbody").innerText.includes("Requests are unavailable")'))
+  assert.equal(await evaluate(`!!${plan("Business Premium")}`), false)
+  await visit("customer-licenses?tab=subscriptions&renewal=30")
+  await wait(row("Business Premium"))
+  assert.doesNotMatch(await evaluate('document.querySelector("main").innerText'), /End of term|Seats last month|Record renewal request|View open request/)
+  await resize(1440)
+  await scheme("light")
 }

@@ -11,7 +11,7 @@ public interface IPartnerCenterAdapter
     Task<IReadOnlyCollection<PartnerCenterDeviceBatchResult>> GetDeviceBatchesAsync(string customerId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterBatchDeviceResult>> GetBatchDevicesAsync(string customerId, string deviceBatchId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterSubscriptionResult>> GetSubscriptionsAsync(string customerId, CancellationToken cancellationToken = default);
-    Task<RefundableQuantity?> GetRefundableQuantityAsync(string customerId, Guid subscriptionId, CancellationToken cancellationToken = default);
+    Task<SubscriptionDetails> GetSubscriptionDetailsAsync(string customerId, Guid subscriptionId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterAzureEntitlement>> GetAzureEntitlementsAsync(string customerId, Guid planId, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterCatalogProductResult>> GetCatalogProductsAsync(string country, string targetView, string? targetSegment = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyCollection<PartnerCenterCatalogSkuResult>> GetCatalogSkusAsync(string productId, string country, CancellationToken cancellationToken = default);
@@ -35,6 +35,9 @@ public sealed class PartnerCenterCustomerResult
     public bool IsTransientError { get; init; }
     /// <summary>Partner Center refused the integration app itself (401, 403 or a failed sign-in), so waiting will not help.</summary>
     public bool IsCredentialRejected { get; init; }
+    /// <summary>Partner Center asked to wait before the next request. <see cref="RetryAfter"/> then holds the bounded waiting time in seconds.</summary>
+    public bool IsThrottled { get; init; }
+    public string? RetryAfter { get; init; }
 }
 
 public sealed class PartnerCenterDeviceBatchResult

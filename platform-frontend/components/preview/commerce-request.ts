@@ -23,7 +23,7 @@ export function previewRights(row: Row, admin: boolean, viewer: boolean) {
   // Rejecting is allowed for every waiting request and for a renewal in review. Completing is not allowed while the details cannot be confirmed.
   const review = (isApprovedRequest(row) || waiting) && row.renewal?.state === "needs_review"
   const partner = !admin && row.createdByDisplayName === "Robin Admin"
-  return { ...row, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
+  return { ...row, alreadyVisible: admin && isApprovedRequest(row) ? row.alreadyVisible : undefined, offerChecked: admin ? row.offerChecked : null, createdByDisplayName: partner ? "Your partner" : row.createdByDisplayName,
     createdByEmail: partner ? null : row.createdByEmail,
     decidedByDisplayName: !admin && row.decidedByDisplayName === "Robin Admin" ? "Your partner" : row.decidedByDisplayName,
     canDecide: admin && (waiting || review), canCancel: (!viewer && waiting) || (admin && isApprovedRequest(row)),
@@ -48,12 +48,16 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
     const now = new Date().toISOString()
     const user = admin ? "Robin Admin" : "Ava Richter"
     const [id, command] = path.split("/actions/")[1]?.split("/") ?? []
+    // Every decision is refused, or somebody else changed the request first.
+    if (state === "decision-denied") return Response.json({ message: "You can no longer change this request." }, { status: 403 })
+    if (state === "decision-conflict") return Response.json({ message: "The request changed." }, { status: 409 })
     if (init?.method === "DELETE") {
       records.delete(id)
       return Response.json({ id })
     }
     const row = records.get(id)
     const target = azureInventory.plans?.flatMap(plan => plan.subscriptions).find(item => item.id === data.partnerCenterSubscriptionId)
+    if (data.hintReadAt) performance.mark("completion " + data.hintReadAt)
     const decision = command === "cancel" ? command : data.decision
     const states: Record<string, string> = { approve: row?.renewal ? "renewal_approved" : "approved", reject: "rejected", cancel: "cancelled", complete: "executed" }
     const approved = mode === "self_service"
@@ -87,7 +91,7 @@ function previewPage(rows: RequestItem[], query: URLSearchParams) {
     creator: row.createdByDisplayName || "Not recorded", customer: row.customerName ?? "",
     quantity: row.requestedQuantity ?? row.requestedSeatDelta ?? 0, created: row.createdAt, updated: row.updatedAt,
     status: awaitsApproval(row) ? "pending_approval" : isApprovedRequest(row) ? "approved" : row.status,
-    actions: row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
+    actions: row.alreadyVisible && row.canComplete ? "Mark completed" : row.canDecide ? "Approve or reject" : row.canComplete ? row.renewal ? "Schedule" : "Order" : row.canCancel ? "Withdraw" : "",
     renewalDate: row.renewal?.date ?? "",
   })
   const filtered = rows.filter(row => (!query.get("type") || row.actionType === query.get("type")) &&

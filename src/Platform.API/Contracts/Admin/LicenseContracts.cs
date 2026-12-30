@@ -6,4 +6,4 @@ public sealed class UpdateCustomerLicensesSettingsRequest
     public string? CommerceMode { get; set; }
 }
 
-public sealed record RequestDecision(string Decision, string? Note);
+public sealed record RequestDecision(string Decision, string? Note, DateTimeOffset? HintReadAt = null);

@@ -17,10 +17,27 @@ public sealed class StaffMembershipTests
     private const string Home = "https://sts.windows.net/" + Partner + "/";
     private const string Foreign = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000003/v2.0";
 
+    [Fact]
+    public async Task Older_restore_script_cannot_start_an_ordinary_migration()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { typeof(Program).Assembly.Location, "--migrate", "--stage-restore" },
+            RedirectStandardError = true
+        };
+        start.Environment.Remove("STYRIMP_STAGED_RESTORE");
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, process.ExitCode);
+        Assert.Contains("Use restore.sh from the installed version", error);
+    }
+
     [Theory]
     [InlineData("", "", StaffMembershipClass.Unknown)]
     [InlineData("0", "", StaffMembershipClass.Member)]
     [InlineData("0", Home, StaffMembershipClass.Member)]
+    [InlineData("0", Home + "," + Home, StaffMembershipClass.Unknown)]
     [InlineData("1", Home, StaffMembershipClass.Guest)]
     [InlineData("0,0", Home, StaffMembershipClass.Unknown)]
     [InlineData("0,1", "", StaffMembershipClass.Guest)]

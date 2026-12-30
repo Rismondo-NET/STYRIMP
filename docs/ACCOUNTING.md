@@ -11,6 +11,11 @@ charges the partner and stay separate.
 Accounting starts off on new installations and upgrades. A partner administrator
 can set it up in **Settings > Accounting**.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/accounting-dark.png">
+  <img alt="Settings, Accounting with a fictional service address, the saved token, the switch Read customer invoices and the list of customers with their customer numbers" src="images/accounting-light.png">
+</picture>
+
 1. Enter one HTTPS address, including the port if needed. Leave out paths and
    sign-in details. Turn on **Allow private address** only for a trusted private
    service. The address check applies to every connection.
@@ -25,10 +30,15 @@ can set it up in **Settings > Accounting**.
    number**. Each number can belong to one customer only. Before switching to a
    different system, unlink the old numbers and verify the new ones there.
 5. Check **Billing > Customer invoices** for the selected customer. To grant
-   portal access, turn on **Invoices** in that customer’s **Portal access**.
+   portal access, turn on **Invoices** in that customer’s **Portal permissions**.
    It starts off. Customer administrators and billing readers then see
    **Billing > Invoices**. Customer administrators can turn it off again in
    **Portal modules**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/customer-invoices-dark.png">
+  <img alt="Billing, Customer invoices of a fictional customer: an invoice that is part paid and overdue, a credit note, a paid and a cancelled invoice, the open amount per currency and a Download PDF button" src="images/customer-invoices-light.png">
+</picture>
 
 The list shows the open amount separately for each currency. An empty list means
 the service confirmed there are no invoices. A failed read shows the last good

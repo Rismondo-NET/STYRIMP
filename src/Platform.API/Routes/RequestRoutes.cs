@@ -106,7 +106,7 @@ public static class RequestRoutes
                 return await HandleAsync(context, customerId, async (service, token) =>
                 {
                     var decision = deleting ? "delete" : input!.Decision;
-                    var updated = await service.ChangeActionAsync(customerId, actionId, actor, azure, decision, input?.Note, token);
+                    var updated = await service.ChangeActionAsync(customerId, actionId, actor, azure, decision, input?.Note, token, input?.HintReadAt);
                     // The combined Orders inbox also sends Azure decisions through the licenses route.
                     if (partner && !azure && decision == "complete" && updated is
                         { Renewal: null, AzureSubscription: false, ActionType: not ("azure_plan_create" or "azure_subscription_create") })

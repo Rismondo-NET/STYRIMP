@@ -145,8 +145,12 @@ public sealed class CustomerModuleTests(DatabaseFactory host) : IClassFixture<Da
 }
 
 // Downgrading drops the installation counter. Keep this database separate from sign-in tests.
-public sealed class CustomerModuleMigrationTests(DatabaseFactory host) : IClassFixture<DatabaseFactory>
+// Each test changes the schema, so each gets a database of its own. The order must not matter.
+public sealed class CustomerModuleMigrationTests : IAsyncLifetime
 {
+    private readonly DatabaseFactory host = new();
+    public ValueTask InitializeAsync() => host.InitializeAsync();
+    public ValueTask DisposeAsync() => host.DisposeAsync();
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]

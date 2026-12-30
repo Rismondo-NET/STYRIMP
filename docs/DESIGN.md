@@ -218,6 +218,8 @@ The sidebar can be collapsed to icons with short labels; the choice is kept per 
 
 Devices and Device Groups use underline tabs with arrow/Home/End navigation.
 Tables have sentence-case headers on a subtle muted row, hairline dividers and one rounded surface.
+A header word never breaks. `InventoryTable` measures each header with the font in use and keeps its column at least as wide
+as the longest word, the sort arrow and the padding. The resize handle is 24px wide, or 44px on touch screens, and lies fully inside its header cell.
 All, Assigned, Hardware hash or product ID, and Serial, manufacturer and model count devices matching the filters.
 Add filter offers Device Group, Manufacturer and Model. Show serials in mono with the model and
 manufacturer below. Keep Device Groups as small neutral tags with a muted surface, secondary text
@@ -286,7 +288,7 @@ tags, plus No tags). The tag editor suggests tags in use, never lists them in th
 adds nothing for customers anywhere. The export bar sits above the table and exports all matches.
 The Subscriptions tab defaults to Active.
 The All, Active, Suspended and Deleted or unlisted counts reflect the search and renewal filter.
-Use Add filter for renewal dates. Remove individual filters with their chips or use Clear filters.
+Use Add filter for renewal dates. In the partner console the same filter offers Return window open. It says until when, in Vienna time, and never a number of seats. Without a recent sync the list is empty and says that a sync is needed. An open page follows the server's time: a row leaves the list and its counts when its window closes, and its open drawer closes with it. Other lists say "Cancellation deadline out of date" when the subscription was last seen more than 48 hours ago. Remove individual filters with their chips or use Clear filters.
 
 Columns changes the order, visible fields and row height (48, 56 or 64px). Drag a divider or use
 the arrow keys to resize a column. Double-click to reset its width. The browser remembers the layout

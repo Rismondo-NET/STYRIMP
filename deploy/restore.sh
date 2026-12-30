@@ -380,6 +380,18 @@ if ! in_transaction; then
     credentials_env=(-e "CLIENT_SECRETS_ROOT=$secrets_root/.restore-new" -e STYRIMP_RESTORE_CREDENTIALS=1)
   fi
   POSTGRES_DB="$staged" private_step trial run --rm --no-deps -T "${credentials_env[@]}" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore
+elif [ "$before" = database ]; then
+  # Rollback replaces this installation's own database. Copy only its matching restart
+  # allowance from the live database, never settings from the dump or an upgrade event.
+  mode=check
+  if [ -f "$SCRIPT_DIR/check-staff" ]; then mode="$(cat "$SCRIPT_DIR/check-staff")"; fi
+  staff_activation_query "$mode" -v staged="$staged" <<'SQL' || die "Could not preserve the restart settings. Check database access and resume the update."
+SELECT format('ALTER DATABASE %I SET styrimp.restored_msp = %L', :'staged', binding)
+FROM (SELECT lower(concat_ws('/', :'client', :'tenant', nullif(:'generation', ''))) AS binding) AS configured
+WHERE current_setting('styrimp.restored_msp', true) = binding
+  AND pg_input_is_valid(:'client', 'uuid') AND pg_input_is_valid(:'tenant', 'uuid')
+\gexec
+SQL
 fi
 
 record "swap $before $parts"

@@ -83,7 +83,7 @@ compose_in() (
     sed '/^UPDATE_/d' "$STYRIMP_ENV_FILE" > "$config" || exit 1
   fi
   # The trial must use the installation identity checked by the updater.
-  unset AZURE_AD_CLIENT_ID AZURE_AD_TENANT_ID
+  unset AZURE_AD_CLIENT_ID AZURE_AD_TENANT_ID PARTNER_CENTER_TENANT_ID
   unset AZURE_AD_CLIENT_SECRET_EXPIRY PARTNER_CENTER_CLIENT_SECRET_EXPIRY CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY
   unset DEVICES_PROVIDER_WRITES_ENABLED BACKGROUND_JOBS_ENABLED CUSTOMER_PORTAL_CLIENT_ID CUSTOMER_PORTAL_CLIENT_SECRET
   local suffix
@@ -409,7 +409,14 @@ SQL
 }
 
 staff_confirmed() {
-  local proof
+  local proof tenant partner
+  tenant="$(env_value AZURE_AD_TENANT_ID)"
+  partner="$(env_value PARTNER_CENTER_TENANT_ID)"
+  if [[ ! "$tenant" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ||
+        "${tenant,,}" != "${partner,,}" || "$tenant" = 00000000-0000-0000-0000-000000000000 ]]; then
+    warn "The installed version is still running. Check AZURE_AD_TENANT_ID and PARTNER_CENTER_TENANT_ID in the installation environment. Both apps must use the same partner directory. See docs/APP-MSP.md before retrying."
+    return 1
+  fi
   proof="$(staff_query -v mode="$1" <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
@@ -424,10 +431,11 @@ SELECT EXISTS (
 );
 COMMIT;
 SQL
-)" || return 1
-  [ "$proof" = t ]
-}
-
-staff_hold() {
-  warn "Staff membership could not be confirmed. The installed version is still running. In STYRIMP - MSP, add acct under Token configuration > Add optional claim > Access. Sign in again as a Partner.Admin who is a member of the partner directory. Check Settings > App registrations and retry within seven days."
+)" || proof=""
+  case "$proof" in
+    t) return 0 ;;
+    f) warn "Staff membership could not be confirmed. The installed version is still running. If you changed the MSP app, follow docs/APP-MSP.md and run compose up -d --no-deps web api first. Add acct to MSP access tokens. Sign out and sign in as a Partner.Admin member. Check Settings > App registrations and retry within seven days." ;;
+    *) warn "The installed version is still running. Could not read the staff check. Check database access and the app settings in the installation environment, then retry." ;;
+  esac
+  return 1
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import * as returns from "../lib/sign-in-return.ts"
+import * as roleChecks from "../lib/roles.ts"
 import vm from "node:vm"
 import ts from "typescript"
 
@@ -9,11 +10,17 @@ import ts from "typescript"
 const { outputText } = ts.transpileModule(readFileSync(new URL("../lib/auth.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
+const tenant = "00000000-0000-4000-8000-000000000001"
+const member = { tid: tenant, acct: "0" }
+const syncs = []
 let configure, mode = null, refreshed
 vm.runInNewContext(outputText, {
-  Buffer, URLSearchParams, fetch: async () => ({ ok: true, json: async () => refreshed }), exports: {}, process: { env: { AZURE_AD_TENANT_ID: "test", AZURE_AD_CLIENT_ID: "test" } },
+  console: { warn() {} }, Buffer, URL, URLSearchParams, fetch: async () => ({ ok: true, json: async () => refreshed }), exports: {}, process: { env: { AZURE_AD_TENANT_ID: tenant, AZURE_AD_CLIENT_ID: "test" } },
   require(name) {
     if (name === "next/headers") return { headers: async () => ({ get: () => mode }) }
+    if (name === "./api") return { getPlatformApiUrl: () => "http://api" }
+    if (name === "./finish-sign-in") return { finishSignIn: async (...args) => { syncs.push(args); return { state: "ready" } } }
+    if (name === "./roles") return roleChecks
     if (name === "./sign-in-return") return returns
     if (name === "./customer-auth") return { customerCookies: () => ({}) }
     if (name === "next-auth") return { __esModule: true, default: factory => { configure = factory; return {} } }
@@ -27,15 +34,37 @@ const expires = Date.now() + 3600000
 for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, cookie reuse and refresh on ${host ?? "shared"} host`, async () => {
   mode = host
   const { callbacks } = await configure()
-  for (const roles of [undefined, [], ["Customer.Admin"], ["Partner.Unknown"], ["Partner.Admin"], ["Partner.DeviceOperator"]]) {
-    const allowed = host !== "customer" && ["Partner.Admin", "Partner.DeviceOperator"].includes(roles?.[0])
-    const accessToken = jwt({ roles })
-    const account = { id_token: jwt({ oid: "user", roles: ["Partner.Admin"] }), access_token: accessToken, expires_at: expires / 1000 }
+  const home = "https://sts.windows.net/" + tenant + "/"
+  const foreign = "https://login.microsoftonline.com/00000000-0000-4000-8000-000000000002/v2.0"
+  const cases = [
+    ...[undefined, [], ["Customer.Admin"], ["Partner.Unknown"], ["Partner.Admin", "unknown"]]
+      .map(roles => [roles, member, false]),
+    ...[["Partner.Admin"], ["Partner.DeviceOperator"]].flatMap(roles => [
+      [roles, member, true], [roles, { ...member, acct: 0, idp: home }, true],
+      ...[{}, { tid: tenant }, { acct: "0" }, { ...member, tid: "other" },
+        ...["1", "00", 2, null, ["0", "0"], ["0", "1"]].map(acct => ({ ...member, acct })),
+        ...[foreign, "live.com", [home, foreign], [home, home]].map(idp => ({ ...member, idp })),
+        { ...member, "http://schemas.microsoft.com/identity/claims/identityprovider": foreign },
+      ].map(claims => [roles, claims, false]),
+    ]),
+  ]
+  for (const [roles, claims, valid] of cases) {
+    const allowed = host !== "customer" && valid
+    const accessToken = jwt({ ...claims, roles })
+    const account = { id_token: jwt({ ...member, oid: "user", roles: ["Partner.Admin"] }), access_token: accessToken, expires_at: expires / 1000 }
+    const entry = callbacks.signIn({ account })
+    if (host === "customer" || valid) assert.equal(entry, true)
+    else assert.match(entry, /^\/msp\/login\?error=Staff(Membership|Guest|Access)$/)
+    syncs.length = 0
     const token = await callbacks.jwt({ token: {}, account })
+    assert.equal(syncs.length, allowed ? 1 : 0)
+    if (allowed) assert.equal(syncs[0][3], true)
+    syncs.length = 0
     const old = { accessToken, roles: ["Partner.Admin"], accessTokenExpiresAt: expires }
     const reused = await callbacks.jwt({ token: old })
     refreshed = { access_token: accessToken, expires_in: 3600 }
-    const renewed = await callbacks.jwt({ token: { accessToken: jwt({ roles: ["Partner.Admin"] }), refreshToken: "test", accessTokenExpiresAt: 1 } })
+    const renewed = await callbacks.jwt({ token: { accessToken: jwt({ ...member, roles: ["Partner.Admin"] }), refreshToken: "test", accessTokenExpiresAt: 1 } })
+    assert.equal(syncs.length, 0)
     for (const result of [token, reused, renewed]) {
       if (!allowed) assert.equal(result, null)
       else assert.deepEqual([...result.roles], roles)
@@ -51,4 +80,19 @@ for (const host of [null, "admin", "customer"]) test(`MSP roles at callback, coo
     for (const url of ["/msp", "/signed-in", "//elsewhere.test", "https://elsewhere.test/login"])
       assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/login")
   }
+})
+
+test("a refused staff sign-in names its cause and nothing from the token", async () => {
+  mode = null
+  const baseUrl = "https://console.example.test"
+  const { callbacks } = await configure()
+  for (const [claims, code] of [[{ tid: tenant }, "StaffMembership"], [{ ...member, acct: ["0", "0"] }, "StaffMembership"],
+    [{ ...member, acct: "1" }, "StaffGuest"], [{ ...member, idp: "live.com" }, "StaffAccess"], [{ ...member, roles: [] }, "StaffAccess"]]) {
+    const url = callbacks.signIn({ account: { access_token: jwt({ roles: ["Partner.Admin"], ...claims }) } })
+    assert.equal(url, "/msp/login?error=" + code)
+    // Auth.js sends this address through the redirect callback before the browser sees it.
+    for (const sent of [url, baseUrl + url]) assert.equal(callbacks.redirect({ baseUrl, url: sent }), baseUrl + url)
+  }
+  for (const url of ["/msp/login?error=Other", "/msp/login?error=StaffGuest&returnTo=/msp", "https://elsewhere.test/msp/login?error=StaffGuest"])
+    assert.equal(callbacks.redirect({ baseUrl, url }), baseUrl + "/signed-in?staff=1")
 })

@@ -67,6 +67,8 @@ public static class ActivityActions
         ["autopilot.partner_center.device_group.rename_rollback"] = new("devices", ActivityAudience.Customer, "Tried to restore a Device Group name.", "devices"),
 
         ["licenses.commerce_mode.updated"] = new("licenses", ActivityAudience.Partner, "Changed license request or sync settings.", "subscriptions"),
+        ["licenses.commerce_action.observed"] = new("licenses", ActivityAudience.Administrator, "Checked an open request against Partner Center.", "orders"),
+        ["licenses.commerce_action.verified"] = new("licenses", ActivityAudience.Administrator, "Checked a completed request against Partner Center.", "orders"),
         ["licenses.commerce_action.review"] = new("licenses", ActivityAudience.Customer, "Flagged a renewal request for review.", "orders"),
         ["notifications.renewal_reminder"] = new("settings", ActivityAudience.Administrator, "Queued a renewal reminder.", "notifications"),
         ["licenses.commerce_action.created"] = new("licenses", ActivityAudience.Customer, "Recorded a request.", "orders"),

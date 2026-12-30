@@ -15,8 +15,8 @@ See [names in older installations](#names-in-older-installations) if you are not
 
 Use a dedicated Linux VM. Run every operation inside
 that guest. A system container with working local Docker also
-works. In a container, install Docker Engine and the Compose plugin yourself from
-download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the installer again.
+works. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first. It installs Docker Engine
+from download.docker.com and starts a test container. The container needs nesting, and keyctl if it is unprivileged.
 If Docker cannot run there, use a dedicated Linux VM from your hosting team.
 The following are supported installer targets and capacity recommendations.
 Installation, backup, restore and removal were rehearsed on x86-64 in system containers with
@@ -31,9 +31,9 @@ Virtual machines were not rehearsed. RHEL and ARM64 have automated tests only. T
 | Access | Guest root via sudo. Use systemd, OpenSSL 3, Python 3.9+ at /usr/bin/python3 with Europe/Vienna time zone data, Bash and the standard Linux utilities. Use local Docker Engine with the Compose plugin and default context. Use one installation per guest. |
 | Network | A DNS name such as console.example.org pointing to the guest. Reserve two TCP ports, normally 443 for HTTPS and 80 for HTTP redirects. Caddy publishes both on all guest interfaces. Docker can change guest firewall rules when publishing ports. Confirm the intended reachability before continuing. PostgreSQL, API and web remain internal. |
 | Downloads | DNS and outbound HTTPS to auth.docker.io, registry-1.docker.io, production.cloudflare.docker.com, mcr.microsoft.com, api.nuget.org, registry.npmjs.org and their image or package delivery endpoints. Optional Docker setup also needs download.docker.com and the guest OS package mirrors. |
-| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync also requires HTTPS to `*.blob.core.windows.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
+| Runtime and updates | HTTPS to login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com. Optional Azure costs sync and Microsoft invoices also require HTTPS to Microsoft storage: `*.blob.core.windows.net`, `*.dfs.core.windows.net`, `*.blob.storage.azure.net` and `*.dfs.storage.azure.net`. For downloads and updates allow github.com, api.github.com, release-assets.githubusercontent.com and objects.githubusercontent.com. |
 | Backups | Arrange restricted off-guest storage for the database, uploads, encrypted credentials and matching configuration with its encryption key. Daily backups start disabled. Plan space for at least twice the latest set plus 512 MiB, minimum 1 GiB, and test restoration before onboarding customers. |
-| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Have both required [app registrations](APP-REGISTRATION.md) and an administrator who can grant consent and assign users. |
+| Trust and identity | Have a CA certificate chain and matching private key or a password-protected PFX. Internal TLS is for labs. Arrange for an administrator to [register the apps](APP-REGISTRATION.md), grant consent and assign users after you print the addresses. |
 
 ### Names in older installations
 
@@ -48,7 +48,9 @@ mean the file already in that directory.
 
 For a custom directory or if both default directories hold installations, set
 `ROOT` to the intended absolute path and put `STYRIMP_INSTALL_ROOT="$ROOT"`
-immediately after `sudo` in every deployment command. The scripts refuse to
+immediately after `sudo` in every deployment command, including the installer
+and `./deploy/status.sh`. For example,
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --check`. The scripts refuse to
 guess between two installations. Old answers and host overrides with the
 `SKYE_` prefix still work. Supply one spelling per setting. Conflicting answers
 or host overrides stop the operation. Settings in the environment file switch
@@ -57,7 +59,7 @@ during an update so the old release can restart after a failed trial.
 
 ### Two separate app registrations
 
-Start with [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
+Print your addresses with `--prepare` as shown under [Install](#install). Then follow [Register the apps](APP-REGISTRATION.md). Set up [STYRIMP - MSP](APP-MSP.md)
 for staff and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) for inventory.
 Use a separate client ID for each app. Existing registrations keep their names, IDs and assignments.
 [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md) is required for customer access. People use their own organisation account. A partner administrator approves each person and assigns a role in STYRIMP. Staff sign in at `/msp` as members of the partner directory. [Prepare existing installations before updating](#before-updating-to-0420-or-later).
@@ -80,7 +82,7 @@ Leave the app unset in both places for staff sign-in only.
 
 Alternatively, set both values on the server. The API and web service receive the pair.
 On an installed server, open the environment file with
-`sudoedit /opt/styrimp/styrimp.env` (or `/opt/skye/skye.env` on an upgraded
+`sudoedit "$ROOT/styrimp.env"` (`$ROOT/skye.env` on an upgraded
 installation). Add both lines, each value in single quotes:
 
 ```text
@@ -91,8 +93,8 @@ CUSTOMER_PORTAL_CLIENT_SECRET='<secret value>'
 Then restart the two services from the installed release:
 
 ```bash
-cd /opt/styrimp/current/deploy   # /opt/skye/current/deploy on an upgraded installation
-sudo bash -c '. ./lib.sh; compose up -d --no-deps web api'
+cd "$ROOT/current/deploy"
+sudo STYRIMP_INSTALL_ROOT="$ROOT" bash -c '. ./lib.sh; compose up -d --no-deps web api'
 ```
 
 The console is unavailable for a few seconds. If there is no saved app, turn the option off by emptying both
@@ -141,37 +143,46 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    ```bash
    sha256sum -c styrimp-X.Y.Z.tgz.sha256 &&
      tar -xzf styrimp-X.Y.Z.tgz &&
-     cd styrimp-X.Y.Z
-   sudo ./deploy/install.sh --check
+     cd styrimp-X.Y.Z &&
+     sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --prepare
    ```
 
-2. **Passed** means the probe succeeded. **Attention** calls for review.
-   **Blocked** stops installation and returns a nonzero exit code. The check
-   makes no changes. It tests guest connectivity to the main build hosts,
-   without downloading images or proving access from inside a build. If the
-   default ports are busy, choose alternatives in guided setup or supply them
-   in an answers file with the check. Setup names the listening program when
-   available. The check also tests HTTPS to Microsoft for sign-in, Graph and
-   Partner Center. Failures here are warnings, including on offline guests.
-   With `--check --config /root/answers.env`, setup also compares the console
-   DNS record with guest addresses. It sends no app credentials during `--check`.
-3. Run `sudo ./deploy/install.sh`. On a VM missing Docker, use
-   `sudo ./deploy/install.sh --install-docker` instead. Review the Docker
-   repository, packages and service change before confirming. This step may
-   leave packages and a running Docker service after interruption.
-4. Choose the DNS name and ports. Copy the printed Web redirect URI including
-   any custom HTTPS port. For an occupied port, enter another or free it and
-   type **check again**. Choose **pem** or **pfx** for your CA certificate.
-   Choose **internal** only for a lab. Complete both required app sections. Enter each expiry date
-   as DD.MM.YYYY or skip it to record later. Enter a review item number to change it, **cancel** to leave the guest unchanged,
-   or **install** to approve the listed exposure, files, downloads and services.
+2. **Passed** means the probe succeeded. Review **attention** and fix every
+   **blocked** check. On a VM missing Docker, add `--install-docker` to both
+   commands. This first step installs nothing. Enter the console DNS name and
+   HTTPS port. For an occupied port, enter another or free it and type **check again**.
+   Enter an external DNS name only for a different application proxy address.
+   Setup saves these answers. Repeat `--prepare` to correct them.
+3. [Register the apps](APP-REGISTRATION.md) using the printed sheet. Copy each
+   Web redirect URI into the app named above it. Keep the tenant ID, client IDs,
+   secret values and expiry dates safe. The Customer Portal app can wait.
+4. Run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh`. On a VM missing Docker,
+   add `--install-docker`. Review the Docker repository, packages and service change
+   before confirming. This step may leave packages and a running Docker service
+   after interruption.
+5. Press Enter to keep the addresses. Choose **pem** or
+   **pfx** for your CA certificate. Choose **internal** only for a lab. Complete
+   both required app sections. Enter each expiry date as DD.MM.YYYY or skip it
+   to record later. Setup fills in the HTTP port, Partner Center tenant, device
+   changes, background jobs, release source, encryption key and the optional
+   Customer Portal app with defaults. Change any of them in the summary. Compare the summary addresses with Entra. Enter an item number
+   to change it, **cancel** to discard saved answers or **install** to approve the
+   listed exposure, files, downloads and services.
+
+For a read-only check, use `--check` instead of `--prepare`. Both check guest
+connectivity to the main build hosts without downloading images or proving
+access from inside a build. Both test HTTPS to Microsoft for sign-in, Graph and
+Partner Center without sending app credentials. Failures there are warnings.
+With `--check --config /root/answers.env`, setup checks the supplied ports and
+compares the console DNS record with guest addresses. A busy default port can
+block `--check`. Guided setup lets you choose another.
 
 Setup warns if the console name does not resolve, points elsewhere or
 resolves only to loopback addresses or entries in `/etc/hosts`.
 A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
-After approval and before changing the guest, setup requests a token from
+After approval and before installing, setup requests a token from
 `login.microsoftonline.com` for each required app. It uses the Graph scope for STYRIMP - MSP
 and the Partner Center scope for STYRIMP - Partner Center. A token
 does not confirm user roles, admin consent or Partner Center access. If
@@ -204,7 +215,7 @@ Type **none** to clear the external DNS name or update token, or to replace a
 supplied encryption key with a generated one during initial setup.
 
 ```bash
-sudo ./deploy/install.sh --config /root/answers.env --non-interactive
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --config /root/answers.env --non-interactive
 ```
 
 ### First sign-in and first task
@@ -222,7 +233,8 @@ generated the encryption key, this file holds its only copy.
    name. Never bypass a trust warning or export the CA private key.
 
    ```bash
-   sudo "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
+   ROOT="${ROOT:-/opt/styrimp}"
+   sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/certificate-reload.sh" authority > styrimp-root.crt
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```
 
@@ -242,6 +254,18 @@ generated the encryption key, this file holds its only copy.
    arrange secure off-guest copies.
 
 ### Resume, inspect and remove
+
+**During the questions**, run the same command again. Setup shows when the
+answers were saved. Press Enter to keep each value or type **restart** when
+offered to start over. Enter the app secrets, their expiry dates and the PFX password again. Set a
+GitHub token or custom encryption key again in the summary. None of these go
+into the saved answers.
+
+Guided setup saves each accepted non-secret answer in `/var/lib/styrimp-setup`
+(mode 0700), in a root-only file (0600) per installation path. It ignores
+damaged or unsafe files. **cancel** at the summary,
+handover to the installation journal and confirmed removal clear the draft.
+`--check`, `--config` and `--non-interactive` ignore it. A successful handover removes it.
 
 For a failed build or start, inspect the reported step. The private command
 tail in `$ROOT/.updater/failure-private.log` is root-only and may contain
@@ -265,21 +289,22 @@ For a failed 0.1.1 certificate step, use plain removal to clear the listed
 leftovers. The installer checks each release for STYRIMP's Compose file
 before removing certificates. If 0.1.1 wrote its configuration but never
 built a running stack, verify that you need no live data, then run
-`sudo ./deploy/uninstall.sh --delete-data` from the extracted new release.
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh --delete-data` from the extracted new release.
 A failed build has no running database for an upgrade backup.
 
-**Running 0.1.1 installations** must first run `sudo ./deploy/update.sh`
+**Running 0.1.1 installations** must first run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/update.sh`
 from this release before they can use plain uninstall. The original installer
 cannot reinstall retained data. If you intend to erase live data instead,
 verify your off-guest backup before using **--delete-data**.
 
 Run these from the extracted release, including when the current link is missing.
-For a custom path, for example, run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/status.sh`.
+The commands include `STYRIMP_INSTALL_ROOT="$ROOT"`. On a standard installation it changes nothing.
+On a custom path or with two installations it selects the folder.
 
 ```bash
-sudo ./deploy/status.sh
-sudo ./deploy/diagnostics.sh
-sudo ./deploy/uninstall.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/status.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/diagnostics.sh
+sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 ```
 
 Status reports version, service states, local readiness, served certificate
@@ -293,14 +318,14 @@ Before removal, finish recovery, stop user work and verify an off-guest backup.
 Review the printed list and type **uninstall**. This removes the installed stack,
 installed units and release code. Docker, images, volumes, certificates,
 configuration, maintenance records and backups remain. To return, extract the
-same version and run `sudo ./deploy/install.sh`. For an offline reinstall with a matching private bundle,
-run `sudo ./deploy/install.sh --images FILE` and replace FILE with the matching
+same version and run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh`. For an offline reinstall with a matching private bundle,
+run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --images FILE` and replace FILE with the matching
 bundle path. Keep its checksum alongside the bundle.
 It reuses the saved configuration, certificates and volumes. Once the stack is
 running, use the newer release’s `deploy/update.sh` so its backup runs before
 migration. Never reinstall an older release. An installation journal permits
 removal, but other maintenance journals require recovery first. To erase live data too,
-run `sudo ./deploy/uninstall.sh --delete-data` from the extracted archive and
+run `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh --delete-data` from the extracted archive and
 confirm **uninstall**, then **DELETE DATA**. This irreversibly removes the
 listed volumes, configuration, certificates and maintenance records. Backups
 remain sensitive even after deletion. Keep them protected. If deletion stops,
@@ -365,7 +390,7 @@ sha256sum -c "styrimp-$version.tgz.sha256" &&
 ```
 
 For a **new guest**, follow the installation steps above with
-`sudo ./deploy/install.sh --images "$bundle"`. For an **existing installation**,
+`sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --images "$bundle"`. For an **existing installation**,
 schedule a maintenance window, review [manual updates](#update-manually), then run
 `sudo ./deploy/update.sh --images "$bundle"`. Keep the files until the operation
 finishes. An interrupted installation continues with the same command. Use [update recovery](#recover-an-interrupted-update) after an
@@ -375,7 +400,7 @@ To change the bundle during installation recovery, rerun the installer with
 `--images FILE`. A different path loads the replacement bundle. Repeating the
 same path after a successful load resumes startup without loading the images
 again. If the load itself was interrupted, setup retries it.
-If the bundle is missing or damaged, `sudo ./deploy/install.sh --build` forgets
+If the bundle is missing or damaged, `sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --build` forgets
 the saved path and retries the local build using internet access. Choose one
 of these options per run. Both preserve the saved configuration and keys.
 
@@ -508,7 +533,7 @@ Internal users keep the console host name (for example `https://styrimp.corp.con
    - Pre-authentication: Microsoft Entra ID
    - **Translate URLs in headers: No.** The connector then routes to the internal URL but passes the external host name as the `Host` header, so the console builds sign-in redirects back to the external URL ([Microsoft guidance](https://learn.microsoft.com/entra/identity/app-proxy/conceptual-deployment-plan)).
    - Translate URLs in application body: No (the console uses relative links).
-3. Add both redirect URIs (Web platform) to STYRIMP - MSP: `https://<console host name>/api/auth/callback/azure-ad` and `https://<external host name>/api/auth/callback/azure-ad`.
+3. In STYRIMP - MSP, add both Web redirect URIs shown for the console and external name in **Settings > App registrations**.
 4. Use a certificate from your CA for the console host name so the connector can validate the backend.
 
 Internal and remote sessions are separate: a user who switches between the two URLs signs in once on each.
@@ -632,8 +657,10 @@ the first migration. Keep both. The earlier entry is accepted only alongside the
 Older releases may lack this check.
 
 **Restoring into 0.4.20 or later** works even if the backup predates the staff check.
-The restored database can restart with the same MSP app and tenant. A restore gives
-no proof of staff membership for an update. If the backup lacks a matching cutover
+Use `restore.sh` from the installed release. Older scripts cannot request a staged
+migration safely and the command stops before replacing the database. The restored
+database can restart with the same MSP app and tenant, even after an update rolls
+back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
 record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
 Staff need the `acct` access token claim even on the first sign-in after restore.
 
@@ -835,10 +862,21 @@ and set up the Customer Portal app before the maintenance window.
    **Staff check**. Check for updates again and install the new version within
    seven days. Changing the MSP app ID or tenant requires a new confirmation.
 
-Both update methods check the confirmation before downtime. If it is missing,
-unreadable, expired, dated in the future or for another app or tenant, the installed
-version keeps running. Check the server clock and database access, repeat steps
-2 and 3, then retry. The manual update also reports sign-in counts when available.
+Both update methods check before building and again just before downtime.
+If the check fails, the installed version keeps running. This also applies to an
+existing installation with no staff records. The manual update reports sign-in
+counts when available. Check the database connection and server clock if the
+confirmation is unreadable, expired or dated in the future.
+
+Verify that `AZURE_AD_TENANT_ID` and `PARTNER_CENTER_TENANT_ID` identify the same
+partner directory. If you changed the MSP app or corrected the settings, follow
+[Change the MSP app on the installed version](APP-MSP.md#change-the-msp-app-on-the-installed-version)
+before signing in again. The installed services still use the old settings until
+you run `compose up -d --no-deps web api` as shown there. Repeat steps 2 and 3.
+
+The migration check allows one extra day for the backup after shutdown. This
+does not extend the seven-day window for starting an update. Once the switch is
+complete, later updates can use the recorded switch for the same app and tenant.
 
 If the console cannot offer 0.4.19, download **styrimp-0.4.19.tar.gz** and
 **styrimp-0.4.19.tar.gz.sha256** from the

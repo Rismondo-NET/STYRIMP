@@ -123,7 +123,9 @@ change there expects Approved. A role change for a former guest without a custom
 ## Request context and role model
 
 - STYRIMP - MSP accepts only staff. On sign-in and every request the validated access token must carry the configured partner tenant in `tid`, a matching home tenant, and an exact `Partner.Admin` or `Partner.DeviceOperator` role. Missing configuration, a guest, an unknown membership or a blocked former key is refused. A stale customer link blocks requests until a fresh eligible staff sign-in.
-- Membership requires exactly one `acct` value of `0`. A foreign tenant in `idp` or a non-URL provider disqualifies the token even with `acct=0`. No saved session, restore or upgrade marker grants an exception.
+- Membership requires exactly one `acct` value of `0`. A repeated `idp`, a foreign tenant in `idp` or a non-URL provider disqualifies the token even with `acct=0`. The web server checks the access token at the staff callback, on cookie reuse and on renewal. The API independently checks the validated token. No saved session, restore or upgrade marker grants an exception.
+- Only a new staff OIDC callback can remove a stale customer link. The web server marks that internal sync request with `X-STYRIMP-Staff-Callback: 1`. The browser proxy does not forward the header. The API also requires a single `iat` within the last ten minutes, with up to five minutes of clock difference. Revisiting `/signed-in` or renewing a session cannot remove a link. Restricted accounts and approved customer links remain protected.
+- A staff access refusal logs the reason category only. It creates no user or audit entry.
 - STYRIMP - Customer Portal uses the approved database role on each request. Sign-in never provisions an organisation. Add customers through the console first.
 - A customer role opens only its own areas, and only the modules enabled for its customer:
 
@@ -314,6 +316,27 @@ HTTP mapping rules for the Partner Center Device Group surface:
 - `429`: provider throttling, honor `Retry-After`
 - `502`: Partner Center authorization or upstream provider failure
 
+Partner Center throttling for a request from a person (any route that reads Partner Center while a person waits, including
+sign-in and adding a customer):
+- All pauses of one request together, retries and further pages included, take at most 10 seconds. The reads end after
+  four minutes at the latest, and a request that waits for the shared customer list read counts that wait. The request
+  also ends when the client closes the connection. A shared read continues, because others may wait for it. A manual
+  sync that waits for another read of the same customer counts that wait as well.
+- Partner Center answering `503` with a usable `Retry-After` counts as throttling, also at the sign-in endpoint. A `503`
+  without one stays a provider failure (`502`).
+- A pause that does not fit into what is left is not waited for. The request answers at once with `429`, a `Retry-After` of
+  whole seconds and a message such as `Partner Center is busy. Try again in about 2 minutes.` The message names the wait, never a clock time.
+- `Retry-After` is always a number of seconds from 1 to 86400. A missing, invalid or past value from Microsoft gives 60,
+  a larger one 86400. The provider's own text is never passed on.
+- A request sends nothing to Partner Center before a time that Microsoft named earlier in the same request.
+- Exception: the device list of a customer (`.../devices/autopilot/devices`) reads each Device Group on its own and answers
+  `200` with the last synced devices of a Device Group that was throttled (see Partial results below), not `429`.
+- Changes are never retried. Background jobs, automatic reads and device operations keep their own budgets.
+- Routes that answered `500` or `502` for such a throttle now answer `429`: `POST /api/auth/sync-login`,
+  `POST /api/v1/admin/customers/verify`, `POST /api/admin/customers`, the Device Group reads of a customer, the
+  rename readiness reads, `POST /api/admin/customers/{id}/autopilot-partner-center-sync/run` and the license catalog reads.
+  Routes that already answered `429` keep their error shape and now send the normalised `Retry-After` and message.
+
 ---
 
 ## Current Wave 1 Autopilot CSV contract
@@ -403,9 +426,9 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
 | GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name, oldest pending access request time and optional `signInUnavailable`, or 404. |
 | GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
-| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
+| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with a `Retry-After` of whole seconds and a message that names the wait, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
-| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
+| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, a throttled provider 429 with `Retry-After` and a message that names the wait (the customer was not created), another unavailable provider 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
@@ -876,7 +899,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 |--------|-------|--------|
 | GET | `/api/me` | Legacy alias of `/api/v1/me` |
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
-| POST | `/api/auth/sync-login` | Finishes staff sign-in. Creates or updates the staff record and audits it. A linked staff account must complete this step to remove its old customer link. Refused accounts get 403 before provisioning. This route never creates customers or calls Partner Center |
+| POST | `/api/auth/sync-login` | Finishes staff sign-in. Creates or updates the staff record and audits it. A stale customer link requires a fresh staff callback as described above. Refused accounts get 403 before provisioning. This route never creates customers or calls Partner Center |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. |
 | GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Former guests have no access |
@@ -1022,15 +1045,22 @@ requests open to decisions and withdrawal. Waiting includes `pending_approval`,
 Subscription summaries include `renewalRequest` with `possible`, nullable `date` (YYYY-MM-DD)
 and nullable `reason` explaining an unavailable choice. The renewal date is the day after the
 inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
-seat subscription with automatic renewal on, a product, SKU and availability in the offer ID,
-license billing, a known commitment start and end, a future renewal date and a successful
-license sync within 48 hours. The last stored end alone cannot confirm a term.
+seat subscription with a known auto-renew setting, a product, SKU and availability in
+the offer ID, license billing, a known commitment start and end, a future renewal date
+and a successful license sync within 48 hours that included the subscription. The row's
+`lastSeenAt` must match that sync. The last stored end alone cannot confirm a term.
+With auto-renew off, only cancellation is available. In that case
+`renewalRequest` has `possible: false`, the date and optional `cancellationPossible: true`.
+Seat reductions require `possible: true`.
 
 For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
 `atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
 an immediate request. An open request on that subscription prevents a renewal request.
 An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
-increases at renewal and unsupported actions return 400.
+increases at renewal and unsupported actions return 400. Under the subscription lock the
+server rechecks freshness and consistency of the subscription, customer, offer, product
+and SKU identifiers. Supplied target offer, SKU, term and billing cycle must match the
+current subscription. A mismatch returns 400.
 
 The stored statuses `renewal_pending` and `renewal_approved` count under waiting and approved
 in Orders. Approval moves the former to the latter. Self-service starts approved.
@@ -1038,14 +1068,103 @@ Request summaries add nullable `renewal` with `date`, original `seats`, `state` 
 plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon` (one to
 seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
 review. Refresh before approving or completing an unconfirmed request. A changed term,
-seat count, automatic renewal switched off, inactive or missing subscription or passed
-date requires review even if inventory later matches. For a cancellation, automatic renewal
-switched off is the expected result and needs no review. A partner administrator can reject
+seat count, inactive or missing subscription or passed date requires review even if
+inventory later matches. Auto-renew off requires review for a seat reduction. For an
+approved cancellation it is expected and sends no review reminder. Staff then receive
+`renewal.confirmCancellation: true` and must include a note confirming the end of term
+is set to Cancel. Completed requests have no review reason. A partner administrator can reject
 or withdraw a request in review, or complete it with a note. Approval is unavailable.
 Completion records manual scheduling in Partner Center and returns `executed` with state
 `completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
 No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
 key, includes it automatically when exporting renewals and preserves their stored statuses.
+
+**Approved license changes**
+
+Partner administrators may receive `alreadyVisible` with `observed` (seat count or status)
+and `readAt` (UTC) on an approved request to change seats, cancel, suspend or reactivate.
+The request must record the starting and expected values.
+The last license sync before approval must still show the starting value.
+A complete license sync after approval must show
+the change on that subscription within the same commitment. At renewal, only the outcome
+described below counts. A scheduled action is insufficient.
+
+The server checks the latest inventory on each read. It omits the field after a failed
+sync, after 48 hours, or while the customer, licenses or sync is off. Ambiguous matches,
+competing requests and a value that was reached and lost also rule out a hint.
+There is no hint for purchases, Azure or older requests without a starting value.
+Every successful sync since creation must have checked the request. An earlier completion
+on the subscription must have been confirmed no later than the starting sync. An
+immediate change that could not be checked no longer counts when it was completed more
+than seven days before that sync. Two requests
+for the same renewal cannot both claim its outcome.
+
+The `complete` decision still requires `Partner.Admin`. Orders sends the optional
+`hintReadAt` (UTC) from `alreadyVisible.readAt` when completing from a hint. The server
+checks again under lock. A newer read showing the same change is accepted. Missing or
+changed evidence and a second completion return 409. Omit `hintReadAt` for ordinary
+manual completion. The hint never completes a request or sends mail.
+
+**Checking completed license changes**
+
+Completion stays manual. On completed seat, cancellation, suspension and reactivation
+requests for an existing license subscription, partner administrators receive optional
+`verification` with `state` (`pending`, `confirmed`, `differs` or `uncheckable`),
+nullable `readAt` (UTC), `observed`, `reason`, `expectedTotal` and boolean
+`waitingForSync`. Customer users receive only `confirmedByMicrosoft: true` for a
+confirmed result. A seat request records its expected total at creation. A delta
+without a known original total cannot be checked.
+
+At minute 45 each hour, the job checks for a successful license sync after completion
+and within the last 48 hours. A stale sync leaves the stored result unchanged. Inactive
+customers and those with licenses or license sync off are skipped, including for renewal
+reminders. Immediate changes use the synced seat count or status. Immediate cancellation
+requires `deleted` in the current sync. A missing subscription, including a deletion
+retained from an older sync, stays pending until a sync at least 26 hours after
+completion, then gives `uncheckable` with `checksAgain: true`.
+
+Before renewal, the job reads the subscription by ID. A match stays `pending` with
+optional `matchesAtLastCheck: true` and `readAt`. Staff see the observation. The job
+keeps checking. An effective date may fall on the last UTC day of the term or the
+renewal day. An undated instruction needs the same commitment end in the detail.
+A conflicting schedule gives `differs`. With auto-renew on and no instruction, the
+job waits 26 hours after completion before reporting a difference.
+
+From midnight UTC on the renewal date, the job waits for the next license sync.
+It stops reading the schedule. Paired commitment dates must be valid and agree on
+the UTC day. Midnight and the last second of that day count as the same date.
+
+- For cancellation, the current sync must report `deleted` with the requested last
+  UTC day as the commitment end. With that end date, `disabled` and `expired` stay
+  `pending` until a later sync shows the outcome. An active subscription from the
+  day after renewal gives `differs` even if commitment dates are missing or unclear.
+  A deletion after the subscription was still active more than two days after renewal
+  gives `uncheckable`.
+- For fewer seats, the new active commitment must start on the renewal date with
+  the requested seats and the original product, SKU, term and billing cycle.
+  Conflicting or unreadable product and SKU IDs cannot establish a match. From the
+  day after renewal, an active subscription with another seat count gives `differs`.
+
+A later term cannot confirm either request. Missing evidence stays pending on
+renewal day, then gives `uncheckable` with optional `checksAgain: true`, and newer
+license syncs can still settle it. A difference stays in Overview until a matching
+read, or until a cancelled subscription has ended and only waits for deletion. The
+job keeps checking differences even after a later request is completed. That
+completion makes other unresolved checks `uncheckable`. A change made now does not
+replace an earlier request for the renewal. When a later request changed the seats
+after the renewal, the earlier one is never confirmed. A difference then ends as
+`uncheckable` once a newer sync shows the requested total with the original offer. From the eighth day after renewal,
+another seat count is no longer reported as a difference. A change made now that was
+completed more than seven days before its first check gives `uncheckable`.
+Conflicting totals, invalid confirmation dates and stored confirmations without
+a matching outcome also give `uncheckable`. Duplicate subscription IDs across
+any pages fail the sync and leave the last inventory in place.
+
+The job validates requests before queuing reads and again under lock. It checks
+the oldest outstanding reads first, makes at most 50 detail reads per run
+and stops on 429, respecting `Retry-After`. It records state transitions in
+`licenses.commerce_action.verified` without changing the decision or sending mail.
+Refreshing the read time alone creates no audit event.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters.
@@ -1118,6 +1237,8 @@ Responses are `Cache-Control: no-store`.
 
 `GET` returns `{ items: [{ productId, skuId }] }` in the order they were added, limited to offers in the
 customer's current catalogue (the same read as `licenses/catalog`). An unreadable list returns the same 503.
+`GET …/favourites?view=unavailable` returns the same shape for the saved offers that are not in the current catalogue,
+so the person can see what still counts toward the limit and remove it. Any other `view` value returns 400.
 
 `PUT` adds one offer and `DELETE` removes one. Both take `{ "productId": "…", "skuId": "…" }` (JSON, 4 KB at most)
 in the catalogue's normalized form: the product ID in upper case, a numeric SKU ID without leading zeroes. Equivalent
@@ -1130,8 +1251,8 @@ audit event is written only when a row really changed.
 - `DELETE` needs no catalogue. It also removes an offer that has left it, but an unknown customer still returns 404 and a suspended one 403.
 - All three return 403 without the right role, customer scope or module.
 
-A favourite whose offer leaves the catalogue stays stored, is not listed and counts toward the limit. It
-is listed again when the offer returns. Favourites are deleted with their user or customer.
+A favourite whose offer leaves the catalogue stays stored, is not listed in the default view and counts toward the limit. It
+is listed in the `unavailable` view, and again in the default view when the offer returns. Favourites are deleted with their user or customer.
 
 ### Read-only Partner Center discovery
 
@@ -1166,7 +1287,7 @@ Responses include `providerWriteAttempted=false` and a plain-language message co
 - Admin license console page: `/msp/licenses`
 - Customer license page: `/licenses`
 - Partner administrators can open `/msp/orders?customerId=all` or `/msp/orders?customerId={id}&requestId={actionId}`. Customer users open `/orders?requestId={actionId}` in their own organisation. Only a request in the current scope can open. Orders appears with either Licenses or Azure enabled. With only Azure enabled, Orders reads the Azure actions list alone. Existing `/azure#requests` links still open the Azure request list. The old Licenses links with `tab=requests` or `tab=history` redirect to Orders.
-- `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below.
+- `GET /api/v1/admin/licenses/export` requires `Partner.Admin`. Optional `customerId` limits the CSV to that customer (404 if unknown). Omitting it exports all customers. Optional `status` accepts `active`, `suspended`, `deleted` (includes `not_returned`) or `all` (default). Optional `search` matches name, SKU part number or offer ID, ignoring case. The download name identifies its scope. Text cells guard against spreadsheet formulas. `commitment_end_date` is the UTC date or blank for unknown or unlimited terms. The final column `cancellation_allowed_until_date` contains the UTC timestamp or is blank when unknown. Optional `renewal` accepts `30`, `60` or `90` for active non-Azure-plan terms due from today through that many Vienna calendar days inclusive. Values `ending` and `renewing` select the respective 30-day Attention groups below. The value `window` selects active subscriptions from the last complete sync of customers whose sync is at most 48 hours old and whose stored `cancellation_allowed_until_date` is still ahead (see the return window filter under Subscription pages). The same rule applies to the export: only rows that the customer's last complete sync saw, and no date is read for a stale customer. It also requires the exact role `Partner.Admin` and answers 403 otherwise.
 - `GET /api/v1/admin/licenses/sync/schedule` requires `Partner.Admin` and returns `{ jobsEnabled, nextRunAt }`. The next scheduled start is a UTC timestamp, or null when background jobs are off. The hourly read starts at minute 30 UTC and skips suspended customers, disabled modules and customers with automatic sync off. One failed read does not stop the remaining customers.
 - Admin customer proxies:
   - `/api/v1/admin/customers/{id}/licenses/catalog`
@@ -1195,8 +1316,8 @@ These GET routes read the local inventory only. Append each suffix to
 or `/api/v1/customers/{customerId}/licenses/subscriptions` (customer scope and Licenses access).
 All three apply the same Azure visibility as the full subscription list.
 
-- `/page` returns `{ items, total, counts, current, nextCursor }` with up to 50 ordinary subscription
-  summaries. `current` counts all subscriptions except deleted and unlisted ones before filtering.
+- `/page` returns `{ items, total, counts, current, syncedAt, nextCursor }` with up to 50 ordinary subscription
+  summaries. `syncedAt` is the last successful license sync (UTC) or null, also when no row matches. `current` counts all subscriptions except deleted and unlisted ones before filtering.
   `counts` gives `all`, `active`, `suspended` and `deleted` after search and renewal filtering.
   `total` is the count for the selected status. The filters match the partner CSV above, with
   `status=active` by default. Search takes at most 256 characters without control characters.
@@ -1207,6 +1328,35 @@ All three apply the same Azure visibility as the full subscription list.
   comes before "Plan 9". Pass the opaque `nextCursor` as `cursor`
   with the same customer, audience, access, filters and order. A null cursor ends the list.
   Restart from the first page after a 400 for an expired or mismatched cursor.
+  Only the admin page with `renewal=30`, `60` or `90` adds optional `renewalPlan` to each item.
+  Partner administrators keep the planner when the customer's Licenses module is off.
+  `seatsLastMonth` counts active seats including trials in the previous Vienna calendar month's
+  last complete inventory observation. It does not measure usage. Missing, unreadable or
+  departed rows give null. `openRequestId` is the newest open license request for that
+  customer and subscription, or null. Suspended customers have no link and show the open
+  request status in `unavailableReason`. Optional `syncedAt` is the latest successful sync
+  (UTC). `stale` flags a missing sync, one over 48 hours old or a row with a different
+  `lastSeenAt`. Check `unavailableReason` for customer, date or identifier problems alongside
+  `renewalRequest`. The list makes no provider calls. Visible planner rows use the cached
+  admin `reducible-seats` read below, up to 50 attempts per run, two at a time. Readings
+  expire two minutes after `readAt`. A new sync or **Check again** starts a fresh run.
+  A 429 stops the run. Its `Retry-After` applies across planner views, the drawer and the
+  cart. Skipped and expired readings show **Not checked**. Failed checks show **Unknown**.
+  `renewal=window` is the return window filter for the partner route only; the customer route answers 400.
+  It requires the exact role `Partner.Admin` (spelled exactly, casing included); any other role answers 403.
+  It lists every active subscription, Azure plans and legacy subscriptions included, whose stored
+  `cancellationAllowedUntilDate` is later than now, nearest deadline first. A missing, malformed or past
+  date, a status other than active and a subscription without a stored date are left out. The date is
+  never derived. Only the rows of the customer's last complete successful sync count, and only if that
+  sync is at most 48 hours old (a sync in the future does not count), otherwise the list is empty and
+  no date is read. The filter looks at freshness only: a suspended customer or one with automatic sync
+  off still lists its windows when its last sync is fresh, unlike the Attention summary. Only this
+  filter adds the optional `returnWindow` `{ syncNeeded, syncedAt, readAt }`, where `syncNeeded` is true
+  for old data and `readAt` is the server time of the answer. Clients count time from `readAt`, not from their own clock. They stop showing a window at its
+  deadline and after `syncedAt` plus 48 hours, and a read that meets pages of two different `syncedAt` starts again from the first page.
+  The deadline says until when Microsoft allows a cancellation or seat reduction. It does not say how
+  many seats can be returned. Read that with `/reducible-seats`. Deadlines are ordered with their
+  fractional seconds, so a cursor never skips or repeats rows that differ by less than a second.
 - `/lookup?id=…&id=…` accepts 1–50 Partner Center subscription IDs and returns an array of
   visible matching summaries, independent of the current list filters. A failed read leaves
   the saved requests unchecked.
@@ -1258,9 +1408,16 @@ at the displayed times and cannot establish billed charges.
 
 Use the local subscription row `id` from the list. Both routes return `{ subscriptionId, readAt, reported, total, windows: [{ quantity, until }] }` with UTC timestamps and `Cache-Control: no-store`. The cart reads this only for reductions. The server caches a successful subscription read for two minutes per customer, subscription and inventory snapshot. The sync job never makes this call.
 
+The cart and ordinary subscription drawer refresh once at expiry while the tab is visible.
+After that, an expired reading shows **Not checked** until the tab regains focus, becomes
+visible again or the reduction changes. The response `Date` sets the reference time for
+`readAt` and return windows. A 409 notice expires two minutes after receipt.
+
+Only the administrator route adds `endOfTerm` with `state` (`renew`, `change`, `extended`, `cancel` or `unknown`), nullable `quantity` for changed renewal seats and nullable UTC `effectiveDate`. The subscription drawer uses the same cached GET by ID, even when no seats are reported. Explicit scheduled actions take precedence over older next-term instructions. Neither the subscription list nor the auto-renew flag establishes the end-of-term action. Missing or ambiguous instructions give `unknown`. A failed read appears as Unknown in the drawer.
+
 Windows are ordered by deadline. Only unexpired windows count, even on a cache hit. Without details, the provider total applies. Missing or invalid information gives `reported: false`, `total: null` and an empty array. A reported zero means no seats can be returned now. These figures are advisory and never restrict a local request.
 
-An inactive subscription or visible Azure plan returns 400, a suspended customer 403 and a missing subscription (including a hidden Azure plan or a row belonging to another customer) 404. Partner Center throttling returns 429 with `Retry-After` when available, a missing provider subscription 404 and other provider failures 502.
+An inactive subscription or visible Azure plan returns 400, a suspended customer 403 and a missing subscription (including a hidden Azure plan or a row belonging to another customer) 404. Partner Center throttling returns 429 with `Retry-After` when available, renewal in progress 409, a missing provider subscription 404 and other provider failures 502.
 
 ## Azure subscriptions and requests
 
@@ -1318,6 +1475,32 @@ Example response with fictional identifiers
 - A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
+
+## Security checks
+
+`GET /api/v1/admin/security-checks` requires the exact `Partner.Admin` role (401 without sign-in, 403 without the role).
+The response is a read-only, uncached array. Each row has a stable `id`, `name`, `result`, plain-language
+`evidence`, UTC `readAt` (start of the reading), `scope`, `nextStep` and a console `destination` key.
+The console maps the key to a local link. Results come in order **Action needed**, **Not known**, **Passed**.
+No Microsoft requests, credential checks, backup runs or recovery actions are triggered.
+
+| Check IDs | Evidence and action threshold | Destination |
+| --- | --- | --- |
+| `staff`, `integration`, `customer` | Recorded expiry of each active app secret within 30 days or already past | `clientSecrets` |
+| `mail` | Staff or customer notifications enabled without STARTTLS | `notifications` |
+| `backup` | Latest host backup unsuccessful, scheduled backups off, or no backup for 48 hours although they are on. Requests refused because the server was busy are skipped if any other run exists. Verification does not prove a restore. | `backups` |
+| `recovery` | Access recovery pause or review pending | `recovery` |
+| `requests` | Pending requests older than 14 days | `accessRequests` |
+| `signins` | Approved accounts with last sign-in over 90 days ago | `accessRequests` |
+| `hooks` | Enabled, unexpired webhooks assigned to suspended customers | `webhooks` |
+| `idle` | Active API credentials unused for over 90 days, counting from creation if never used | `api` |
+| `unlimited` | Active API credentials with no expiry | `api` |
+
+People counts cover matching customer tenants with active status and customer sign-in enabled. People who moved from a guest account to their own account count. People who still use their guest account do not.
+They count stored approvals and requests, not effective permissions. Active API credentials exclude revoked and expired ones.
+A successful empty inventory has zero findings. Failed reads, missing dates, pending secret changes, future observation
+times and readings more than five minutes old give **Not known** for the affected checks. A finding that is already
+known stays **Action needed** when other dates are missing. Without a customer sign-in app the `customer` check passes. Reload to read again.
 
 ## Partner administrator client secrets
 
@@ -1564,10 +1747,12 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
 
 - `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
+- `licenses.differingRequestIds` lists completed requests that differ from Partner Center for partner administrators. It is null for customer users.
 - `licenses.renewals` is null for customer users. For partner administrators it contains `dueSoon`, `due`, `needsReview`,
   `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
   awaiting approval as well as approved ones. These never enter `toOrder`.
-- `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. `ending` means auto-renew off and calls for a check, without predicting cancellation. `renewing` means auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
+- `licenses.returnWindows` is optional and only for partner staff with access to licenses whose role is exactly `Partner.Admin` (casing included). Customer users, `Partner.DeviceOperator` and other spellings receive null. It is null too when nothing closes soon, and for a customer that is not active, has no Licenses module or has automatic license sync off. Otherwise it is `{ syncNeeded, count, closing, syncedAt }` for active subscriptions whose stored `cancellationAllowedUntilDate` lies after `readAt` and no later than 48 hours after it. The comparison uses UTC instants. A deadline exactly at `readAt` is closed, one exactly 48 hours ahead is included. `closing` lists `{ id, until, name }` (Partner Center subscription ID, UTC deadline and the subscription's display name, at most 120 characters) with the nearest deadline first. Azure plans and legacy subscriptions appear only when Microsoft stored a date. The windows and the customer's sync time are read in one statement and only rows saved by that sync count, so a sync running in parallel cannot mix old and new data. `syncedAt` is the time of that sync. It has to be at most 48 hours old. If it is older, `syncNeeded` is true, `closing` is empty, no date is read and `count` is an upper bound: the number of active subscriptions whose stored deadline falls on a day that could still be open. No open window is claimed. The date says until when Microsoft allows a cancellation or seat reduction, never how many seats can be returned. The keys `id` and `until` distinguish a changed set from a silenced alert. The console merges `syncNeeded` into the customer's existing sync alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
 
@@ -1861,7 +2046,7 @@ the portal switches and include `portalVisible` after applying the customer’s 
 
 `failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
 `problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
-`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`, `manifest-storage`,
 `file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. `nextAttemptAt` is when the
 job continues that period: `retryAt`, but not later than the next daily run at 03:00 UTC (which clears it), and never
 before Microsoft's waiting time. Optional additions, all fixed texts or numbers: `category` (`access`, `unavailable`,

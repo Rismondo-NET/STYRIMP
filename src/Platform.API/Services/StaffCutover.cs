@@ -8,16 +8,18 @@ namespace Platform.API.Services;
 // The installed updater may predate the staff check. The candidate must check before its first migration.
 internal static class StaffCutover
 {
-    internal const string Hold = "Staff membership could not be confirmed. From 0.4.18 or earlier, install 0.4.19 first " +
-        "from https://github.com/Rismondo-NET/STYRIMP/releases/tag/v0.4.19. Add acct to access tokens in STYRIMP - MSP, " +
-        "sign in again as a Partner.Admin member and retry the update within seven days.";
+    internal const string Hold = "Staff membership could not be confirmed. Check database access and the server clock. " +
+        "MSP and Partner Center must use the same partner directory. If you changed the MSP app, follow docs/APP-MSP.md " +
+        "and run compose up -d --no-deps web api on the installed version first. Add acct to MSP access tokens, " +
+        "sign out and sign in as a Partner.Admin member. Retry within seven days.";
     private const string Marker = "staff_membership.cutover";
 
     internal static async Task<bool> MigrateAsync(PlatformDbContext db, IAuditService audit, string clientId,
-        string tenantId, bool stagedRestore, string? version, Guid? generation = null)
+        string tenantId, string? partnerTenantId, bool stagedRestore, string? version, Guid? generation = null)
     {
         if (!Guid.TryParse(clientId, out var app) || app == Guid.Empty ||
-            !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty) return false;
+            !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty ||
+            !Guid.TryParse(partnerTenantId, out var partner) || partner != tenant) return false;
 
         // A restart of the already migrated copy is not an upgrade. Trial images and unknown
         // versions must always pass the normal check, even on a previously restored database.
@@ -57,15 +59,14 @@ internal static class StaffCutover
         {
             if (!Guid.TryParse(clientId, out var app) || app == Guid.Empty ||
                 !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty) return false;
-            if (!await db.Database.SqlQuery<bool>($"""SELECT to_regclass('public.users') IS NOT NULL AS "Value" """).SingleAsync()
-                || !await db.Users.AnyAsync(u => u.CustomerId == null)
-                || await RecordedAsync(db, app, tenant, generation)) return true;
+            if (await UnusedAsync(db) || await RecordedAsync(db, app, tenant, generation)) return true;
+            // The updater checked 168 hours immediately before stopping. Allow a day for backup and migration.
             return await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (
                     SELECT 1 FROM audit_events
                     WHERE action = 'staff_membership.confirmed' AND result = 'success'
                       AND target_id IS NOT DISTINCT FROM {generation}::uuid
-                      AND created_at BETWEEN now() - interval '7 days' AND now()
+                      AND created_at BETWEEN now() - interval '192 hours' AND now()
                       AND lower(detail->>'clientId') = {app.ToString()}
                       AND lower(detail->>'tenantId') = {tenant.ToString()}
                 ) AS "Value"
@@ -74,7 +75,20 @@ internal static class StaffCutover
         catch (Exception) { return false; }
     }
 
-    private static Task<bool> RecordedAsync(PlatformDbContext db, Guid clientId, Guid tenantId, Guid? generation = null)
+    // Nobody can have signed in while users and customers are empty and only the first migration wrote audit events. This also lets an
+    // interrupted first installation finish. Tables without our migration history belong to somebody else.
+    private static async Task<bool> UnusedAsync(PlatformDbContext db)
+    {
+        Task<bool> Ask(string sql) => db.Database.SqlQueryRaw<bool>(sql).SingleAsync();
+        if (await Ask("""SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public') AS "Value" """)) return true;
+        if (!await Ask("""SELECT to_regclass('public."__EFMigrationsHistory"') IS NOT NULL AS "Value" """)) return false;
+        foreach (var (table, rows) in new[] { ("users", "true"), ("customers", "true"), ("audit_events", $"action NOT IN ('{Marker}', 'access.initialized')") })
+            if (await Ask($"""SELECT to_regclass('public.{table}') IS NOT NULL AS "Value" """) &&
+                await Ask($"""SELECT EXISTS (SELECT FROM public.{table} WHERE {rows}) AS "Value" """)) return false;
+        return true;
+    }
+
+    private static Task<bool> RecordedAsync(PlatformDbContext db, Guid clientId, Guid tenantId, Guid? generation)
     {
         var detail = JsonSerializer.Serialize(new { clientId, tenantId });
         return db.AuditEvents.AnyAsync(e => e.Action == Marker && e.Result == "success" && e.Detail == detail && e.TargetId == generation);
