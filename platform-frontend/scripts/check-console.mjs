@@ -298,7 +298,7 @@ await withPreview(async newTab => {
   await other.wait('document.querySelector("dialog[open]")?.innerText.includes("Another decision changed")')
   await checkSubscriptions(other)
   await checkInventory(other)
-  await checkLongLists(await newTab())
+  await checkLongLists(other)
   await checkRegistration(other)
   await checkAutopilotLists(other)
   await checkCustomerRequests(other)
