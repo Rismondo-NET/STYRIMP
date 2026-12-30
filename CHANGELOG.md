@@ -10,6 +10,8 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Billed cost per customer.** **Billing > Microsoft invoices > Billed cost** compares what Microsoft billed you for one customer in two months, per product and SKU: amount, quantity and difference, with a total per currency. It uses only imported, verified invoice lines. A month without a verified invoice says No data instead of zero, currencies are never added, and yearly or three-year charges billed up front are kept apart from monthly charges. Partner administrators only.
 - **Replace an app registration.** In Settings > App registrations, partner administrators can check a new Partner Center or Customer Portal app, review who and what will be affected, then switch without restarting. Keep the previous pair for recovery until access is verified. **Replace secret** keeps the current client ID.
 - **Recovery over SSH.** Restore the previous app or return to the original registration. A normal Partner Center switch waits until running device operations have finished. Recovery over SSH never waits; it shows how many are running.
+- **Customer invoices in Billing.** Read invoices, credit notes and open balances by currency and download the latest listed PDF. The balance can also include payments on account. Microsoft invoices stay separate.
+- **Settings > Accounting.** Partner administrators can set up a read-only service, check the connection and link customer numbers. The connection and each customer’s Invoices switch start off.
 
 ### Prepare for the next update
 

@@ -1,3 +1,4 @@
+import { checkAccounting } from "./check-accounting.mjs"
 import { checkManifestPrivacy } from "./check-manifest.mjs"
 import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
@@ -299,6 +300,7 @@ await withPreview(async newTab => {
   await checkSeatComparison(other)
   await checkFavourites(other)
   await checkPartnerInvoices(other)
+  await checkAccounting(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)

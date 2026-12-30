@@ -255,6 +255,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             });
         });
 
+        modelBuilder.Entity<Customer>().HasIndex(c => c.AccountingNumber).IsUnique();
+        modelBuilder.Entity<AccountingConnection>(entity =>
+        {
+            entity.ToTable(t => t.HasCheckConstraint("ck_accounting_connection", "id = 1"));
+            entity.Property(c => c.Enabled).HasDefaultValue(false);
+            entity.HasData(new AccountingConnection());
+        });
         modelBuilder.Entity<PartnerInvoiceSync>().HasData(new PartnerInvoiceSync());
         modelBuilder.Entity<PartnerInvoice>().HasIndex(x => x.InvoiceDate);
         modelBuilder.Entity<PartnerInvoiceLine>().HasOne<PartnerInvoice>().WithMany().HasForeignKey(x => x.InvoiceNumber);

@@ -253,7 +253,7 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
 | `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
 | `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
-| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
+| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app. Also the accounting token, but only if it cannot be read | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 

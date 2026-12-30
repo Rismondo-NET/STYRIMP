@@ -5,7 +5,7 @@ import { TableWrap } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { dailyBars, reportSubscriptions, usageCsv, type Amount, type Usage } from "@/lib/azure-costs"
 import { date, money, month, percent } from "@/lib/billing"
-import { BillingTabs } from "@/components/billing/AzureUsage"
+import { BillingTabs, type PortalBilling } from "@/components/billing/AzureUsage"
 import styles from "./Costs.module.css"
 import { ADMIN_PREFIX } from "@/lib/navigation"
 
@@ -80,14 +80,14 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
   </>
 }
 
-export default function AzureCosts({ data, error, admin, preview, both, customerId }: {
-  data: Usage | null; error?: string | null; admin: boolean; preview?: boolean; both?: boolean; customerId?: string
+export default function AzureCosts({ data, error, admin, preview, access, customerId }: {
+  data: Usage | null; error?: string | null; admin: boolean; preview?: boolean; access?: PortalBilling; customerId?: string
 }) {
   const params = useSearchParams()
   const without = (...keys: string[]) => "?" + new URLSearchParams([...params].filter(([key]) => !keys.includes(key)))
   return <div className={`portal-page-stack ${styles.page}`}>
     <h1 className="page-heading">Billing</h1>
-    {(admin || both) && <BillingTabs admin={admin} tab="azure" />}
+    {(admin || access?.licenseBilling || access?.invoices) && <BillingTabs admin={admin} access={access} tab="azure" />}
     {admin && customerId && <p className="autopilot-stats">
       <span>{data?.portalVisible == null ? "Portal access unavailable" : data.portalVisible
         ? "Azure billing is visible to this customer." : "Azure billing is hidden from this customer."}</span>

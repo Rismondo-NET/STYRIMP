@@ -192,7 +192,8 @@ public sealed partial class ClientSecretRotationService(
         return Metadata();
     }
 
-    public async Task<ClientSecretsMetadata> ClearAsync(string key, string reason, CancellationToken cancellationToken)
+    public async Task<ClientSecretsMetadata> ClearAsync(string key, string reason, CancellationToken cancellationToken,
+        Action? accountingRemoved = null)
     {
         if (key is not ("all" or "apps")) EncryptedClientSecretStore.EnsureSupported(key);
         await using var lease = await store.AcquireLockAsync(cancellationToken);
@@ -209,7 +210,19 @@ public sealed partial class ClientSecretRotationService(
                     "This app has a replacement. Use clear-app for this key first to restore the original app.", 409);
         }
         await ClearStoreAsync(key, reason, cancellationToken);
-        if (key == "all") await ClearStoreAsync(ClientSecretKeys.Customer, reason, cancellationToken, clearAll: true);
+        if (key == "all")
+        {
+            await ClearStoreAsync(ClientSecretKeys.Customer, reason, cancellationToken, clearAll: true);
+            var accounting = store.Accounting;
+            if (accounting.UnreadableForRecovery())
+            {
+                var operation = CreateOperation(new(), "accounting", null, "break-glass", reason, null);
+                await WriteAuditAsync(operation, "prepare", cancellationToken);
+                accounting.RemoveUnderLock();
+                accountingRemoved?.Invoke();
+                await WriteAuditAsync(operation, "success", CancellationToken.None);
+            }
+        }
         return Metadata();
     }
 
