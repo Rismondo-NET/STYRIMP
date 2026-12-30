@@ -18,6 +18,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### Changed
 
 - **Activity over the API.** API credentials no longer receive entries that only partner administrators see in the console, for example changed customer tags or guest suspensions. Webhooks already left them out.
+- **Azure usage and Microsoft invoices from newer storage addresses.** STYRIMP now also accepts the Data Lake and DNS zone addresses that Microsoft documents for its storage. Every other address is still refused. A refusal now tells a wrong host, a malformed address and a missing access key apart in the support line, without showing the address.
 
 ### Prepare for the next update
 

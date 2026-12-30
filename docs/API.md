@@ -1885,7 +1885,7 @@ the portal switches and include `portalVisible` after applying the customer’s 
 
 `failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
 `problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
-`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`, `manifest-storage`,
 `file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. `nextAttemptAt` is when the
 job continues that period: `retryAt`, but not later than the next daily run at 03:00 UTC (which clears it), and never
 before Microsoft's waiting time. Optional additions, all fixed texts or numbers: `category` (`access`, `unavailable`,
