@@ -4,6 +4,7 @@ import { checkAutopilotLists } from "./check-autopilot-lists.mjs"
 import { checkRegistration } from "./check-registration.mjs"
 import { checkSubscriptions } from "./check-subscriptions.mjs"
 import { checkCustomers } from "./check-customers.mjs"
+import { checkCustomerTags } from "./check-customer-tags.mjs"
 import { checkConnections } from "./check-connections.mjs"
 import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
@@ -297,6 +298,7 @@ await withPreview(async newTab => {
   await checkChangeRequests(other)
   await checkRenewals(other)
   await checkCustomers(other)
+  await checkCustomerTags(other)
   await checkBackdrop(other)
   await checkSeatComparison(other)
   await checkFavourites(other)

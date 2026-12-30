@@ -39,3 +39,8 @@ export function isFlytimpPath(path: string) {
 export function isFavouritesPath(path: string) {
   return /^\/api\/v1\/(?:admin\/)?customers\/[^/]+\/licenses\/favourites\/?$/i.test(path.split("?", 1)[0])
 }
+
+/** The tags that partner administrators put on one customer. */
+export function isCustomerTagsPath(path: string) {
+  return /^\/api\/v1\/admin\/customers\/[^/]+\/tags\/?$/i.test(path.split("?", 1)[0])
+}

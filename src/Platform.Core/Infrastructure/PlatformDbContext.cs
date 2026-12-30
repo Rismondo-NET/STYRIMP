@@ -201,6 +201,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             entity.Property(e => e.PortalSignInEnabled).HasDefaultValue(false);
             entity.Property(e => e.AllowedModules).HasDefaultValue(new[] { "autopilot" });
             entity.Property(e => e.DisabledModules).HasDefaultValue(Array.Empty<string>());
+            entity.Property(e => e.Tags).HasDefaultValue(Array.Empty<string>());
             entity.Property(e => e.AutopilotPartnerCenterSyncEnabled).HasDefaultValue(true);
             entity.Property(e => e.LicensesSyncEnabled).HasDefaultValue(true);
             entity.Property(e => e.LicensesCommerceMode).HasDefaultValue("self_service");
