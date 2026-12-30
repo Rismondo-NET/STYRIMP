@@ -30,7 +30,7 @@ function SupportLine({ line, period }: { line: string; period?: string }) {
   </div>
 }
 
-function Failure({ group, preview }: { group: FailedPeriod[]; preview?: boolean }) {
+function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; backgroundJobs?: boolean; preview?: boolean }) {
   const item = group[0]
   const links = buildLinks({ variant: "admin", roles: [], preview })
   const targets: Record<string, [string, string]> = {
@@ -45,7 +45,7 @@ function Failure({ group, preview }: { group: FailedPeriod[]; preview?: boolean 
     <span>{item.category ? kinds[item.category] + ". " : ""}{item.message}</span>
     {item.nextStep && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
       {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
-    {retryLines(group, value => date(value, true)).map(line => <span key={line}>{line}</span>)}
+    {retryLines(group, value => date(value, true), backgroundJobs).map(line => <span key={line}>{line}</span>)}
     {group.map(p => p.diagnostic && <SupportLine key={p.period} period={group.length > 1 ? periodName(p.period) : undefined} line={p.diagnostic} />)}
   </li>
 }
@@ -115,23 +115,24 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       <div className={styles.summary} role="status">
         <div>Status<strong>{status.stale && status.state === "ok" ? "Out of date" : labels[status.state]}</strong></div>
         <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
-        <div>Next attempt<strong>{status.nextAttemptAt ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+        <div>Next attempt<strong>{status.nextAttemptAt && status.backgroundJobs !== false ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
       </div>
       {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.failedPeriods?.length ? <>
         Azure usage could not be updated. Stored estimates are unchanged for the affected period.
-        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} preview={preview} />)}</ul></> : status.message}</div>}
+        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : status.message}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Microsoft Entra, open STYRIMP - Partner Center under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
         <p>Only direct bill partners and indirect providers with usage billing in the Microsoft public cloud can use this sync.</p>
       </div>}
+      {status.enabled && status.backgroundJobs === false && !status.failedPeriods?.length && <p className="notice-banner notice-banner-warning">Background jobs are off, so Azure costs are not updated. Turn them on in Settings &gt; General.</p>}
       {!status.enabled && <p>Sync is off. Existing estimates stay available.</p>}
       <section><h2>Monthly snapshots</h2>
         {status.months.length > 0 && status.problem && status.enabled && <p className="notice-banner notice-banner-info">
           {storedFigures}</p>}
         {!status.months.length ? <div className="empty-panel" role="status">{emptyResult(status) === "reported-none" ? <>
           <strong>{noUsageHeading(status.lastSuccessAt!, value => date(value, true))}</strong>
-          <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.nextAttemptAt ? `STYRIMP asks again ${date(status.nextAttemptAt, true)}.` : ""}</p></> :
+          <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.nextAttemptAt && status.backgroundJobs !== false ? `STYRIMP asks again ${date(status.nextAttemptAt, true)}.` : ""}</p></> :
           "No usage yet. No sync has succeeded, so there are no estimates to show."}</div> :
           <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
             <thead><tr><th>Month</th><th>Data through</th><th>Updated (Vienna time)</th><th>Lines</th><th>Unknown customers</th></tr></thead>

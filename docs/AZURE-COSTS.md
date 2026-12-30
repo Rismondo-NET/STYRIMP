@@ -77,7 +77,7 @@ for each period.
 | STYRIMP could not save the usage | Disk or database problem on this installation. | Check free disk space and the database. |
 | The cause is not known | Microsoft did not accept the request (HTTP 400), or an unexpected error. | For a rejected request: check the partner billing currency in **Settings > Region** and ask your CSP administrator whether the partner account is eligible for Azure usage billing in the public cloud. Otherwise send the support line. |
 
-STYRIMP tries again by itself, and the page shows the time. That time is when the job continues the
+STYRIMP tries again by itself while background jobs are on, and the page shows the time. That time is when the job continues the
 period: the pause after the failure, but not later than the daily run at 03:00 UTC, and never before
 a waiting time that Microsoft set. After you fixed the cause, **Sync now** asks again earlier, but it
 also waits for a waiting time that Microsoft set.

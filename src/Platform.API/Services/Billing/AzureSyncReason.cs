@@ -53,7 +53,7 @@ internal static class AzureSyncReason
         var code = Codes.Contains(Code(problem)) ? Code(problem) : "unknown";
         return reason switch
         {
-            "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410, so the export is no longer there. STYRIMP asks for a new one."),
+            "manifest-expired" => Wait("Microsoft answered the request for the file list with 404 or 410. STYRIMP asks for a new one."),
             "download-refused" => Wait("Microsoft storage answered the download with 403 or 410. STYRIMP asks for a new export with a new access link."),
             "download-interrupted" => Wait("The transfer from Microsoft storage was interrupted or the storage answered with an error."),
             "manifest-tenant" => new("verify", true, "The export names a different partner tenant than the one configured for STYRIMP - Partner Center. Compare the partner tenant ID there with your partner tenant, then choose Sync now.", "app-registrations"),

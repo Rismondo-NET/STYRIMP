@@ -670,6 +670,12 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             Assert.Equal((problem, stage, reason), (x.GetProperty("problem").GetString(), x.GetProperty("stage").GetString(), x.GetProperty("reason").GetString()));
             Assert.True(x.GetProperty("nextAttemptAt").GetDateTimeOffset() > DateTimeOffset.UtcNow);
         });
+        Assert.False(status.GetProperty("backgroundJobs").GetBoolean());
+        // A queued manual request replaces the later deadline.
+        await host.UseDatabaseAsync(db => db.Set<AzureCostSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.RequestedAt, DateTimeOffset.UtcNow)));
+        var queued = await admin.GetFromJsonAsync<JsonElement>("/api/v1/admin/billing/azure-costs/sync");
+        Assert.All(queued.GetProperty("failedPeriods").EnumerateArray(), x =>
+            Assert.True(x.GetProperty("nextAttemptAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow));
         Assert.DoesNotContain("marker", status.GetRawText());
         Assert.DoesNotContain(host.Logs, x => x.Contains("marker") || x.Contains(partner.ToString()));
         Assert.Contains(host.Logs, x => x.Contains("Azure usage sync stopped") && x.Contains(reason ?? problem));

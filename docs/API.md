@@ -1665,7 +1665,7 @@ updater, audit or database. No raw provider or host error is exposed.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `failedPeriods`, `months` |
+| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `backgroundJobs`, `failedPeriods`, `months` |
 | PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
 | POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
@@ -1688,6 +1688,8 @@ guide section), `failureCount` (this period, in a row) and `diagnostic` (one lin
 stage, fixed code, time of the newest sync attempt in UTC, failure count; the version only in the form `1.2.3` with
 an optional short suffix, otherwise `unknown`). The same fixed codes appear in the log and the failure event.
 Provider answers, addresses and identifiers never do, and never appear in `diagnostic`.
+`backgroundJobs` is false while the background jobs of this installation are off. Nothing is retried then.
+While a manual request is queued, `nextAttemptAt` is its time.
 A success with no `months` means that Microsoft reported no usage. It does not show that there is none.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`

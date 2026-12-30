@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { emptyResult, groupFailures, kinds, noUsageHeading, retryLines, retryText, storedFigures } from "./azure-sync.ts"
+import { emptyResult, groupFailures, jobsOff, kinds, noUsageHeading, retryLines, retryText, storedFigures } from "./azure-sync.ts"
 import { syncDemo } from "../components/preview/azure-costs.ts"
 
 const states = ["permission", "signin", "temporary", "invalid", "storing", "unknown"]
@@ -57,6 +57,7 @@ test("retry text says that STYRIMP tries again by itself and names the time, not
   assert.doesNotMatch(retryText(item, when), /minutes|hours|once a day|at once/)
   const other = { ...item, period: "last", nextAttemptAt: "2026-12-26T07:00:00Z" }
   assert.deepEqual(retryLines([item, { ...item, period: "last" }], when).length, 1)
+  assert.deepEqual(retryLines([item], when, false), [jobsOff])
   assert.deepEqual(retryLines([item, other], when), [
     "Current billing period: STYRIMP tries again by itself. Next attempt at 2026-12-27T03:00:00Z.",
     "Previous billing period: STYRIMP tries again by itself. Next attempt at 2026-12-26T07:00:00Z.",

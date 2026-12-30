@@ -7,6 +7,8 @@ export type SyncStatus = {
   enabled: boolean; state: "off" | "never" | "waiting" | "running" | "ok" | "failed"; stale: boolean; problem: string | null; message: string | null
   lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null
   failedPeriods?: FailedPeriod[]
+  /** False while background jobs are off. Absent in answers of an older API. */
+  backgroundJobs?: boolean
   months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
 }
 
@@ -40,13 +42,16 @@ export function groupFailures(periods: FailedPeriod[]) {
   return [...groups.values()]
 }
 
+export const jobsOff = "Background jobs are off, so STYRIMP does not try again. Turn them on in Settings > General."
+
 export function retryText(period: FailedPeriod, when: (value: string) => string) {
   const next = period.nextAttemptAt ? `Next attempt ${when(period.nextAttemptAt)}.` : ""
   return period.category ? `STYRIMP tries again by itself. ${next}`.trim() : next
 }
 
 /** One sentence when the periods agree on the time, one per period when they differ. */
-export function retryLines(group: FailedPeriod[], when: (value: string) => string) {
+export function retryLines(group: FailedPeriod[], when: (value: string) => string, backgroundJobs = true) {
+  if (!backgroundJobs) return [jobsOff]
   if (group.every(p => p.nextAttemptAt === group[0].nextAttemptAt)) return [retryText(group[0], when)]
   return group.map(p => `${periodName(p.period)}: ${retryText(p, when)}`)
 }
