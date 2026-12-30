@@ -2,6 +2,14 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.21 · unreleased
+
+### Changed
+
+- **Autopilot devices.** Search and filter the first devices while the rest load. Sorting, selection and CSV export wait for the full list. If the list expires, STYRIMP starts again once. If loading fails, you can still see the devices already loaded and refresh the list.
+- **Activity and Microsoft invoices.** Long lists load only the rows near your place as you scroll. In Unusual costs, you can show more changes and invoice lines beyond the first 25.
+- **Keyboard navigation.** Keep your place when removing filters, clearing a selection, retrying a page or waiting for devices to finish loading.
+
 ## 0.4.19 · 30.12.2026
 
 ### New

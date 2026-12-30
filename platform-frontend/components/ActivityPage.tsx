@@ -164,13 +164,12 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
         const data: ActivityPageData = await response.json()
         if (controller.signal.aborted) return
         setError("")
-        if (pending?.manual) {
-          focusRow.current = data.items[0]?.id ?? null
-          if (!focusRow.current) status.current?.focus()
+        // The button can disappear. Keep focus here only if the user has stayed with it.
+        if ((pending?.manual || !data.nextCursor) && end.current?.contains(document.activeElement)) {
+          status.current?.focus({ preventScroll: true })
+          focusRow.current = pending?.manual ? data.items[0]?.id ?? null : null
         }
         setItems((current) => cursor ? current.concat(data.items) : data.items)
-        // The button disappears with the last page. Keep the keyboard position next to it.
-        if (!data.nextCursor && !pending?.manual && document.activeElement?.matches(".table-pagination-row button")) status.current?.focus()
         setNextCursor(data.nextCursor)
       } catch (problem) {
         if (!controller.signal.aborted) setError(problem instanceof RangeError
@@ -221,7 +220,7 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
             return <tr key={id} aria-rowindex={index + 2} className="activity-event" tabIndex={-1} ref={node => {
               if (node && focusRow.current === row.id) {
                 focusRow.current = null
-                node.focus()
+                if (document.activeElement === status.current) node.focus()
               }
             }}>
               <td><time dateTime={row.createdAt} title={formatDateTime(row.createdAt)}>{formatTime(row.createdAt)}
@@ -250,7 +249,7 @@ function History({ request = fetch, filters, ...input }: Props & { filters: stri
       <p className="empty-panel-copy">{filters ? "Try a wider date range or clear the filters." : "Check back after someone makes a change."}</p>
     </div>}
     <div className="table-pagination-row" ref={end}>
-      <span role="status" ref={status} tabIndex={-1}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length || !error ? count + (!nextCursor && !error ? " · End of results" : "") : ""}</span>
+      <span role="status" ref={status} tabIndex={-1} onBlur={() => { focusRow.current = null }}>{pending ? (items.length ? "Loading more activity..." : "Loading activity...") : items.length || !error ? count + (!nextCursor && !error ? " · End of results" : "") : ""}</span>
       {(error || nextCursor) && <Button className={!error && "IntersectionObserver" in window ? "activity-older" : undefined}
         variant="outline" aria-disabled={!!pending} onClick={load}>{error ? "Try again" : "Load older events"}</Button>}
     </div>

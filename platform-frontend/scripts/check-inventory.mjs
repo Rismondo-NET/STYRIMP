@@ -28,6 +28,17 @@ export async function checkInventoryControls({ visit, resize, evaluate, wait, se
   await wait(`${search}.value === "" && document.activeElement === ${chip}`)
   await enter(chip)
   await wait('document.activeElement.matches("details:has(select) summary")')
+  // Move on before React commits the chip removal.
+  await type("DEMO")
+  await wait(chip)
+  await evaluate(`(() => {
+    const button = ${chip}
+    button.focus()
+    button.click()
+    ${search}.focus()
+  })()`)
+  await wait(`${search}.value === "" && !${chip}`)
+  assert.ok(await evaluate(`document.activeElement === ${search}`), "Removing a chip must not take focus back")
   for (const target of [button("Clear filters"), 'document.querySelector(".empty-panel button")']) {
     await type("no-device-matches")
     await wait('document.querySelector(".empty-panel button")')
@@ -580,6 +591,7 @@ export async function checkInventory({ visit, resize, evaluate, wait, send }) {
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
   assert.equal(await evaluate(events), 10)
   assert.ok(await evaluate('document.activeElement.matches(".activity-event a")'))
+  await evaluate('document.querySelector(".table-pagination-row button").focus()')
   await button("Try again")
   await wait(events + " === 20")
   await wait('document.activeElement === document.querySelectorAll(".activity-event")[10]')

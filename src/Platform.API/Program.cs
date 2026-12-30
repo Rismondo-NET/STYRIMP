@@ -1574,6 +1574,10 @@ app.MapGet("/api/v1/customers/{customerId:guid}/devices/autopilot/devices", asyn
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDevicesResponse(result));
     }
+    catch (DeviceListExpiredException ex)
+    {
+        return JsonError(StatusCodes.Status409Conflict, "DEVICE_LIST_EXPIRED", ex.Message);
+    }
     catch (ArgumentException ex)
     {
         return JsonError(StatusCodes.Status400BadRequest, "VALIDATION_FAILED", ex.Message);
@@ -1610,6 +1614,10 @@ app.MapGet("/api/v1/admin/customers/{customerId:guid}/devices/autopilot/devices"
         return result is null
             ? Results.NotFound(new { message = "Customer not found." })
             : Results.Ok(ToDevicesResponse(result));
+    }
+    catch (DeviceListExpiredException ex)
+    {
+        return JsonError(StatusCodes.Status409Conflict, "DEVICE_LIST_EXPIRED", ex.Message);
     }
     catch (ArgumentException ex)
     {

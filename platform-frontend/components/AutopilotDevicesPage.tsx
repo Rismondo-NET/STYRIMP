@@ -211,10 +211,10 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     [devices, selectedIdSet],
   )
 
-  const inventory = useDeviceInventory(devices, selectedIdSet)
+  const inventory = useDeviceInventory(devices, selectedIdSet, Boolean(partial))
 
   const fetchDevices = useCallback((basePath: string, signal: AbortSignal,
-    publish?: (page: AutopilotDeviceProgress) => void, resume?: AutopilotDeviceProgress) =>
+    publish?: (page: AutopilotDeviceProgress) => void) =>
     collectAutopilotDevicePages(async (cursor) => {
       const params = new URLSearchParams({ limit: "200" })
       if (cursor) params.set("cursor", cursor)
@@ -227,10 +227,11 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         throw new DOMException("You no longer have access to these devices. Sign in again or contact your administrator.", "NotAllowedError")
       }
       if (!response.ok) {
-        throw new Error(getApiErrorMessage(payload, "Could not load Autopilot devices right now. Please try again."))
+        const message = getApiErrorMessage(payload, "Could not load Autopilot devices right now. Please try again.")
+        throw Object.assign(new Error(message), { code: isApiError(payload) ? payload.error?.code : undefined })
       }
       return payload as AutopilotDevicesResponse
-    }, { signal, publish, resume }), [requestData])
+    }, { signal, publish }), [requestData])
 
   const showDevices = useCallback((id: string, list: Awaited<ReturnType<typeof collectAutopilotDevicePages>>) => {
     const groups = list.unavailableDeviceGroups
@@ -244,7 +245,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     setSavedCopy(groups.length ? { id, at: groups.flatMap(group => group.snapshotSyncedAt ? [group.snapshotSyncedAt] : []).sort()[0] ?? null } : null)
   }, [])
 
-  const loadData = useCallback(async (customerId: string, resume?: AutopilotDeviceProgress) => {
+  const loadData = useCallback(async (customerId: string, retryDevices = false) => {
     const basePath = buildBasePath(mode, customerId)
     const request = dataRequests.start(customerId)
     const signal = request.controller.signal
@@ -252,21 +253,21 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     // Devices and groups can arrive in either order. Never prune the selection
     // against a partial page, or keep rows after an access denial.
     async function loadDevices() {
-      let checkpoint = resume
+      let hasPartial = retryDevices
       try {
-        const list = await fetchDevices(basePath, signal, page => {
+        const list = await fetchDevices(basePath, signal, retryDevices ? undefined : page => {
           if (!dataRequests.isCurrent(request)) return
-          checkpoint = page
+          hasPartial = true
           setPartial(page)
           setSavedCopy(null)
           setDevicesNotice(page.unavailableDeviceGroups.length ? page.message : null)
-        }, resume)
+        })
         if (!dataRequests.isCurrent(request)) return
         showDevices(customerId, list)
         return !list.unavailableDeviceGroups.length
       } catch (reason) {
         if (!dataRequests.isCurrent(request)) return
-        if (!checkpoint || (reason instanceof DOMException && reason.name === "NotAllowedError")) {
+        if (!hasPartial || (reason instanceof DOMException && reason.name === "NotAllowedError")) {
           setPartial(undefined)
           setDevices([])
           setDevicesNotice(null)
@@ -298,7 +299,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     }
 
     try {
-      const [complete] = await Promise.all([loadDevices(), resume ? undefined : loadGroups()])
+      const [complete] = await Promise.all([loadDevices(), retryDevices ? undefined : loadGroups()])
       if (!dataRequests.isCurrent(request)) return
       if (complete !== undefined) setLastRefreshedAt(new Date().toISOString())
       if (complete) {
@@ -348,7 +349,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     }
   }
 
-  async function refreshCurrentCustomer(resume?: AutopilotDeviceProgress) {
+  async function refreshCurrentCustomer(retryDevices = false) {
     if (!selectedCustomerId) {
       return
     }
@@ -358,7 +359,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
     setIsRefreshing(true)
     setError(null)
     setDevicesError(null)
-    return loadData(selectedCustomerId, resume)
+    return loadData(selectedCustomerId, retryDevices)
   }
 
   async function loadRenamePreflight(deviceGroup: AutopilotDeviceGroup) {
@@ -538,7 +539,7 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         <div>
           <h1 className="page-heading">Devices</h1>
           <div className="autopilot-stats" aria-live="polite">
-            {partial ? <span><b>{devices.length}</b> of {partial.totalCount} devices loaded</span>
+            {partial ? <span><b>{partial.received}</b> of {partial.totalCount} rows loaded</span>
               : isLoading ? <span>Loading devices...</span> : <>
                 <span><b>{devicesError || error ? "Unavailable" : devices.length}</b> devices</span>
                 <span><b>{error ? "Unavailable" : deviceGroups.length}</b> {deviceGroups.length === 1 ? "device group" : "device groups"}</span>
@@ -585,12 +586,12 @@ function CustomerDevices({ mode, me, customerName, customerId: selectedCustomerI
         workspaceView === "devices" ? <div id="autopilot-panel-devices" className="autopilot-table-region" role="tabpanel" aria-labelledby="autopilot-tab-devices">
         {devicesNotice && !error ? <div className="notice-banner notice-banner-warning" role="status"><TriangleAlert aria-hidden="true" /><p>{devicesNotice}</p></div> : null}
         {partial && <div className={"notice-banner " + (devicesError ? "notice-banner-warning" : "notice-banner-info")} role={devicesError ? "alert" : "status"}>
-          <p>{devicesError ? "The next device page could not be loaded." : "Loading more devices..."} Search, sort, filters and counts apply only to loaded devices.
+          <p>{devicesError || "Loading more devices..."} Search, filters and counts apply to loaded devices. Sorting applies when loading finishes.
             {canUseOperations ? " Selection and export are available when loading finishes." : " Export is available when loading finishes."}</p>
           {devicesError && <Button variant="outline" disabled={isLoading || isRefreshing || wait.waiting} onClick={() => {
             document.getElementById("autopilot-tab-devices")?.focus({ preventScroll: true })
-            void refreshCurrentCustomer(partial)
-          }}>{wait.waiting ? wait.label : "Retry page"}</Button>}
+            void refreshCurrentCustomer(true)
+          }}>{wait.waiting ? wait.label : "Refresh devices"}</Button>}
         </div>}
         {error || (devicesError && !partial) ? <div className="empty-panel"><p className="empty-panel-title">Could not load Autopilot devices</p><p className="empty-panel-copy">{error || devicesError}</p><Button variant="outline" onClick={() => void refreshCurrentCustomer()} disabled={!selectedCustomerId || isRefreshing || wait.waiting}>{wait.waiting ? wait.label : "Retry devices"}</Button></div> :
           isLoading && !devices.length ? <TableSkeleton /> :

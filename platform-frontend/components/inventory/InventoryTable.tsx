@@ -59,6 +59,8 @@ type Props<T> = {
   label: string
   storageKey: string
   rows: T[]
+  /** More local rows are arriving. Defer the chosen sort until the list is complete. */
+  partial?: boolean
   /** Server count when only a page of matching rows has loaded. */
   total?: number
   server?: {
@@ -188,7 +190,7 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
   const multi = props.multi ?? []
   const controls = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
-  const removedChip = useRef<number | null>(null)
+  const removedChip = useRef<{ index: number; button: HTMLButtonElement } | null>(null)
   const searchField = () => controls.current?.querySelector<HTMLInputElement>("input[type=search]")
   const chips = [
     ...(search ? [{ label: search, remove: () => onSearch("") }] : []),
@@ -198,9 +200,10 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
     ...multi.flatMap(m => m.values.map(value => ({ label: m.chip(value), remove: () => m.change(m.values.filter(entry => entry !== value)) }))),
   ]
   useLayoutEffect(() => {
-    const index = removedChip.current
-    if (index === null) return
+    if (!removedChip.current) return
+    const { index, button } = removedChip.current
     removedChip.current = null
+    if (document.activeElement !== button && (button.isConnected || document.activeElement !== document.body)) return
     // The following chip takes this position. At the end, step back to the previous one.
     const next = bar.current?.children[Math.min(index, chips.length - 1)]
     if (next instanceof HTMLElement) next.focus()
@@ -243,8 +246,8 @@ function Toolbar<T>({ props, edit, count }: { props: Props<T>; edit: () => void;
       </div>
     </div>
     {chips.length > 0 && <div ref={bar} className={styles.bar}>
-      {chips.map(({ label, remove }, i) => <Button variant="outline" key={i} aria-label={`Remove filter ${label}`} onClick={() => {
-        removedChip.current = i
+      {chips.map(({ label, remove }, i) => <Button variant="outline" key={i} aria-label={`Remove filter ${label}`} onClick={event => {
+        removedChip.current = document.activeElement === event.currentTarget ? { index: i, button: event.currentTarget } : null
         remove()
       }}>{label}<X size={14} /></Button>)}
       <Button variant="ghost" onClick={() => {
@@ -278,6 +281,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   const sort = order?.sort ?? localSort
   const setSort = order?.change ?? setLocalSort
   const [limit, setLimit] = useState(pageSize)
+  const [partialFocus, setPartialFocus] = useState<string>()
   const [localIds, setSelected] = useState(new Set<string>())
   const selected = selection?.ids ?? localIds
   const [only, setOnly] = useState(false)
@@ -330,6 +334,24 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     return sort && column ? sortRows(rows, column.sort ?? column.text, sort.descending) : rows
   }, [columns, rows, sort, order])
   const results = only ? selection?.rows ?? ordered.filter(row => selected.has(row.id)) : ordered
+  // The final sort can move a focused device beyond the local page boundary.
+  if (partialFocus && !props.partial) {
+    setPartialFocus(undefined)
+    const index = results.findIndex(row => row.id === partialFocus)
+    if (index >= limit - 1) setLimit(index + 2)
+  }
+  useLayoutEffect(() => {
+    if (props.partial !== false) return
+    const target = surface.current?.querySelector("tbody :focus")
+    if (!target) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== target) return
+      const bounds = target.getBoundingClientRect()
+      const header = surface.current?.querySelector("thead")?.getBoundingClientRect().bottom ?? 0
+      if (bounds.top < header || bounds.bottom > window.innerHeight) target.scrollIntoView({ block: "center" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [props.partial])
   const shown = server && !only ? results : results.slice(0, limit)
   const all = shown.length > 0 && shown.every(row => selected.has(row.id))
   function select(targets: T[], checked: boolean) {
@@ -343,6 +365,8 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
     if (!next.size) setOnly(false)
   }
   const paged = Boolean(server && !only)
+  const unknownTotal = props.partial || (paged && props.total == null && (server?.loading || server?.nextCursor || server?.failure))
+  const rowCount = unknownTotal ? -1 : (only ? results.length : props.total ?? results.length) + 1
   const loadNext = !only && server?.nextCursor && !server.loading && !server.failure ? server.more : undefined
   useEffect(() => {
     if (!space || (paged ? !loadNext : limit >= results.length)) return
@@ -410,6 +434,10 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
   }, [removed])
   return <div className={styles.root} ref={surface} onFocusCapture={event => {
     emptyFocus.current = !shown.length ? event.target : null
+    if (props.partial) {
+      const row = event.target.closest("tbody tr[aria-rowindex]")
+      setPartialFocus(row ? shown[Number(row.getAttribute("aria-rowindex")) - 2]?.id : undefined)
+    }
   }}>
     {server?.exportControl?.(layout.keys)}
     <Toolbar props={props} count={layout.keys.length} edit={() => setEditing(true)} />
@@ -424,7 +452,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
         else select(selectedRows, false)
       }}>Clear selection</Button>
     </div>}
-    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} aria-rowcount={(only ? results.length : props.total ?? results.length) + 1} data-height={layout.height}>
+    {!space ? <p>Loading {noun}...</p> : <table aria-label={props.label} aria-rowcount={rowCount} data-height={layout.height}>
       <thead><tr aria-rowindex={1}>
         {selectable && <th data-selection><label><input type="checkbox" aria-label={`Select loaded ${noun}`} checked={all} disabled={!shown.length}
           ref={node => { if (node) node.indeterminate = !all && shown.some(row => selected.has(row.id)) }}
@@ -434,7 +462,7 @@ export function InventoryTable<T extends { id: string }>(props: Props<T>) {
           const max = Math.max(min, Math.min(column.max, (widths[key] ?? column.width) + spare))
           const current = sort?.key === key
           const resize = (size: number) => apply({ ...layout, widths: { ...layout.widths, [key]: Math.max(min, Math.min(max, Math.round(size))) } })
-          return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current ? sort.descending ? "descending" : "ascending" : undefined}>
+          return <th scope="col" key={key} aria-label={label} style={{ width: width ? `calc((100cqi - ${reserved}px) * ${width / available})` : undefined }} aria-sort={current && !props.partial ? sort.descending ? "descending" : "ascending" : undefined}>
             {column.sortable === false ? label : <button type="button" onClick={event => {
               const table = event.currentTarget.closest("table")!
               if (table.getBoundingClientRect().top < 0) table.scrollIntoView()

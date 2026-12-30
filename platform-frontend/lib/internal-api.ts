@@ -8,6 +8,7 @@ import { headers } from "next/headers"
 
 export class InternalApiError extends Error {
   status: number
+  code?: string
   /** The Retry-After header of the answer, when Partner Center asked to wait. */
   retryAfter: string | null
 
@@ -42,10 +43,12 @@ export async function fetchInternalJson<T>(path: string): Promise<T> {
 
   if (signInEnded(response)) throw new InternalApiError(401, endedMessage)
   if (!response.ok) {
+    let code: string | undefined
     let message = `Request to ${path} failed with ${response.status}.`
 
     try {
       const data = await response.json()
+      if (typeof data?.error?.code === "string") code = data.error.code
       if (data && typeof data.message === "string" && data.message.length > 0) {
         message = data.message
       }
@@ -53,7 +56,9 @@ export async function fetchInternalJson<T>(path: string): Promise<T> {
       // Ignore invalid JSON error bodies and keep generic message.
     }
 
-    throw new InternalApiError(response.status, message, response.headers.get("retry-after"))
+    const error = new InternalApiError(response.status, message, response.headers.get("retry-after"))
+    error.code = code
+    throw error
   }
 
   return response.json() as Promise<T>
