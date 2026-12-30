@@ -66,7 +66,7 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
             Adjustment = Adjusted("PromotionId") || Adjusted("PriceBenefits") || Adjusted("PriceAdjustmentDescription") ||
                 Adjusted("ProductQualifiers") ? "adjusted" : ""
         };
-        if (line.Subtotal + line.Tax != line.Total || line.ChargeStart > line.ChargeEnd ||
+        if (Math.Abs(line.Subtotal + line.Tax - line.Total) > .02m || line.ChargeStart > line.ChargeEnd ||
             line.SubscriptionStart > line.SubscriptionEnd) throw Invalid();
         invoice.Subtotal += line.Subtotal;
         invoice.Tax += line.Tax;
@@ -116,7 +116,9 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         await PartnerInvoiceJob.Lock(db, token);
         await PartnerInvoiceJob.Check(db, state.Revision, token);
         var prior = db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
-        if (invoice.LineCount == 0 || state.ExpectedTotal is decimal expected && invoice.Total != expected ||
+        invoice.MatchedAmount = state.ExpectedTotal == invoice.Total ? "total" :
+            state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
+        if (invoice.LineCount == 0 || invoice.Complete && invoice.MatchedAmount == null ||
             invoice.InvoiceDate < Regions.Month.AddMonths(-23) ||
             await prior.AnyAsync(x => x.InvoiceDate != invoice.InvoiceDate && (x.Complete || !invoice.Complete) ||
                 x.Currency != invoice.Currency ||

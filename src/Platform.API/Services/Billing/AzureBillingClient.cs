@@ -82,7 +82,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             // A broken or stalled error body must not hide the status and its waiting time.
             catch (Exception ex) when (!token.IsCancellationRequested &&
                 ex is JsonException or HttpRequestException or IOException or OperationCanceledException) { }
-            throw new SyncProblem((int)response.StatusCode == 400 ? "rejected" : "temporary", retry);
+            throw new SyncProblem((int)response.StatusCode == 400 ? "rejected" : "temporary", retry,
+                reason: invoiceId != null && (int)response.StatusCode == 429 ? "invoice-throttled" : null);
         }
         if (operation == null)
         {

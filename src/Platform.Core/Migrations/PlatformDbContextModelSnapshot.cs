@@ -1472,6 +1472,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("line_count");
 
+                    b.Property<string>("MatchedAmount")
+                        .HasColumnType("text")
+                        .HasColumnName("matched_amount");
+
                     b.Property<decimal>("Subtotal")
                         .HasColumnType("numeric")
                         .HasColumnName("subtotal");
@@ -1641,6 +1645,11 @@ namespace Platform.Core.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
 
+                    b.PrimitiveCollection<string[]>("ExcludedNumbers")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("excluded_numbers");
+
                     b.Property<decimal?>("ExpectedTotal")
                         .HasColumnType("numeric")
                         .HasColumnName("expected_total");
@@ -1669,6 +1678,11 @@ namespace Platform.Core.Migrations
                     b.Property<DateTimeOffset?>("LastSuccessAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_success_at");
+
+                    b.PrimitiveCollection<DateOnly[]>("LegacyMonths")
+                        .IsRequired()
+                        .HasColumnType("date[]")
+                        .HasColumnName("legacy_months");
 
                     b.Property<DateTimeOffset?>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone")
@@ -1708,7 +1722,9 @@ namespace Platform.Core.Migrations
                             Id = 1,
                             CoveredMonths = new DateOnly[0],
                             Enabled = false,
+                            ExcludedNumbers = new string[0],
                             FailedInvoices = new string[0],
+                            LegacyMonths = new DateOnly[0],
                             Revision = 0
                         });
                 });

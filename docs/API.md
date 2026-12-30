@@ -2149,7 +2149,9 @@ after changes. A queued request runs on the next available five-minute tick.
   `problem?` and `message?`. A problem is a short code. Show the message to staff.
 - Invoice returns strings `invoiceNumber`, `currency`, date `invoiceDate`,
   integer `lineCount`, decimals `subtotal`, `tax`, `total`, timestamp
-  `importedAt` and boolean `complete` (verified against the list).
+  `importedAt`, boolean `complete` (verified against the list) and string
+  `matchedAmount?` (total, subtotal or null when unverified). Total takes
+  precedence if both sums match. Each amendment has its own invoice number.
 - Line returns `invoiceNumber`, integer `lineNumber`, `tenantId`, `customerId?`,
   strings `subscriptionId`, `productId`, `skuId`, `productName`, `skuName`,
   `chargeType`, decimals `quantity?`, `billableQuantity?`, `effectiveUnitPrice?`,

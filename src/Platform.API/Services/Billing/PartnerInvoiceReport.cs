@@ -12,13 +12,13 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
     {
         var state = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
         var verified = invoice.Complete && !state.FailedInvoices.Contains(invoice.InvoiceNumber) &&
-            (state.InvoiceNumber != invoice.InvoiceNumber || state.ExpectedTotal == invoice.Total &&
+            (state.InvoiceNumber != invoice.InvoiceNumber || state.ExpectedTotal == (invoice.MatchedAmount == "subtotal" ? invoice.Subtotal : invoice.Total) &&
                 state.InvoiceDate == invoice.InvoiceDate && state.Currency == invoice.Currency);
         var source = db.Set<PartnerInvoiceLine>().AsNoTracking().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
         // Keep only one detailed row per group. Large usage exports often contain thousands of lines per plan.
         var groups = await source.GroupBy(x => new { x.TenantId, x.SubscriptionId })
             .Select(g => new { First = g.Min(x => x.LineNumber), Count = g.Count(), Subtotal = g.Sum(x => x.Subtotal),
-                Tax = g.Sum(x => x.Tax), Credit = g.Any(x => x.Subtotal < 0 || x.CreditReason != "") })
+                Tax = g.Sum(x => x.Tax), Total = g.Sum(x => x.Total), Credit = g.Any(x => x.Subtotal < 0 || x.CreditReason != "") })
             .OrderBy(x => x.First).ToArrayAsync(token);
         var firstRows = groups.Select(g => g.First).ToArray();
         var details = await source.Where(x => firstRows.Contains(x.LineNumber)).ToDictionaryAsync(x => x.LineNumber, token);
@@ -42,7 +42,7 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
         }
         var checks = InvoiceReconciliation.Compare(new(invoice.InvoiceNumber, 1, billed.ToArray(),
             verified && groups.Sum(g => g.Count) == invoice.LineCount && groups.Sum(g => g.Subtotal) == invoice.Subtotal &&
-            groups.Sum(g => g.Tax) == invoice.Tax && invoice.Subtotal + invoice.Tax == invoice.Total), known, expected).ToArray();
+            groups.Sum(g => g.Tax) == invoice.Tax && groups.Sum(g => g.Total) == invoice.Total), known, expected).ToArray();
         static string Status(IEnumerable<ChargeCheck> rows) => !rows.Any() || rows.Any(x => x.Result == Comparison.CannotCheck) ? "cannotCheck" :
             rows.Any(x => x.Result == Comparison.Difference) ? "difference" : "match";
         static string Reason(IEnumerable<ChargeCheck> rows) => Status(rows) switch
@@ -123,9 +123,11 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
     internal async Task<object> Unusual(DateOnly month, CancellationToken token)
     {
         var state = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
+        var excluded = state.LegacyMonths.Any(m => m >= month.AddMonths(-3) && m <= month)
+            ? " Legacy recurring invoices are excluded." : "";
         if (!Enumerable.Range(0, 4).All(i => state.CoveredMonths.Contains(month.AddMonths(-i))) ||
-            state.Problem != null || state.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48) || state.LastSuccessAt == null)
-            return new { complete = false, reason = "Refresh the list and import four consecutive closed invoice months.", changes = Array.Empty<object>() };
+            state.Problem == "list" || state.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48) || state.LastSuccessAt == null)
+            return new { complete = false, reason = "Refresh the list and import four consecutive closed invoice months." + excluded, changes = Array.Empty<object>() };
         var earliest = month.AddMonths(-3);
         var until = month.AddMonths(1);
         var totals = await (from l in db.Set<PartnerInvoiceLine>() join i in db.Set<PartnerInvoice>() on l.InvoiceNumber equals i.InvoiceNumber
@@ -167,6 +169,6 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
             static object? Alert(ChangeCheck? c) => c?.Status == ChangeStatus.Unusual ? new { c.Current, c.Median, c.Delta, c.Reason } : null;
             changes.Add(new { group.Key.CustomerId, group.Key.TenantId, group.Key.Currency, cost = Alert(check), seats = Alert(seats), baseline, contributions, lines });
         }
-        return new { complete = true, reason = "Only customers with sufficient history are compared.", changes };
+        return new { complete = true, reason = "Only customers with sufficient history are compared." + excluded, changes };
     }
 }

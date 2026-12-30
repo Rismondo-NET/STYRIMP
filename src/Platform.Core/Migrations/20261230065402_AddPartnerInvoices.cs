@@ -34,6 +34,8 @@ namespace Platform.Core.Migrations
                     last_maintenance = table.Column<DateOnly>(type: "date", nullable: true),
                     expected_total = table.Column<decimal>(type: "numeric", nullable: true),
                     covered_months = table.Column<DateOnly[]>(type: "date[]", nullable: false),
+                    legacy_months = table.Column<DateOnly[]>(type: "date[]", nullable: false),
+                    excluded_numbers = table.Column<string[]>(type: "text[]", nullable: false),
                     failed_invoices = table.Column<string[]>(type: "text[]", nullable: false)
                 },
                 constraints: table =>
@@ -53,7 +55,8 @@ namespace Platform.Core.Migrations
                     tax = table.Column<decimal>(type: "numeric", nullable: false),
                     total = table.Column<decimal>(type: "numeric", nullable: false),
                     imported_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
-                    complete = table.Column<bool>(type: "boolean", nullable: false)
+                    complete = table.Column<bool>(type: "boolean", nullable: false),
+                    matched_amount = table.Column<string>(type: "text", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -111,8 +114,8 @@ namespace Platform.Core.Migrations
 
             migrationBuilder.InsertData(
                 table: "partner_invoice_sync",
-                columns: new[] { "id", "covered_months", "currency", "enabled", "expected_total", "failed_invoices", "invoice_date", "invoice_number", "last_attempt_at", "last_maintenance", "last_success_at", "next_attempt_at", "operation_id", "poll_at", "problem", "requested_at", "revision", "started_at" },
-                values: new object[] { 1, new DateOnly[0], null, false, null, new string[0], null, null, null, null, null, null, null, null, null, null, 0, null });
+                columns: new[] { "id", "covered_months", "currency", "enabled", "excluded_numbers", "expected_total", "failed_invoices", "invoice_date", "invoice_number", "last_attempt_at", "last_maintenance", "last_success_at", "legacy_months", "next_attempt_at", "operation_id", "poll_at", "problem", "requested_at", "revision", "started_at" },
+                values: new object[] { 1, new DateOnly[0], null, false, new string[0], null, new string[0], null, null, null, null, null, new DateOnly[0], null, null, null, null, null, 0, null });
 
             migrationBuilder.CreateIndex(
                 name: "IX_partner_invoice_lines_customer_id",

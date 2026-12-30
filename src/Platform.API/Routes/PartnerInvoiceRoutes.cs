@@ -64,12 +64,14 @@ public static class PartnerInvoiceRoutes
                 if (input.InvoiceNumber == null || !InvoiceHeader.Valid(input.InvoiceNumber) || input.InvoiceDate is not DateOnly day ||
                     day < Regions.Month.AddMonths(-23) || day > DateOnly.FromDateTime(now.UtcDateTime))
                     throw new BillingError("Enter the invoice number and issue date within the last 24 months.");
+                if (state.ExcludedNumbers.Contains(input.InvoiceNumber, StringComparer.OrdinalIgnoreCase))
+                    throw new BillingError("Choose a supported invoice or amendment from Partner Center.");
                 var prior = await db.Set<PartnerInvoice>().SingleOrDefaultAsync(i => i.InvoiceNumber == input.InvoiceNumber, token);
                 if (prior != null && prior.InvoiceDate != day) throw new BillingError("Check the original invoice date.");
                 state.InvoiceNumber = input.InvoiceNumber;
                 state.InvoiceDate = day;
                 state.Currency = prior?.Currency;
-                state.ExpectedTotal = prior?.Complete == true ? prior.Total : null;
+                state.ExpectedTotal = prior?.Complete == true ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : null;
             }
             state.RequestedAt = state.NextAttemptAt = now;
             state.Revision++;

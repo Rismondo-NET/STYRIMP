@@ -79,6 +79,7 @@ public static class ActivityActions
         ["billing.markup.changed"] = new("billing", ActivityAudience.Partner, "Changed the default markup.", "markup"),
         ["billing.customer.changed"] = new("billing", ActivityAudience.Partner, "Changed the customer’s billing settings.", "markup"),
         ["billing.region.changed"] = new("billing", ActivityAudience.Administrator, "Changed the region settings.", "region"),
+        ["billing.partner_invoice.voided"] = new("billing", ActivityAudience.Administrator, "Removed voided partner invoices."),
         ["billing.partner_invoice.settings"] = new("billing", ActivityAudience.Administrator, "Changed partner invoice sync settings."),
         ["billing.partner_invoice.requested"] = new("billing", ActivityAudience.Administrator, "Requested a partner invoice import."),
         ["billing.partner_invoice.checked"] = new("billing", ActivityAudience.Administrator, "Checked the partner invoice list."),

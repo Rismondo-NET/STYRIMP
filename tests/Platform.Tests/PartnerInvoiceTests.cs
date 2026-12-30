@@ -126,6 +126,150 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
+    public async Task Microsoft_list_counts_roots_only_and_exports_nested_adjustment_after_throttling()
+    {
+        var day = Regions.Month.AddMonths(-1);
+        // Get a collection of invoices sample, with synthetic amounts and rolling issue dates.
+        var body = new { totalCount = 2, items = new object[]
+        {
+            new { id = "D02005YFHI", invoiceDate = day, totalCharges = 100m, currencyCode = "EUR",
+                documentType = "invoice", invoiceType = "Recurring" },
+            new { id = "G000024130", invoiceDate = day, totalCharges = 200m, currencyCode = "EUR",
+                documentType = "void_note", invoiceType = "OneTime",
+                amendments = new[] { new { id = "G000024131", invoiceDate = day.AddDays(1), totalCharges = -50m,
+                    currencyCode = "EUR", documentType = "adjustment_note", amendsOf = "G000024130", invoiceType = "OneTime" } } }
+        }};
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+            ? Json(new { access_token = "fake", expires_in = 3600 }) : Json(body));
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            sync.Enabled = true;
+            db.Add(new PartnerInvoice { InvoiceNumber = "G000024130", InvoiceDate = day, Complete = true });
+            return await db.SaveChangesAsync(Token);
+        });
+        await Due();
+        var posts = 0;
+        using var fake = new Fake(async request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(Token);
+                if (payload.GetProperty("invoiceId").GetString() != "G000024131") throw new InvalidOperationException();
+                if (++posts == 1) return new(HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(40)) } };
+                return new(HttpStatusCode.Accepted) { Headers = { Location = new Uri("https://graph.microsoft.com/v1.0/reports/partners/billing/operations/op") } };
+            }
+            return Json(new { status = "completed", resourceLocation = new { partnerTenantId = partner, dataFormat = "compressedJSON",
+                rootDirectory = "https://example.blob.core.windows.net/test", blobCount = 0, blobs = Array.Empty<object>() } });
+        });
+        await Run(fake, adapter);
+        await Run(fake, adapter);
+        Assert.Equal(1, posts);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var state = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal("G000024131", state.InvoiceNumber);
+            Assert.Equal(day.AddDays(1), state.InvoiceDate);
+            Assert.Equal(-50m, state.ExpectedTotal);
+            Assert.Empty(state.FailedInvoices);
+            Assert.Null(state.Problem);
+            Assert.True(state.PollAt > DateTimeOffset.UtcNow.AddMinutes(39));
+            Assert.False(await db.Set<PartnerInvoice>().AnyAsync(x => x.InvoiceNumber == "G000024130", Token));
+            return true;
+        });
+        await Due();
+        await Run(fake, adapter);
+        Assert.Equal(2, posts);
+        await Due();
+        await Run(fake, adapter);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var state = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal("G000024131", Assert.Single(state.FailedInvoices));
+            Assert.False(await db.Set<PartnerInvoice>().AnyAsync(x => x.InvoiceNumber == "G000024131", Token));
+            Assert.DoesNotContain(day, state.CoveredMonths);
+            var report = JsonSerializer.SerializeToElement(await new PartnerInvoiceReport(db).Unusual(day, Token));
+            Assert.False(report.GetProperty("complete").GetBoolean());
+            Assert.Contains("Legacy recurring", report.GetProperty("reason").GetString());
+            state.Enabled = false;
+            state.FailedInvoices = [];
+            state.PollAt = null;
+            PartnerInvoiceJob.Reset(state);
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
+    [Fact]
+    public async Task Unknown_document_blocks_only_its_month_and_a_credit_note_is_a_separate_bill()
+    {
+        var day = Regions.Month.AddMonths(-4);
+        object Bill(string id, DateOnly date, string type, decimal value) => new
+        {
+            id, invoiceDate = date, documentType = type, invoiceType = "OneTime", currencyCode = "EUR", totalCharges = value
+        };
+        var body = new { totalCount = 3, items = new[]
+        {
+            Bill("CREDIT", day, "credit_note", -5), Bill("FUTURE", day, "new_kind", 2),
+            Bill("OTHER", day.AddMonths(1), "invoice", 30)
+        }};
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
+            ? Json(new { access_token = "fake", expires_in = 3600 }) : Json(body));
+        var documents = await adapter.GetInvoicesAsync(Token);
+        Assert.Equal(InvoiceKind.Billable, documents.Single(x => x.Number == "CREDIT").Kind);
+        Assert.Equal(InvoiceKind.Unknown, documents.Single(x => x.Number == "FUTURE").Kind);
+        var wasEnabled = await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            var prior = sync.Enabled;
+            sync.Enabled = true;
+            foreach (var header in documents.Where(x => x.Kind == InvoiceKind.Billable))
+                db.Add(new PartnerInvoice { InvoiceNumber = header.Number, InvoiceDate = header.Date, Complete = true,
+                    Currency = header.Currency, Total = header.Total, MatchedAmount = "total" });
+            await db.SaveChangesAsync(Token);
+            return prior;
+        });
+        await Due();
+        using var fake = new Fake(_ => throw new InvalidOperationException());
+        await Run(fake, adapter);
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal(day.AddMonths(1), Assert.Single(sync.CoveredMonths));
+            Assert.Equal("incomplete", sync.Problem);
+            Assert.Empty(sync.FailedInvoices);
+            sync.Enabled = wasEnabled;
+            PartnerInvoiceJob.Reset(sync);
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
+    [Fact]
+    public async Task Listed_subtotal_verifies_without_rewriting_provider_rounding()
+    {
+        var tenant = Guid.NewGuid().ToString();
+        var row = Row(tenant).Replace("TEST1", "ROUND").Replace("\"Total\":\"8.37000000000000000000\"", "\"Total\":\"8.39\"");
+        Assert.Throws<SyncProblem>(() => PartnerInvoiceImport.Parse(Encoding.UTF8.GetBytes(row.Replace("8.39", "8.40")),
+            new PartnerInvoice { InvoiceNumber = "ROUND" }, partner));
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            var previous = sync.Enabled;
+            sync.Enabled = true;
+            await db.SaveChangesAsync(Token);
+            sync.InvoiceNumber = "ROUND";
+            sync.InvoiceDate = Regions.Month;
+            sync.ExpectedTotal = 8.37m;
+            await new PartnerInvoiceImport(db, new AuditService(db)).Publish([new MemoryStream(Zip(row))], partner, sync, Token);
+            var stored = await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(i => i.InvoiceNumber == "ROUND", Token);
+            Assert.Equal("subtotal", stored.MatchedAmount);
+            Assert.Equal(8.39m, stored.Total);
+            Assert.Equal(0m, stored.Tax);
+            sync.Enabled = previous;
+            return await db.SaveChangesAsync(Token);
+        });
+    }
+
+    [Fact]
     public async Task Concurrent_workers_resume_one_export_preserve_duplicates_and_keep_prior_on_damage()
     {
         var admin = await host.AddPartnerAsync();
@@ -139,7 +283,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         using var adapter = PartnerCenterAdapterTests.CreateWithHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/token", StringComparison.Ordinal)
             ? Json(new { access_token = "fake", expires_in = 3600 }) :
             request.RequestUri.AbsolutePath == "/v1/invoices" ? Json(new { totalCount = 1,
-                items = new[] { new { id = "TEST1", invoiceDate = issued.ToString("yyyy-MM-dd") + "T00:00:00Z", currencyCode = "EUR", totalCharges = 15.74m } } })
+                items = new[] { new { id = "TEST1", documentType = "invoice", invoiceType = "OneTime", invoiceDate = issued.ToString("yyyy-MM-dd") + "T00:00:00Z", currencyCode = "EUR", totalCharges = 15.74m } } })
                 : throw new InvalidOperationException());
         var posts = 0;
         var rows = Row(tenant) + Row(tenant) + Row(tenant, "customerCredit", "-1");
@@ -160,6 +304,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
                     blobs = new[] { new { name = "part.gz" } } } });
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip(rows)) };
         });
+        await Due();
         await Task.WhenAll(Run(fake, adapter), Run(fake, adapter));
         Assert.Equal(1, posts);
         var pending = await admin.GetFromJsonAsync<JsonElement>(Root + "/sync", Token);
@@ -171,6 +316,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
         Assert.Equal(3, result.GetProperty("lines").GetArrayLength());
         // Two separate 8.37 charges and a 1.00 credit give 15.74 before tax.
         Assert.Equal(15.74m, result.GetProperty("invoice").GetProperty("subtotal").GetDecimal());
+        Assert.Equal("total", result.GetProperty("invoice").GetProperty("matchedAmount").GetString());
         var csv = await admin.GetStringAsync(Root + "/TEST1/csv?chargeType=customerCredit", Token);
         Assert.Contains("'=1+2", csv);
         Assert.DoesNotContain("cycleCharge", csv);
@@ -306,6 +452,8 @@ public sealed class PartnerInvoiceMigrationTests(DatabaseFactory host) : IClassF
         {
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
             Assert.False(state.Enabled);
+            state.LastMaintenance = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-40);
+            state.FailedInvoices = ["FAILED"];
             var edge = Regions.Month.AddMonths(-23);
             foreach (var day in new[] { edge.AddDays(-1), edge })
             {
@@ -318,6 +466,8 @@ public sealed class PartnerInvoiceMigrationTests(DatabaseFactory host) : IClassF
             await job.Retain(DateTimeOffset.UtcNow.AddYears(5), token);
             Assert.Equal(2, await db.Set<PartnerInvoice>().CountAsync(token));
             await job.RunAsync(token);
+            Assert.Empty(state.FailedInvoices);
+            Assert.Equal(DateOnly.FromDateTime(DateTime.UtcNow), state.LastMaintenance);
             Assert.Equal(edge, (await db.Set<PartnerInvoice>().SingleAsync(token)).InvoiceDate);
             Assert.Equal(1, await db.Set<PartnerInvoiceLine>().CountAsync(token));
             Assert.Single(await db.AuditEvents.Where(x => x.Action == "billing.partner_invoice.retention").ToArrayAsync(token));

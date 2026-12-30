@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 
 namespace Platform.Core.Modules.Customers;
 
-public sealed record InvoiceHeader(string Number, DateOnly Date, string Currency, decimal Total)
+public enum InvoiceKind { Billable, Legacy, Void, Unknown }
+
+public sealed record InvoiceHeader(string Number, DateOnly Date, string Currency, decimal Total, InvoiceKind Kind, string? Voids)
 {
     // Decimal.TryParse may silently round. Ignore trailing zeros, reject any loss of significant digits.
     public static decimal NumberValue(string text)
@@ -30,6 +32,31 @@ public sealed partial class PartnerCenterAdapter
     {
         static PartnerCenterApiException Invalid() => new("The invoice list is incomplete. Try again later.", null);
         var invoices = new Dictionary<string, InvoiceHeader>(StringComparer.OrdinalIgnoreCase);
+        // totalCount describes the outer collection only. An amendment can also appear on its own page.
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Read(JsonElement item)
+        {
+            string Text(string key) => item.TryGetProperty(key, out var value) ? value.GetString() ?? "" : "";
+            var number = Text("id");
+            if (!DateOnly.TryParseExact(Text("invoiceDate"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                date = DateOnly.FromDateTime(item.GetProperty("invoiceDate").GetDateTimeOffset().UtcDateTime);
+            var kind = (Text("documentType").ToLowerInvariant(), Text("invoiceType").ToLowerInvariant()) switch
+            {
+                ("void_note", _) => InvoiceKind.Void,
+                ("invoice", "recurring") => InvoiceKind.Legacy,
+                ("invoice" or "credit_note" or "adjustment_note", "onetime") => InvoiceKind.Billable,
+                _ => InvoiceKind.Unknown
+            };
+            var currency = Text("currencyCode");
+            var amount = kind == InvoiceKind.Billable ? InvoiceHeader.NumberValue(item.GetProperty("totalCharges").GetRawText()) : 0;
+            var target = kind == InvoiceKind.Void && Text("amendsOf") is { Length: > 0 } id ? id : null;
+            if (!InvoiceHeader.Valid(number) || target != null && !InvoiceHeader.Valid(target) ||
+                kind == InvoiceKind.Billable && !Regex.IsMatch(currency, @"\A[A-Z]{3}\z")) throw Invalid();
+            var header = new InvoiceHeader(number, date, currency, amount, kind, target);
+            if (!invoices.TryAdd(number, header) && invoices[number] != header) throw Invalid();
+            if (item.TryGetProperty("amendments", out var notes) && notes.ValueKind != JsonValueKind.Null)
+                foreach (var note in notes.EnumerateArray()) Read(note);
+        }
         var pages = new HashSet<(string Path, string? Token)>();
         (string Path, string? Token)? page = ("/invoices", null);
         int? total = null;
@@ -46,17 +73,13 @@ public sealed partial class PartnerCenterAdapter
             if (count != length && (total ??= count) != count) throw Invalid();
             foreach (var item in items.EnumerateArray())
             {
-                var number = item.GetProperty("id").GetString() ?? "";
-                var date = DateOnly.FromDateTime(item.GetProperty("invoiceDate").GetDateTimeOffset().UtcDateTime);
-                var currency = item.GetProperty("currencyCode").GetString() ?? "";
-                var amount = InvoiceHeader.NumberValue(item.GetProperty("totalCharges").GetRawText());
-                if (!InvoiceHeader.Valid(number) || !Regex.IsMatch(currency, @"\A[A-Z]{3}\z") ||
-                    !invoices.TryAdd(number, new(number, date, currency, amount))) throw Invalid();
+                if (!roots.Add(item.GetProperty("id").GetString() ?? "")) throw Invalid();
+                Read(item);
             }
             page = NextPage("/invoices", root, response.ContinuationToken, Invalid);
-            if (page != null && (length == 0 || invoices.Count >= total)) throw Invalid();
+            if (page != null && (length == 0 || roots.Count >= total)) throw Invalid();
         }
-        if (total.HasValue && invoices.Count != total) throw Invalid();
+        if (total.HasValue && roots.Count != total) throw Invalid();
         return invoices.Values;
     }
 }

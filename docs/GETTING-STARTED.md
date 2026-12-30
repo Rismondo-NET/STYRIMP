@@ -270,19 +270,27 @@ Graph PartnerBilling.Read.All consent as [Azure costs](AZURE-COSTS.md).
 STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)
 daily and works through the current UTC issue month and 23 previous months,
 newest first. It shares one export slot with Azure usage. A Microsoft waiting
-period still applies after switching off and on. Live behaviour, including
-whether the app-only list covers every new commerce invoice, is unverified.
-Compare the list with Partner Center. For a missing invoice, enter the number
+period still applies after switching off and on. Microsoft limits new commerce
+reconciliation data on this endpoint to before 15.05.2025. It also describes
+later invoices with deprecated reconciliation links. Later invoices are
+probably listed, but live coverage is unverified. Compare the list with Partner Center. For a missing invoice, enter the number
 and issue date from the statement. A manual import without a listed total is
 available for inspection but remains unverified until the list confirms it.
 
+Credit and adjustment notes are separate documents with their own dates.
+A void note removes the previously imported invoice and its lines, with an
+audit entry. Legacy recurring invoices are excluded. An unknown document
+or a missing amendment prevents a complete monthly comparison.
+
 The [reconciliation fields](https://learn.microsoft.com/partner-center/billing/modern-invoice-reconciliation-file)
 include credits and repeated charges. STYRIMP checks all files and totals before
-replacement. An empty, damaged, shorter or inconsistent export leaves the
-previous data intact. Review a failure in Partner Center before retrying.
-Daily cleanup also runs with import disabled. If clocks disagree by over an
-hour, or after a gap over 35 days without a recent verified invoice, check
-the clocks and refresh the list before expecting cleanup to resume.
+replacement. The listed amount must exactly match the exported total or
+subtotal. Microsoft’s line amounts are preserved when subtotal plus tax
+differs from total by at most 0.02. An empty, damaged, shorter or inconsistent
+export leaves the previous data intact. Review failures in Partner Center.
+Daily cleanup runs even with import disabled. It catches up one expired
+issue month per day. If the application and database clocks disagree by
+over an hour, correct the clocks to resume cleanup.
 
 Compare amounts before tax, in the invoice currency. For a regular seat cycle
 STYRIMP requires a matching subscription, opening-day seat observation,

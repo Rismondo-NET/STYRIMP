@@ -15,6 +15,7 @@ public sealed class PartnerInvoice
     [Column("total")] public decimal Total { get; set; }
     [Column("imported_at")] public DateTimeOffset ImportedAt { get; set; }
     [Column("complete")] public bool Complete { get; set; }
+    [Column("matched_amount")] public string? MatchedAmount { get; set; }
 }
 
 [Table("partner_invoice_lines"), PrimaryKey(nameof(InvoiceNumber), nameof(LineNumber))]
@@ -69,5 +70,7 @@ public sealed class PartnerInvoiceSync
     [Column("last_maintenance")] public DateOnly? LastMaintenance { get; set; }
     [Column("expected_total")] public decimal? ExpectedTotal { get; set; }
     [Column("covered_months")] public DateOnly[] CoveredMonths { get; set; } = [];
+    [Column("legacy_months")] public DateOnly[] LegacyMonths { get; set; } = [];
+    [Column("excluded_numbers")] public string[] ExcludedNumbers { get; set; } = [];
     [Column("failed_invoices")] public string[] FailedInvoices { get; set; } = [];
 }
