@@ -26,7 +26,7 @@ function Report({ data, admin }: { data: Usage; admin: boolean }) {
   const width = 100 / bars.length
   function table(title: string, rows: Amount[], daily = false) {
     return <TableWrap className="autopilot-table-wrap">
-      <table className={`ui-table ${styles.amounts}`} aria-label={title}>
+      <table className={`ui-table ${styles.amounts}`} aria-label={`Amounts by ${title.toLowerCase()}`}>
         <thead><tr><th>{title}</th>{admin && <th>Microsoft cost</th>}<th>{admin ? "Customer price" : "Price"}</th></tr></thead>
         <tbody>{rows.map(item => <tr key={item.id ?? item.name}>
           <td>{daily ? date(item.name) : item.name}{item.id && item.id !== item.name && <code className="table-secondary-text">{item.id}</code>}</td>

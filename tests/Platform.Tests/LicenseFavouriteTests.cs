@@ -247,6 +247,32 @@ public sealed class LicenseFavouriteTests(DatabaseFactory host) : IClassFixture<
     }
 
     [Fact]
+    public async Task Offers_that_left_the_catalogue_are_listed_apart_so_they_can_be_removed()
+    {
+        var (market, publish) = await NewMarket();
+        await publish(["P1:1", "P2:3"]);
+        var customer = await Shop(market);
+        var path = Customers(customer.Customer.Id);
+        Assert.Equal(HttpStatusCode.OK, (await Send(customer.Client, HttpMethod.Put, path, Offer("P1", "1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send(customer.Client, HttpMethod.Put, path, Offer("P2", "3"))).StatusCode);
+        Assert.Empty(await List(customer.Client, path + "?view=unavailable"));
+
+        await publish(["P1:1"]);
+        // The default list is unchanged. The other view holds exactly what the default one leaves out, in the same shape.
+        Assert.Equal(["P1:1"], await List(customer.Client, path));
+        Assert.Equal(["P2:3"], await List(customer.Client, path + "?view=unavailable"));
+        // Another person never sees it.
+        var colleague = await Colleague(customer.Customer);
+        Assert.Empty(await List(colleague, path + "?view=unavailable"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await customer.Client.GetAsync(path + "?view=everything", Token)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send(customer.Client, HttpMethod.Delete, path, Offer("P2", "3"))).StatusCode);
+        Assert.Empty(await List(customer.Client, path + "?view=unavailable"));
+        Assert.Equal(["P1:1"], await List(customer.Client, path));
+    }
+
+    [Fact]
     public async Task An_unreadable_catalogue_answers_like_the_catalogue_and_removal_still_works()
     {
         var (market, publish) = await NewMarket();

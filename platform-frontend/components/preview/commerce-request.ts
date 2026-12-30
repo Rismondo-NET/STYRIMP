@@ -48,6 +48,9 @@ export function commercePreview(rows: RequestItem[], customerId: string, admin: 
     const now = new Date().toISOString()
     const user = admin ? "Robin Admin" : "Ava Richter"
     const [id, command] = path.split("/actions/")[1]?.split("/") ?? []
+    // Every decision is refused, or somebody else changed the request first.
+    if (state === "decision-denied") return Response.json({ message: "You can no longer change this request." }, { status: 403 })
+    if (state === "decision-conflict") return Response.json({ message: "The request changed." }, { status: 409 })
     if (init?.method === "DELETE") {
       records.delete(id)
       return Response.json({ id })
