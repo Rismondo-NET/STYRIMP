@@ -235,7 +235,7 @@ Use this when no partner administrator can sign in because this app's secret is 
 
 ### What each clear removes
 
-`replace` is the normal recovery. `clear` removes what was saved in STYRIMP, and the installation values from the server's environment file apply again. Run it the same way, for example:
+`replace` is the normal recovery. A single-key `clear` is refused while the app has a prepared, active or finished replacement. Use `clear-app` with that key to restore the original app first. See [app recovery](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable). Run it the same way, for example:
 
 ```bash
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear AZURE_AD_CLIENT_SECRET \
@@ -247,7 +247,9 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" clear
 | `clear AZURE_AD_CLIENT_SECRET` | The replaced secret of STYRIMP - MSP | The installation secret applies. Sign-in works only if it still exists in Entra and has not expired |
 | `clear PARTNER_CENTER_CLIENT_SECRET` | The replaced secret of STYRIMP - Partner Center | The installation secret applies |
 | `clear CUSTOMER_PORTAL_CLIENT_SECRET` | The saved STYRIMP - Customer Portal app, client ID and secret. Also works when its file is unreadable | The server's Customer Portal pair applies. Without one, organisation sign-in is off |
-| `clear all` | All three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
+| `clear-app KEY` | Only the selected Partner Center or Customer Portal replacement | Original app, including its saved override |
+| `clear apps` | Both whole-app replacements | Original apps, including saved overrides |
+| `clear all` | Whole-app replacements and all three: the replaced secrets of STYRIMP - MSP and STYRIMP - Partner Center, and the saved STYRIMP - Customer Portal app | Installation values for all three. Without a server pair for the Customer Portal, organisation sign-in is off |
 
 Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP - Partner Center as unreadable. A single `clear` refuses that store, `clear all` is the only way out. Have this at hand before you run it:
 
@@ -255,7 +257,7 @@ Use `clear all` only when STYRIMP reports the store of STYRIMP - MSP and STYRIMP
 - For STYRIMP - Customer Portal: its client ID, a valid secret Value and its expiry date, to save the app again under **Settings > Customer sign-in**. Approvals, roles and guest sign-in stay.
 - The unchanged `CLIENT_SECRETS_ENCRYPTION_KEY` in the environment file, and ideally a recent backup of the encrypted credentials ([Back up and restore encrypted credentials](INSTALL.md#back-up-and-restore-encrypted-credentials)).
 
-The script never changes a client ID or tenant ID. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
+The script keeps the MSP client ID and all tenant IDs unchanged. If the app itself was deleted in Entra, nothing in STYRIMP can bring it back.
 
 [Recover over SSH when sign-in is unavailable](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable) in the installation guide has the full reference.
 

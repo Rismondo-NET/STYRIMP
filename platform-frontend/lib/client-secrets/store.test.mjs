@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -33,6 +33,33 @@ async function publish(root, data, key) {
   const next = join(root, "next.json")
   await writeFile(next, JSON.stringify(envelope(data, key)))
   await rename(next, join(root, "client-secrets.json"))
+}
+
+const cases = new URL("../../../tests/Platform.Tests/customer-credential-cases.json", import.meta.url)
+for (const item of JSON.parse(await readFile(cases, "utf8"))) {
+  test("shared customer credential · " + item.name, async t => {
+    const { env, key, root } = await fixture(t)
+    env.AZURE_AD_CLIENT_ID = "00000000-0000-0000-0000-000000000001"
+    env.PARTNER_CENTER_CLIENT_ID = "00000000-0000-0000-0000-000000000002"
+    env.CUSTOMER_PORTAL_CLIENT_ID = item.id
+    env.CUSTOMER_PORTAL_CLIENT_SECRET = item.secret
+    const now = new Date().toISOString()
+    if (item.saved) {
+      const credentials = { CUSTOMER_PORTAL_CLIENT_SECRET: { ...item.saved, changedAt: now, expiresAt: now } }
+      const file = envelope({ revision: randomUUID(), updatedAt: now, credentials }, key, "styrimp-customer-app:v1")
+      await writeFile(join(root, "customer-app.json"), JSON.stringify(file))
+    }
+    if (item.preparedPartnerId) {
+      const prepared = { clientId: item.preparedPartnerId, value: "synthetic-partner", expiresAt: now }
+      const apps = { PARTNER_CENTER_CLIENT_SECRET: { prepared, preparedAt: now, generation: BOOTSTRAP_REVISION } }
+      const file = envelope({ revision: randomUUID(), apps }, key, "styrimp-app-replacements:v1")
+      await writeFile(join(root, "app-replacements.json"), JSON.stringify(file))
+    }
+    if (item.expected === "unreadable") return assert.rejects(readCustomerApp(env), /storage could not be read/)
+    const result = await readCustomerApp(env)
+    assert.equal(result.clientId ?? "disabled", item.expected)
+    assert.equal(result.clientSecret, item.value)
+  })
 }
 
 test("environment bootstrap is used only while no override exists", async (t) => {
@@ -123,4 +150,40 @@ test("the .NET customer snapshot takes precedence as a pair and cannot be exchan
   await assert.rejects(readCustomerApp(env))
   await publish(root, payload(), key)
   assert.equal((await readCurrentClientSecret(NAME, env)).value, SYNTHETIC_SECRET)
+})
+
+test("the replacement overlay changes complete pairs and session generations while legacy files stay usable", async t => {
+  const { root, env, key } = await fixture(t)
+  const portal = "CUSTOMER_PORTAL_CLIENT_SECRET"
+  const partner = "PARTNER_CENTER_CLIENT_SECRET"
+  const file = join(root, "app-replacements.json")
+  const aad = "styrimp-app-replacements:v1"
+  const now = new Date().toISOString()
+  const original = { clientId: randomUUID(), value: "synthetic-original", changedAt: now, expiresAt: now }
+  const customer = { clientId: randomUUID(), value: "synthetic-customer", expiresAt: now }
+  const integration = { clientId: randomUUID(), value: "synthetic-integration", expiresAt: now }
+  const legacy = { ...payload(), credentials: { [portal]: original } }
+  await writeFile(join(root, "customer-app.json"), JSON.stringify(envelope(legacy, key, "styrimp-customer-app:v1")))
+  const save = async apps => writeFile(file, JSON.stringify(envelope({ revision: randomUUID(), apps }, key, aad)))
+  await save({ [portal]: { prepared: customer, preparedAt: now, generation: BOOTSTRAP_REVISION } })
+  assert.deepEqual(await readCustomerApp(env), { clientId: original.clientId, clientSecret: original.value })
+  const generation = randomUUID()
+  const apps = {
+    [portal]: { current: customer, previous: original, activatedAt: now, generation },
+    [partner]: { current: integration, activatedAt: now, generation: randomUUID() },
+  }
+  await save(apps)
+  assert.deepEqual(await readCustomerApp(env), { clientId: customer.clientId, clientSecret: customer.value, generation })
+  assert.deepEqual(await readCurrentClientSecret(partner, env), { clientId: integration.clientId, value: integration.value, revision: apps[partner].generation })
+  const restored = randomUUID()
+  await save({ [portal]: { activatedAt: now, generation: restored } })
+  assert.deepEqual(await readCustomerApp(env), { clientId: original.clientId, clientSecret: original.value, generation: restored })
+  for (const invalid of [{ [portal]: { current: customer } }, { ...apps, [partner]: apps[portal] }, { [portal]: { current: {}, generation, activatedAt: now } }]) {
+    await save(invalid)
+    await assert.rejects(readCustomerApp(env), /storage could not be read/)
+  }
+  await writeFile(file, "corrupt")
+  await assert.rejects(readCustomerApp(env), /storage could not be read/)
+  await assert.rejects(readCurrentClientSecret(partner, env), /storage could not be read/)
+  assert.equal((await readCurrentClientSecret(NAME, env)).value, env[NAME])
 })

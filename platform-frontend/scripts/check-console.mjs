@@ -7,6 +7,7 @@ import { checkConnections } from "./check-connections.mjs"
 import { checkDiscovery } from "./check-discovery.mjs"
 import { checkPortalSettings } from "./check-portal-settings.mjs"
 import { checkCustomerApp } from "./check-customer-app.mjs"
+import { checkAppReplacement } from "./check-app-replacement.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -17,6 +18,7 @@ import { checkInventory } from "./check-inventory.mjs"
 import { checkBackdrop } from "./check-backdrop.mjs"
 import { checkSeatComparison } from "./check-seat-comparison.mjs"
 import { checkPartnerInvoices } from "./check-partner-invoices.mjs"
+import { checkFavourites } from "./check-favourites.mjs"
 import { checkSecurityChecks } from "./check-security-checks.mjs"
 import { withPreview } from "./console-browser.mjs"
 
@@ -296,11 +298,13 @@ await withPreview(async newTab => {
   await checkCustomers(other)
   await checkBackdrop(other)
   await checkSeatComparison(other)
+  await checkFavourites(other)
   await checkPartnerInvoices(other)
   await checkSecurityChecks(other)
   await checkDiscovery(other)
   await checkConnections(other)
   await checkCustomerApp(other)
+  await checkAppReplacement(other)
   await send("Page.bringToFront")
   await visit("customer-devices?role=viewer")
   assert.equal(await evaluate('document.querySelectorAll(".portal-nav a[href*=admin], .portal-nav a[href*=settings]").length'), 0)

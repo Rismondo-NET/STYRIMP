@@ -32,17 +32,13 @@ internal static class SecurityCheckRoutes
         // The rotation service reconciles pending changes. This report must never publish one.
         ClientSecretsMetadata? Secrets(bool customer)
         {
-            try
-            {
-                if (store.ReadPending(customer) != null) return null;
-                return store.Metadata(store.Read(customer), now, customer);
-            }
+            try { return store.ReadSettled(now, customer); }
             catch (Exception) when (!token.IsCancellationRequested) { return null; }
         }
         var staff = Secrets(false);
         var customer = Secrets(true);
-        static DateTimeOffset? Expiry(ClientSecretsMetadata? apps, string key) =>
-            apps?.Credentials.FirstOrDefault(c => c.Key == key && c.Configured && !c.Unreadable)?.ExpiresAt?.ToUniversalTime();
+        static DateTimeOffset? Expiry(ClientSecretsMetadata? secrets, string key) =>
+            secrets?.Credentials.FirstOrDefault(c => c.Key == key && c.Configured && !c.Unreadable)?.ExpiresAt?.ToUniversalTime();
 
         Run? backup = null;
         bool? scheduled = null;

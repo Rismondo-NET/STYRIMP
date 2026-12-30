@@ -14,6 +14,7 @@ public static partial class LicenseRoutes
     public static IEndpointRouteBuilder MapLicenseRoutes(this IEndpointRouteBuilder app)
     {
         MapSubscriptionReads(app);
+        MapFavourites(app);
         app.MapGet("/api/v1/admin/customers/{customerId:guid}/licenses/catalog",
             (Guid customerId, HttpContext context, PlatformDbContext db, LicenseCatalog catalog) =>
             {
@@ -317,24 +318,34 @@ public static partial class LicenseRoutes
     private static async Task<IResult> CatalogAsync(Guid customerId, HttpContext context, PlatformDbContext db, LicenseCatalog catalog)
     {
         context.Response.Headers.CacheControl = "no-store";
+        var read = await ReadCatalogAsync(customerId, context, db, catalog);
+        return read.Refusal ?? Results.Ok(new { read.Market, listMonth = read.Month, items = read.Items });
+    }
+
+    private sealed record CatalogRead(IResult? Refusal, string Market, DateOnly? Month, CatalogItem[] Items);
+
+    // The one way to read a customer's current catalogue, so the shop and everything that refers to it agree.
+    private static async Task<CatalogRead> ReadCatalogAsync(Guid customerId, HttpContext context, PlatformDbContext db, LicenseCatalog catalog)
+    {
         var token = context.RequestAborted;
+        CatalogRead Refuse(IResult result) => new(result, "", null, []);
         try
         {
             var customer = await db.Customers.AsNoTracking().Where(c => c.Id == customerId)
                 .Select(c => new { c.Status, Market = c.BillingMarket ?? db.BillingSettings.Select(s => s.Market).Single() })
                 .SingleOrDefaultAsync(token);
-            if (customer == null) return Results.Json(new { message = "Customer not found. Choose another customer." }, statusCode: 404);
-            if (customer.Status != "active") return Results.Json(new { message = "Licenses are unavailable for this customer." }, statusCode: 403);
+            if (customer == null) return Refuse(Results.Json(new { message = "Customer not found. Choose another customer." }, statusCode: 404));
+            if (customer.Status != "active") return Refuse(Results.Json(new { message = "Licenses are unavailable for this customer." }, statusCode: 403));
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             var upload = await LicenseCatalog.LatestAsync(db, customer.Market, today, token);
             CatalogItem[] items = upload == null ? [] : LicenseCatalog.Effective(await catalog.RowsAsync(upload, token), today);
-            return Results.Ok(new { customer.Market, listMonth = upload?.Month, items });
+            return new(null, customer.Market, upload?.Month, items);
         }
         catch (Exception ex) when (!token.IsCancellationRequested)
         {
             context.RequestServices.GetRequiredService<ILogger<LicenseCatalog>>()
                 .LogError("Could not read the license catalogue ({Type})", ex.GetType().Name);
-            return Results.Json(new { message = "The license catalogue is unavailable. Try again in a few minutes." }, statusCode: 503);
+            return Refuse(Results.Json(new { message = "The license catalogue is unavailable. Try again in a few minutes." }, statusCode: 503));
         }
     }
 

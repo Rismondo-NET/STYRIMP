@@ -318,3 +318,18 @@ test("the web image accepts a customer callback with a full partner session stil
   const image = readFileSync(new URL("../../deploy/web.Dockerfile", import.meta.url), "utf8")
   assert.equal(await check(Number(image.match(/--max-http-header-size=(\d+)/)[1])), 200)
 })
+
+test("going back to a customer app cannot revive its previous cookie or refresh cache", async () => {
+  const token = { accessTokenExpiresAt: 0, accessToken: mint({ tid: first, oid }), refreshToken: "before-switch" }
+  let calls = 0
+  const config = generation => customerConfig({ ...app, generation }, true, async () =>
+    Response.json({ access_token: mint({ tid: first, oid, call: ++calls }), expires_in: 3600 }))
+  const before = config()
+  const restored = config("second-activation")
+  assert.notEqual(before.secret, restored.secret)
+  await before.callbacks.jwt({ token })
+  await before.callbacks.jwt({ token })
+  assert.equal(calls, 1)
+  await restored.callbacks.jwt({ token })
+  assert.equal(calls, 2)
+})

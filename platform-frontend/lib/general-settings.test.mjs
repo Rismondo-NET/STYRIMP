@@ -27,6 +27,8 @@ test("both upload routes and general settings enforce origin and streaming limit
   for (const [path, limit] of [[generalPath, 4096], ["/api/v1/admin/%67eneral/", 4096],
     ["/api/v1/admin/backups", 4096], ["/api/v1/admin/CERTIFICATE/internal", 4096], ["/api/v1/admin/updates/schedule", 4096],
     ["/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/check", 4096],
+    ["/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET/app/prepare", 32768],
+    ["/api/v1/admin/client-secrets/CUSTOMER_PORTAL_CLIENT_SECRET/app/switch", 4096],
     ["/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/expiry", 4096], ["/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET/installation", 4096],
     ["/api/v1/admin/CERTIFICATE/preview", 1450000], ["/api/v1/admin/certificate/deployments/", 1450000]]) {
     assert.equal(settingsLimit(origin + path), limit)

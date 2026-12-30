@@ -216,6 +216,17 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
         Assert.Equal("Action needed", (await Read("staff")).Result);
         Assert.Equal("Passed", (await Read("customer")).Result);
 
+        // After an app replacement the active app counts, not the original one.
+        await AppReplacementTests.SwitchCustomerAsync(host, fixture, Guid.NewGuid());
+        Assert.Equal("Action needed", (await Read("customer")).Result);
+        var active = Path.Combine(fixture.Root, EncryptedClientSecretStore.AppFile);
+        File.WriteAllText(active, "damaged");
+        Assert.Equal("Not known", (await Read("customer")).Result);
+        Assert.Equal("Not known", (await Read("integration")).Result);
+        Assert.Equal("Action needed", (await Read("staff")).Result);
+        File.Delete(active);
+        Assert.Equal("Passed", (await Read("customer")).Result);
+
         // A change that was not completed is reported and left as it is.
         fixture.Audit.FailPhase = "success";
         await Assert.ThrowsAsync<ClientSecretException>(() => fixture.Service.ReplaceAsync(ClientSecretKeys.Customer,

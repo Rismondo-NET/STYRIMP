@@ -20,7 +20,6 @@ public sealed partial class PartnerCenterAdapter(
     private readonly HttpClient _httpClient = httpClientFactory.CreateClient("PartnerCenter");
     private readonly ILogger<PartnerCenterAdapter> _logger = logger;
     private readonly string _tokenEndpoint = $"https://login.microsoftonline.com/{configuration["PartnerCenter:TenantId"] ?? throw new InvalidOperationException("PartnerCenter:TenantId required")}/oauth2/v2.0/token";
-    private readonly string _clientId = configuration["PartnerCenter:ClientId"] ?? throw new InvalidOperationException("PartnerCenter:ClientId required");
     private readonly string _partnerCenterApiUrl = "https://api.partnercenter.microsoft.com/v1";
 
     private static readonly JsonSerializerOptions WriteJsonSerializerOptions = new()
@@ -881,18 +880,18 @@ public sealed partial class PartnerCenterAdapter(
 
     private async Task<string> AcquireTokenAsync(CancellationToken cancellationToken)
     {
-        var currentSecret = clientSecrets.GetCurrent(ClientSecretKeys.PartnerCenter);
-        return await tokenCache.GetAsync($"{currentSecret.Revision:D}", () => SignInAsync(currentSecret.Value, cancellationToken), cancellationToken);
+        return await tokenCache.GetCurrentAsync("partner:" + _tokenEndpoint, clientSecrets,
+            pair => SignInAsync(pair, cancellationToken), cancellationToken);
     }
 
-    private async Task<(string Token, DateTime ExpiresAt)> SignInAsync(string clientSecret, CancellationToken cancellationToken)
+    private async Task<(string Token, DateTime ExpiresAt)> SignInAsync(CurrentClientSecret pair, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, _tokenEndpoint);
         request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "client_credentials",
-            ["client_id"] = _clientId,
-            ["client_secret"] = clientSecret,
+            ["client_id"] = pair.ClientId ?? throw new InvalidOperationException("Partner Center client ID required."),
+            ["client_secret"] = pair.Value,
             ["scope"] = "https://api.partnercenter.microsoft.com/.default"
         });
 

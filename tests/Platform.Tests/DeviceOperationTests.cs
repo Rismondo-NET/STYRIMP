@@ -550,6 +550,73 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
             .Where(b => b.Id == id).Select(b => b.Status).SingleAsync(Token)));
     }
 
+    private Task<(int Running, int Unknown)> SwitchCountsAsync() =>
+        host.UseDatabaseAsync(db => DeviceOperationReader.CountForSwitchAsync(db, Token));
+
+    [Fact]
+    public async Task In_flight_upload_blocks_switch_until_the_manual_outcome_is_recorded()
+    {
+        await factory!.DisposeAsync();
+        SetUpHost(false);
+        var before = await SwitchCountsAsync();
+        (int Running, int Unknown) during = default;
+        provider.DuringUpload = async () => during = await SwitchCountsAsync();
+        await UploadAsync();
+        Assert.Equal((before.Running + 1, before.Unknown), during);
+        Assert.Equal((before.Running, before.Unknown + 1), await SwitchCountsAsync());
+    }
+
+    [Theory]
+    [InlineData("APP_CHANGED")]
+    [InlineData("CREDENTIAL_STORE_UNREADABLE")]
+    public async Task Credential_failures_before_registration_retry_from_inventory(string code)
+    {
+        provider.Unsent["add"] = 1;
+        provider.SecretFailure = code;
+        await StartAsync();
+        await RunAsync();
+        await AssertOutcomes("moved");
+        Assert.Equal(["delete", "add", "add", "profile"], provider.Writes);
+        var saved = await host.UseDatabaseAsync(db => db.AutopilotDevices.Where(d => d.BatchId == Operation)
+            .Select(d => d.GraphImportId).SingleAsync(Token));
+        Assert.Equal(1, MoveState.Read(saved!).WriteAttempts["removed"]);
+    }
+
+    [Fact]
+    public async Task An_unreadable_store_during_inventory_schedules_a_later_read()
+    {
+        await StartAsync();
+        provider.Failure = "inventory-secret";
+        var next = await AdvanceAsync();
+        Assert.True(next > clock.Now);
+        Assert.Empty(provider.Writes);
+        provider.Failure = "";
+        await RunAsync();
+        await AssertOutcomes("moved");
+    }
+
+    [Fact]
+    public async Task An_unreadable_store_never_ends_a_move_after_the_removal()
+    {
+        await StartAsync();
+        provider.BeforeInventory = _ =>
+        {
+            if (provider.Writes.Contains("delete")) provider.Failure = "inventory-secret";
+            return Task.CompletedTask;
+        };
+        for (var i = 0; i < DeviceOperations.Limit + 5; i++)
+        {
+            var next = Assert.NotNull(await AdvanceAsync());
+            if (next > clock.Now) await clock.DelayAsync(next - clock.Now, Token);
+        }
+        Assert.Equal(["delete"], provider.Writes);
+        provider.BeforeInventory = null;
+        provider.Failure = "";
+        await RunAsync();
+        await AssertOutcomes("moved");
+        Assert.Equal(["delete", "add", "profile"], provider.Writes);
+    }
+
     [Fact]
     public async Task Maintenance_counts_across_customers_even_when_paused_and_excludes_manual_and_legacy_imports()
     {
@@ -565,6 +632,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
         Assert.Equal(before + 2, await UnfinishedAsync());
         await factory!.DisposeAsync();
         SetUpHost(false);
+        var beforeManual = await SwitchCountsAsync();
         var manual = await UploadAsync();
         await MarkStaleAsync(manual);
         await host.UseDatabaseAsync(async db =>
@@ -575,6 +643,7 @@ public sealed class DeviceOperationTests(DatabaseFactory host) : IClassFixture<D
             return await db.SaveChangesAsync(Token);
         });
         Assert.Equal(before + 2, await UnfinishedAsync());
+        Assert.Equal((beforeManual.Running, beforeManual.Unknown + 2), await SwitchCountsAsync());
         queue.Clear();
         await clock.DelayAsync(TimeSpan.FromMinutes(3), Token);
         await RecoverAsync();
@@ -769,6 +838,8 @@ public class MoveProvider : DispatchProxy
     public int Polls;
     public int InventoryReads;
     public bool TokenFailure;
+    public string? SecretFailure;
+    public Func<Task>? DuringUpload;
     public Dictionary<string, int> Unsent { get; } = [];
     public List<string> Writes { get; } = [];
     public Dictionary<string, PartnerCenterBatchDeviceResult> Devices { get; } = new()
@@ -800,7 +871,7 @@ public class MoveProvider : DispatchProxy
                 Devices.Values.Where(d => groups[d.Id] == (string)args[1]! && !(d.Id == newId && InventoryReads <= hiddenUntil)).ToList()),
             nameof(IPartnerCenterAdapter.DeleteDeviceAsync) => DeleteAsync((string)args[2]!),
             nameof(IPartnerCenterAdapter.CreateDeviceBatchAsync) or nameof(IPartnerCenterAdapter.UploadDevicesToExistingBatchAsync) =>
-                Task.FromResult(Add((string)args[1]!, (IReadOnlyList<PartnerCenterDeviceRegistrationRequest>)args[2]!)),
+                AddAsync((string)args[1]!, (IReadOnlyList<PartnerCenterDeviceRegistrationRequest>)args[2]!),
             nameof(IPartnerCenterAdapter.AssignDeviceProfileAsync) => Task.FromResult(Profile((string)args[1]!, (string)args[2]!)),
             nameof(IPartnerCenterAdapter.GetBatchJobStatusAsync) => Task.FromResult(Poll((string)args[1]!)),
             _ => throw new InvalidOperationException(targetMethod.Name)
@@ -828,6 +899,7 @@ public class MoveProvider : DispatchProxy
         Writes.Add(action);
         if (Unsent.GetValueOrDefault(action) == 0) return null;
         Unsent[action]--;
+        if (SecretFailure != null) throw new Platform.Core.Services.ClientSecretException(SecretFailure, "Sign-in failed.");
         if (TokenFailure) throw new PartnerCenterAuthorizationException("Sign-in failed.", null, HttpStatusCode.BadGateway) { RetryAfter = "245" };
         return new() { StatusCode = HttpStatusCode.TooManyRequests, RetryAfter = "245", Body = "raw-private" };
     }
@@ -864,9 +936,13 @@ public class MoveProvider : DispatchProxy
 
     private static PartnerCenterWriteResult Refused() => new() { StatusCode = HttpStatusCode.BadRequest, Body = "raw-private" };
 
-    private PartnerCenterWriteResult Add(string group, IReadOnlyList<PartnerCenterDeviceRegistrationRequest> requests)
+    private async Task<PartnerCenterWriteResult> AddAsync(string group, IReadOnlyList<PartnerCenterDeviceRegistrationRequest> requests)
     {
-        if (IsUpload) return Accepted();
+        if (IsUpload)
+        {
+            if (DuringUpload != null) await DuringUpload();
+            return Accepted();
+        }
         LastRegistration = Assert.Single(requests);
         var action = group == "A" ? "restore" : "add";
         FailAt("before-" + action);

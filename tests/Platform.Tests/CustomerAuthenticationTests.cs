@@ -187,7 +187,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             return await d.SaveChangesAsync(Token);
         });
         var replacement = Guid.NewGuid();
-        await Save(replacement);
+        await AppReplacementTests.SwitchCustomerAsync(db, storage, replacement);
         var changed = await staff.GetFromJsonAsync<JsonElement>(Settings, Token);
         Assert.Equal(replacement, changed.GetProperty("clientId").GetGuid());
         var history = changed.GetProperty("customers").EnumerateArray().Single(c => c.GetProperty("id").GetGuid() == first.Id);
@@ -210,6 +210,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         Assert.True((await People(first.Id)).Single(u => u.GetProperty("accountSource").GetString() == "guest").GetProperty("guestSuspended").GetBoolean());
         settings = await admin.GetFromJsonAsync<JsonElement>(Settings, Token);
         Assert.False(Customer(first.Id).GetProperty("hasGuestAccounts").GetBoolean());
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal("missing", (await staff.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("appProblem").GetString());
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.CustomerFile), "broken", Token);
@@ -506,10 +507,11 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         await Save(Guid.Parse(portal));
         Assert.Equal(Forbidden, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         var next = Guid.NewGuid();
-        await Save(next);
+        await AppReplacementTests.SwitchCustomerAsync(db, storage, next);
         Assert.Equal(Unauthorized, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         using var current = Client(app, Jwt(tenant, c => c["azp"] = c["aud"] = next.ToString()));
         Assert.Equal(Forbidden, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
+        await storage.Service.ClearAppAsync(ClientSecretKeys.Customer, "Restore original", Token);
         await storage.Service.ClearAsync(ClientSecretKeys.Customer, "Remove", Token);
         Assert.Equal(NotFound, (await current.GetAsync(SignIn, Token)).StatusCode);
         Assert.Equal(Unauthorized, (await current.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
@@ -713,6 +715,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         [
             "DELETE /api/v1/attention/silenced",
             "DELETE /api/v1/customers/{customerId:guid}/devices/autopilot/device-groups/{deviceGroupId}/devices",
+            "DELETE /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/me",
             "GET /api/modules",
             "GET /api/v1/attention/silenced",
@@ -742,6 +745,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus",
             "GET /api/v1/customers/{customerId:guid}/licenses/catalog/products/{productId}/skus/{skuId}/availabilities",
+            "GET /api/v1/customers/{customerId:guid}/licenses/favourites",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/lookup",
             "GET /api/v1/customers/{customerId:guid}/licenses/subscriptions/ownership",
@@ -771,6 +775,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
             "POST /api/v1/customers/{customerId:guid}/licenses/actions/{actionId:guid}/cancel",
             "POST /api/v1/customers/{customerId:guid}/licenses/refresh",
             "PUT /api/v1/attention/silenced",
+            "PUT /api/v1/customers/{customerId:guid}/licenses/favourites",
             "PUT /api/v1/customers/{customerId:guid}/modules",
         ];
         Assert.Equal(expected, paths);

@@ -6,6 +6,9 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### New
 
+- **Replace an app registration.** In Settings > App registrations, partner administrators can check a new Partner Center or Customer Portal app, review who and what will be affected, then switch without restarting. Keep the previous pair for recovery until access is verified. **Replace secret** keeps the current client ID.
+- **Recovery over SSH.** Restore the previous app or return to the original registration. A normal Partner Center switch waits until running device operations have finished. Recovery over SSH never waits; it shows how many are running.
+- **Favourite licenses.** Select the star next to a license in the shop to keep it, and choose **Favourites** to show only those. They are saved for you and the customer, so they follow you to every device, and nobody else sees them. The list keeps its order. A license that leaves the price list stays saved and comes back when it returns. Up to 200 per customer. The update adds one table to the database.
 - **Security checks.** Partner administrators can review app expiry dates, backups, mail encryption, API credentials and customer access under **Settings > Security checks**. Open a row for the evidence and the next step.
 
 ## 0.4.18 · 30.12.2026

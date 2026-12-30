@@ -4,6 +4,7 @@ namespace Platform.Core.Modules.Customers;
 
 public interface IPartnerCenterAdapter
 {
+    Task CheckAppAccessAsync(string bearer, CancellationToken token) => throw new NotSupportedException();
     Task<IReadOnlyCollection<InvoiceHeader>> GetInvoicesAsync(CancellationToken token = default);
     Task<IReadOnlyCollection<PartnerCenterCustomer>> GetCustomersAsync(CancellationToken cancellationToken = default);
     Task<PartnerCenterCustomerResult> GetCustomerByTenantAsync(string tenantId, CancellationToken cancellationToken = default);

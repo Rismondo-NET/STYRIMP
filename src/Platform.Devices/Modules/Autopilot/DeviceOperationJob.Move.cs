@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
 
 namespace Platform.Devices.Modules.Autopilot;
 
@@ -37,6 +38,12 @@ public sealed partial class DeviceOperationJob
         try
         {
             inventory = await MoveInventory.LoadAsync(adapter, state.Provider, token);
+        }
+        catch (ClientSecretException ex) when (state.Step != "pending" && !token.IsCancellationRequested)
+        {
+            // Nothing was read. Do not give up on a removed device while the credentials are being repaired.
+            state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+            return await CheckpointAsync(state.Step);
         }
         catch (Exception ex) when (ReadFailure(ex, token))
         {
@@ -159,6 +166,15 @@ public sealed partial class DeviceOperationJob
             try
             {
                 response = await send();
+            }
+            catch (ClientSecretException ex) when (!token.IsCancellationRequested)
+            {
+                // A credential read or revision change cannot have sent a device request.
+                // Release the reserved attempt even if it was the last one.
+                var check = CheckBeforeWrite(state.Step);
+                state.WriteAttempts[check]--;
+                state.Next = DeviceOperations.NextRead(clock.Now, ex.RetryAfter);
+                return await CheckpointAsync(check);
             }
             catch (PartnerCenterAuthorizationException ex) when (!token.IsCancellationRequested)
             {

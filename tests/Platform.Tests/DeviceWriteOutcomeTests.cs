@@ -103,12 +103,18 @@ public sealed class DeviceWriteOutcomeTests(DatabaseFactory host) : IClassFixtur
     [InlineData("delete-exception", "success,not_attempted,not_attempted", 1)]
     [InlineData("delete-limit", "success,success,failed", 3)]
     [InlineData("delete-refused", "failed,failed,failed", 3)]
+    [InlineData("delete-slow", "success,success,not_attempted", 2)]
     public async Task Removal_reports_and_audits_each_device(string failure, string statuses, int attempts)
     {
         var (customer, partner, root) = await StartAsync(["autopilot"], "active");
         provider.Failure = failure;
         if (failure == "delete-exception")
             provider.BeforeDelete = id => id == "1" ? throw new Platform.Core.Services.ClientSecretException("private", "raw-private") : Task.CompletedTask;
+        if (failure == "delete-slow")
+        {
+            var clock = factory!.Services.GetRequiredService<DeviceOperationClock>();
+            provider.BeforeDelete = id => id == "1" ? clock.DelayAsync(TimeSpan.FromMinutes(31), Token) : Task.CompletedTask;
+        }
         var response = await RemoveAsync(partner, root);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Token);

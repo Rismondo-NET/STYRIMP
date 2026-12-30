@@ -20,12 +20,13 @@ export function buildClientSecretsFixture(state?: string | null): ClientSecretsR
 export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse, state?: string | null): typeof fetch {
   let status = structuredClone(initial)
   let conflictReturned = false
+  const previous = new Map<string, ClientSecretsResponse["credentials"][number]>()
   return async (input, init) => {
     const path = new URL(String(input), "http://preview.invalid").pathname
     const base = "/api/v1/admin/client-secrets"
     if (path === base && (!init?.method || init.method === "GET")) return Response.json(status)
-    const [key, mode] = path.slice(base.length + 1).split("/")
-    if (!path.startsWith(`${base}/`) || init?.method !== (mode ? "POST" : "PUT") || (mode && !["installation", "expiry", "check"].includes(mode)) || !status.credentials.some(item => item.key === key)) return Response.json({ message: "No fixture is available for this preview action." }, { status: 404 })
+    const [key, mode, step] = path.slice(base.length + 1).split("/")
+    if (!path.startsWith(`${base}/`) || init?.method !== (mode ? "POST" : "PUT") || (mode && !["installation", "expiry", "check", "app"].includes(mode)) || !status.credentials.some(item => item.key === key)) return Response.json({ message: "No fixture is available for this preview action." }, { status: 404 })
     if (!status.rotationEnabled) return Response.json({ message: "Credential replacement is unavailable." }, { status: 503 })
     const body = JSON.parse(String(init.body))
     if ((!mode && !body.value?.trim()) || (!mode && !(Date.parse(body.expiresAt) > Date.now()))) return Response.json({ message: "Enter a replacement secret and an expiry date in the future." }, { status: 400 })
@@ -39,6 +40,29 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
     }
     if (body.expectedRevision !== (current.revision ?? status.revision)) return Response.json({ message: "Client secrets changed since this page loaded. Review the latest status and try again." }, { status: 409 })
     if (state === "validation-error" && mode !== "expiry") return Response.json({ message: "The replacement could not authenticate. Check the secret value in Entra and try again." }, { status: 400 })
+    if (mode === "app") {
+      const now = new Date().toISOString()
+      const replacement = current.replacement
+      if (step === "prepare") {
+        if (status.credentials.some(c => c.clientId === body.clientId || c.replacement?.preparedId === body.clientId))
+          return Response.json({ message: "Use a different client ID for each app." }, { status: 400 })
+        current.replacement = { state: "prepared", preparedId: body.clientId, preparedExpiry: body.expiresAt, preparedAt: now }
+      } else if (step === "switch") {
+        previous.set(key, { ...current, replacement: null })
+        Object.assign(current, { clientId: replacement?.preparedId, expiresAt: replacement?.preparedExpiry, changedAt: now,
+          checkedAt: null, source: "override", installationAvailable: false, expired: false, expiresSoon: false,
+          replacement: { state: "active", previousId: current.clientId } })
+      } else if (step === "back") {
+        Object.assign(current, previous.get(key), { changedAt: now, checkedAt: null })
+        previous.delete(key)
+      } else if (step === "finish" || step === "discard") {
+        current.replacement = step === "finish" ? { state: "finished" } : null
+        previous.delete(key)
+      }
+      if (step !== "review") current.revision = (current.revision ?? status.revision) + "-next"
+      const impact = customer ? { customers: 8, approved: 24 } : { customers: 12, deviceOperations: state === "blocked" ? 1 : 0, unknownDeviceOperations: 2, costs: true, invoices: false }
+      return Response.json({ settings: status, impact })
+    }
     if (mode === "check") {
       current.checkedAt = new Date().toISOString()
       return Response.json(status)
