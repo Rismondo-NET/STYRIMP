@@ -301,6 +301,46 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
     }
 
     [Fact]
+    public async Task Refused_storage_address_is_never_contacted_and_leaves_one_fixed_reason()
+    {
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            sync.Enabled = true;
+            (sync.InvoiceNumber, sync.InvoiceDate, sync.Currency) = ("REFUSED1", Regions.Month.AddMonths(-1), "EUR");
+            (sync.OperationId, sync.StartedAt) = ("op", DateTimeOffset.UtcNow);
+            return await db.SaveChangesAsync(Token);
+        });
+        await Due();
+        var hosts = new List<string>();
+        using var fake = new Fake(request =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            return Task.FromResult(Json(new { status = "completed", resourceLocation = new { partnerTenantId = partner, dataFormat = "compressedJSON",
+                rootDirectory = "https://discard-marker.z1.blob.storage.azure.net.example.org/test", sasToken = "sig=discard-marker", blobCount = 1,
+                blobs = new[] { new { name = "part.gz" } } } }));
+        });
+        using var adapter = PartnerCenterAdapterTests.CreateWithHandler(_ => throw new InvalidOperationException());
+        await Run(fake, adapter);
+        Assert.All(hosts, x => Assert.Equal("graph.microsoft.com", x));
+        await host.UseDatabaseAsync(async db =>
+        {
+            var sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            Assert.Equal("invalid", sync.Problem);
+            Assert.Equal("REFUSED1", Assert.Single(sync.FailedInvoices));
+            var details = await db.AuditEvents.Where(x => x.Action == "billing.partner_invoice.failed").Select(x => x.Detail!).ToListAsync(Token);
+            Assert.Contains(details, x => JsonDocument.Parse(x).RootElement.GetProperty("reason").GetString() == "manifest-storage");
+            Assert.All(details, x => Assert.DoesNotContain("discard-marker", x));
+            sync.Enabled = false;
+            sync.Problem = null;
+            sync.FailedInvoices = [];
+            sync.PollAt = sync.NextAttemptAt = null;
+            return await db.SaveChangesAsync(Token);
+        });
+        Assert.DoesNotContain(host.Logs, x => x.Contains("discard-marker"));
+    }
+
+    [Fact]
     public async Task Concurrent_workers_resume_one_export_preserve_duplicates_and_keep_prior_on_damage()
     {
         var admin = await host.AddPartnerAsync();
@@ -331,7 +371,7 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
             }
             if (request.RequestUri!.Host == "graph.microsoft.com")
                 return Json(new { status = "completed", resourceLocation = new { partnerTenantId = partner, dataFormat = "compressedJSON",
-                    rootDirectory = "https://example.blob.core.windows.net/test", sasToken = "sig=discard-marker", blobCount = 1,
+                    rootDirectory = "https://example.z38.blob.storage.azure.net/test", sasToken = "sig=discard-marker", blobCount = 1,
                     blobs = new[] { new { name = "part.gz" } } } });
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Zip(rows)) };
         });

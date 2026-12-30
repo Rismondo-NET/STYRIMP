@@ -6,8 +6,8 @@ All pictures show fictional data. To click through the pages first, start the [d
 
 ```mermaid
 flowchart LR
-  A[Prepare<br>VM, DNS name, certificate] --> B[Register<br>two apps]
-  B --> C[Install<br>check, then guided setup]
+  A[Prepare<br>Check VM, print addresses] --> B[Register<br>two apps]
+  B --> C[Install<br>Guided setup]
   C --> D[Sign in<br>as Partner.Admin]
   D --> E[First use<br>backup, customer, prices, staff]
   E --> F[Optional STYRIMP - Customer Portal<br>turn on sign-in, then send consent link]
@@ -21,12 +21,41 @@ flowchart LR
 | A dedicated Linux VM | 2 CPUs, 4 GB memory, 20 GB disk. Ubuntu, Debian, Rocky Linux, AlmaLinux or RHEL in a [supported version](INSTALL.md#start-here) |
 | Guest tools | systemd, OpenSSL 3, Python 3.9+ with Europe/Vienna time zone data, Bash and standard Linux tools |
 | Outbound HTTPS | Allow Docker Hub, Microsoft Container Registry (mcr.microsoft.com), NuGet and npm, including their download hosts. Docker setup also needs download.docker.com and OS package mirrors. While it runs, STYRIMP needs login.microsoftonline.com, graph.microsoft.com and api.partnercenter.microsoft.com, and GitHub for updates. See [network requirements](INSTALL.md#start-here) |
-| A DNS name | For example `console.example.org`, pointing to the VM. Decide it now: STYRIMP - MSP needs the redirect address built from it |
+| A DNS name | For example `console.example.org`, pointing to the VM. Setup uses it to print the redirect addresses |
 | A certificate | From your certificate authority, for that name. For a test, STYRIMP can create its own. Copy the PEM chain and its unencrypted key, or the PFX, to the VM first, for example to `/root/`. The installer asks for the path |
 | A Microsoft partner tenant | With administrators who can register apps and grant consent |
 | A direct-bill CSP partner or indirect provider account | Partner Center API access needs it. Sign in to Partner Center with a Global Administrator account of that tenant. An indirect reseller does not qualify. Check this first |
 
-Have these values ready before you start the installer. Part 2 shows where each one comes from. The installer also asks for the expiry date of both secrets, so that STYRIMP can remind you.
+A small Debian or Ubuntu system often lacks `sudo` and other tools these commands need. As root, install them first:
+
+```bash
+apt-get update && apt-get install -y sudo python3 openssl tzdata curl ca-certificates
+```
+
+Download the archive and checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Replace X.Y.Z with the version. Stop if the checksum command does not say `OK`.
+
+```bash
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz
+curl -fLO https://github.com/Rismondo-NET/STYRIMP/releases/download/vX.Y.Z/styrimp-X.Y.Z.tar.gz.sha256
+sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
+  tar -xzf styrimp-X.Y.Z.tar.gz &&
+  cd styrimp-X.Y.Z &&
+  sudo ./deploy/install.sh --prepare
+```
+
+Fix every line that starts with `blocked`. On a VM missing Docker, add `--install-docker` here and in part 3. Setup waits for approval in part 3 before installing Docker. In a system container (LXC), run `sudo ./deploy/install-docker.sh` first, then the check again. The container needs nesting, and keyctl if it is unprivileged. If the script reports a problem with both on, update the host, restart the container and run the script again. It keeps an installed Docker and repeats the test. If local Docker still cannot run there, ask your hosting team for a dedicated Linux VM.
+
+Enter the console DNS name and HTTPS port. Leave the external DNS name empty unless you use a different name through application proxy. Keep the printed app registration sheet for part 2. Run `--prepare` again to correct an address and print a new sheet. No app credentials are needed.
+
+These commands use `/opt/styrimp`. For another folder put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo` in every command, including `--prepare`. See [Installation and operation](INSTALL.md#start-here).
+
+## 2. Register two apps
+
+Follow [App registrations](APP-REGISTRATION.md). Copy each Web address printed under [STYRIMP - MSP](APP-MSP.md) into that app. Create the roles before you assign `Partner.Admin`. Create [STYRIMP - Partner Center](APP-PARTNER-CENTER.md) in Partner Center.
+
+For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. Use its own addresses from the sheet or add it after installation. Customer roles for that app are assigned in STYRIMP.
+
+Keep these values ready for part 3. Copy each secret’s **Value** while it is visible. The Secret ID will not work.
 
 | Value | Source | Installer question |
 | --- | --- | --- |
@@ -36,44 +65,20 @@ Have these values ready before you start the installer. Part 2 shows where each 
 | Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
 | Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
 | Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
-| Partner tenant ID | The tenant ID of your partner directory, which must be the same as for STYRIMP - MSP. Press Enter to keep the proposed value | STYRIMP - Partner Center tenant ID |
-
-Press Enter for every other question to keep its default. STYRIMP then creates the encryption key itself.
-
-## 2. Register two apps
-
-Follow [App registrations](APP-REGISTRATION.md): set up [STYRIMP - MSP](APP-MSP.md) and [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Each guide goes click by click, with what you should see and the usual errors. You need the DNS name and port from part 1 first, because the redirect address is part of STYRIMP - MSP. Create the roles before you assign `Partner.Admin`. Add the optional claim `acct` to the access token of STYRIMP - MSP as well ([step 4](APP-MSP.md#register-the-app)). After you sign in, **Settings > App registrations** shows the date of the **Staff check**. For customer access, we recommend a third app, [STYRIMP - Customer Portal](APP-CUSTOMER-PORTAL.md), for sign-in with the customer’s own organisation account. You can add it after installation. Customer roles for that app are assigned in STYRIMP.
 
 ## 3. Install
 
-1. Download the archive and its checksum from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Verify and unpack them:
+From the same release folder, start guided setup. Add `--install-docker` if needed.
 
-   ```bash
-   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
-     tar -xzf styrimp-X.Y.Z.tar.gz &&
-     cd styrimp-X.Y.Z
-   ```
+```bash
+sudo ./deploy/install.sh
+```
 
-   Stop if the first command does not say `OK`.
-2. Check the VM. This changes nothing. Fix every line that starts with `blocked`. On a VM, step 3 can install Docker if that is all that is missing. In a system container, install Docker Engine and the Compose plugin yourself from download.docker.com (see [install-docker.sh](../deploy/install-docker.sh)), then run the check again. If local Docker cannot run there, ask your hosting team for a dedicated Linux VM.
+1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup fills in the usual defaults, generates the encryption key and lists everything in the summary. It asks about a default only if that does not fit, for example when port 80 is taken. Both apps must be in the same partner directory.
+2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to delete the saved answers, Ctrl+C to continue later or `install` to approve. Enter alone asks again.
+3. After installation, copy `styrimp.env` from the installation folder to a safe place as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 
-   ```bash
-   sudo ./deploy/install.sh --check
-   ```
-
-3. Start the guided setup. Use `--install-docker` only on a VM missing Docker.
-
-   ```bash
-   sudo ./deploy/install.sh
-   ```
-
-   It asks for the DNS name, the certificate and the values of the two apps, and shows a summary before it changes anything. There, type `install` to go on, or the number of an item to change it. **Enter alone cancels and discards your answers.** Compare the **redirect URI** it prints with the one in STYRIMP - MSP. They must be identical.
-4. Copy `styrimp.env` from the installation folder (normally `/opt/styrimp`) to a safe place now, as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
-5. Enter the expiry date of each secret when the installer asks. If you skip one, record it later in **Settings > App registrations** with **Record expiry date**. STYRIMP warns 30 days before a known expiry date. For the optional STYRIMP - Customer Portal app, open **Settings > App registrations**.
-
-If setup stops halfway, run the same command again. It continues where it stopped.
-
-These commands use the standard folder `/opt/styrimp`. For another folder, or if an older `/opt/skye` installation exists on the same VM, put `STYRIMP_INSTALL_ROOT=<folder>` right after `sudo`, as described in [Installation and operation](INSTALL.md#start-here).
+If setup stops, run the same command again. During the questions, setup saves your answers except secrets and their expiry dates. Keep these with Enter or type `restart` when offered to start over. Supply secrets, their dates, the PFX password and any custom encryption key again. Once installation has saved its configuration, it resumes from the interrupted step.
 
 ## 4. Sign in
 
@@ -409,6 +414,11 @@ It does not inspect Microsoft tenants. Choose a result or search for a check, th
 time, scope and a link to the next step. **Not known** means the available records cannot answer the question.
 For example, a backup run older than 48 hours needs a fresh result. [Test a restore](#test-a-restore) separately.
 Reload after making changes to see the new results.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/security-checks-dark.png">
+  <img alt="Security checks page with the result and evidence of each check" src="images/security-checks-light.png">
+</picture>
 
 ## If something does not work
 
