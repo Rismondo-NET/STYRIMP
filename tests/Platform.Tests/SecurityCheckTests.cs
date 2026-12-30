@@ -1,10 +1,12 @@
 using System.Data.Common;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.API.Services;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
@@ -56,6 +58,21 @@ public sealed class SecurityCheckTests
         Assert.Equal("Action needed", rows.First().Result);
         Assert.All(rows.Skip(1).Take(8), row => Assert.Equal("Not known", row.Result));
         Assert.All(rows.TakeLast(2), row => Assert.Equal("Passed", row.Result));
+
+        SecurityCheck Backup(string? state, int hours, bool? scheduled) => Evaluate(new(Now,
+            Backup: state == null ? null : new(Now.AddHours(-hours), state), BackupsScheduled: scheduled), Now).Single(r => r.Id == "backup");
+        Assert.Equal("Action needed", Backup("failed", 500, true).Result);
+        Assert.Equal("Action needed", Backup("interrupted", 500, null).Result);
+        Assert.Equal("Action needed", Backup("verified", 49, true).Result);
+        Assert.Equal("Passed", Backup("verified", 47, true).Result);
+        Assert.Equal("Not known", Backup("saved", 1, true).Result);
+        Assert.Equal("Not known", Backup(null, 0, true).Result);
+        foreach (var state in new[] { "verified", null })
+        {
+            var off = Backup(state, 1, false);
+            Assert.Equal(("Action needed", "Turn on scheduled backups."), (off.Result, off.NextStep));
+            Assert.StartsWith("Scheduled backups are off. ", off.Evidence);
+        }
 
         // A known finding stays visible when another date is missing.
         var found = Evaluate(data with { Requests = new(1, 2, 1, 1), Credentials = new(2, 1, 0, 1), CustomerAppUnused = true }, Now)
@@ -132,8 +149,41 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
             Assert.Equal(11, rows.Length);
             return rows.ToDictionary(r => r.Id, r => r.Result);
         }
+        // Somebody moved from a guest to their own account counts. Somebody who went back to the guest does not.
+        await Guest(IdentityState.Approved, blocked: true);
+        Assert.Equal(("Action needed", "Action needed"), await People());
+        await host.UseDatabaseAsync(db => db.CustomerIdentities.Where(i => i.UserId == null).ExecuteDeleteAsync(Token));
+        await Guest(IdentityState.Pending, blocked: true);
+        Assert.Equal(("Action needed", "Passed"), await People());
+        await Guest(IdentityState.Pending, blocked: false);
+        Assert.Equal(("Passed", "Passed"), await People());
+        await Guest(IdentityState.Pending, blocked: true);
+        foreach (var (status, enabled) in new[] { ("suspended", true), ("active", false) })
+        {
+            await Customer(status, enabled);
+            Assert.Equal(("Passed", "Passed"), await People());
+        }
+        await Customer("active", true);
+        await Guest(IdentityState.Approved, blocked: true);
+
+        Task<int> Guest(IdentityState state, bool blocked) => host.UseDatabaseAsync(async db =>
+        {
+            var i = await db.CustomerIdentities.SingleAsync(i => i.UserId != null, Token);
+            (i.GuestKey, i.GuestHomeTenant, i.GuestBlocked) = (i.ObjectId.ToString(), i.TenantId.ToString(), blocked);
+            (i.Status, i.Role) = (state, state == IdentityState.Approved ? "Customer.Viewer" : null);
+            return await db.SaveChangesAsync(Token);
+        });
+        Task<int> Customer(string status, bool enabled) => host.UseDatabaseAsync(db => db.Customers
+            .Where(c => c.Id == customer.Customer.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, status)
+                .SetProperty(c => c.PortalSignInEnabled, enabled), Token));
+        async Task<(string, string)> People()
+        {
+            var rows = await Read(admin);
+            return (rows["requests"], rows["signins"]);
+        }
+
         var normal = await Read(admin);
-        foreach (var key in new[] { "mail", "hooks", "requests", "signins", "idle", "unlimited" })
+        foreach (var key in new[] { "mail", "hooks", "signins", "idle", "unlimited" })
             Assert.True(normal[key] == "Action needed", key + " returned " + normal[key]);
         using var factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<PlatformDbContext>(options => options.AddInterceptors(new MailFault()))));
@@ -141,7 +191,65 @@ public sealed class SecurityCheckRouteTests(DatabaseFactory host) : IClassFixtur
         client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
         var partial = await Read(client);
         Assert.Equal("Not known", partial["mail"]);
-        Assert.Equal("Action needed", partial["requests"]);
+        Assert.Equal("Action needed", partial["signins"]);
         Assert.Equal("Action needed", partial["hooks"]);
+    }
+
+    [Fact]
+    public async Task Secret_and_backup_files_are_read_without_guessing()
+    {
+        using var admin = await host.AddPartnerAsync();
+        using var fixture = new RotationFixture();
+        using var factory = host.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton(fixture.Store).AddSingleton(new GeneralSettingsExchange(host.AccessDirectory))));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+        async Task<SecurityCheck> Read(string id) => (await client.GetFromJsonAsync<SecurityCheck[]>(Route, Token))!.Single(r => r.Id == id);
+
+        Assert.Equal("Not known", (await Read("staff")).Result);
+        Assert.Equal("Passed", (await Read("customer")).Result);
+        var app = Guid.NewGuid();
+        await fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-staff", DateTimeOffset.UtcNow.AddDays(29),
+            fixture.Revision(), null, "console", null, Token);
+        await fixture.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic-customer", DateTimeOffset.UtcNow.AddDays(60),
+            fixture.Revision(true), null, "console", null, Token, app);
+        Assert.Equal("Action needed", (await Read("staff")).Result);
+        Assert.Equal("Passed", (await Read("customer")).Result);
+
+        // A change that was not completed is reported and left as it is.
+        fixture.Audit.FailPhase = "success";
+        await Assert.ThrowsAsync<ClientSecretException>(() => fixture.Service.ReplaceAsync(ClientSecretKeys.Customer,
+            "synthetic-next", DateTimeOffset.UtcNow.AddDays(90), fixture.Revision(true), null, "console", null, Token, app));
+        Assert.Equal("Not known", (await Read("customer")).Result);
+        Assert.NotNull(fixture.Store.ReadPending(true));
+        fixture.Audit.FailPhase = null;
+        await fixture.Service.GetMetadataAsync(Token);
+        Assert.Equal("Passed", (await Read("customer")).Result);
+        File.WriteAllText(Path.Combine(fixture.Root, EncryptedClientSecretStore.CustomerFile), "damaged");
+        Assert.Equal("Not known", (await Read("customer")).Result);
+        Assert.Equal("Action needed", (await Read("staff")).Result);
+
+        var now = DateTimeOffset.UtcNow;
+        var path = Path.Combine(host.AccessDirectory, "backup-result.json");
+        object Run(string state, int hours) => new { requestId = Guid.NewGuid(), state, at = now.AddHours(-hours) };
+        void Save(bool enabled, object? last, params object[] scheduled) => File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            revision = Guid.NewGuid(), values = new { enabled, time = "03:00", keep = 5 }, lastResult = (object?)null,
+            lastRun = last, scheduled, freeBytes = 100, lowSpace = false, backups = Array.Empty<object>(), total = 0
+        }));
+        try
+        {
+            Save(true, Run("busy", 1), Run("verified", 5));
+            Assert.Equal("Passed", (await Read("backup")).Result);
+            Save(true, Run("failed", 1), Run("verified", 5));
+            Assert.Equal("Action needed", (await Read("backup")).Result);
+            Save(true, Run("busy", 1));
+            Assert.Equal("Action needed", (await Read("backup")).Result);
+            Save(false, Run("verified", 1));
+            Assert.Equal("Turn on scheduled backups.", (await Read("backup")).NextStep);
+            File.WriteAllText(path, "damaged");
+            Assert.Equal("Not known", (await Read("backup")).Result);
+        }
+        finally { File.Delete(path); }
     }
 }

@@ -11,7 +11,8 @@ public static class SecurityChecks
     public sealed record Keys(int Total, int Idle, int Unlimited, int Missing);
     public sealed record Snapshot(DateTimeOffset ReadAt, DateTimeOffset? Staff = null, DateTimeOffset? Integration = null,
         DateTimeOffset? Customer = null, Mail? MailSettings = null, Run? Backup = null, bool? Paused = null,
-        Counts? Requests = null, Counts? Approved = null, Counts? Hooks = null, Keys? Credentials = null, bool CustomerAppUnused = false);
+        Counts? Requests = null, Counts? Approved = null, Counts? Hooks = null, Keys? Credentials = null, bool CustomerAppUnused = false,
+        bool? BackupsScheduled = null);
 
     public static SecurityCheck[] Evaluate(Snapshot data, DateTimeOffset now)
     {
@@ -58,10 +59,13 @@ public static class SecurityChecks
         var recent = valid && run!.At >= now.AddHours(-48);
         var verified = run?.State == "verified";
         var failed = run?.State is "failed" or "interrupted" or "space" or "busy";
-        Add("backup", "Latest backup", recent && (verified || failed) ? failed : null,
-            !valid ? "No confirmed backup time." :
-            $"{run!.At:dd.MM.yyyy HH:mm} UTC · {(verified ? "Verified" : failed ? "Unsuccessful" : "Result unavailable")}{(recent ? "" : " · Over 48 hours ago")}",
-            "Run a backup and confirm that it passes verification.", "backups");
+        // A failure stays current until a later run replaces it. With the schedule on, a missing run is a finding too.
+        bool? backupFinding = data.BackupsScheduled == false || valid && failed ? true :
+            !valid || !verified ? null : recent ? false : data.BackupsScheduled == true ? true : null;
+        Add("backup", "Latest backup", backupFinding,
+            (data.BackupsScheduled == false ? "Scheduled backups are off. " : "") + (!valid ? "No confirmed backup time." :
+            $"{run!.At:dd.MM.yyyy HH:mm} UTC · {(verified ? "Verified" : failed ? "Unsuccessful" : "Result unavailable")}{(recent ? "" : " · Over 48 hours ago")}"),
+            data.BackupsScheduled == false ? "Turn on scheduled backups." : "Run a backup and confirm that it passes verification.", "backups");
 
         Add("recovery", "Access recovery", data.Paused, data.Paused switch
         {

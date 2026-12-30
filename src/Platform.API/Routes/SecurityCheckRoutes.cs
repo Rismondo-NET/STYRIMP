@@ -45,9 +45,17 @@ internal static class SecurityCheckRoutes
             apps?.Credentials.FirstOrDefault(c => c.Key == key && c.Configured && !c.Unreadable)?.ExpiresAt?.ToUniversalTime();
 
         Run? backup = null;
+        bool? scheduled = null;
         try
         {
-            if (exchange.ReadBackups()?.LastRun is { } run) backup = new(run.At.ToUniversalTime(), run.State);
+            // A refused request says nothing about the backups. Use the newest run that started.
+            if (exchange.ReadBackups() is { } saved)
+            {
+                scheduled = saved.Values.Enabled;
+                var run = saved.Scheduled.Append(saved.LastRun).OfType<BackupResult>()
+                    .OrderBy(r => r.State != "busy").ThenBy(r => r.At).LastOrDefault();
+                if (run != null) backup = new(run.At.ToUniversalTime(), run.State);
+            }
         }
         catch (Exception) when (!token.IsCancellationRequested) { /* Leave this reading unknown. */ }
 
@@ -59,7 +67,7 @@ internal static class SecurityCheckRoutes
             var identities = await SignInAccounts.IdentitiesAsync(db, token);
             var dates = from i in identities
                         join c in db.Customers on i.CustomerId equals c.Id
-                        where i.Status == state && i.GuestKey == null && c.Status == "active" && c.PortalSignInEnabled
+                        where i.Status == state && (i.GuestKey == null || i.GuestBlocked) && c.Status == "active" && c.PortalSignInEnabled
                         select new { i.CustomerId, At = pending ? i.RequestedAt : i.LastSignInAt };
             return await dates.GroupBy(_ => 1).Select(g => new Counts(g.Select(x => x.CustomerId).Distinct().Count(),
                 g.Count(), g.Count(x => x.At > DateTimeOffset.MinValue && x.At < cutoff),
@@ -83,7 +91,7 @@ internal static class SecurityCheckRoutes
         var snapshot = new Snapshot(now, Expiry(staff, ClientSecretKeys.AzureAd), Expiry(staff, ClientSecretKeys.PartnerCenter),
             Expiry(customer, ClientSecretKeys.Customer), mail, backup, await AccessRecoveryRoutes.PauseStatus(db, token),
             await Read(() => People(IdentityState.Pending)), await Read(() => People(IdentityState.Approved)), hooks, keys,
-            customer?.Credentials.FirstOrDefault(c => c.Key == ClientSecretKeys.Customer) is { Configured: false, Unreadable: false });
+            customer?.Credentials.FirstOrDefault(c => c.Key == ClientSecretKeys.Customer) is { Configured: false, Unreadable: false }, scheduled);
         token.ThrowIfCancellationRequested();
         return Results.Ok(Evaluate(snapshot, DateTimeOffset.UtcNow));
     }

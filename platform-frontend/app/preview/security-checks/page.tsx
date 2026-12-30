@@ -15,7 +15,7 @@ const rows = [
   check("staff", "Staff sign-in secret", "Action needed", "Recorded expiry: 03.01.2027 12:00 UTC.", "Replace the secret before it expires.", "clientSecrets"),
   check("idle", "Unused API credentials", "Action needed", "1 unused for over 90 days.", "Revoke credentials that services no longer use.", "api", "Active API credentials: 3"),
   check("customer", "Customer sign-in secret", "Not known", "No confirmed expiry date.", "Check the app setup and record its expiry date.", "clientSecrets"),
-  check("backup", "Latest backup", "Not known", "27.12.2026 03:00 UTC · Verified · Over 48 hours ago", "Run a backup and confirm that it passes verification.", "backups"),
+  check("backup", "Latest backup", "Not known", "No confirmed backup time.", "Run a backup and confirm that it passes verification.", "backups"),
   check("integration", "Partner Center secret", "Passed", "Recorded expiry: 10.09.2027 12:00 UTC.", "Replace the secret before it expires.", "clientSecrets"),
   check("mail", "Mail encryption", "Passed", "Mail requires an encrypted connection.", "Choose STARTTLS before sending mail.", "notifications"),
   check("recovery", "Access recovery", "Passed", "No recovery pause recorded.", "Review paused access before reopening it.", "recovery"),
