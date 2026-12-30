@@ -11,6 +11,9 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 - **Sign-in problems in Overview.** Waiting requests and customers whose sign-in cannot work because the app is missing appear there and in the bell.
 - **Requests for people, licenses, mailboxes and groups.** Customers ask for a change in their Microsoft 365: give or take a license, add a person, block or allow sign-in, shared mailboxes with their members, and distribution groups with members and owners. Partner staff approve the request, make the change by hand in Microsoft's admin center, go through a short checklist and mark it as completed. STYRIMP changes nothing at Microsoft and needs no new permission.
 - **The right "May request changes".** Off for everybody. A partner administrator gives it to single people who sign in with the customer's own account, also together with the approval. The pages stay hidden until **Change requests** is turned on in the customer's portal permissions.
+- **Microsoft invoices in Billing.** STYRIMP can read the monthly invoices that Microsoft sends to you, with every line, and keeps them for 24 months. Off until a partner administrator turns it on. It uses the permission of the Azure cost sync.
+- **Comparison with your own records.** For each subscription STYRIMP shows whether the billed amount matches its seats and price lists, differs, or cannot be checked, with the reason.
+- **Unusual costs.** Customers whose charges or seats in a finished month were well above their usual level are listed as a hint.
 
 ### Changed
 
