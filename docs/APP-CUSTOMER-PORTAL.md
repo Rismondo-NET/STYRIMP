@@ -201,8 +201,6 @@ You see **Sign in with your organisation** on the sign-in page, and the card und
 
 Alternatively, set `CUSTOMER_PORTAL_CLIENT_ID` and `CUSTOMER_PORTAL_CLIENT_SECRET` on the server: [Optional customer organisation sign-in](INSTALL.md#optional-customer-organisation-sign-in). A pair saved in the console takes precedence over the server values.
 
-<!-- Screenshot of the STYRIMP - Customer Portal card on Settings > App registrations with fictional data, light and dark, goes here -->
-
 ## Consent in each customer directory
 
 1. **Turn on sign-in first.** In **Settings > Customer sign-in**, open the customer and turn on sign-in. For a new customer this alone gives nobody access. When you turn it back on later, people approved before regain access.
