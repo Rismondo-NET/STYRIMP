@@ -12,6 +12,7 @@ export type ModuleManifestItem = {
 }
 
 export type MeResponse = {
+  staffAppConfirmBy?: string | null
   userId: string
   customerId: string | null
   oid: string

@@ -268,12 +268,14 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
 {
     using var migrationScope = app.Services.CreateScope();
     var migrationDbContext = migrationScope.ServiceProvider.GetRequiredService<PlatformDbContext>();
-    MspActivation active;
+    var services = migrationScope.ServiceProvider;
+    bool ready;
     try
     {
-        if (stagedRestore && Environment.GetEnvironmentVariable("STYRIMP_RESTORE_CREDENTIALS") == "1")
-            await migrationScope.ServiceProvider.GetRequiredService<ClientSecretRotationService>().RecoverMspAsync(CancellationToken.None, restored: true);
-        active = migrationScope.ServiceProvider.GetRequiredService<EncryptedClientSecretStore>().Msp();
+        ready = await StaffCutover.StartAsync(migrationDbContext, services.GetRequiredService<IAuditService>(),
+            services.GetRequiredService<EncryptedClientSecretStore>(), services.GetRequiredService<ClientSecretRotationService>(),
+            tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore,
+            Environment.GetEnvironmentVariable("STYRIMP_RESTORE_CREDENTIALS") == "1", builder.Configuration["STYRIMP_VERSION"]);
     }
     catch (ClientSecretException)
     {
@@ -281,9 +283,7 @@ if (args.Contains("--migrate", StringComparer.OrdinalIgnoreCase))
         Environment.ExitCode = 1;
         return;
     }
-    if (!await StaffCutover.MigrateAsync(migrationDbContext, migrationScope.ServiceProvider.GetRequiredService<IAuditService>(),
-        active.ClientId.ToString(), tenantId, builder.Configuration["PartnerCenter:TenantId"], stagedRestore, builder.Configuration["STYRIMP_VERSION"],
-        active.Generation == Guid.Empty ? null : active.Generation))
+    if (!ready)
     {
         Console.Error.WriteLine(StaffCutover.Hold);
         Environment.ExitCode = 1;
@@ -806,6 +806,7 @@ var meHandler = async (HttpContext context, PlatformDbContext dbContext, Cancell
         email = requestContext.Email,
         roles = requestContext.Roles,
         mayRequestChanges = requestContext.MayRequestChanges,
+        staffAppConfirmBy = requestContext.IsPartnerUser ? context.Features.Get<MspActivation>()?.ConfirmBy : null,
         customer
     });
 };

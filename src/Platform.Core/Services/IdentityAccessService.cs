@@ -60,6 +60,17 @@ namespace Platform.Core.Services
             }
         }
 
+        // A GUID can already be another person's directory key. Only an opaque subject
+        // from the validated staff bearer can identify an older staff profile.
+        private static string? LegacyKey(AuthenticatedUserInput input) =>
+            !string.IsNullOrWhiteSpace(input.LegacySubject) && !Guid.TryParse(input.LegacySubject, out _)
+                ? input.LegacySubject : null;
+
+        public static IQueryable<User> StaffProfiles(PlatformDbContext db, string tenant, bool allowStaleLink = false) =>
+            db.Users.Where(u => u.HomeTenantId == tenant && (allowStaleLink || u.CustomerId == null) &&
+                u.GuestSuspendedAt == null && !db.CustomerIdentities.Any(i => i.UserId == u.Id ||
+                    i.GuestKey == u.EntraOid && i.GuestHomeTenant == u.HomeTenantId));
+
         private async Task<AuthenticatedUserContext> SignInAsync(AuthenticatedUserInput input, CancellationToken cancellationToken)
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
@@ -71,17 +82,15 @@ namespace Platform.Core.Services
                 SELECT * FROM users WHERE entra_oid = {input.EntraOid} AND home_tenant_id = {input.TenantId} FOR NO KEY UPDATE
                 """).SingleOrDefaultAsync(cancellationToken);
             var adopted = false;
-            // A GUID can already be another person's directory key. Never rename such a row.
-            if (user == null && input.LegacySubject is { } subject && !Guid.TryParse(subject, out _))
+            if (user == null && LegacyKey(input) is { } subject)
             {
                 user = await dbContext.Users.FromSql($"""
                     SELECT * FROM users WHERE entra_oid = {subject} AND home_tenant_id = {input.TenantId} FOR UPDATE
                     """).SingleOrDefaultAsync(cancellationToken);
                 if (user != null)
                 {
-                    if (user.CustomerId != null || user.GuestSuspendedAt != null ||
-                        await dbContext.CustomerIdentities.AnyAsync(i => i.UserId == user.Id ||
-                            i.GuestKey == subject && i.GuestHomeTenant == input.TenantId, cancellationToken))
+                    if (!await StaffProfiles(dbContext, input.TenantId, allowStaleLink: true)
+                        .AnyAsync(u => u.Id == user.Id, cancellationToken))
                         throw Refuse("restricted account", "This account is restricted or linked to customer sign-in. Contact your administrator.");
                     adopted = true;
                 }
@@ -138,12 +147,15 @@ namespace Platform.Core.Services
         {
             RequireStaff(input);
             await CheckGuestAsync(input, cancellationToken);
-            var user = await dbContext.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u =>
-                    u.EntraOid == input.EntraOid &&
-                    u.HomeTenantId == input.TenantId,
-                    cancellationToken);
+            // One snapshot, with the directory row always taking precedence, even if it is
+            // restricted. Open sessions can read the original profile until their next sign-in.
+            var legacy = LegacyKey(input);
+            var profiles = StaffProfiles(dbContext, input.TenantId);
+            var user = await dbContext.Users.AsNoTracking()
+                .Where(u => u.HomeTenantId == input.TenantId && (u.EntraOid == input.EntraOid ||
+                    legacy != null && u.EntraOid == legacy && profiles.Any(p => p.Id == u.Id)))
+                .OrderByDescending(u => u.EntraOid == input.EntraOid)
+                .FirstOrDefaultAsync(cancellationToken);
 
             if (user == null)
             {
@@ -157,7 +169,7 @@ namespace Platform.Core.Services
             {
                 UserId = user.Id,
                 CustomerId = user.CustomerId,
-                EntraOid = user.EntraOid,
+                EntraOid = input.EntraOid,
                 HomeTenantId = user.HomeTenantId,
                 DisplayName = string.IsNullOrWhiteSpace(user.DisplayName) ? input.DisplayName : user.DisplayName,
                 Email = string.IsNullOrWhiteSpace(user.Email) ? input.Email : user.Email,

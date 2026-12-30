@@ -70,9 +70,12 @@ public sealed class StaffMembershipProof(PlatformDbContext db, IAuditService aud
             await using var transaction = await db.Database.BeginTransactionAsync(token);
             // Serialize the check and insert across API instances, including the first sign-in.
             await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72617485)", token);
-            if ((await ConfirmedAtAsync(token))?.UtcDateTime.Date == DateTime.UtcNow.Date) return;
-
-            await audit.WriteAsync(null, userId, "staff_membership.confirmed", "application", Generation, "success", new { clientId, tenantId }, token);
+            if ((await ConfirmedAtAsync(token))?.UtcDateTime.Date != DateTime.UtcNow.Date)
+                await audit.WriteAsync(null, userId, "staff_membership.confirmed", "application", Generation, "success", new { clientId, tenantId }, token);
+            // Recovery starts a new generation without a trial. Its own first confirmed
+            // administrator sign-in supplies the marker, even if a daily proof already exists.
+            if (Generation.HasValue && !await StaffCutover.RecordedAsync(db, clientId, tenantId, Generation))
+                await audit.WriteAsync(null, userId, "staff_membership.cutover", "installation", Generation, "success", new { clientId, tenantId }, token);
             await transaction.CommitAsync(token);
         }
         catch

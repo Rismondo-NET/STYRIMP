@@ -72,7 +72,16 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         using var factory = new ApiFactory();
         using var app = Create(factory, await db.UseDatabaseAsync(d => Task.FromResult(d.Database.GetConnectionString())));
         using var client = Client(app, StaffToken(subject));
-        Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        if (existing)
+        {
+            var profile = await client.GetFromJsonAsync<JsonElement>(Me, Token);
+            Assert.Equal(id, profile.GetProperty("userId").GetGuid());
+            Assert.Equal(oid, profile.GetProperty("oid").GetString());
+            Assert.Equal(OK, (await client.GetAsync("/api/v1/admin/updates", Token)).StatusCode);
+            Assert.Equal(subject, await db.UseDatabaseAsync(d => d.Users.Where(u => u.Id == id).Select(u => u.EntraOid).SingleAsync(Token)));
+            Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == id, Token)));
+        }
+        else Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
         var results = await Task.WhenAll(SyncAsync(client), SyncAsync(client));
         var stored = await db.UseDatabaseAsync(d => d.Users.SingleAsync(u =>
             u.HomeTenantId == Partner && (u.EntraOid == subject || u.EntraOid == oid), Token));
@@ -150,7 +159,11 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         {
             if (scenario == "nameid") { c.Remove("sub"); c["nameid"] = subject; }
         }));
-        client.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+        if (scenario == "both")
+            Assert.Equal(canonical, (await client.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("userId").GetGuid());
+        else
+            Assert.Equal(Forbidden, (await client.GetAsync(Me, Token)).StatusCode);
+        if (scenario != "customer") client.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
         if (scenario is "customer" or "native" or "suspended" or "retired")
         {
             Assert.Equal(Forbidden, (await client.PostAsync(Sync, null, Token)).StatusCode);
@@ -167,9 +180,52 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(subject, original.EntraOid);
         Assert.Equal(home, original.HomeTenantId);
         Assert.Equal("Existing staff", original.DisplayName);
-        if (scenario == "customer") Assert.Equal(customer.Id, original.CustomerId);
+        if (scenario == "customer")
+        {
+            Assert.Equal(customer.Id, original.CustomerId);
+            client.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
+            Assert.Equal(legacy, (await SyncAsync(client)).GetProperty("userId").GetGuid());
+            var adopted = await db.UseDatabaseAsync(d => d.Users.SingleAsync(u => u.Id == legacy, Token));
+            Assert.Null(adopted.CustomerId);
+            Assert.Equal(oid, adopted.EntraOid);
+            var change = await db.UseDatabaseAsync(d => d.AuditEvents.SingleAsync(e => e.UserId == legacy && e.Action == "user.updated", Token));
+            using var detail = JsonDocument.Parse(change.Detail!);
+            Assert.True(detail.RootElement.GetProperty("linkChanged").GetBoolean());
+            Assert.True(detail.RootElement.GetProperty("directoryKeyAdopted").GetBoolean());
+            return;
+        }
         if (scenario == "suspended") Assert.NotNull(original.GuestSuspendedAt);
         Assert.False(await db.UseDatabaseAsync(d => d.AuditEvents.AnyAsync(e => e.UserId == legacy, Token)));
+    }
+
+    [Fact]
+    public async Task Impact_names_only_eligible_staff_who_still_use_an_old_key()
+    {
+        var subject = "legacy-" + Guid.NewGuid();
+        var legacy = await SeedAsync(subject);
+        var current = await SeedAsync(Guid.NewGuid().ToString());
+        var outside = await SeedAsync("outside-" + Guid.NewGuid(), Guid.NewGuid().ToString());
+        var suspended = await SeedAsync("suspended-" + Guid.NewGuid());
+        var linked = await SeedAsync("linked-" + Guid.NewGuid());
+        var customer = (await db.AddCustomerAsync()).Customer;
+        using var storage = new RotationFixture();
+        storage.Configuration["AzureAd:TenantId"] = Partner;
+        var name = "Staff " + Guid.NewGuid();
+        await db.UseDatabaseAsync(async d =>
+        {
+            foreach (var id in new[] { current, outside, suspended, linked })
+                (await d.Users.SingleAsync(u => u.Id == id, Token)).DisplayName = "Excluded " + name;
+            (await d.Users.SingleAsync(u => u.Id == legacy, Token)).DisplayName = name;
+            (await d.Users.SingleAsync(u => u.Id == suspended, Token)).GuestSuspendedAt = DateTimeOffset.UtcNow;
+            (await d.Users.SingleAsync(u => u.Id == linked, Token)).CustomerId = customer.Id;
+            await d.SaveChangesAsync(Token);
+            var checks = new AppReplacementChecks(d, null!, storage.Configuration, db.Factory.Services);
+            var impact = await checks.ImpactAsync(ClientSecretKeys.AzureAd, Token);
+            Assert.Contains(name, impact.LegacyStaff!);
+            Assert.DoesNotContain(subject, impact.LegacyStaff!);
+            Assert.DoesNotContain("Excluded " + name, impact.LegacyStaff!);
+            return true;
+        });
     }
 
     [Fact]
@@ -280,10 +336,13 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Equal(Unauthorized, (await before.GetAsync(Me, Token)).StatusCode);
         Assert.Equal(OK, (await after.PostAsync(login, null, Token)).StatusCode);
         Assert.True(UpdateGuard.MspBusy(app.Services));
+        Assert.Equal(active.ConfirmBy, (await after.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("staffAppConfirmBy").GetDateTimeOffset());
+        Assert.Equal(JsonValueKind.Null, (await customerClient.GetFromJsonAsync<JsonElement>(Me, Token)).GetProperty("staffAppConfirmBy").ValueKind);
         using var callback = Client(app, Proposed(c => c["sub"] = "new-subject"));
         callback.DefaultRequestHeaders.Add("X-STYRIMP-Staff-Callback", "1");
         Assert.Equal(original, (await SyncAsync(callback)).GetProperty("userId").GetGuid());
         var me = await callback.GetFromJsonAsync<JsonElement>(Me, Token);
+        Assert.Equal(JsonValueKind.Null, me.GetProperty("staffAppConfirmBy").ValueKind);
         Assert.Equal(original, me.GetProperty("userId").GetGuid());
         Assert.Equal(oid, me.GetProperty("oid").GetString());
         var favourites = await callback.GetFromJsonAsync<JsonElement>(
@@ -301,8 +360,17 @@ public sealed class MspAuthenticationTests(DatabaseFactory database) : LocalCust
         Assert.Null(storage.Store.Msp().ConfirmBy);
         Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);
         await File.WriteAllTextAsync(Path.Combine(storage.Root, EncryptedClientSecretStore.MspFile), "broken", Token);
-        Assert.Equal(Unauthorized, (await before.GetAsync(Me, Token)).StatusCode);
-        Assert.Equal(Unauthorized, (await after.GetAsync(Me, Token)).StatusCode);
-        Assert.Equal(OK, (await customerClient.GetAsync(Me, Token)).StatusCode);
+        Assert.True(await db.UseDatabaseAsync(d => StaffCutover.StartAsync(d, new AuditService(d), storage.Store,
+            storage.Service, Partner, Partner, false, false, "0.4.20")));
+        Assert.False(await db.UseDatabaseAsync(d => StaffCutover.StartAsync(d, new AuditService(d), storage.Store,
+            storage.Service, Partner, Partner, false, false, "update-trial")));
+        // Fresh API process, same database, restored customer approval and damaged staff file.
+        using var restarted = Create(factory, connection, storage: storage);
+        using var oldStaff = Client(restarted, StaffToken("original-subject"));
+        using var newStaff = Client(restarted, valid);
+        using var portalUser = Client(restarted, Jwt(customer.TenantId));
+        Assert.Equal(Unauthorized, (await oldStaff.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(Unauthorized, (await newStaff.GetAsync(Me, Token)).StatusCode);
+        Assert.Equal(OK, (await portalUser.GetAsync(Me, Token)).StatusCode);
     }
 }

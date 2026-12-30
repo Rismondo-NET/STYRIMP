@@ -36,6 +36,7 @@ const attentionPanel = load("../components/AttentionPanel.tsx", {
   "@/lib/navigation": navigation,
 })
 const shellModule = load("../components/PortalShell.tsx", {
+  "@/lib/datetime": require("../lib/datetime.ts"),
   "@/components/AlertProvider": load("../components/AlertProvider.tsx", attentionModules),
   "@/components/RememberCustomer": stub("data-remember-customer"),
   "@/components/ConsoleCustomerSwitcher": { __esModule: true, default: ({ customers, customerId, allCustomers }) =>
@@ -287,4 +288,17 @@ test("server page loaders use the authenticated session kind for the same home t
   assert.equal((await portalAccess()).me.accountMethod, undefined)
   kind = "customer"
   assert.equal((await portalAccess()).me.accountMethod, "Your organisation's account")
+})
+
+test("an unconfirmed switch warns both staff roles throughout the console only", () => {
+  for (const role of ["Partner.Admin", "Partner.DeviceOperator"]) {
+    const me = { roles: [role], staffAppConfirmBy: "2031-01-02T10:30:00Z" }
+    for (const active of ["settings", "devices", "overview"]) {
+      const html = shell(me.roles, { me, active })
+      assert.match(html, /new staff app needs confirmation.*11:30.*previous app/)
+      assert.ok(html.indexOf("needs confirmation") < html.indexOf("data-page-content"))
+    }
+    assert.doesNotMatch(shell(me.roles, { me, variant: "customer" }), /needs confirmation/)
+    assert.doesNotMatch(shell(me.roles), /needs confirmation/)
+  }
 })

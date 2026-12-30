@@ -213,7 +213,7 @@ Ask all staff to sign in once after upgrading to 0.4.20 and before switching app
 1. Set up a second single-tenant app in the same partner directory using the steps above. Check the Application ID URI, `access_as_user`, the `acct` access token claim, both staff roles, delegated permissions, admin consent and every staff Web redirect. In **Enterprise apps > Users and groups**, assign yourself Partner Admin and assign each staff member their role. STYRIMP cannot see assignments.
 2. In **Settings > App registrations > STYRIMP - MSP > Replace app**, enter the new client ID, secret **Value** and expiry date. Choose **Check app**. The current app stays active. Check the proposed manifest and review the impact. **Discard preparation** cancels the change.
 3. Choose **Start trial sign-in** and use your current member account. This verifies the current host only. Check the other redirects separately, including any external application proxy address. If Microsoft shows an error page, return to the console, correct the registration and start again. The trial creates no session.
-4. Open **Review replacement > Review impact**. The person who passed the trial has 15 minutes to choose **Switch app**. All staff sign in again. Customer sessions, API credentials and certificates stay in place.
+4. Open **Review replacement > Review impact**. Check the list of staff still using the old sign-in ID and ask them to sign in before switching. The person who passed the trial has 15 minutes to choose **Switch app**. All staff sign in again. Customer sessions, API credentials and certificates stay in place.
 5. Sign in as a member with **Partner.Admin** by the time shown on the staff login page. Without that sign-in within 30 minutes, STYRIMP automatically returns to the previous app. Keep both apps valid during this interval.
 6. Verify staff access on each host. To go back later, choose **Manage replacement > Review impact**, run a trial with the previous app and choose **Restore previous app**. Otherwise choose **Finish replacement** to remove the saved previous pair. Retire the old secret and registration in Entra only when you no longer need them for rollback.
 
@@ -292,6 +292,7 @@ The `replace` command keeps the MSP client ID and all tenant IDs unchanged. The 
 
 ## What only a live tenant can confirm
 
+- Check that one real MSP access token carries exactly one `oid` matching the member’s directory object ID. Keep the token private.
 - That a real MSP access token includes `acct` after step 4, and how the `idp` claim identifies federated members.
 - That removing `User.Read` and listing the four OpenID Connect permissions lets one admin consent cover the sign-in after **Assignment required? Yes**, for an assigned person who is not a Global Administrator.
 - Microsoft's exact menu names, messages and error codes.

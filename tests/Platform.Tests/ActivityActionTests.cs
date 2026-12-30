@@ -41,6 +41,11 @@ public sealed class ActivityActionTests
             // concatenate a fixed prefix with a phase, including reconciliation.
             foreach (Match call in Regex.Matches(code, @"await SubmitWriteAsync\s*\((?:[^,]+,){5}\s*([^,)]+),"))
                 AddLiterals(call.Groups[1].Value.Trim());
+            if (file.EndsWith("ClientSecretModels.cs") || file.EndsWith("MspAppService.cs"))
+            {
+                foreach (Match assignment in Regex.Matches(code, @"(?:\w+\.Completion|Completion \{ get; set; \}) = ([^;]+);"))
+                    AddLiterals(assignment.Groups[1].Value, "client_secret.");
+            }
             if (file.EndsWith("ClientSecretRotationService.cs") || file.EndsWith("AppReplacementService.cs"))
             {
                 foreach (Match call in Regex.Matches(code, @"await WriteAuditAsync\((?:operation|op),\s*([^,)]+),"))
@@ -56,6 +61,8 @@ public sealed class ActivityActionTests
                 var values = argument.Contains('?') ? argument[(argument.IndexOf('?') + 1)..].Split(':') : [argument];
                 foreach (var value in values)
                 {
+                    // Both publication and reconciliation read the assigned completion values above.
+                    if (prefix == "client_secret." && value.Trim() is "op.Completion" or "operation.Completion") continue;
                     var literal = Regex.Match(value.Trim(), "^\"([a-zA-Z0-9_.-]+)\"$");
                     Assert.True(literal.Success, $"Unrecognized audit argument in {file}: {argument}");
                     actions.Add(prefix + literal.Groups[1].Value);

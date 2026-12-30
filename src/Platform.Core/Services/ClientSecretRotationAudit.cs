@@ -16,11 +16,19 @@ public sealed class ClientSecretRotationAudit(IAuditService auditService, Platfo
             await using var tx = proof ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
             if (proof)
             {
+                // An administrator can sign in after publication but before journal recovery.
+                // Serialize with the sign-in proof and fill only the events still missing.
+                await dbContext.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(72617485)", cancellationToken);
+                if (await ExistsAsync(operation.Revision, phase, cancellationToken)) return;
                 var detail = new { clientId = operation.ProvenApp, tenantId = operation.ProvenTenant };
-                await auditService.WriteAsync(null, operation.UserId, "staff_membership.confirmed", "application",
-                    operation.Revision, "success", detail, cancellationToken);
-                await auditService.WriteAsync(null, operation.UserId, "staff_membership.cutover", "installation",
-                    operation.Revision, "success", detail, cancellationToken);
+                var saved = await dbContext.AuditEvents.Where(e => e.TargetId == operation.Revision && e.Result == "success")
+                    .Select(e => e.Action).ToListAsync(cancellationToken);
+                if (!saved.Contains("staff_membership.confirmed"))
+                    await auditService.WriteAsync(null, operation.UserId, "staff_membership.confirmed", "application",
+                        operation.Revision, "success", detail, cancellationToken);
+                if (!saved.Contains("staff_membership.cutover"))
+                    await auditService.WriteAsync(null, operation.UserId, "staff_membership.cutover", "installation",
+                        operation.Revision, "success", detail, cancellationToken);
             }
             await auditService.WriteAsync(null, operation.UserId, Prefix + phase, "client_secret",
                 operation.Revision, phase is "success" or "checked" or "reviewed" or "trial_started" or "trial_passed" or "confirmed" or "reverted_unconfirmed" ? "success" : phase == "prepare" ? "prepared" : "failure",

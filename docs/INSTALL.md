@@ -660,7 +660,11 @@ Older releases may lack this check.
 Use `restore.sh` from the installed release. Older scripts cannot request a staged
 migration safely and the command stops before replacing the database. The restored
 database can restart with the same MSP app, activation and tenant, even after an update rolls
-back and the confirmation expires. This restart allowance never confirms an update. If the backup lacks a matching cutover
+back and the confirmation expires. After an automatic return or SSH recovery, an installation
+that already enforces staff membership can restart in the same directory if no migration
+is pending. The customer portal also stays available if the MSP app file cannot be read.
+Staff still need a valid member token from the active app. The first confirmed administrator
+sign-in records the new activation. This restart allowance never confirms an update. If the backup lacks a matching cutover
 record, [confirm staff membership](#before-updating-to-0420-or-later) before the next update.
 Staff need the `acct` access token claim even on the first sign-in after restore.
 

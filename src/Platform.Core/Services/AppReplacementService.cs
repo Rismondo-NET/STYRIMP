@@ -1,7 +1,7 @@
 namespace Platform.Core.Services;
 
 public sealed record AppImpact(int Customers, int? Approved = null, int? DeviceOperations = null, int? UnknownDeviceOperations = null,
-    bool? Costs = null, bool? Invoices = null, int? Staff = null, int? RecentSignIns = null);
+    bool? Costs = null, bool? Invoices = null, int? Staff = null, int? RecentSignIns = null, IReadOnlyList<string>? LegacyStaff = null);
 
 public interface IAppReplacementChecks
 {

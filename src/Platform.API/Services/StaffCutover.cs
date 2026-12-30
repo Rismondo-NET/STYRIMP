@@ -14,6 +14,61 @@ internal static class StaffCutover
         "sign out and sign in as a Partner.Admin member. Retry within seven days.";
     private const string Marker = "staff_membership.cutover";
 
+    internal static async Task<bool> StartAsync(PlatformDbContext db, IAuditService audit,
+        EncryptedClientSecretStore store, ClientSecretRotationService rotation, string tenantId,
+        string? partnerTenantId, bool stagedRestore, bool restoreCredentials, string? version)
+    {
+        if (stagedRestore && restoreCredentials)
+            await rotation.RecoverMspAsync(CancellationToken.None, restored: true);
+
+        MspActivation active;
+        try { active = store.Msp(); }
+        catch (ClientSecretException ex) when (ex.Code == "CREDENTIAL_STORE_UNREADABLE" && !stagedRestore)
+        {
+            // Keep the customer portal available. The bearer handler still refuses all staff tokens.
+            return await RestartAsync(db, tenantId, partnerTenantId, version, null);
+        }
+
+        if (!await MigrateAsync(db, audit, active.ClientId.ToString(), tenantId, partnerTenantId, stagedRestore,
+            version, active.Generation == Guid.Empty ? null : active.Generation)) return false;
+        // A crash can leave a published switch waiting for its audit transaction. Reconcile
+        // before opening the API, even when no administrator is able to sign in yet.
+        if (!stagedRestore && Installed(version))
+            await rotation.RecoverMspAsync(CancellationToken.None);
+        return true;
+    }
+
+    private static bool Installed(string? version) =>
+        Version.TryParse(version?.Split('-')[0], out var installed) && installed >= new Version(0, 4, 20);
+
+    // Permission to start an already strict database is independent of permission to upgrade.
+    // A recovery can change the activation before anyone signs in. Never copy old proof to it.
+    private static async Task<bool> RestartAsync(PlatformDbContext db, string tenantId, string? partnerTenantId,
+        string? version, Guid? app, Guid? generation = null)
+    {
+        if (!Installed(version) || !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty ||
+            !Guid.TryParse(partnerTenantId, out var partner) || partner != tenant ||
+            (await db.Database.GetPendingMigrationsAsync()).Any()) return false;
+        var restored = await db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(current_setting('styrimp.restored_msp', true), '') AS "Value"
+            """).SingleAsync();
+        if (app.HasValue && restored == Binding(app.Value, tenant, generation)) return true;
+        if (app.HasValue && !generation.HasValue) return false;
+        var parts = restored.Split('/');
+        if (parts.Length is 2 or 3 && parts[1] == tenant.ToString() &&
+            Guid.TryParseExact(parts[0], "D", out var previous) && previous != Guid.Empty &&
+            (parts.Length == 2 || Guid.TryParseExact(parts[2], "D", out var prior) && prior != Guid.Empty)) return true;
+        return await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT FROM audit_events WHERE action = 'staff_membership.cutover'
+                AND result = 'success' AND target_type = 'installation'
+                AND detail->>'tenantId' = {tenant.ToString()}
+                AND pg_input_is_valid(detail->>'clientId', 'uuid')
+                AND detail->>'clientId' <> {Guid.Empty.ToString()}
+            ) AS "Value"
+            """).SingleAsync();
+    }
+
     internal static async Task<bool> MigrateAsync(PlatformDbContext db, IAuditService audit, string clientId,
         string tenantId, string? partnerTenantId, bool stagedRestore, string? version, Guid? generation = null)
     {
@@ -21,18 +76,12 @@ internal static class StaffCutover
             !Guid.TryParse(tenantId, out var tenant) || tenant == Guid.Empty ||
             !Guid.TryParse(partnerTenantId, out var partner) || partner != tenant) return false;
 
-        // A restart of the already migrated copy is not an upgrade. Trial images and unknown
-        // versions must always pass the normal check, even on a previously restored database.
-        var restart = !stagedRestore && Version.TryParse(version?.Split('-')[0], out var installed) &&
-            installed >= new Version(0, 4, 20) &&
-            await db.Database.SqlQuery<bool>($"""
-                SELECT coalesce(current_setting('styrimp.restored_msp', true) = {Binding(app, tenant, generation)}, false) AS "Value"
-                """).SingleAsync() && !(await db.Database.GetPendingMigrationsAsync()).Any();
-        if (!stagedRestore && !restart && !await ReadyAsync(db, clientId, tenantId, generation)) return false;
+        if (!stagedRestore && await RestartAsync(db, tenantId, partnerTenantId, version, app, generation)) return true;
+        if (!stagedRestore && !await ReadyAsync(db, clientId, tenantId, generation)) return false;
 
         await db.Database.MigrateAsync();
         if (stagedRestore) await RememberRestoreAsync(db, app, tenant, generation);
-        else if (!restart) await RecordAsync(db, audit, app, tenant, generation);
+        else await RecordAsync(db, audit, app, tenant, generation);
         return true;
     }
 
@@ -88,7 +137,7 @@ internal static class StaffCutover
         return true;
     }
 
-    private static Task<bool> RecordedAsync(PlatformDbContext db, Guid clientId, Guid tenantId, Guid? generation)
+    internal static Task<bool> RecordedAsync(PlatformDbContext db, Guid clientId, Guid tenantId, Guid? generation)
     {
         var detail = JsonSerializer.Serialize(new { clientId, tenantId });
         return db.AuditEvents.AnyAsync(e => e.Action == Marker && e.Result == "success" && e.Detail == detail && e.TargetId == generation);
@@ -99,7 +148,7 @@ internal static class StaffCutover
         await using var tx = await db.Database.BeginTransactionAsync();
         await db.Access.LockAsync(CancellationToken.None);
         if (!await RecordedAsync(db, clientId, tenantId, generation))
-            await audit.WriteAsync(null, null, Marker, "installation", generation, "success", new { clientId, tenantId });
+            await audit.WriteAsync(null, null, "staff_membership.cutover", "installation", generation, "success", new { clientId, tenantId });
         await tx.CommitAsync();
     }
 }

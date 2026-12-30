@@ -3,6 +3,7 @@ export type ClientSecretKey = "AZURE_AD_CLIENT_SECRET" | "PARTNER_CENTER_CLIENT_
 export type AppImpact = {
   customers: number
   staff?: number | null
+  legacyStaff?: string[] | null
   recentSignIns?: number | null
   approved?: number | null
   deviceOperations?: number | null

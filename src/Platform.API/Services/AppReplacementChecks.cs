@@ -19,7 +19,14 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
         {
             var tenant = config["AzureAd:TenantId"]?.ToLowerInvariant();
             // The staff table only records profile changes, not each sign-in.
-            return new(0, Staff: await db.Users.CountAsync(u => u.CustomerId == null && u.HomeTenantId.ToLower() == tenant, token));
+            if (!Guid.TryParse(tenant, out var partner) || partner == Guid.Empty)
+                throw new ClientSecretException("APP_CHECK_UNAVAILABLE", "Check the MSP directory before reviewing the replacement.");
+            var profiles = await IdentityAccessService.StaffProfiles(db, partner.ToString())
+                .OrderBy(u => u.DisplayName).ThenBy(u => u.Email)
+                .Select(u => new { u.EntraOid, u.DisplayName, u.Email }).ToListAsync(token);
+            return new(0, Staff: profiles.Count, LegacyStaff: profiles.Where(u => !Guid.TryParse(u.EntraOid, out _))
+                .Select(u => !string.IsNullOrWhiteSpace(u.DisplayName) ? u.DisplayName :
+                    !string.IsNullOrWhiteSpace(u.Email) ? u.Email : "Unnamed staff account").ToArray());
         }
         if (key == ClientSecretKeys.Customer)
             return new(await db.Customers.CountAsync(c => c.PortalSignInEnabled, token),

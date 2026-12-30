@@ -41,7 +41,7 @@ case "$action $*" in
   "exec -T caddy"*) grep -qx caddy "$T/running" ;;
   "run "*" -e STYRIMP_STAGED_RESTORE=1 migrate --migrate --stage-restore")
     [ "$POSTGRES_DB" = styrimp_restore_new ] || exit 1
-    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -v binding="$BINDING" <<'SQL' || exit 1
+    psql -qX -v ON_ERROR_STOP=1 -U styrimp -d "$POSTGRES_DB" -v binding="${STAGED_BINDING:-$BINDING}" <<'SQL' || exit 1
 BEGIN;
 SELECT set_config('styrimp.restored_msp', :'binding', true);
 DO $restore$ BEGIN
@@ -205,6 +205,21 @@ class RestoreTests(unittest.TestCase):
         self.assertIn("msp-app.json", calls)
         self.assertIn("STYRIMP_RESTORE_CREDENTIALS=1", calls)
         self.assertEqual([(site.t / "secrets" / name).stat().st_mode & 0o7777 for name in (".", "new", "sub")], [0o2750, 0o640, 0o2750])
+
+    def test_restore_and_undo_restart_the_matching_msp_generation_before_sign_in(self):
+        site = self.site
+        original = BINDING + "/00000000-0000-0000-0000-000000000003"
+        staged = BINDING + "/00000000-0000-0000-0000-000000000004"
+        site.sql("postgres", f"ALTER DATABASE styrimp SET styrimp.restored_msp = '{original}'")
+        site.sql("styrimp", """INSERT INTO "__EFMigrationsHistory" VALUES ('installed')""")
+        self.assert_old(site.restore(FAIL="web", BINDING=original, STAGED_BINDING=staged, CHECK_RESTART="1"),
+                        "The previous data is unchanged and in use")
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [original])
+        self.assertIn("up -d\n", (site.t / "calls").read_text())
+        result = site.restore(BINDING=staged, CHECK_RESTART="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(site.sql("styrimp", "SHOW styrimp.restored_msp"), [staged])
+        self.assertEqual(site.state(), "new")
 
     def test_rollback_preserves_only_the_active_replacement_restart_allowance(self):
         site = self.site

@@ -151,6 +151,11 @@ export default function AppReplacementDialog({ preview, app, revision, redirects
           {pending && <p>Waiting for an administrator to sign in by {formatDateTime(pending)}. Otherwise STYRIMP returns to the previous app.</p>}
           {impact && (staff ? <>
             <p>All {impact.staff ?? "known"} staff accounts must sign in again. Assign each person a role on the {previous ? "previous" : "new"} app. Customers stay signed in.</p>
+            {impact.legacyStaff?.length ? <details open>
+              <summary>Staff still using the old sign-in ID ({impact.legacyStaff.length})</summary>
+              <p>Ask these people to sign in once before switching to keep their saved views and favourites. Review the impact again after they sign in.</p>
+              <ul>{impact.legacyStaff.map((name, index) => <li key={index}>{name}</li>)}</ul>
+            </details> : null}
             <p>Sign-ins in the last 90 days · {impact.recentSignIns ?? "Not recorded"}</p>
             <p>Sign in once with the {previous ? "previous" : "new"} app. This checks your role and membership without creating a session. The trial tests only {window.location.host}.</p>
             {redirects.map(uri => <p key={uri}><code>{uri}</code> · {new URL(uri).host === window.location.host ? "Current address" : "Not tested by the trial"}</p>)}
