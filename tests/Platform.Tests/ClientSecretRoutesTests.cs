@@ -57,13 +57,14 @@ public sealed class ClientSecretRoutesTests
         Task<HttpResponseMessage> Check(Guid expectedRevision) => client.PostAsJsonAsync(
             "/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET/check", new { expectedRevision }, token);
         Assert.Equal(HttpStatusCode.Conflict, (await Check(Guid.NewGuid())).StatusCode);
-        var response = await Check(Guid.Empty);
+        var initial = await Revision(client);
+        var response = await Check(initial);
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<JsonElement>(token);
-        Assert.Equal(Guid.Empty, result.GetProperty("revision").GetGuid());
+        Assert.Equal(initial, result.GetProperty("revision").GetGuid());
         Assert.NotNull(result.GetProperty("credentials")[0].GetProperty("checkedAt").GetString());
         Assert.Null(result.GetProperty("credentials")[1].GetProperty("checkedAt").GetString());
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await Check(Guid.Empty)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Check(initial)).StatusCode);
         Assert.Equal(1, factory.Validator.Calls);
         Assert.Equal(["checked"], factory.Audit.Phases);
     }
@@ -109,7 +110,7 @@ public sealed class ClientSecretRoutesTests
         client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
         var response = await client.PutAsJsonAsync("/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET", new
         {
-            value = "synthetic-secret-never-returned", expiresAt = DateTimeOffset.UtcNow.AddDays(10), expectedRevision = Guid.Empty
+            value = "synthetic-secret-never-returned", expiresAt = DateTimeOffset.UtcNow.AddDays(10), expectedRevision = await Revision(client)
         }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -128,7 +129,7 @@ public sealed class ClientSecretRoutesTests
         using var factory = new CredentialApiFactory();
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
-        var request = new { value = "synthetic-first", expiresAt = DateTimeOffset.UtcNow.AddDays(60), expectedRevision = Guid.Empty };
+        var request = new { value = "synthetic-first", expiresAt = DateTimeOffset.UtcNow.AddDays(60), expectedRevision = await Revision(client) };
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/admin/client-secrets/AZURE_AD_CLIENT_SECRET", request, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync("/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET", request, TestContext.Current.CancellationToken)).StatusCode);
         Assert.Equal(1, factory.Validator.Calls);
@@ -145,7 +146,7 @@ public sealed class ClientSecretRoutesTests
         client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
         var body = System.Text.Json.JsonSerializer.Serialize(new
         {
-            value = "synthetic-content-type", expiresAt = DateTimeOffset.UtcNow.AddDays(60), expectedRevision = Guid.Empty
+            value = "synthetic-content-type", expiresAt = DateTimeOffset.UtcNow.AddDays(60), expectedRevision = await Revision(client)
         });
         using var content = new StringContent(body);
         content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
@@ -180,7 +181,7 @@ public sealed class ClientSecretRoutesTests
         const string path = "/api/v1/admin/client-secrets/PARTNER_CENTER_CLIENT_SECRET";
         var token = TestContext.Current.CancellationToken;
         var expiresAt = DateTimeOffset.UtcNow.AddDays(90);
-        var replacement = await client.PutAsJsonAsync(path, new { value = "synthetic-override", expiresAt, expectedRevision = Guid.Empty }, token);
+        var replacement = await client.PutAsJsonAsync(path, new { value = "synthetic-override", expiresAt, expectedRevision = await Revision(client) }, token);
         var before = await replacement.Content.ReadFromJsonAsync<JsonElement>(token);
         var expectedRevision = before.GetProperty("revision").GetGuid();
         var expiry = path + "/expiry";
@@ -220,8 +221,10 @@ public sealed class ClientSecretRoutesTests
         const string path = "/api/v1/admin/client-secrets/" + ClientSecretKeys.Customer;
         var token = TestContext.Current.CancellationToken;
         var expiresAt = DateTimeOffset.UtcNow.AddDays(40);
+        var staff = await Revision(client);
+        var customer = await Revision(client, 2);
         Task<HttpResponseMessage> Save(Guid? clientId) => client.PutAsJsonAsync(path,
-            new { clientId, value = "synthetic-private", expiresAt, expectedRevision = Guid.Empty }, token);
+            new { clientId, value = "synthetic-private", expiresAt, expectedRevision = customer }, token);
         foreach (var id in new Guid?[] { null, Guid.Empty, Guid.Parse("00000000-0000-0000-0000-000000000002"),
             Guid.Parse("00000000-0000-0000-0000-000000000004") })
             Assert.Equal(HttpStatusCode.BadRequest, (await Save(id)).StatusCode);
@@ -233,7 +236,7 @@ public sealed class ClientSecretRoutesTests
         var result = await Save(app);
         result.EnsureSuccessStatusCode();
         var saved = await result.Content.ReadFromJsonAsync<JsonElement>(token);
-        Assert.Equal(Guid.Empty, saved.GetProperty("revision").GetGuid());
+        Assert.Equal(staff, saved.GetProperty("revision").GetGuid());
         var row = saved.GetProperty("credentials")[2];
         Assert.Equal(app, row.GetProperty("clientId").GetGuid());
         Assert.Equal(HttpStatusCode.Conflict, (await Save(app)).StatusCode);
@@ -247,9 +250,44 @@ public sealed class ClientSecretRoutesTests
         Assert.DoesNotContain("synthetic-private", saved.ToString() + after + JsonSerializer.Serialize(factory.Audit.Operations));
     }
 
+    private static async Task<Guid> Revision(HttpClient client, int index = 0) =>
+        (await client.GetFromJsonAsync<JsonElement>("/api/v1/admin/client-secrets", TestContext.Current.CancellationToken))
+            .GetProperty("credentials")[index].GetProperty("revision").GetGuid();
+
+    [Fact]
+    public async Task Restart_with_a_new_installation_secret_rejects_all_stale_actions_before_validation()
+    {
+        using var factory = new CredentialApiFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
+        var token = TestContext.Current.CancellationToken;
+        const string path = "/api/v1/admin/client-secrets/" + ClientSecretKeys.PartnerCenter;
+        var expectedRevision = await Revision(client);
+        using var restart = factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["PartnerCenter:ClientSecret"] = Guid.NewGuid().ToString() })));
+        using var other = restart.CreateClient();
+        other.DefaultRequestHeaders.Add("X-Test-Role", "Partner.Admin");
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(40);
+        var revision = await Revision(other);
+        Assert.NotEqual(expectedRevision, revision);
+        Assert.Equal(HttpStatusCode.Conflict, (await other.PostAsJsonAsync(path + "/expiry", new { expectedRevision, expiresAt }, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await other.PutAsJsonAsync(path, new { expectedRevision, expiresAt, value = Guid.NewGuid().ToString() }, token)).StatusCode);
+        foreach (var action in new[] { "check", "installation" })
+        {
+            var response = await other.PostAsJsonAsync(path + "/" + action, new { expectedRevision }, token);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("CREDENTIAL_REVISION_CONFLICT", (await response.Content.ReadFromJsonAsync<JsonElement>(token)).GetProperty("code").GetString());
+        }
+        Assert.Equal(0, factory.Validator.Calls);
+        Assert.Empty(factory.Audit.Phases);
+        Assert.Equal(revision, await Revision(other));
+        Assert.False(File.Exists(Path.Combine(factory.Root, EncryptedClientSecretStore.FileName)));
+    }
+
     private sealed class CredentialApiFactory : WebApplicationFactory<Program>
     {
         private readonly RotationFixture _storage = new();
+        public string Root => _storage.Root;
         public FakeSecretValidator Validator => _storage.Validator;
         public FakeRotationAudit Audit => _storage.Audit;
 
@@ -277,6 +315,7 @@ public sealed class ClientSecretRoutesTests
             });
             builder.ConfigureServices(services =>
             {
+                services.Remove(services.Single(x => x.ServiceType == typeof(Platform.API.Services.DatabaseVersionCheck)));
                 services.Remove(services.Single(x => x.ImplementationType == typeof(Platform.API.Services.AccessStartup)));
                 services.AddAuthentication(options =>
                 {

@@ -248,6 +248,21 @@ A customer adds a product or a change to the cart and submits it. It appears in 
   <img alt="Orders with requests to approve, reject or complete" src="images/orders-light.png">
 </picture>
 
+### Reduce seats or end a subscription at renewal
+
+Open the subscription, choose **Change seats** or **Cancel subscription** and check
+the date beside **At renewal**. For a reduction, enter the new total with at least
+one seat remaining. Choose **Now** for an immediate request. If the date is unavailable,
+sync licenses and check automatic renewal and any open request in **Orders**.
+
+Staff can approve a renewal request in **Orders**. Check the subscription, seat count
+and date in Partner Center, schedule the change there and then choose **Mark as scheduled**.
+Approval alone changes nothing at Microsoft. STYRIMP never carries out the change.
+
+**Cannot be confirmed** means staff should refresh licenses. **Check needed** stays
+visible even if a later sync matches. Check what is already scheduled before rejecting
+or withdrawing the request, or add a note describing the schedule when completing it.
+
 ## Keep it running
 
 | Task | Where |

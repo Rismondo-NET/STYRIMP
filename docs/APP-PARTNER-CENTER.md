@@ -99,8 +99,6 @@ Where each part belongs:
 
 The client ID must differ from STYRIMP - MSP. The IDs can only be changed on the server.
 
-<!-- Screenshot of the STYRIMP - Partner Center card on Settings > App registrations with fictional data, light and dark, goes here -->
-
 ## Check that it works
 
 1. Open **Settings > App registrations > STYRIMP - Partner Center** and choose **Check secret**. STYRIMP requests an app token for Partner Center and reads no data. It changes nothing. **Secret accepted by Microsoft** then shows the time.

@@ -215,13 +215,15 @@ public static class ActivityRoutes
                 left(coalesce(nullif(r.azure_name, ''), nullif(r.product, ''), nullif(s.friendly_name, ''),
                     r.sku, r.offer, r.subscription), 256),
                 CASE WHEN r.quantity ~ '^[0-9]+$' THEN r.quantity || ' seats'
-                     WHEN r.delta ~ '^-?[0-9]+$' THEN (CASE WHEN r.delta LIKE '-%' THEN '' ELSE '+' END) || r.delta || ' seats' END)
+                     WHEN r.delta ~ '^-?[0-9]+$' THEN (CASE WHEN r.delta LIKE '-%' THEN '' ELSE '+' END) || r.delta || ' seats' END,
+                CASE WHEN r.renewal IS NOT NULL THEN 'At renewal ' || r.renewal END)
                 AS "Label"
         FROM (
             SELECT customer_id, id, true AS live, action_type AS kind,
                 coalesce(metadata->'azureSubscription' = 'true'::jsonb, false) AS azure, target_azure_subscription_name AS azure_name,
                 CASE WHEN jsonb_typeof(metadata->'productTitle') = 'string' THEN metadata->>'productTitle' END AS product, target_sku_id AS sku, target_offer_id AS offer,
-                partner_center_subscription_id AS subscription, requested_quantity::text AS quantity, requested_seat_delta::text AS delta
+                partner_center_subscription_id AS subscription, requested_quantity::text AS quantity, requested_seat_delta::text AS delta,
+                to_char(renewal_date, 'DD.MM.YYYY') AS renewal
             FROM license_commerce_actions
             UNION ALL
             SELECT customer_id, target_id, false, detail->>'ActionType',
@@ -231,7 +233,9 @@ public static class ActivityRoutes
                 CASE WHEN jsonb_typeof(detail->'TargetSkuId') = 'string' THEN detail->>'TargetSkuId' END,
                 CASE WHEN jsonb_typeof(detail->'TargetOfferId') = 'string' THEN detail->>'TargetOfferId' END,
                 CASE WHEN jsonb_typeof(detail->'PartnerCenterSubscriptionId') = 'string' THEN detail->>'PartnerCenterSubscriptionId' END,
-                detail->>'RequestedQuantity', detail->>'RequestedSeatDelta'
+                detail->>'RequestedQuantity', detail->>'RequestedSeatDelta',
+                CASE WHEN detail->>'RenewalDate' ~ '^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$' THEN
+                    substr(detail->>'RenewalDate', 9, 2) || '.' || substr(detail->>'RenewalDate', 6, 2) || '.' || left(detail->>'RenewalDate', 4) END
             FROM audit_events
             WHERE action = 'licenses.commerce_action.deleted' AND target_type = 'license_commerce_action'
                 AND customer_id IS NOT NULL AND target_id IS NOT NULL

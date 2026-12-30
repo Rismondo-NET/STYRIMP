@@ -25,7 +25,7 @@ public sealed class ClientSecretValue
     public Guid? ClientId { get; init; }
     public string Value { get; init; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; init; }
-    public DateTimeOffset ChangedAt { get; init; }
+    public DateTimeOffset ChangedAt { get; set; }
     public override string ToString() => "[redacted client secret]";
 }
 
@@ -71,6 +71,24 @@ public sealed class ClientSecretPayload
     // Separate from credentials so older readers never treat a reminder as an override.
     [JsonConverter(typeof(InstallationDatesConverter))]
     public Dictionary<string, InstallationExpiry> InstallationDates { get; init; } = new(StringComparer.Ordinal);
+    // Read optional activation times independently so malformed entries cannot block sign-in.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public JsonElement InstallationActivations { get; set; }
+
+    public DateTimeOffset? ActivationTime(string key) =>
+        InstallationActivations.ValueKind == JsonValueKind.Object &&
+        InstallationActivations.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
+        value.TryGetDateTimeOffset(out var at) && at != default && at.Offset == TimeSpan.Zero ? at : null;
+
+    public void ActivateInstallation(IEnumerable<string> keys)
+    {
+        var times = ClientSecretKeys.Staff.Append(ClientSecretKeys.Customer)
+            .Where(k => ActivationTime(k).HasValue).ToDictionary(k => k, ActivationTime);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var key in keys) times[key] = now;
+        InstallationActivations = JsonSerializer.SerializeToElement(times);
+    }
+
     public Dictionary<string, ClientSecretValue> Credentials { get; init; } = new(StringComparer.Ordinal);
 }
 

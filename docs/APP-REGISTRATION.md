@@ -79,7 +79,10 @@ After a change, wait until a time appears. “Not seen since the change on DD.MM
 
 The card also shows the client ID with **Open in Entra**, where the secret comes from (Installation, or Replaced in STYRIMP on a date), the expiry date and the next action. For STYRIMP - MSP and STYRIMP - Customer Portal it shows the exact redirect addresses of this installation.
 
-<!-- Screenshot of Settings > App registrations with fictional data, light and dark, goes here: images/app-registrations-light.png and images/app-registrations-dark.png -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/app-registrations-dark.png">
+  <img alt="Settings, App registrations with fictional data. Each app has a card. The card of STYRIMP - MSP shows tenant ID, client ID, redirect address, secret source, expiry date and the actions" src="images/app-registrations-light.png">
+</picture>
 
 ## Check list
 

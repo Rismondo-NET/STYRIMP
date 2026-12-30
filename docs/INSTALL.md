@@ -624,6 +624,17 @@ The restore shows progress and keeps redacted migration and readiness output in
 `$ROOT/.updater/restore-private.log` (root only). If a check fails, the script shows
 the private output and its path. Keep it private.
 
+Startup and migration stop if the database contains a migration unknown to this release.
+Install the release that created the backup or a newer release and retry the restore.
+Keep the migration history intact. Older releases may lack this check.
+
+Restoring an older backup loses renewal requests and decisions recorded after that backup.
+It can also reopen requests that staff have already scheduled. Microsoft keeps its own
+schedule. Before processing Orders, sync licenses and compare the customer, subscription,
+renewal date and target seats or cancellation with Partner Center and your request records.
+Re-enter missing requests that still apply. If the change is already scheduled, record
+that in Orders without scheduling it again. Review overdue or changed terms individually.
+
 Use the newest version for every restore. A restore replaces the current data for good.
 If you may need it again, run `backup.sh` first. Keep the newest `styrimp-access-<time>.json`
 and its checksums in restricted storage away from the server, even when restoring an older dump.
@@ -979,6 +990,13 @@ the journal to force a fresh update. An intentional disaster restore discards
 later data and needs a separately verified backup and operator decision.
 
 ## Customer request email
+
+With **Staff notifications** on, the same recipients receive reminders for open renewal
+requests from customers and staff. The hourly check uses Vienna time. It sends a reminder
+seven days before renewal (or at creation if later), on the last term day, on renewal day
+and once when review is needed. Only the current stage is queued. A closed request,
+removed recipient, changed stage or disabled staff notifications stop a queued reminder.
+Customer decision mail follows the separate **Customer emails** switch.
 
 Notifications start off. Existing installations need no new environment variables.
 Allow the API to reach the intended mail server and keep background jobs enabled.

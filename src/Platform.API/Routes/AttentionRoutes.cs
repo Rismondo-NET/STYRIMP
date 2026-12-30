@@ -59,6 +59,12 @@ public static class AttentionRoutes
             // The stored end is within a day of the exact one, so this only spares payloads that cannot be due.
             var (dueFrom, dueUntil) = (readAt.AddDays(-2), readAt.AddDays(32));
             var identities = SignInAccounts.Identities(db);
+            var renewals = !partner || !seesLicenses ? null : (await requests.Where(a => a.RenewalDate != null &&
+                    (customerId == null || a.CustomerId == customerId) &&
+                    (a.Status == "renewal_pending" || a.Status == "renewal_approved") &&
+                    (a.RenewalReviewAt != null || a.RenewalDate <= today.AddDays(7)))
+                .Select(a => new { a.CustomerId, Date = a.RenewalDate!.Value, Review = a.RenewalReviewAt != null || a.RenewalDate < today, a.UpdatedAt })
+                .ToListAsync(token)).ToLookup(r => r.CustomerId);
             var rows = await db.Customers.AsNoTracking()
                 .Where(c => customerId == null || c.Id == customerId)
                 .OrderBy(c => c.Name).ThenBy(c => c.Id)
@@ -87,10 +93,10 @@ public static class AttentionRoutes
                                 RawPayload = s.Status!.Trim().ToLower() == "suspended" ? null : s.RawPayload
                             }).ToList(),
                         NewestWaitingAt = requests.Where(a => a.CustomerId == c.Id && waiting.Contains(a.Status)).Max(a => (DateTimeOffset?)a.CreatedAt),
-                        NewestApprovedAt = partner ? requests.Where(a => a.CustomerId == c.Id && a.Status == "approved").Max(a => (DateTimeOffset?)a.UpdatedAt) : null,
+                        NewestApprovedAt = partner ? requests.Where(a => a.CustomerId == c.Id && (a.Status == "approved" || a.Status == "renewal_approved")).Max(a => (DateTimeOffset?)a.UpdatedAt) : null,
                         Waiting = requests.Count(a => a.CustomerId == c.Id && waiting.Contains(a.Status)),
                         // Only administrators can complete one.
-                        Approved = partner ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0,
+                        Approved = partner ? requests.Count(a => a.CustomerId == c.Id && (a.Status == "approved" || a.Status == "renewal_approved")) : 0,
                         ToOrder = admin ? requests.Count(a => a.CustomerId == c.Id && a.Status == "approved") : 0
                     },
                     // Orders already includes Azure when licenses are available.
@@ -131,6 +137,14 @@ public static class AttentionRoutes
                     {
                         licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
+                        Renewals = renewals == null ? null : new
+                        {
+                            DueSoon = renewals[row.Id].Count(r => !r.Review && r.Date > today),
+                            Due = renewals[row.Id].Count(r => !r.Review && r.Date == today),
+                            NeedsReview = renewals[row.Id].Count(r => r.Review),
+                            NewestAt = renewals[row.Id].Max(r => (DateTimeOffset?)r.UpdatedAt),
+                            NextDate = renewals[row.Id].Where(r => !r.Review && r.Date > today).Min(r => (DateOnly?)r.Date)
+                        },
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,
                         EndingKeys = due!.Where(s => !s.Renews).Select(s => s.Key),

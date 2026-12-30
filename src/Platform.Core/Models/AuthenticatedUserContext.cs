@@ -106,8 +106,12 @@ public class CustomerLicenseSubscriptionsSummary
     public DateTimeOffset? LastSeenAt { get; init; }
 }
 
+public sealed record RenewalOption(bool Possible, DateOnly? Date, string? Reason);
+public sealed record RenewalSummary(DateOnly Date, int Seats, string State, string? ReviewReason);
+
 public class LicenseSubscriptionSummaryItem
 {
+    public RenewalOption RenewalRequest { get; init; } = new(false, null, "Sync licenses to check the renewal date.");
     public DateTimeOffset? TermEnd { get; init; }
     public bool NoEndDate { get; init; }
     public DateTimeOffset? CancellationAllowedUntilDate { get; init; }
@@ -170,6 +174,7 @@ public class LicenseCatalogTermSummary
 
 public class LicenseCommerceActionSummary
 {
+    public RenewalSummary? Renewal { get; init; }
     public bool? OfferChecked { get; init; }
     public Guid Id { get; init; }
     public Guid CustomerId { get; init; }

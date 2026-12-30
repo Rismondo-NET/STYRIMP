@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Platform.API.Services;
+using Platform.API.Routes;
+using Platform.Core.Services;
 using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.CustomerIdentity;
@@ -18,6 +20,18 @@ public sealed class SetupTests(DatabaseFactory host) : IClassFixture<DatabaseFac
 {
     private const string Route = "/api/v1/admin/setup";
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void Missing_expiry_prioritises_known_gaps_then_unknown_stores()
+    {
+        var known = new ClientSecretMetadata(ClientSecretKeys.AzureAd, true, "environment",
+            DateTimeOffset.UtcNow, null, false, false);
+        var optional = known with { Key = ClientSecretKeys.Customer, Configured = false, ExpiresAt = null };
+        var unavailable = optional with { Unreadable = true };
+        Assert.False(SetupRoutes.MissingExpiry([known, optional]));
+        Assert.Null(SetupRoutes.MissingExpiry([known, unavailable]));
+        Assert.True(SetupRoutes.MissingExpiry([known with { ExpiresAt = null }, unavailable]));
+    }
 
     private sealed class Fault : DbCommandInterceptor
     {

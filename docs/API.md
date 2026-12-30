@@ -876,11 +876,41 @@ that leaves at least one seat. Existing license clients with Azure access may st
 `azure_plan_create` or `azure_subscription_create` with the latter requiring
 `targetAzureSubscriptionName`.
 
-For both modules, `approval_required` creates a `pending_approval` request.
+For immediate requests in both modules, `approval_required` creates a `pending_approval` request.
 `self_service` creates an `approved` request and identifies the customer setting
 as the approver. `view_only` blocks creation for everyone (403) and leaves existing
 requests open to decisions and withdrawal. Waiting includes `pending_approval`,
 `draft`, `pending_confirmation` and `blocked_provider_writes_disabled`.
+
+**License changes at renewal**
+
+Subscription summaries include `renewalRequest` with `possible`, nullable `date` (YYYY-MM-DD)
+and nullable `reason` explaining an unavailable choice. The renewal date is the day after the
+inclusive UTC term end. Deadlines use Europe/Vienna calendar days. STYRIMP requires an active
+seat subscription with automatic renewal on, a product, SKU and availability in the offer ID,
+license billing, a known commitment start and end, a future renewal date and a successful
+license sync within 48 hours. The last stored end alone cannot confirm a term.
+
+For license `change_quantity` (reduce the total to at least one) or `cancel`, submit
+`atRenewal: true` and the displayed `renewalDate` (YYYY-MM-DD) together. Omit both for
+an immediate request. An open request on that subscription prevents a renewal request.
+An open renewal request also prevents an immediate request. Conflicts, mismatched dates,
+increases at renewal and unsupported actions return 400.
+
+The stored statuses `renewal_pending` and `renewal_approved` count under waiting and approved
+in Orders. Approval moves the former to the latter. Self-service starts approved.
+Request summaries add nullable `renewal` with `date`, original `seats`, `state` and nullable
+plain-language `reviewReason`. Open states are `waiting`, `approved`, `due_soon` (one to
+seven days), `due`, `unconfirmed` and `needs_review`. A stale sync alone cannot trigger
+review. Refresh before approving or completing an unconfirmed request. A changed term,
+seat count, automatic renewal switched off, inactive or missing subscription or passed
+date requires review even if inventory later matches. For a cancellation, automatic renewal
+switched off is the expected result and needs no review. A partner administrator can reject
+or withdraw a request in review, or complete it with a note. Approval is unavailable.
+Completion records manual scheduling in Partner Center and returns `executed` with state
+`completed`. Rejection and withdrawal use the ordinary statuses with state `closed`.
+No request changes Microsoft inventory. The CSV supports `renewalDate` as a column and sort
+key, includes it automatically when exporting renewals and preserves their stored statuses.
 
 The decision body is `{ "decision": "reject", "note": "Duplicate request" }`.
 Notes are customer-visible and limited to 500 characters.
@@ -906,6 +936,7 @@ mismatched request/customer pair 404.
 Summaries add `decidedAt`, `decidedByDisplayName`, `decisionNote` for the latest
 decision, `productTitle`, `termDuration`, `billingPlan`, `azureSubscription` and
 the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
+`canDecide` means that rejecting is possible. A renewal in state `needs_review` or `unconfirmed` cannot be approved.
 Customer users see partner staff as “Your partner” with no employee email.
 Rejection reasons are separate from `failureReason`.
 
@@ -1198,8 +1229,14 @@ Use `?access=true` to include the optional `access` object. Its nullable UTC tim
 `inventory` (latest successful license sync or newest stored device sync time), `costs` (last successful Azure cost sync)
 and `customer` (last customer organisation sign-in). The console shows this session’s actual
 STYRIMP - MSP sign-in separately. An empty device inventory contributes no time.
-The console hides access timestamps older than the saved credential’s `changedAt`,
-including when the Customer Portal client ID changes.
+The API returns stored access times even if they predate a change. The console hides
+times older than `changedAt` after replacement, a Customer Portal app switch or a
+return to installation values. Removing an override in the console or via SSH
+(including clear-all) records the return time in the encrypted file. Correcting a
+date preserves this time. An installation credential without a recorded return
+has null `changedAt`. Manual environment edits do not record a switch time, and
+an older writer or damaged activation entry can lose it. In these cases the last
+access shown may belong to a previous credential.
 
 Rotation is disabled when both runtime settings
 are absent; partial/invalid configuration fails closed.
@@ -1212,7 +1249,10 @@ does not change them. The example IDs above are synthetic.
 The third entry, `CUSTOMER_PORTAL_CLIENT_SECRET`, shows the partner
 home tenant and the current customer client ID (null when absent). Every entry includes
 `revision`, `installationAvailable` and `unreadable`. Use the entry revision for all changes.
-The top-level revision still applies to the two original keys. STYRIMP - Customer Portal uses a
+With encrypted storage enabled, the opaque UUID covers both the file and its
+installation credentials. After an installation credential changes, reload before
+checking, replacing, editing expiry or removing an override. A stale request returns
+409 before provider validation. The top-level revision applies to the two original keys. STYRIMP - Customer Portal uses a
 separate encrypted file and revision. If a file is unreadable, its entries are unavailable
 until recovery. The other file remains usable.
 
@@ -1292,7 +1332,7 @@ true for recorded evidence, false for an open step and null when its source coul
 | `prices` | An active price list with rows |
 | `backup` | The host lists at least one verified backup, whatever its age |
 | `configured` | STYRIMP - Customer Portal is configured |
-| `missingExpiry` | At least one configured app has no recorded expiry date. Null if unavailable. |
+| `missingExpiry` | True if any known configured app lacks an expiry date. Otherwise null if any store is unreadable or the check fails, false if all dates are accounted for. |
 | `signIn` | STYRIMP - Customer Portal is configured and sign-in is enabled for an active customer |
 | `approved` | At least one approved customer identity |
 
@@ -1341,6 +1381,9 @@ Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devic
 
 - `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
+- `licenses.renewals` is null for customer users. For partner administrators it contains `dueSoon`, `due`, `needsReview`,
+  `newestAt` (last change of these requests) and `nextDate` (earliest date still ahead). It includes requests
+  awaiting approval as well as approved ones. These never enter `toOrder`.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
 - `devices` contains `automatic` (whether automatic device sync is on), `syncedAt` (latest stored device sync, including the last success event for an empty inventory, flagged after 48 hours while automatic sync is on) and `unidentified` (devices without a hash, product ID or complete serial/manufacturer/model). Without a snapshot there is no confirmation of an empty live inventory.
@@ -1806,6 +1849,8 @@ your computer. On the next round pass that time minus five minutes. A change can
 shortly after its recorded time, so expect an `id` again and compare it with what you have.
 Read the lists once a day without `since`. A request you know that is missing from the
 complete list was deleted.
+A request for the next renewal has a `renewalDate` and the open statuses `renewal_pending` and
+`renewal_approved`. New statuses can be added, so treat an unknown one as open.
 
 | Path | Permission | Response or list item fields |
 | --- | --- | --- |
@@ -1813,7 +1858,7 @@ complete list was deleted.
 | `/customers` | `customers:read` or any other customer read | `id`, `name`, `status`, `modules` |
 | `/customers/{customerId}/devices` | `devices:read` | `id` (Partner Center device ID), `serialNumber`, `manufacturer`, `model`, `productKeyPresent`, `hardwareHashPresent`, `deviceGroupId`, `deviceGroupName`, `uploadedBy`, `uploadedDate`, `policyId`, `profileId`, `snapshotSyncedAt` |
 | `/customers/{customerId}/subscriptions` | `subscriptions:read` | `id`, `partnerCenterSubscriptionId`, `friendlyName`, `skuId`, `skuPartNumber`, `quantity`, `status`, `isAzurePlan`, `termDuration`, `billingCycle`, `autoRenewEnabled`, `commitmentEndAt`, `lastSeenAt` |
-| `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
+| `/customers/{customerId}/requests` | `requests:read` | `id`, `actionType`, `status`, `renewalDate`, `requestedQuantity`, `requestedSeatDelta`, `targetSkuId`, `partnerCenterSubscriptionId`, `targetAzureSubscriptionName`, `createdAt`, `updatedAt` |
 | `/customers/{customerId}/billing-estimate` | `billing:read` | Subscription `id`, `billingCycle`, estimated selling `unitPrice` and `total` (null if unavailable), `currency` |
 | `/customers/{customerId}/activity` | `activity:read` | `id`, `createdAt`, `area`, `message` from the safe activity catalogue, `result` |
 | `/platform` | `platform:read` | `installedVersion` and `availableVersion` (null when unknown), independent of customer scope |

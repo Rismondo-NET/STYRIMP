@@ -2,7 +2,12 @@ import type { AutopilotDevicesResponse, OverviewDevices } from "../types/autopil
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "../types/customers"
 
 export function awaitsApproval(action: LicenseCommerceActionSummary) {
-  return ["pending_approval", "blocked_provider_writes_disabled", "pending_confirmation", "draft"].includes(action.status.trim().toLowerCase())
+  return ["pending_approval", "renewal_pending", "blocked_provider_writes_disabled", "pending_confirmation", "draft"].includes(action.status.trim().toLowerCase())
+}
+
+/** Approved and waiting for a person to place or schedule it, also for a request at renewal. */
+export function isApprovedRequest(action: LicenseCommerceActionSummary) {
+  return ["approved", "renewal_approved"].includes(action.status.trim().toLowerCase())
 }
 
 export function isOpenLicenseRequest(action: LicenseCommerceActionSummary) {

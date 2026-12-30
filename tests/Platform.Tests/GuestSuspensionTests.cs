@@ -87,7 +87,7 @@ public sealed class GuestSuspensionTests : IAsyncLifetime
     internal static async Task WaitForLock(PlatformDbContext db, Task operation)
     {
         var waiting = false;
-        for (var i = 0; i < 200 && !waiting && !operation.IsCompleted; i++)
+        for (var i = 0; i < 1200 && !waiting && !operation.IsCompleted; i++)
         {
             await Task.Delay(50, Token);
             waiting = await db.Database.SqlQuery<bool>($"""

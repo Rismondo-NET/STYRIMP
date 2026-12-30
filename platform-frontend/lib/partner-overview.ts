@@ -19,7 +19,7 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
     item.text += ` Next date ${formatDate(item.due)} (${remaining}).`
   }
   const rank = (item: AttentionItem) => item.state === "error" ? 0
-    : /:(access|requests|to-order):/.test(item.id) ? 1 : item.due ? 3 : 2
+    : /:(access|requests|to-order|renewal-review|renewal-due):/.test(item.id) ? 1 : item.due ? 3 : 2
   return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""))
 }
 

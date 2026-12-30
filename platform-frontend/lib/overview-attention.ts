@@ -19,7 +19,9 @@ export type AttentionItem = {
 }
 
 /** The newest times tell a new request from the one it replaced, although the count is the same. */
-export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null }
+export type RequestFacts = { waiting: number | null; toOrder?: number; newestWaitingAt?: string | null; newestApprovedAt?: string | null
+  /** Open requests at renewal that staff have to schedule or check. Only partner administrators receive them. */
+  renewals?: { dueSoon: number; due: number; needsReview: number; newestAt?: string | null; nextDate?: string | null } }
 
 type Facts = {
   status?: string | null
@@ -65,6 +67,14 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     const href = links.orders
     if (waiting == null) issue("requests-unavailable", "Requests could not be loaded. Open the request list to try again.", href, "Open requests", "error", true)
     else if (waiting) issue(`requests:${waiting}:${time(newestWaitingAt)}`, `${waiting} ${waiting === 1 ? "request is" : "requests are"} waiting for approval.`, href, "Review requests")
+    const renewals = partnerAdmin ? requests.renewals : undefined
+    if (renewals?.needsReview) issue(`renewal-review:${renewals.needsReview}:${time(renewals.newestAt)}`,
+      `${renewals.needsReview} ${renewals.needsReview === 1 ? "renewal request needs" : "renewal requests need"} a check. Review ${renewals.needsReview === 1 ? "it" : "them"} in Orders.`, href, "Check renewal requests")
+    if (renewals?.due) issue(`renewal-due:${renewals.due}:${time(renewals.newestAt)}`,
+      `${renewals.due} ${renewals.due === 1 ? "renewal request is" : "renewal requests are"} due today. Review ${renewals.due === 1 ? "it" : "them"} in Orders.`, href, "Review renewal requests")
+    if (renewals?.dueSoon) items.push({ id: `renewal-soon:${renewals.dueSoon}:${renewals.nextDate ?? ""}`, state: "attention", href, action: "Review renewal requests",
+      text: `${renewals.dueSoon} ${renewals.dueSoon === 1 ? "renewal request is" : "renewal requests are"} due within 7 days. Review ${renewals.dueSoon === 1 ? "it" : "them"} in Orders.`,
+      ...(renewals.nextDate && { due: renewals.nextDate }) })
     if (partnerAdmin && toOrder) issue(`to-order:${toOrder}:${time(newestApprovedAt)}`, `${toOrder} approved ${toOrder === 1 ? "request" : "requests"} to order in Partner Center.`, href, "Review approved requests")
   }
   if (licenses) {

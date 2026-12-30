@@ -491,7 +491,7 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         using var client = Client(app, Jwt(tenant));
         Assert.Equal(NotFound, (await client.GetAsync(SignIn, Token)).StatusCode);
         async Task Save(Guid id) => await storage.Service.ReplaceAsync(ClientSecretKeys.Customer, "synthetic",
-            DateTimeOffset.UtcNow.AddDays(10), storage.Store.Read(true).Revision, null, "console", null, Token, id);
+            DateTimeOffset.UtcNow.AddDays(10), storage.Revision(true), null, "console", null, Token, id);
         await Save(Guid.Parse(portal));
         Assert.Equal(Forbidden, (await client.GetAsync("/api/v1/admin/setup", Token)).StatusCode);
         var next = Guid.NewGuid();

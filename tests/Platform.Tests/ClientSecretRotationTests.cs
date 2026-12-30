@@ -24,12 +24,25 @@ public sealed class ClientSecretRotationTests
         Assert.Equal("override", after.Credentials[0].Source);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Access_seen_while_a_secret_is_checked_never_counts_for_the_new_one(bool installation)
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        var result = await f.ReplaceAsync(ClientSecretKeys.AzureAd, Guid.NewGuid().ToString());
+        if (installation) result = await f.Service.ChangeOverrideAsync(ClientSecretKeys.AzureAd, result.Revision, Guid.NewGuid(), null, token);
+        Assert.True(result.Credentials[0].ChangedAt > f.Validator.SeenDuring);
+        Assert.Equal(result.Credentials[0].ChangedAt, (await f.Service.GetMetadataAsync(token)).Credentials[0].ChangedAt);
+    }
+
     [Fact]
     public async Task Installation_binding_uses_a_dedicated_derived_key()
     {
         using var f = new RotationFixture();
         const string key = ClientSecretKeys.AzureAd;
-        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+        await f.Service.ChangeOverrideAsync(key, f.Revision(), Guid.NewGuid(), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
         var derived = HKDF.DeriveKey(HashAlgorithmName.SHA256,
             Convert.FromBase64String(f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"]!), 32,
             info: "styrimp:client-secret-bindings:v1"u8.ToArray());
@@ -45,7 +58,7 @@ public sealed class ClientSecretRotationTests
         const string key = ClientSecretKeys.AzureAd;
         var token = TestContext.Current.CancellationToken;
         var date = DateTimeOffset.UtcNow.AddDays(6);
-        await f.Service.ChangeOverrideAsync(key, Guid.Empty, Guid.NewGuid(), date, token);
+        await f.Service.ChangeOverrideAsync(key, f.Revision(), Guid.NewGuid(), date, token);
         await f.ReplaceAsync(ClientSecretKeys.PartnerCenter, Guid.NewGuid().ToString());
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var payload = JsonSerializer.SerializeToNode(f.Store.Read(), options)!;
@@ -87,7 +100,8 @@ public sealed class ClientSecretRotationTests
             (await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
         var date = DateTimeOffset.UtcNow.AddDays(-1);
         var actor = Guid.NewGuid();
-        var recorded = (await f.Service.ChangeOverrideAsync(key, Guid.Empty, actor, date, token)).Credentials[index];
+        var initial = f.Revision(customer);
+        var recorded = (await f.Service.ChangeOverrideAsync(key, initial, actor, date, token)).Credentials[index];
         Assert.True(recorded.Expired && recorded.ExpiresSoon);
         Assert.Equal("environment", recorded.Source);
         Assert.Null(recorded.CheckedAt);
@@ -95,7 +109,7 @@ public sealed class ClientSecretRotationTests
         Assert.Equal(Guid.Empty, f.Store.Read(!customer).Revision);
         Assert.Equal(["prepare", "success"], f.Audit.Phases);
         Assert.Equal(0, f.Validator.Calls);
-        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ChangeOverrideAsync(key, Guid.Empty, actor, date, token));
+        await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ChangeOverrideAsync(key, initial, actor, date, token));
         var replaced = await f.Service.ReplaceAsync(key, Guid.NewGuid().ToString(), date.AddDays(80),
             recorded.Revision!.Value, actor, "console", null, token, id);
         Assert.False(replaced.Credentials[index].Expired);
@@ -110,6 +124,69 @@ public sealed class ClientSecretRotationTests
         Assert.Null((await f.Service.GetMetadataAsync(token)).Credentials[index].ExpiresAt);
         Assert.Null(changed.CheckedAt);
         Assert.DoesNotContain("binding", JsonSerializer.Serialize(new { changed, f.Audit.Operations }), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Changing_only_the_installation_app_id_invalidates_only_customer_edits()
+    {
+        using var f = new RotationFixture();
+        f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = Guid.NewGuid().ToString();
+        f.Configuration[ClientSecretKeys.Customer] = Guid.NewGuid().ToString();
+        var staff = f.Revision();
+        var customer = f.Revision(true);
+        f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = Guid.NewGuid().ToString();
+        Assert.Equal(staff, f.Revision());
+        var error = await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ChangeOverrideAsync(
+            ClientSecretKeys.Customer, customer, Guid.NewGuid(), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken));
+        Assert.Equal("CREDENTIAL_REVISION_CONFLICT", error.Code);
+        Assert.Empty(f.Store.Read(true).InstallationDates);
+    }
+
+    [Fact]
+    public async Task Damaged_activation_does_not_hide_other_times_or_prevent_sign_in()
+    {
+        using var f = new RotationFixture();
+        await f.ReplaceAsync(ClientSecretKeys.AzureAd, Guid.NewGuid().ToString());
+        var payload = f.Store.Read();
+        var now = DateTimeOffset.UtcNow;
+        payload.InstallationActivations = JsonSerializer.SerializeToElement(new Dictionary<string, object>
+        {
+            [ClientSecretKeys.AzureAd] = 123,
+            [ClientSecretKeys.PartnerCenter] = now
+        });
+        f.Store.Publish(payload);
+        var read = f.Store.Read();
+        Assert.Null(read.ActivationTime(ClientSecretKeys.AzureAd));
+        Assert.Equal(now, read.ActivationTime(ClientSecretKeys.PartnerCenter));
+        Assert.Equal("override", f.Store.Metadata(read, now).Credentials[0].Source);
+    }
+
+    [Theory]
+    [InlineData("console")]
+    [InlineData("single")]
+    [InlineData("all")]
+    public async Task Restoring_another_customer_app_starts_a_new_access_window(string method)
+    {
+        using var f = new RotationFixture();
+        var token = TestContext.Current.CancellationToken;
+        const string key = ClientSecretKeys.Customer;
+        var installed = Guid.NewGuid();
+        f.Configuration["CUSTOMER_PORTAL_CLIENT_ID"] = installed.ToString();
+        f.Configuration[key] = Guid.NewGuid().ToString();
+        var saved = await f.Service.ReplaceAsync(key, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.AddDays(10),
+            f.Revision(true), null, "console", null, token, Guid.NewGuid());
+        var before = DateTimeOffset.UtcNow;
+        if (method == "console")
+            await f.Service.ChangeOverrideAsync(key, saved.Credentials[2].Revision!.Value, Guid.NewGuid(), null, token);
+        else await f.Service.ClearAsync(method == "all" ? "all" : key, "Recovery", token);
+        var after = DateTimeOffset.UtcNow;
+        var restarted = new EncryptedClientSecretStore(f.Configuration);
+        var restored = restarted.Metadata(restarted.Read(true), after, true).Credentials.Single();
+        Assert.Equal(installed, restored.ClientId);
+        Assert.NotNull(restored.ChangedAt);
+        Assert.InRange(restored.ChangedAt.Value, before, after);
+        var edited = await f.Service.ChangeOverrideAsync(key, restored.Revision!.Value, Guid.NewGuid(), after.AddDays(5), token);
+        Assert.Equal(restored.ChangedAt, edited.Credentials[2].ChangedAt);
     }
 
     [Fact]
@@ -129,7 +206,7 @@ public sealed class ClientSecretRotationTests
         var customer = Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile);
         f.Audit.FailPhase = "success";
         await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ReplaceAsync(ClientSecretKeys.Customer,
-            "customer-override", DateTimeOffset.UtcNow.AddDays(10), Guid.Empty, null, "console", null, token, saved));
+            "customer-override", DateTimeOffset.UtcNow.AddDays(10), f.Revision(true), null, "console", null, token, saved));
         Assert.NotNull(f.Store.ReadPending(true));
         Assert.Null(f.Store.ReadPending());
         Assert.Equal(saved, f.Store.CustomerId());
@@ -163,7 +240,7 @@ public sealed class ClientSecretRotationTests
         var id = Guid.NewGuid();
         await f.ReplaceAsync(ClientSecretKeys.AzureAd, "staff-override");
         await f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override", DateTimeOffset.UtcNow.AddDays(10),
-            Guid.Empty, null, "console", null, token, id);
+            f.Revision(true), null, "console", null, token, id);
         var staff = Path.Combine(f.Root, EncryptedClientSecretStore.FileName);
         var customer = Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile);
         var original = File.ReadAllBytes(staff);
@@ -171,7 +248,7 @@ public sealed class ClientSecretRotationTests
         Assert.Throws<ClientSecretException>(() => f.Store.Read());
         Assert.Equal(id, f.Store.CustomerId());
         Assert.True((await f.Service.GetMetadataAsync(token)).Credentials[0].Unreadable);
-        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, f.Store.Read(true).Revision,
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, f.Revision(true),
             Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(60), token);
         File.WriteAllBytes(staff, original);
         File.Copy(staff, customer, true);
@@ -202,8 +279,8 @@ public sealed class ClientSecretRotationTests
         var original = File.ReadAllBytes(staff);
         Task Save(Guid revision) => f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override",
             DateTimeOffset.UtcNow.AddDays(60), revision, null, "console", null, token, Guid.NewGuid());
-        await Save(Guid.Empty);
-        var readable = f.Store.Read(true).Revision;
+        await Save(f.Revision(true));
+        var readable = f.Revision(true);
         File.WriteAllText(Path.Combine(f.Root, EncryptedClientSecretStore.CustomerFile), "damaged");
         if (journal) File.WriteAllText(Path.Combine(f.Root, "customer-app.pending.json"), "damaged");
         var shown = (await f.Service.GetMetadataAsync(token)).Credentials[2];
@@ -220,7 +297,7 @@ public sealed class ClientSecretRotationTests
         Assert.Empty(f.Store.Read(true).Credentials);
         Assert.Null(f.Store.ReadPending(true));
         Assert.Equal(original, File.ReadAllBytes(staff));
-        await Save(f.Store.Read(true).Revision);
+        await Save(f.Revision(true));
         Assert.NotNull(f.Store.CustomerId());
     }
 
@@ -231,8 +308,8 @@ public sealed class ClientSecretRotationTests
         var token = TestContext.Current.CancellationToken;
         var id = Guid.NewGuid();
         await f.Service.ReplaceAsync(ClientSecretKeys.Customer, "customer-override", DateTimeOffset.UtcNow.AddDays(60),
-            Guid.Empty, null, "console", null, token, id);
-        var revision = f.Store.Read(true).Revision;
+            f.Revision(true), null, "console", null, token, id);
+        var revision = f.Revision(true);
         var journal = Path.Combine(f.Root, "customer-app.pending.json");
         File.WriteAllText(journal, "damaged");
         f.Audit.FailPhase = "recovery_from_unreadable_store";
@@ -258,7 +335,7 @@ public sealed class ClientSecretRotationTests
         var token = TestContext.Current.CancellationToken;
         f.Audit.FailPhase = "prepare";
         await Assert.ThrowsAsync<ClientSecretException>(() => f.Service.ReplaceAsync(ClientSecretKeys.Customer,
-            "customer-override", DateTimeOffset.UtcNow.AddDays(60), Guid.Empty, null, "console", null, token, Guid.NewGuid()));
+            "customer-override", DateTimeOffset.UtcNow.AddDays(60), f.Revision(true), null, "console", null, token, Guid.NewGuid()));
         f.Audit.FailPhase = null;
         var right = f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"];
         f.Configuration["CLIENT_SECRETS_ENCRYPTION_KEY"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -271,7 +348,7 @@ public sealed class ClientSecretRotationTests
         Assert.Equal("interrupted", f.Audit.Phases.Last());
         // An explicit repair may discard it.
         File.WriteAllText(Path.Combine(f.Root, "customer-app.pending.json"), "damaged");
-        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, Guid.Empty, Guid.NewGuid(), null, token);
+        await f.Service.ChangeOverrideAsync(ClientSecretKeys.Customer, (await f.Service.GetMetadataAsync(token)).Credentials[2].Revision!.Value, Guid.NewGuid(), null, token);
         Assert.Null(f.Store.ReadPending(true));
     }
 
@@ -297,7 +374,7 @@ public sealed class ClientSecretRotationTests
         Assert.DoesNotContain("AZURE_AD_CLIENT_SECRET", disk);
         var restarted = new EncryptedClientSecretStore(fixture.Configuration);
         Assert.Equal("synthetic-replacement", restarted.GetCurrent(ClientSecretKeys.AzureAd).Value);
-        Assert.Equal(result.Revision, restarted.Read().Revision);
+        Assert.Equal(result.Revision, restarted.EditRevision(restarted.Read(), false));
         Assert.Equal(["prepare", "success"], fixture.Audit.Phases);
         Assert.DoesNotContain("synthetic-replacement", JsonSerializer.Serialize(result));
     }
@@ -342,7 +419,7 @@ public sealed class ClientSecretRotationTests
         var previous = await fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-original");
         fixture.Validator.Reject = true;
         await Assert.ThrowsAsync<ClientSecretException>(() => fixture.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-rejected"));
-        Assert.Equal(previous.Revision, fixture.Store.Read().Revision);
+        Assert.Equal(previous.Revision, fixture.Revision());
         Assert.Equal("synthetic-original", fixture.Store.GetCurrent(ClientSecretKeys.AzureAd).Value);
         Assert.Equal("validation_failed", fixture.Audit.Phases.Last());
     }
@@ -395,7 +472,7 @@ public sealed class ClientSecretRotationTests
         fixture.Audit.FailPhase = null;
         var restarted = new ClientSecretRotationService(new EncryptedClientSecretStore(fixture.Configuration), fixture.Validator, fixture.Audit);
         var result = await restarted.GetMetadataAsync(CancellationToken.None);
-        Assert.Equal(fixture.Store.Read().Revision, result.Revision);
+        Assert.Equal(fixture.Revision(), result.Revision);
         Assert.Null(fixture.Store.ReadPending());
         Assert.Single(fixture.Audit.Phases, phase => phase == "success");
     }
@@ -422,12 +499,13 @@ public sealed class ClientSecretRotationTests
         using var fixture = new RotationFixture();
         var otherStore = new EncryptedClientSecretStore(fixture.Configuration);
         var other = new ClientSecretRotationService(otherStore, fixture.Validator, fixture.Audit);
+        var initial = fixture.Revision();
         var updates = new[]
         {
             fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-one", DateTimeOffset.UtcNow.AddDays(60),
-                Guid.Empty, null, "console", null, CancellationToken.None),
+                initial, null, "console", null, CancellationToken.None),
             other.ReplaceAsync(ClientSecretKeys.PartnerCenter, "synthetic-two", DateTimeOffset.UtcNow.AddDays(60),
-                Guid.Empty, null, "console", null, CancellationToken.None)
+                initial, null, "console", null, CancellationToken.None)
         };
         var errors = new List<Exception>();
         foreach (var update in updates)
@@ -457,7 +535,7 @@ public sealed class ClientSecretRotationTests
         using var fixture = new RotationFixture();
         var expiry = DateTimeOffset.UtcNow.AddDays(31);
         await fixture.Service.ReplaceAsync(ClientSecretKeys.AzureAd, "synthetic-secret", expiry,
-            Guid.Empty, null, "console", null, CancellationToken.None);
+            fixture.Revision(), null, "console", null, CancellationToken.None);
         var payload = fixture.Store.Read();
         var before = fixture.Store.Metadata(payload, expiry.AddDays(-30).AddSeconds(-1));
         var warning = fixture.Store.Metadata(payload, expiry.AddDays(-30));
@@ -606,8 +684,10 @@ internal sealed class RotationFixture : IDisposable
         Service = new ClientSecretRotationService(Store, Validator, Audit);
     }
 
+    public Guid Revision(bool customer = false) => Store.EditRevision(Store.Read(customer), customer);
+
     public Task<ClientSecretsMetadata> ReplaceAsync(string key, string value) => Service.ReplaceAsync(key, value,
-        DateTimeOffset.UtcNow.AddDays(60), Store.Read().Revision, null, "console", null, CancellationToken.None);
+        DateTimeOffset.UtcNow.AddDays(60), Revision(), null, "console", null, CancellationToken.None);
 
     public void Dispose()
     {
@@ -620,15 +700,17 @@ internal sealed class FakeSecretValidator : IClientSecretValidator
     public string? LastValidated { get; private set; }
     public bool Reject { get; set; }
     public int Calls { get; private set; }
-    public Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null)
+    public DateTimeOffset? SeenDuring { get; private set; }
+    public async Task ValidateAsync(string key, string value, CancellationToken cancellationToken, Guid? clientId = null)
     {
         LastValidated = value;
         Calls++;
+        await Task.Delay(5, cancellationToken);
+        SeenDuring = DateTimeOffset.UtcNow;
         if (Reject)
         {
             throw new ClientSecretException("CREDENTIAL_VALIDATION_FAILED", "Synthetic provider rejection.", 400);
         }
-        return Task.CompletedTask;
     }
 }
 

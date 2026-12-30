@@ -163,8 +163,6 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 
 The client ID and tenant ID can only be changed on the server. STYRIMP never shows the secret.
 
-<!-- Screenshot of the STYRIMP - MSP card on Settings > App registrations with fictional data, light and dark, goes here -->
-
 ## Check that it works
 
 1. Open `https://<console host>/msp/login`, with `:<port>` after the host name if the console uses a port other than 443, and choose **Sign in with Microsoft**. Microsoft asks for your account. After the sign-in you see the partner console.

@@ -108,7 +108,7 @@ public static class IntegrationRoutes
                 return page.Result(await page.Rows(db.LicenseCommerceActions.Where(r => r.CustomerId == id && (page.Since == null || r.UpdatedAt >= page.Since)))
                     .Select(r => new Entry(r.Id, new
                     {
-                        r.Id, r.ActionType, r.Status, r.RequestedQuantity, r.RequestedSeatDelta, r.TargetSkuId,
+                        r.Id, r.ActionType, r.Status, r.RenewalDate, r.RequestedQuantity, r.RequestedSeatDelta, r.TargetSkuId,
                         r.PartnerCenterSubscriptionId, r.TargetAzureSubscriptionName, r.CreatedAt, r.UpdatedAt
                     })).ToListAsync(token));
             case IntegrationActions.Activity:
