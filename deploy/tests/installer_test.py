@@ -588,8 +588,6 @@ Path.lstat = different_owner
                 record = (self.private / "refused-apps").read_bytes()
                 self.assertIn("Saved answers changed", self.invoke(args=args, block="unreachable,corrected", ok=False))
                 self.assertEqual((self.private / "refused-apps").read_bytes(), record)
-                self.env.write_text(saved.replace(CLIENT, "30000000-0000-0000-0000-000000000009"))
-                self.assertIn("Another setup run checked the apps", self.invoke(args=args, block="unreachable,race", ok=False))
                 self.env.write_text(saved.replace(CLIENT, "a0000000-0000-0000-0000-000000000009"))
                 self.invoke(args=args, block="700016", ok=False)
                 self.env.write_text(saved.replace(CLIENT, "A0000000-0000-0000-0000-000000000009"))
@@ -602,6 +600,22 @@ Path.lstat = different_owner
             self.assertIn("up -d", self.calls.read_text())
             self.assertFalse((self.private / "refused-apps").exists())
             self.invoke("uninstall", ["--delete-data"], ["uninstall", "DELETE DATA"])
+
+    def test_a_waiting_retry_keeps_other_runs_out(self):
+        self.invoke(args=AUTO, block="build", ok=False)
+        for retained in (False, True):
+            if retained:
+                self.invoke("uninstall", lines=["uninstall"])
+            out = self.invoke(args=AUTO, block="competing")
+            self.assertEqual(out.count("competing 1"), 2, out)
+            self.assertEqual(out.count("Another operation holds"), 2, out)
+            self.assertIn("Machine installed", out)
+            self.assertFalse((self.root / ".deleting").exists())
+
+    def test_a_first_setup_stops_when_a_deletion_failed_meanwhile(self):
+        self.assertIn("Deletion stopped", self.invoke(args=AUTO, block="deleting", ok=False))
+        self.assertFalse(self.env.exists())
+        self.assertFalse((self.private / "install-journal").exists())
 
     def test_fresh_resume_cannot_use_retained_replacement(self):
         self.invoke(args=AUTO, block="700016,msp-active", ok=False)

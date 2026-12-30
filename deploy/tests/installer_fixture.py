@@ -105,12 +105,20 @@ class HTTPSConnection:
         with open(os.getenv("CALLS", os.devnull), "a") as calls:
             print("token", path, scope, file=calls)
         partner = "partnercenter" in scope
-        if guest.failed("race"):
-            # A second setup run records its refusal while this one waits.
-            record = Path(os.environ["STYRIMP_INSTALL_ROOT"], ".updater/refused-apps")
-            record.write_text(json.dumps({"AZURE_AD_": ["Refused.", path.split("/")[1], fields["client_id"][0]]}))
+        if guest.failed("competing") and partner:
+            # An administrator starts another setup and a removal while this one waits.
+            for command in (["install.sh", "--non-interactive"], ["uninstall.sh", "--delete-data"]):
+                other = subprocess.run(["bash", str(Path(__file__).with_name(command[0])), *command[1:]],
+                                       env=dict(os.environ, BLOCK=""), input="uninstall\\nDELETE DATA\\n", text=True,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                print("competing", other.returncode, other.stdout)
+        if guest.failed("deleting") and partner:
+            # Another run installs and then fails to delete everything.
+            root = Path(os.environ["STYRIMP_INSTALL_ROOT"])
+            root.mkdir(exist_ok=True)
+            (root / ".deleting").write_text("deleting styrimp")
         if guest.failed("corrected") and partner:
-            # A second run corrects the saved client ID while this one waits.
+            # An administrator corrects the saved client ID by hand while setup waits.
             saved = Path(os.environ["STYRIMP_INSTALL_ROOT"], "styrimp.env")
             saved.write_text(saved.read_text().replace("30000000-0000-0000-0000-000000000009", "30000000-0000-0000-0000-000000000008"))
         if guest.failed("unreachable"):
