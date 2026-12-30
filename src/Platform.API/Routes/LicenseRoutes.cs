@@ -43,8 +43,10 @@ public static partial class LicenseRoutes
                 return Results.Json(new { message = "You do not have access to the partner console." }, statusCode: StatusCodes.Status403Forbidden);
             }
 
-            if (renewal is not (null or "30" or "60" or "90" or "ending" or "renewing"))
+            if (renewal is not (null or "30" or "60" or "90" or "ending" or "renewing" or ReturnWindows.Filter))
                 return Results.Json(new { message = "Choose a valid renewal filter." }, statusCode: 400);
+            if (renewal == ReturnWindows.Filter && !requestContext.Roles.Contains("Partner.Admin", StringComparer.Ordinal))
+                return Results.Json(new { message = "You do not have access to return windows." }, statusCode: StatusCodes.Status403Forbidden);
             if (status is not (null or "all" or "active" or "suspended" or "deleted") ||
                 (customerId is null && context.Request.Query.ContainsKey("customerId")))
                 return Results.Json(new { message = "Choose a customer and a valid subscription status." }, statusCode: 400);

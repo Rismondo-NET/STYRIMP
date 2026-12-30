@@ -8,7 +8,7 @@ import { InventoryTable, CopyValue, type Column } from "@/components/inventory/I
 import { Match } from "@/components/ui/search"
 import { keepInAddress } from "@/lib/address"
 import { formatDate, formatDateTime } from "@/lib/datetime"
-import { cancellationLabel, renewalFilters, renewalLabel, renewalSort, type RenewalFilter } from "@/lib/subscription-dates"
+import { cancellationLabel, renewalFilters, renewalLabel, renewalSort, returnWindowFilter, type ViewFilter } from "@/lib/subscription-dates"
 import type { LicenseSubscriptionSummaryItem as Item } from "@/types/customers"
 import { ProductMark } from "./ProductMark"
 import { isAzurePlanSubscription } from "./catalog"
@@ -32,7 +32,7 @@ type Props = {
   matching: Item[]
   rows: Item[]
   status: SubscriptionFilter
-  renewal: RenewalFilter | ""
+  renewal: ViewFilter | ""
   now: number
   search: string
   onSearch: (value: string) => void
@@ -166,12 +166,12 @@ export function SubscriptionInventory({ staff, seatBase, cartReading, previewSea
     {planner && <p className="license-console-muted-copy">Active seats include trials and do not measure usage. Without an explicit cancellation, Microsoft moves eligible subscriptions with auto-renew off to a paid extended term.{" "}
       <CheckAgain retry={() => setAttempt(n => n + 1)} /></p>}
     <InventoryTable key={planner ? "planner" : "list"} selectable={false} noun="subscriptions" label="Customer subscriptions" storageKey={`styrimp:inventory:subscriptions${planner ? "-planner" : canRequest ? "" : "-view"}:${userId}`}
-      server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages && !pages.server.denied}
+      server={pages?.server} order={pages?.order} total={pages?.server.page?.total} retainDetail={!!pages && !pages.server.denied && renewal !== "window"}
       rows={rows} columns={!planner && canRequest ? columns : columns.filter(c => c.key !== "request")}
       defaults={layout} search={search} onSearch={onSearch} placeholder="Name, SKU or offer ID"
       category={{ label: "Subscription status", options: statuses, counts, value: status, initial: DEFAULT_SUBSCRIPTION_FILTER,
         change: value => keepInAddress({ status: value === DEFAULT_SUBSCRIPTION_FILTER ? "" : value }) }}
-      filters={[{ label: "Term end", options: { "": "All term dates", ...renewalFilters }, value: renewal, change: renewal => keepInAddress({ renewal }) }]}
+      filters={[{ label: "Term end", options: { "": "All term dates", ...renewalFilters, ...(staff ? returnWindowFilter : {}) }, value: renewal, change: renewal => keepInAddress({ renewal }) }]}
       clear={() => { onSearch(""); keepInAddress({ status: "", renewal: "" }) }} empty={empty}
       identity={item => {
         const copy = item.skuPartNumber || item.offerId || item.partnerCenterSubscriptionId

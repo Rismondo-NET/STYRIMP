@@ -5,6 +5,7 @@ import type { useRequestPages } from "./useRequestPages"
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { useServerNow } from "@/lib/server-clock"
 import { InventoryTable, CopyValue, type Column } from "@/components/inventory/InventoryTable"
 import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
@@ -146,8 +147,9 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   const [restored, setRestored] = useState(0)
   const initial = { status: embedded ? "all" : "open", search: "", type: "" }
   const { items, counts } = server
-  const [now, setNow] = useState(Date.now)
   const expiry = (row: RequestItem) => Date.parse(row.alreadyVisible!.readAt) + 48 * 60 * 60 * 1000
+  // Expire the advice even while a refresh is waiting for the network.
+  const now = useServerNow(undefined, [...items, ...(server.linked ? [server.linked] : [])].filter(row => row.alreadyVisible).map(expiry))
   const current = (row: RequestItem) => row.alreadyVisible && (server.stale || !(expiry(row) > now))
     ? { ...row, alreadyVisible: undefined } : row
   const rows = items.map(current)
@@ -159,15 +161,6 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
   }
   const linked = rows.find(row => row.id === requestId) ?? (server.linked && current(server.linked))
   const available = linked && !rows.includes(linked) ? [...rows, linked] : rows
-  // Expire the advice even while a refresh is waiting for the network.
-  const deadline = available.reduce((next, row) => row.alreadyVisible ? Math.min(next, expiry(row)) : next, Infinity)
-  useEffect(() => {
-    if (!Number.isFinite(deadline)) return
-    const tick = () => setNow(Date.now())
-    const timer = setTimeout(tick, Math.max(0, deadline - Date.now()))
-    window.addEventListener("focus", tick)
-    return () => { clearTimeout(timer); window.removeEventListener("focus", tick) }
-  }, [deadline])
   const [busy, setBusy] = useState<string[]>([])
   useBusy(busy.length > 0)
   const [dialog, setDialog] = useState<{ row: RequestItem; decision: Decision } | null>(null)

@@ -11,6 +11,38 @@ export const renewalFilters = {
 
 export type RenewalFilter = keyof typeof renewalFilters
 
+/** Partner console only. Lists active subscriptions whose stored cancellation deadline lies ahead. */
+export const returnWindowFilter = { window: "Return window open" }
+export type ViewFilter = RenewalFilter | keyof typeof returnWindowFilter
+
+/**
+ * A complete successful sync within the last 48 hours, as for renewals. The server also refuses a sync from the future.
+ * The browser cannot tell a small difference of clocks from that, so it only checks the age.
+ */
+export function freshSync(synced: string | null | undefined, now: number) {
+  const at = Date.parse(synced ?? "")
+  return Number.isFinite(at) && now - at <= 48 * 3_600_000
+}
+
+/** What the server says about the sync that a list of return windows was read from. */
+export type WindowAnswer = { syncNeeded: boolean; syncedAt?: string | null }
+
+/**
+ * The one rule for return windows in the browser, from the answer and the server time `now`: a row is open while its deadline lies
+ * ahead, and nothing is open once the answer said that a sync is needed or the sync is older than 48 hours. This also holds for an
+ * answer that stays on screen because the next read failed. `syncNeeded` says why a list is empty.
+ */
+export function returnWindowView<T extends Subscription>(rows: T[], answer: WindowAnswer, now: number) {
+  const syncNeeded = answer.syncNeeded || !freshSync(answer.syncedAt, now)
+  return { syncNeeded, syncedAt: answer.syncedAt, rows: syncNeeded ? [] : rows.filter(item => matchesReturnWindow(item, now, answer.syncedAt)) }
+}
+
+/** An open return window of an active subscription: its deadline lies ahead and the sync is recent. */
+export function matchesReturnWindow(item: Subscription, now: number, synced: string | null | undefined) {
+  const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
+  return item.status?.trim().toLowerCase() === "active" && freshSync(synced, now) && Number.isFinite(deadline) && deadline > now
+}
+
 export function renewalSort(item: Subscription) {
   const end = Date.parse(item.termEnd ?? "")
   return item.noEndDate || !Number.isFinite(end) ? null : end
@@ -28,7 +60,8 @@ export function cancellationLabel(item: Subscription, now: number) {
   const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
   // Without a term there is nothing to cancel by a date, as with Azure.
   if (!Number.isFinite(deadline)) return renewalSort(item) == null ? null : "Cancellation deadline unknown"
-  return deadline > now ? `Can be cancelled until ${formatDateTime(deadline)}` : "Cancellation period ended"
+  if (deadline <= now) return "Cancellation period ended"
+  return `Can be cancelled until ${formatDateTime(deadline)}`
 }
 
 export function changeNotice(item: Subscription, action: string, quantity: string, now: number) {

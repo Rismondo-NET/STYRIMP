@@ -388,7 +388,8 @@ public sealed partial class LicenseCommerceService(
                     subscription.SkuPartNumber,
                     subscription.OfferId,
                     subscription.IsAzurePlan,
-                    subscription.LastSeenAt
+                    subscription.LastSeenAt,
+                    Synced = customer.LicensesLastSyncSuccessAt
                 })
             .OrderBy(item => item.CustomerName)
             .ThenBy(item => item.FriendlyName)
@@ -398,7 +399,8 @@ public sealed partial class LicenseCommerceService(
         builder.AppendLine("customer_name,tenant_id,subscription_id,product_offer_name,quantity,status,billing_cycle,term_duration,auto_renew,commitment_end_date,is_azure_plan,last_synced,cancellation_allowed_until_date");
 
         var needle = search?.Trim();
-        var today = SubscriptionDates.LocalDate(DateTimeOffset.UtcNow);
+        var exportedAt = DateTimeOffset.UtcNow;
+        var today = SubscriptionDates.LocalDate(exportedAt);
         var exported = 0;
         var customers = new HashSet<Guid>();
         foreach (var row in rows)
@@ -409,8 +411,16 @@ public sealed partial class LicenseCommerceService(
             if (!string.IsNullOrEmpty(needle) &&
                 !$"{row.FriendlyName} {row.SkuPartNumber} {row.OfferId}".Contains(needle, StringComparison.OrdinalIgnoreCase))
                 continue;
+            // Only active subscriptions that the last complete sync saw, of a customer whose sync is recent, have a window that can be read as
+            // open. The same rule as the list and Overview, and the dates of anything else are not read.
+            if (renewal == ReturnWindows.Filter && (!ReturnWindows.Counts(row.Status) || !ReturnWindows.Fresh(row.Synced, exportedAt) || row.LastSeenAt != row.Synced))
+                continue;
             var dates = SubscriptionDates.Read(row.RawPayload, row.CommitmentEndAt);
-            if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
+            if (renewal == ReturnWindows.Filter)
+            {
+                if (!ReturnWindows.IsOpen(dates.CancellationAllowedUntilDate, exportedAt)) continue;
+            }
+            else if (renewal != null && (row.IsAzurePlan || !string.Equals(row.Status?.Trim(), "active", StringComparison.OrdinalIgnoreCase) ||
                 !dates.Matches(renewal, row.AutoRenewEnabled, row.TermDuration, today))) continue;
             customers.Add(row.CustomerId);
             exported++;

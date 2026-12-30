@@ -43,11 +43,11 @@ export async function checkSubscriptions({ visit, resize, evaluate, wait }) {
     await click("Retry")
     await wait('document.querySelector("#request-cart").innerText.includes("Business Premium 91") && [...document.querySelectorAll("button")].some(b => b.innerText === "Review and submit" && !b.disabled)')
     assert.ok(await evaluate('!document.querySelector("tbody").innerText.includes("Business Premium 91")'))
-    // The visible page advances without a header refresh. Hold the off-page draft lookup.
+    // A newer sync leaves no visible row and the header is old. The saved request is still checked again.
     await evaluate(`(() => {
       const json = Response.json
       Response.json = (data, init) => {
-        if (data.items) data.items = data.items.map(item => ({ ...item, lastSeenAt: "2026-04-20T18:00:00Z" }))
+        if (data.items) data = { ...data, items: [], syncedAt: "2026-04-20T18:00:00Z" }
         if (data[0]?.id !== "inventory-90") return json(data, init)
         Response.json = json
         return new Promise(resolve => { window.releaseLookup = () => resolve(json([{ ...data[0], quantity: 75 }])) })

@@ -13,7 +13,8 @@ import { EmptyCard } from "./EmptyCard"
 import { SeatComparison, type PreviewComparison } from "./SeatComparison"
 import { SubscriptionInventory } from "./SubscriptionInventory"
 import { ProductMark } from "./ProductMark"
-import { changeNotice, matchesRenewal, renewalFilters, type RenewalFilter } from "@/lib/subscription-dates"
+import { changeNotice, matchesRenewal, matchesReturnWindow, renewalFilters, returnWindowFilter, returnWindowView, type ViewFilter } from "@/lib/subscription-dates"
+import { useServerNow } from "@/lib/server-clock"
 import { formatDateTime } from "@/lib/datetime"
 import { draftKeys, readDrafts, saveDrafts } from "./draft-storage"
 import { offerTotals, validQuantity } from "@/lib/billing"
@@ -408,8 +409,8 @@ export default function LicenseWorkbench({
   const status = searchParams.get("status")
   const subscriptionFilter = status === "suspended" || status === "deleted" || status === "all" ? status : DEFAULT_SUBSCRIPTION_FILTER
   const filter = searchParams.get("renewal")
-  const renewal = filter && Object.hasOwn(renewalFilters, filter) ? filter as RenewalFilter : ""
-  const [now, setNow] = useState(previewTime ?? Date.now)
+  // The return window filter is for partner staff only.
+  const renewal = filter && (Object.hasOwn(renewalFilters, filter) || audience === "admin" && Object.hasOwn(returnWindowFilter, filter)) ? filter as ViewFilter : ""
   const [subscriptionSearch, setSubscriptionSearch] = useState("")
   const [drafts, setDrafts] = useState<LicenseBasketDraft[]>(initialDrafts || [])
   const [isHydrated, setIsHydrated] = useState(false)
@@ -459,6 +460,14 @@ export default function LicenseWorkbench({
     { search: subscriptionSearch, status: subscriptionFilter, renewal }, draftIds, lastSyncAt, previewSender)
   const page = pages.server.page
   const checked = base ? pages.lookup.data ?? noSubscriptions : subscriptions
+  // The time comes from the server's answers, so a wrong clock in the browser changes nothing. The clock moves on
+  // at every deadline and at the end of the 48 hours of the sync, and when the tab is visible again. The list asks again then too.
+  const answered = page?.returnWindow
+  const windowAnswer = useMemo(() => renewal === "window" ? base ? answered : { syncNeeded: false, syncedAt: lastSyncAt } : undefined, [renewal, base, answered, lastSyncAt])
+  const previewNow = previewTime === undefined ? undefined : new Date(previewTime).toISOString()
+  const now = useServerNow(base && renewal === "window" && page?.returnWindow?.readAt || pages.serverTime || previewNow,
+    [...(base ? page?.items ?? noSubscriptions : subscriptions), ...checked].map(item => Date.parse(item.cancellationAllowedUntilDate ?? ""))
+      .concat(Date.parse(windowAnswer?.syncedAt ?? "") + 48 * 3_600_000 + 1), 60_000)
   const checking = !!base && draftIds.length > 0 && !pages.lookup.data
   const current = base ? activeTab === "subscriptions" ? pages.current : pages.ownership.data?.total
     : subscriptions.filter(item => !isDeletedStatus(item.status)).length
@@ -468,19 +477,36 @@ export default function LicenseWorkbench({
     const needle = normalize(subscriptionSearch)
     return [...subscriptions]
       .filter((item) => {
-        if (renewal && !matchesRenewal(item, renewal, now)) return false
+        if (renewal === "window" ? !matchesReturnWindow(item, now, windowAnswer?.syncedAt) : renewal && !matchesRenewal(item, renewal, now)) return false
         if (!needle) return true
         return normalize(`${item.friendlyName || ""} ${item.skuPartNumber || ""} ${item.offerId || ""}`).includes(needle)
       })
       .sort((left, right) => {
         const leftBucket = isHistoricalStatus(left.status) ? 2 : isSuspendedStatus(left.status) ? 1 : 0
         const rightBucket = isHistoricalStatus(right.status) ? 2 : isSuspendedStatus(right.status) ? 1 : 0
-        return leftBucket - rightBucket || (right.quantity || 0) - (left.quantity || 0) || (left.friendlyName || "").localeCompare(right.friendlyName || "")
+        // Return windows are listed by deadline, the same order as the server gives.
+        const byDeadline = renewal === "window" ? Date.parse(left.cancellationAllowedUntilDate ?? "") - Date.parse(right.cancellationAllowedUntilDate ?? "") : 0
+        return leftBucket - rightBucket || byDeadline || (right.quantity || 0) - (left.quantity || 0) || (left.friendlyName || "").localeCompare(right.friendlyName || "")
       })
-  }, [subscriptionSearch, subscriptions, renewal, now])
+  }, [subscriptionSearch, subscriptions, renewal, now, windowAnswer])
   const filteredSubscriptions = useMemo(() => matchingSubscriptions.filter(item => matchesSubscriptionStatus(item.status, subscriptionFilter)), [matchingSubscriptions, subscriptionFilter])
 
-  const rows = base ? page?.items ?? noSubscriptions : filteredSubscriptions
+  const listed = base ? page?.items ?? noSubscriptions : filteredSubscriptions
+  // Return windows hold only until their deadline and for 48 hours after the sync they were read from, also for an answer that stays
+  // on screen because the next read failed. The counts follow the rows that have closed.
+  const windowView = useMemo(() => windowAnswer && (!base || page) ? returnWindowView(listed, windowAnswer, now) : null,
+    [windowAnswer, base, page, listed, now])
+  const rows = windowView ? windowView.rows : listed
+  const windowPages = useMemo(() => {
+    if (!base || !windowView || !page) return pages
+    // The total of the newest page already leaves out what had closed by then.
+    const readAt = Date.parse(answered?.readAt ?? "")
+    const closed = windowView.syncNeeded ? Infinity
+      : listed.filter(item => !windowView.rows.includes(item) && !(Date.parse(item.cancellationAllowedUntilDate ?? "") <= readAt)).length
+    const fewer = (count: number) => Math.max(0, count - closed)
+    return { ...pages, server: { ...pages.server, page: { ...page, total: fewer(page.total),
+      counts: { ...page.counts, all: fewer(page.counts.all), active: fewer(page.counts.active) } } } }
+  }, [base, windowView, page, pages, listed, answered])
 
   function setTab(nextTab: TabKey) {
     const next = new URLSearchParams(searchParams.toString())
@@ -561,25 +587,11 @@ export default function LicenseWorkbench({
   const reportFor = useReducibleSeats(seatBase, Array.from(reductions.values(), entry => entry.item),
     JSON.stringify(Array.from(reductions.values(), entry => entry.count)))
 
-  let nextReturn = Infinity
-  for (const { item } of reductions.values()) {
+  // Seat readings bring their own difference to the browser's clock.
+  const seatNow = useServerNow(previewNow, Array.from(reductions.values()).flatMap(({ item }) => {
     const report = reportFor(item)
-    if (!report) continue
-    for (const window of report.windows) {
-      const until = Date.parse(window.until) + (report.clockOffset ?? 0)
-      if (until > now) nextReturn = Math.min(nextReturn, until)
-    }
-  }
-  useEffect(() => {
-    if (preview) return
-    // Wake at either deadline and at least once a minute for the calendar filter.
-    const next = [...rows, ...checked].reduce((at, item) => {
-      const deadline = Date.parse(item.cancellationAllowedUntilDate ?? "")
-      return deadline > now ? Math.min(at, deadline) : at
-    }, Math.min(nextReturn, now + 60_000))
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [rows, checked, now, preview, nextReturn])
+    return report ? report.windows.map(window => Date.parse(window.until) + (report.clockOffset ?? 0)) : []
+  }), 60_000)
 
   function timing(draft: LicenseBasketDraft) {
     if (draft.source !== "subscription") return null
@@ -592,7 +604,7 @@ export default function LicenseWorkbench({
     if (!reduction) return deadline
     const { item: { autoRenewEnabled }, count } = reduction
     const report = preview ? previewSeats?.(reduction.item) ?? null : reportFor(reduction.item)
-    const seats = seatNotice(report, count, choice.date, now, autoRenewEnabled ?? null)
+    const seats = seatNotice(report, count, choice.date, seatNow, autoRenewEnabled ?? null)
     // Without a number from Microsoft the cancellation deadline is still the best hint.
     return report?.reported || !deadline ? seats : `${deadline} ${seats}`
   }
@@ -736,9 +748,15 @@ export default function LicenseWorkbench({
     if (!base && error && !subscriptions.length) return <p className="empty-panel" role="status">Subscriptions are unavailable. Reload the page to try again.</p>
     const hasSubscriptions = base ? page?.counts.all : subscriptions.length
     const empty = <EmptyCard title={hasFilters ? "No subscriptions match your filters" : hasSubscriptions ? "No active subscriptions" : "No subscriptions yet"}>{hasFilters ? "Clear the filters to see active subscriptions." : hasSubscriptions ? "Select All to see other subscription statuses." : audience === "admin" ? "Sync now to discover subscriptions, or browse the catalogue to prepare a request." : "Browse the catalogue to prepare a request, or ask your partner to sync subscriptions."}</EmptyCard>
-    return <SubscriptionInventory staff={audience === "admin"} seatBase={seatBase} cartReading={reportFor} previewSeats={previewSeats} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? pages : undefined}
-      status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
-      orders={links.orders} onPlan={openPlan} canRequest={effectiveCanManageActions} empty={empty} action={subscriptionAction} requestLabel={requestLabel} />
+    // Old data cannot say whether a window is open. The list is empty then, and says why.
+    const windowSync = windowView?.syncNeeded
+    const stale = windowSync ? <EmptyCard title="Sync needed to check the window">{windowView?.syncedAt ? `Licenses were last synced on ${formatDateTime(windowView.syncedAt)}.` : "Licenses have never been synced."}</EmptyCard> : null
+    return <>
+      {renewal === "window" && !windowSync && <p className="license-console-operational-note">Return windows are open until the time shown under Current term, in Vienna time. Prepare a change for a subscription to see how many seats can be returned.</p>}
+      <SubscriptionInventory staff={audience === "admin"} seatBase={seatBase} cartReading={reportFor} previewSeats={previewSeats} orders={links.orders} onPlan={openPlan} userId={userId} matching={matchingSubscriptions} rows={rows} pages={base ? windowPages : undefined}
+        status={subscriptionFilter} renewal={renewal} now={now} search={subscriptionSearch} onSearch={setSubscriptionSearch}
+        canRequest={effectiveCanManageActions} empty={stale ?? empty} action={subscriptionAction} requestLabel={requestLabel} />
+    </>
   }
 
   const tabs: Array<[TabKey, string]> = [["shop", "Catalogue"], ["subscriptions", "Subscriptions"]]

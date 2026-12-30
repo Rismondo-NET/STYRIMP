@@ -1,6 +1,6 @@
 import { formatDate, viennaDayNumber } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
-import { recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
+import { attentionOrder, recoveryAttention, storedAttention, type AttentionItem, type AttentionSnapshot } from "./overview-attention.ts"
 import { deviceSyncFailed } from "./customers.ts"
 import type { CustomerListItem } from "../types/customers"
 
@@ -51,9 +51,7 @@ export function prioritize(items: AttentionItem[], readAt?: string) {
     const remaining = days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`
     item.text += ` Next date ${formatDate(item.due)} (${remaining}).`
   }
-  const rank = (item: AttentionItem) => item.state === "error" ? 0
-    : /:(access|requests|to-order|renewal-review|renewal-due):/.test(item.id) ? 1 : item.due ? 3 : 2
-  return items.sort((a, b) => rank(a) - rank(b) || (a.due ?? "").localeCompare(b.due ?? ""))
+  return items.sort(attentionOrder)
 }
 
 type OverviewCustomer = Pick<CustomerListItem, "id" | "name" | "status" | "allowedModules" | "autopilotPartnerCenterLastFailedAt" | "autopilotPartnerCenterLastSyncedAt">

@@ -1,6 +1,7 @@
 import { collectAutopilotDevicePages } from "@/lib/autopilot-data"
 import { InternalApiError, fetchInternalJson } from "@/lib/internal-api"
 import type { Result } from "@/lib/overview"
+import type { ReturnWindows } from "@/lib/overview-attention"
 import type { AutopilotCapabilitiesResponse, AutopilotDevicesResponse, OverviewDevices } from "@/types/autopilot"
 import type { LicenseCommerceActionSummary, LicenseSubscriptionSummaryItem } from "@/types/customers"
 import type { ModuleManifestItem } from "@/types/modules"
@@ -54,6 +55,7 @@ export async function loadModuleAccess() {
     licenseBilling: !!enabled("costs"), azureBilling: !!enabled("azure-costs"), pricesEnabled: enabled("prices") === true, changesEnabled: enabled("change-requests") === true, autopilotEnabled: data ? Boolean(enabled("autopilot")) : undefined, moduleError: error }
 }
 
+type ScopedAlerts = { readAt: string; customers?: { licenses?: { returnWindows?: ReturnWindows | null } | null }[] }
 type OverviewScope = { audience: "customer" | "partner"; customerId: string; licensesEnabled: boolean; azureEnabled?: boolean; autopilotEnabled?: boolean; viewLicenses?: boolean }
 
 /** Customer users read their own scope. Partner users read one customer through the partner routes. */
@@ -61,13 +63,17 @@ export async function loadOverview({ audience, customerId, licensesEnabled, azur
   const base = `/api/v1/${audience === "partner" ? "admin/" : ""}customers/${encodeURIComponent(customerId)}`
   // Partner Orders already includes Azure, even when both customer portal modules are off.
   const readLicenses = viewLicenses && (audience === "partner" || licensesEnabled)
-  const [capabilities, devices, subscriptions, requests] = await Promise.all([
+  const [capabilities, devices, subscriptions, requests, alerts] = await Promise.all([
     autopilotEnabled ? loadOptionalJson<AutopilotCapabilitiesResponse>(`${base}/devices/autopilot/capabilities`) : nothing,
     !autopilotEnabled ? nothing : audience === "partner"
       ? loadOptionalJson<OverviewDevices>(`/api/v1/customers/${encodeURIComponent(customerId)}/devices/overview`)
       : loadDevices(base, customerId),
     readLicenses ? loadOptionalJson<LicenseSubscriptionSummaryItem[]>(`${base}/licenses/subscriptions`) : nothing,
     readLicenses || (viewLicenses && azureEnabled) ? loadOptionalJson<LicenseCommerceActionSummary[]>(`${base}/${readLicenses ? "licenses" : "azure"}/actions`) : nothing,
+    // The stored alert summary of this customer carries the return windows, with the sync they were read from. Only partner administrators receive it.
+    audience === "partner" && readLicenses ? loadOptionalJson<ScopedAlerts>(`/api/v1/customers/${encodeURIComponent(customerId)}/attention`) : nothing,
   ])
-  return { readAt: new Date().toISOString(), canRegisterDevices: capabilities.data?.canUploadToExistingDeviceGroup ?? false, devices, subscriptions, requests }
+  const windows = alerts.data?.customers?.[0]?.licenses?.returnWindows
+  return { readAt: new Date().toISOString(), canRegisterDevices: capabilities.data?.canUploadToExistingDeviceGroup ?? false, devices, subscriptions, requests,
+    returnWindows: windows ? { ...windows, readAt: alerts.data!.readAt } : null }
 }

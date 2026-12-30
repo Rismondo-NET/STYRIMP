@@ -48,12 +48,13 @@ export default function OverviewView({ variant, me, canRegisterDevices, customer
   const commerceMode = (variant === "admin" ? customers?.find((customer) => customer.id === customerId) : me.customer)?.licensesCommerceMode
   const commerce = variant === "admin" ? me.roles.includes("Partner.Admin") : customerCanView(me.roles, "licenses")
   const canOrder = commerce && canOrderLicenses({ roles: me.roles, licensesEnabled: data.licensesEnabled, commerceMode })
-  const overview = buildOverview({ ...data, readAt, moduleSettings: variant === "customer" && canManagePortalModules(me.roles) ? links.settings : undefined, partnerAdmin: variant === "admin" && me.roles.includes("Partner.Admin"), audience: variant === "admin" ? "partner" : "customer", canRequest, canOrder, canRegisterDevices, links,
+  const scopeId = variant === "admin" ? customerId : me.customerId
+  const overview = buildOverview({ ...data, readAt, scopeId, moduleSettings: variant === "customer" && canManagePortalModules(me.roles) ? links.settings : undefined, partnerAdmin: variant === "admin" && me.roles.includes("Partner.Admin"), audience: variant === "admin" ? "partner" : "customer", canRequest, canOrder, canRegisterDevices, links,
     views: { licenses: commerce, devices: customerCanView(me.roles, "devices") } })
 
   // The same identity as in the alerts of the other pages, so one that was silenced there stays silent here.
-  const scopeId = variant === "admin" ? customerId : me.customerId
-  const attention = overview.attention.map((item) => item.id.startsWith("update:") || item.id === "access-recovery" ? item : { ...item, id: `${scopeId}:${item.id}` })
+  // License alerts get theirs while they are built, because they are built again as time passes.
+  const attention = overview.attention.map((item) => item.id.startsWith("update:") || item.id === "access-recovery" || item.live ? item : { ...item, id: `${scopeId}:${item.id}` })
 
   const partnerAdmin = variant === "admin" && me.roles.includes("Partner.Admin")
   if (partnerAdmin) {
