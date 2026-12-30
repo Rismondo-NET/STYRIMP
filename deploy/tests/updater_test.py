@@ -305,6 +305,72 @@ class Source(Temporary):
         self.addCleanup(self.patch.stop)
         self.github = u.GitHub("owner/repo", TOKEN)
 
+    def test_progress_is_transient_and_publication_errors_do_not_stop_the_download(self):
+        host = u.Updater(self.root)
+        host.reset()
+        host.execute(self.check)
+        prepare = dict(self.check, action="prepare", version=VERSION, releaseId=45)
+        publish = host.publish_status
+        samples = []
+
+        def observe(progress=None):
+            publish(progress)
+            if progress:
+                samples.append(u.read(host.status)["progress"])
+                raise OSError("sample unavailable")
+
+        with patch.object(host, "publish_status", observe):
+            host.execute(prepare)
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(set(samples[0]), {"done", "total"})
+        self.assertTrue(0 < samples[0]["done"] <= samples[0]["total"] == len(self.data))
+        self.assertEqual(u.read(host.status)["state"], "prepared")
+        self.assertNotIn("progress", u.read(host.status))
+        self.assertNotIn("progress", u.read(host.record))
+        host.data.update(state="preparing", pending=prepare)
+        host.publish()
+        host.publish_status(samples[0])
+        u.Updater(self.root).recover()
+        self.assertNotIn("progress", u.read(host.status))
+
+    def test_redaction_precedes_the_notes_boundary(self):
+        self.item["body"] = "x" * 16372 + TOKEN + "more"
+        offer = self.github.latest("0.1.1")
+        self.assertTrue(offer["notesTruncated"])
+        self.assertTrue(offer["notes"].endswith("[redacted]mo"))
+
+    def test_sample_syncs_file_only_and_boot_republishes_status(self):
+        host = u.Updater(self.root)
+        host.reset()
+        with patch.object(os, "fsync") as sync, patch.object(u, "fsync_dir") as directory:
+            host.publish_status(dict(done=1, total=2))
+            sync.assert_called_once()
+            directory.assert_not_called()
+        host.status.write_text("")
+        u.Updater(self.root).run("recover", -1)
+        self.assertEqual(u.read(host.status)["state"], "ready")
+        self.assertNotIn("progress", u.read(host.status))
+
+    def test_truncation_uses_utf8_bytes_and_installed_notes_survive_a_check(self):
+        self.item["body"] = "x" * 16383 + "€"
+        host = u.Updater(self.root)
+        host.reset()
+        host.execute(self.check)
+        offer = u.read(host.status)["release"]
+        self.assertTrue(offer["notesTruncated"])
+        self.assertEqual(offer["notes"], "x" * 16383)
+        self.env.write_text(f"SKYE_VERSION='{VERSION}'\n")
+        host.journal.write_text("complete")
+        host.install_result()
+        self.assertEqual(u.read(host.status)["installedRelease"], offer)
+        u.Updater(self.root).execute(self.check)
+        status = u.read(host.status)
+        self.assertEqual(status["state"], "current")
+        self.assertEqual(status["installedRelease"], offer)
+        self.env.write_text("SKYE_VERSION='0.1.1'\n")
+        u.Updater(self.root).reset()
+        self.assertNotIn("installedRelease", u.read(host.status))
+
     def test_anonymous_daily_check_prepare_and_install(self):
         self.env.write_text("SKYE_VERSION='0.1.1'\n")
         host = u.Updater(self.root)
@@ -992,6 +1058,8 @@ if sys.argv[1] == "recover":
                 self.assertEqual(status["state"], expected)
                 self.assertEqual(status["lastResult"]["id"], requested["id"])
                 self.assertEqual(status["lastResult"]["rolledBack"], bool(failure))
+                self.assertEqual(status["installedVersion"], version)
+                self.assertEqual(status.get("installedRelease", {}).get("version"), None if failure else VERSION)
                 self.assertNotIn(TOKEN, host.status.read_text())
                 self.assert_version(version)
 

@@ -221,7 +221,7 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 
 | Task | Where |
 | --- | --- |
-| Update | **Settings > Platform updates**. STYRIMP backs up the database, tries the new version and goes back by itself if it does not start. [Details and updates without internet](INSTALL.md#platform-updates) |
+| Update | **Settings > Platform updates**. Review the notes and confirm installation. STYRIMP backs up the database and tries the new version. Leave the page open through restart. Check the result and choose **Reload console** after success. [Details and updates without internet](INSTALL.md#platform-updates) |
 | Go back after a successful update | There is no button for it. Install the older version on a new VM and restore the backup from before the update, as described in [Moving to another host](INSTALL.md#moving-to-another-host). Everything entered after that backup is lost |
 | Restore a backup | On the server, as in [Test a restore](#test-a-restore) |
 | Remove or start over | Run `sudo ./deploy/uninstall.sh` from the unpacked release. Reinstalling reuses the saved data. Add `--delete-data` only to erase live data after verifying your off-server backup. [Removal details](INSTALL.md#resume-inspect-and-remove) |

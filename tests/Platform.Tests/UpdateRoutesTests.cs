@@ -49,6 +49,28 @@ public sealed class UpdateRoutesTests(DatabaseFactory host) : IClassFixture<Data
         Assert.Contains("did not become ready", new UpdateStatus("failed", "1.0.0", Cause: "ready").Message);
     }
 
+    [Fact]
+    public async Task Reports_only_measured_downloads_and_notes_for_the_installed_version()
+    {
+        using var client = await Admin();
+        foreach (var (state, done, version, measured) in new[] {
+            ("preparing", 50, "1.0.0", true), ("failed", 50, "1.2.3", false), ("preparing", 101, "1.0.0", false) })
+        {
+            File.WriteAllText(Path.Combine(_root.FullName, "status.json"), JsonSerializer.Serialize(new
+            {
+                state, installedVersion = "1.0.0", fromVersion = "0.9.0",
+                progress = new { done, total = 100, path = "private" },
+                installedRelease = new { version, releaseId = 42, notes = "## Changes", notesTruncated = true }
+            }));
+            var body = await client.GetStringAsync(PathBase, Token);
+            Assert.DoesNotContain("private", body);
+            var result = JsonSerializer.Deserialize<UpdateStatus>(body, JsonSerializerOptions.Web)!;
+            Assert.Equal(measured ? new UpdateProgress(50, 100) : null, result.Progress);
+            Assert.Equal(version == "1.0.0", result.InstalledRelease?.NotesTruncated == true);
+            Assert.Equal("0.9.0", result.FromVersion);
+        }
+    }
+
     [Theory]
     [InlineData("Customer.Viewer")]
     [InlineData("Customer.DeviceOperator")]

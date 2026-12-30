@@ -1,0 +1,33 @@
+.update-progress {
+  display: grid;
+  gap: 8px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--table-row-border);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.update-progress [role="status"] { font-weight: var(--weight-semibold); }
+.update-progress [role="progressbar"] { height: 8px; overflow: hidden; background: var(--table-row-border); border-radius: 4px; }
+.update-progress [role="progressbar"] span { display: block; height: 100%; background: var(--primary); }
+.update-progress [data-stopped="true"] span { background: var(--destructive); }
+.update-stages i { font-style: normal; }
+.update-age { margin: 0; padding: 0 20px 16px; overflow-wrap: anywhere; }
+.update-progress [role="progressbar"]:not([aria-valuenow]) span { width: 35%; transform: translateX(90%); }
+.update-activity { color: var(--muted-foreground); margin-top: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .update-progress [data-paused="false"]:not([aria-valuenow]) span { animation: update-running 1.6s ease-in-out infinite alternate; }
+}
+@keyframes update-running { from { transform: translateX(0); } to { transform: translateX(185%); } }
+.update-summary { overflow-wrap: anywhere; }
+.update-summary > div { min-width: 0; }
+.update-markdown.update-notes { white-space: normal; padding: 16px 20px; }
+.update-markdown :is(h3, h4, h5, h6, strong) { font-weight: var(--weight-semibold); font-size: inherit; }
+.update-markdown :is(p, pre, ul, ol) { margin: 8px 0; }
+.update-markdown :is(ul, ol) { padding-inline-start: 22px; }
+.update-markdown ul { list-style: disc; }
+.update-markdown ol { list-style: decimal; }
+.update-markdown pre { white-space: pre-wrap; padding: 10px; background: var(--background); }
+.update-markdown a { text-decoration: underline; }
+.update-markdown > :first-child { margin-top: 0; }
+.update-markdown > :last-child { margin-bottom: 0; }
+.update-disclaimer { color: var(--muted-foreground); }

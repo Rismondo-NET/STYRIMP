@@ -1467,7 +1467,20 @@ logged or audited. The request is refused while a release is prepared, during ho
 maintenance and, except for token removal, until `retryAt`. The repository is read-only here: whoever publishes
 in it can run code as root on the host, so only the host administrator can change it.
 
-GET returns 200 with a status such as the following. Release notes are plain text.
+GET returns 200 with a status such as the following. Treat release notes as
+untrusted Markdown text. The archive checksum does not cover them. Newer hosts
+limit notes to 16 KiB of UTF-8 and set `release.notesTruncated` when shortened.
+The optional `installedRelease` has the same fields as `release`. It holds the
+last successfully installed console release for this repository while its version
+matches `installedVersion`. Checks do not replace it.
+
+During installation or recovery, optional `fromVersion` identifies the version
+before installation, even after the host switches to the new release. During
+`preparing`, optional `progress` (for example `{"done":1048576,"total":4194304}`)
+counts downloaded archive bytes against the verified asset size. It does not
+measure checksum verification or installation. A missing or null field means
+no measurement is available. Older hosts and APIs may omit all these fields.
+
 `repository` names the update source. `connected` means the host can use updates,
 including anonymous checks and downloads from public repositories. It does not
 guarantee access to the repository. The optional `tokenStored` flag reports whether

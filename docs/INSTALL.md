@@ -845,7 +845,9 @@ timers stay disabled on upgrade. Manual checks remain available.
 
 1. Sign in as **Partner.Admin** and open **Settings > Platform updates**. Select
    **Check for updates**. A newer release also appears on the partner Overview.
-2. Review the plain-text release notes. Choose **Download and check**. The host
+2. Review the release notes. The archive checksum does not cover them. If the
+   notes are shortened, follow the link to the full release on GitHub.
+   Choose **Download and check**. The host
    checks the GitHub asset size, SHA-256 digest and matching published checksum.
    It inspects the archive in private staging. The release must be a non-draft,
    stable `vX.Y.Z` with exactly `styrimp-X.Y.Z.tar.gz` and its `.sha256` file.
@@ -853,7 +855,14 @@ timers stay disabled on upgrade. Manual checks remain available.
 3. Choose **Discard release** to abandon the prepared package, or **Install update**
    and **Confirm installation** during a maintenance window. Ask users to save
    work first. Both portals are interrupted for the backup, migration and restart.
-   Leave the page open. It reconnects automatically and shows the result.
+   The first bar counts completed steps. The second shows the current step.
+   Only the archive download can show a percentage, when the host reports bytes.
+   Leave the page open. It shows the last confirmed step and reconnects automatically.
+   After success, choose **Reload console** to load the new version. The host keeps
+   the installed version’s notes across checks. Older hosts may omit these notes.
+   If installation stops, check the failed step and whether the previous version
+   was restored. For **Recovery required**, ask the host administrator to resume
+   the update before trying again.
 4. If work is still in progress, let the jobs and device batches finish before
    trying again. An unresolved submission must be reconciled before upgrading.
    A prepared release pauses automatic checks until installed or discarded.

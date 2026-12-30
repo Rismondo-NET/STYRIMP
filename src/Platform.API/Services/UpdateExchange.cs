@@ -5,7 +5,8 @@ using Platform.Core.Services;
 
 namespace Platform.API.Services;
 
-internal sealed record UpdateRelease(string Version, long ReleaseId, string Notes);
+internal sealed record UpdateRelease(string Version, long ReleaseId, string Notes, bool? NotesTruncated = null);
+internal sealed record UpdateProgress(long Done, long Total);
 internal sealed record UpdateResult(string Id, string Action, string? Version, string State, string? Cause,
     DateTimeOffset At, bool RolledBack)
 {
@@ -15,7 +16,8 @@ internal sealed record UpdateResult(string Id, string Action, string? Version, s
 internal sealed record UpdateStatus(string State, string? InstalledVersion, UpdateRelease? Release = null,
     string? RequestId = null, string? Step = null, string? Cause = null, DateTimeOffset? LastCheck = null,
     DateTimeOffset? RetryAt = null, UpdateResult? LastResult = null, string? Repository = null, bool Connected = false, bool? AutomaticChecks = null,
-    bool? TokenStored = null)
+    bool? TokenStored = null, UpdateProgress? Progress = null, UpdateRelease? InstalledRelease = null,
+    string? FromVersion = null)
 {
     public DateTimeOffset? NextCheck
     {
@@ -74,6 +76,11 @@ internal sealed class UpdateExchange(string directory, string? installedVersion)
         if (stream.Length > 256 * 1024) throw new InvalidDataException();
         var status = JsonSerializer.Deserialize<UpdateStatus>(stream, JsonSerializerOptions.Web)
             ?? throw new InvalidDataException();
+        if (status.State != "preparing" || status.Progress is not { Done: >= 0, Total: > 0 and <= 536870912 } bytes
+            || bytes.Done > bytes.Total)
+            status = status with { Progress = null };
+        if (status.InstalledVersion is null || status.InstalledRelease?.Version != status.InstalledVersion)
+            status = status with { InstalledRelease = null };
         var checks = Path.Combine(directory, "checks.json");
         if (!File.Exists(checks)) return status;
         using var schedule = File.OpenRead(checks);
