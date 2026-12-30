@@ -26,7 +26,7 @@ One Cloud Application Administrator can do all of it.
 
 For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - MSP**.
 
-On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups. **Blocks sign-in** and **Staff check** both mean that staff cannot sign in: without the `acct` claim of step 4 this version refuses staff sign-in. **Staff check** names whether `acct` is missing or listed twice, and the steps. **Recommended** works today. The customer app needs `acct` too, but under **Blocks sign-in**.
+On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access. The result has up to three groups. **Blocks sign-in** and **Staff check** both mean that staff cannot sign in: without the `acct` claim of step 4 this version refuses staff sign-in. **Staff check** names whether `acct` is missing or listed twice, and the steps. **Recommended** does not block sign-in by itself, but can name something the manifest cannot show, such as consent. The customer app needs `acct` too, but under **Blocks sign-in**.
 
 | You need | Why |
 | --- | --- |
