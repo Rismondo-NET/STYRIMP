@@ -21,8 +21,8 @@ public sealed class InvoiceReconciliationTests
     };
 
     [Theory]
-    [InlineData(true, 10, 12, 11961)]
-    [InlineData(false, 12, 8, -3763)]
+    [InlineData(true, 10, 12, 11960)]
+    [InlineData(false, 12, 8, -3760)]
     public void A_change_refunds_old_seats_and_rebills_through_the_inclusive_last_day(
         bool due, int opening, int changed, int cents)
     {

@@ -5,7 +5,7 @@ namespace Platform.API.Services.Billing;
 // One partner and billing period per call. Use canonical tenant IDs and resolved subscription IDs.
 // Azure is one usage product per entitlement because the local totals lack invoice SKU detail.
 internal sealed record ChargeKey(Guid Tenant, string Subscription, string Currency, ProductKey? License = null);
-internal sealed record BilledLine(ChargeKey Key, decimal Subtotal, decimal TaxTotal, bool Mapped = true);
+internal sealed record BilledLine(ChargeKey Key, decimal Subtotal, decimal TaxTotal, bool Mapped = true, int LineCount = 1);
 internal sealed record InvoiceSnapshot(string InvoiceNumber, int Revision, BilledLine[] Lines, bool Complete = true);
 internal enum Coverage { Missing, Partial, Stale, Complete }
 internal sealed record ExpectedCharge(ChargeKey Key, decimal? Amount, string? Problem = null);
@@ -54,9 +54,9 @@ internal static class InvoiceReconciliation
             if (quantity == 0) return 0;
             var price = Pricing.Match(rows, quantity, priceDate);
             if (price == null || Pricing.BillingPeriods(price) == 0) return null;
-            // Follow Learn's quantity-change examples, truncating each extended charge to cents.
-            return decimal.Truncate(price.UnitPrice * quantity * remaining * 100 /
-                Pricing.BillingPeriods(price) / days) / 100;
+            // Seat charges truncate the effective unit price before multiplying by billable seats.
+            return decimal.Truncate(price.UnitPrice * remaining * 100 /
+                Pricing.BillingPeriods(price) / days) * quantity / 100;
         }
 
         var count = opening.Value;
@@ -86,7 +86,7 @@ internal static class InvoiceReconciliation
         {
             var actual = lines[key];
             var estimates = charges[key];
-            var count = actual.Count();
+            var count = actual.Sum(l => l.LineCount);
             var tolerance = count * 0.01m; // Inclusive, one billing-currency cent per source line.
             var billed = count == 0 && !invoice.Complete ? (decimal?)null : actual.Sum(l => l.Subtotal);
             var tax = billed == null ? (decimal?)null : actual.Sum(l => l.TaxTotal);

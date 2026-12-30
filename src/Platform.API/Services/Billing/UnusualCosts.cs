@@ -11,7 +11,7 @@ internal sealed record ChangeCheck(ChangeStatus Status, decimal Current, decimal
 internal static class UnusualCosts
 {
     internal static ChangeCheck Check(MonthlyValue current, IEnumerable<MonthlyValue> history,
-        decimal absoluteThreshold, decimal relativeThreshold)
+        decimal absoluteThreshold, decimal relativeThreshold, bool increasesOnly = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(absoluteThreshold);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(relativeThreshold);
@@ -36,6 +36,15 @@ internal static class UnusualCosts
         var median = values[1];
         var delta = current.Value - median;
         // A nonzero change from zero clears the relative test without dividing by zero.
+        if (increasesOnly)
+        {
+            var seats = current.Currency == null;
+            var flag = seats ? delta >= absoluteThreshold :
+                delta > absoluteThreshold && delta > Math.Abs(median) * relativeThreshold;
+            return new(flag ? ChangeStatus.Unusual : ChangeStatus.Normal, current.Value, median, delta,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Current {current.Value} {current.Currency ?? "seats"}, previous three months' median {median}, change {delta}."));
+        }
         var unusual = Math.Abs(delta) >= absoluteThreshold && Math.Abs(delta) >= Math.Abs(median) * relativeThreshold;
         var unit = current.Currency ?? "seats";
         var reason = string.Create(CultureInfo.InvariantCulture,

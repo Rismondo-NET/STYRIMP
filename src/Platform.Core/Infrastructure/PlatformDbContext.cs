@@ -191,6 +191,10 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
             });
         });
 
+        modelBuilder.Entity<PartnerInvoiceSync>().HasData(new PartnerInvoiceSync());
+        modelBuilder.Entity<PartnerInvoice>().HasIndex(x => x.InvoiceDate);
+        modelBuilder.Entity<PartnerInvoiceLine>().HasOne<PartnerInvoice>().WithMany().HasForeignKey(x => x.InvoiceNumber);
+        modelBuilder.Entity<PartnerInvoiceLine>().HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.SetNull);
         modelBuilder.Entity<AzureCostSync>().HasData(new AzureCostSync());
         modelBuilder.Entity<AzureCostOperation>().HasData(new AzureCostOperation { Period = "current" }, new AzureCostOperation { Period = "last" });
         modelBuilder.Entity<AzureCostSnapshot>().HasIndex(x => x.Month).IsUnique();

@@ -186,6 +186,7 @@ builder.Services.AddKeyedSingleton<PartnerCenterTokenCache>("azure-billing");
 builder.Services.AddHttpClient<AzureBillingClient>().RemoveAllLoggers()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddScoped<AzureCostJob>();
+builder.Services.AddScoped<PartnerInvoiceJob>();
 builder.Services.AddScoped<EstimateService>();
 builder.Services.AddScoped<ILicenseOfferChecker, LicenseOfferChecker>();
 builder.Services.Configure<LicenseOptions>(options =>
@@ -245,6 +246,7 @@ if (hangfireServerEnabled)
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
     recurringJobs.AddOrUpdate<AzureCostJob>("azure-cost-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
+    recurringJobs.AddOrUpdate<PartnerInvoiceJob>("partner-invoice-sync", job => job.RunAsync(CancellationToken.None), "*/5 * * * *");
     recurringJobs.AddOrUpdate<WebhookJob>("webhook-deliveries", job => job.RunAsync(CancellationToken.None), Cron.Minutely());
     recurringJobs.AddOrUpdate<NotificationJob>("customer-request-notifications",
         job => job.RunAsync(CancellationToken.None), Cron.Minutely());
@@ -865,6 +867,7 @@ app.MapAzureRoutes(HasPartnerRole, JsonMessage);
 app.MapDeviceOperationRoutes(HasPartnerRole, HasCustomerDeviceWriteRole);
 app.MapBillingRoutes();
 app.MapAzureCostRoutes();
+app.MapPartnerInvoiceRoutes();
 app.MapCustomerDiscoveryRoutes(JsonMessage);
 app.MapCustomerModuleRoutes(JsonMessage);
 app.MapNotificationRoutes();

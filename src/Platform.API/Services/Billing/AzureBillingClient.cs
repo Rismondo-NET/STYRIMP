@@ -56,12 +56,15 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
          (json.TryGetProperty("error", out var error) && NoData(error)));
 
     internal async Task<(string? Id, JsonElement? Manifest, TimeSpan? Delay)> Step(string period, string currency,
-        string? operation, CancellationToken token)
+        string? operation, CancellationToken token, string? invoiceId = null)
     {
         if (operation != null && !Regex.IsMatch(operation, @"\A[A-Za-z0-9_-]{1,200}\z")) throw Invalid("operation-answer");
         using var request = operation == null
-            ? new HttpRequestMessage(HttpMethod.Post, Root + "usage/unbilled/export")
-            { Content = JsonContent.Create(new { currencyCode = currency, billingPeriod = period, attributeSet = "full" }) }
+            ? invoiceId != null
+                ? new HttpRequestMessage(HttpMethod.Post, Root + "reconciliation/billed/export")
+                { Content = JsonContent.Create(new { invoiceId, attributeSet = "full" }) }
+                : new HttpRequestMessage(HttpMethod.Post, Root + "usage/unbilled/export")
+                { Content = JsonContent.Create(new { currencyCode = currency, billingPeriod = period, attributeSet = "full" }) }
             : new HttpRequestMessage(HttpMethod.Get, Operations + operation);
         var bearer = await Bearer(token);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -71,11 +74,11 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         // A token issued before consent lacks the role. Ask for a new one next time.
         if ((int)response.StatusCode is 401 or 403) cache.Remove(bearer);
         if ((int)response.StatusCode is 401 or 403) throw new SyncProblem("permission", retry);
-        if ((int)response.StatusCode == 404 && operation == null) return default;
+        if ((int)response.StatusCode == 404 && operation == null && invoiceId == null) return default;
         if ((int)response.StatusCode is 404 or 410) throw new SyncProblem("expired", retry);
         if (!response.IsSuccessStatusCode)
         {
-            try { if (NoData(await Json(response, token))) return default; }
+            try { if (invoiceId == null && NoData(await Json(response, token))) return default; }
             // A broken or stalled error body must not hide the status and its waiting time.
             catch (Exception ex) when (!token.IsCancellationRequested &&
                 ex is JsonException or HttpRequestException or IOException or OperationCanceledException) { }
@@ -90,7 +93,11 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             return (location[Operations.Length..], null, retry);
         }
         var body = await Read("operation-answer", () => Json(response, token));
-        if (NoData(body)) return default;
+        if (NoData(body))
+        {
+            if (invoiceId != null) throw new SyncProblem("invalid", retry);
+            return default;
+        }
         var status = await Read("operation-answer", () => Task.FromResult(body.GetProperty("status").GetString()?.ToLowerInvariant()));
         switch (status)
         {

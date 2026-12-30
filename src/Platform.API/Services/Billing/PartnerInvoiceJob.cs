@@ -1,0 +1,187 @@
+using System.Net.Http.Headers;
+using Hangfire;
+using Microsoft.EntityFrameworkCore;
+using Platform.Core.Entities;
+using Platform.Core.Infrastructure;
+using Platform.Core.Modules.Customers;
+using Platform.Core.Services;
+
+namespace Platform.API.Services.Billing;
+
+internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient client, Lazy<IPartnerCenterAdapter> adapter,
+    IConfiguration config, IAuditService audit)
+{
+    internal static Task Lock(PlatformDbContext db, CancellationToken token) =>
+        db.Database.ExecuteSqlRawAsync("SELECT 1 FROM partner_invoice_sync WHERE id = 1 FOR UPDATE", token);
+
+    internal static async Task Check(PlatformDbContext db, int revision, CancellationToken token)
+    {
+        if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Enabled && x.Revision == revision, token))
+            throw new SyncProblem("off");
+    }
+
+    internal static void Reset(PartnerInvoiceSync state)
+    {
+        state.OperationId = state.InvoiceNumber = state.Currency = state.Problem = null;
+        state.StartedAt = state.RequestedAt = null;
+        state.InvoiceDate = null;
+        state.ExpectedTotal = null;
+    }
+
+    internal async Task Retain(DateTimeOffset now, CancellationToken token)
+    {
+        var day = DateOnly.FromDateTime(now.UtcDateTime);
+        await using var tx = await db.Database.BeginTransactionAsync(token);
+        await Lock(db, token);
+        var state = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
+        if (state.LastMaintenance >= day || !await db.Database.SqlQuery<bool>($"""
+            SELECT {now} BETWEEN now() - interval '1 hour' AND now() + interval '1 hour' AS "Value"
+            """).SingleAsync(token)) return;
+        // A jump of both clocks must not establish a new, destructive baseline.
+        if (state.LastMaintenance is { } last && day.DayNumber - last.DayNumber > 35 &&
+            !await db.Set<PartnerInvoice>().AnyAsync(i => i.Complete && i.InvoiceDate >= day.AddDays(-35) && i.InvoiceDate <= day, token)) return;
+        var edge = day.AddDays(1 - day.Day).AddMonths(-23);
+        var old = db.Set<PartnerInvoice>().Where(i => i.InvoiceDate < edge);
+        var count = await old.CountAsync(token);
+        if (count > 0)
+        {
+            if (state.LastMaintenance == null && !await db.Set<PartnerInvoice>().AnyAsync(i => i.InvoiceDate >= edge && i.InvoiceDate <= day, token))
+                return;
+            var lines = await old.SumAsync(i => (long)i.LineCount, token);
+            await old.ExecuteDeleteAsync(token);
+            await audit.WriteAsync(null, null, "billing.partner_invoice.retention", "partner_invoice", null, "success",
+                new { invoices = count, lines }, token);
+        }
+        state.LastMaintenance = day;
+        state.CoveredMonths = state.CoveredMonths.Where(x => x >= edge).ToArray();
+        state.FailedInvoices = [];
+        await db.SaveChangesAsync(token);
+        await tx.CommitAsync(token);
+    }
+
+    [AutomaticRetry(Attempts = 0)]
+    public async Task RunAsync(CancellationToken token)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var day = DateOnly.FromDateTime(now.UtcDateTime);
+        var snapshot = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
+        if (snapshot.LastMaintenance == null || snapshot.LastMaintenance < day) await Retain(now, token);
+        if (!snapshot.Enabled || snapshot.NextAttemptAt > now || snapshot.PollAt > now) return;
+        await AzureCostJob.WithExportLock(db, async () =>
+        {
+            db.ChangeTracker.Clear();
+            var state = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
+            if (!state.Enabled || state.NextAttemptAt > now || state.PollAt > now ||
+                await db.Set<AzureCostOperation>().AnyAsync(x => x.OperationId != null && x.StartedAt > now.AddHours(-6), token)) return;
+            client.CheckEnabled = () => Check(db, state.Revision, token);
+            state.LastAttemptAt = now;
+            try
+            {
+                if (state.InvoiceNumber == null && !await Select(state, now, token)) return;
+                await Export(state, now, token);
+            }
+            catch (SyncProblem ex) when (ex.Code == "off") { }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                var problem = ex as SyncProblem;
+                var delay = problem?.Retry;
+                var header = (ex as PartnerCenterApiException)?.RetryAfter ?? (ex as PartnerCenterAuthorizationException)?.RetryAfter;
+                if (RetryConditionHeaderValue.TryParse(header, out var retry))
+                    delay = retry.Delta ?? retry.Date - DateTimeOffset.UtcNow;
+                // Discard all changes from a failed publication, including tracked inserts.
+                db.ChangeTracker.Clear();
+                var current = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
+                var failed = DateTimeOffset.UtcNow;
+                if (delay > TimeSpan.Zero) current.PollAt = failed + delay;
+                if (current.Revision == state.Revision)
+                {
+                    if (state.InvoiceNumber != null && (problem?.Code != "temporary" || state.OperationId == null))
+                    {
+                        current.FailedInvoices = current.FailedInvoices.Append(state.InvoiceNumber).Distinct().ToArray();
+                        Reset(current);
+                    }
+                    current.RequestedAt = null;
+                    current.CoveredMonths = [];
+                    current.Problem = state.InvoiceNumber == null ? "list" : problem?.Code ?? "invalid";
+                    current.LastAttemptAt = now;
+                    current.NextAttemptAt = current.PollAt > failed ? current.PollAt : failed.AddMinutes(15);
+                }
+                await Save(current, "failed", token);
+            }
+        }, token);
+    }
+
+    private async Task Save(PartnerInvoiceSync state, string action, CancellationToken token)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(token);
+        await Lock(db, token);
+        if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Revision == state.Revision, token))
+        {
+            if (state.PollAt != null)
+                await db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, state.PollAt), token);
+        }
+        else if (action == "failed")
+            await audit.WriteAsync(null, null, "billing.partner_invoice.failed", "partner_invoice", null,
+                "failure", new { state.Problem }, token);
+        else
+            await audit.WriteAsync(null, null, action == "waiting" ? "billing.partner_invoice.waiting" : "billing.partner_invoice.checked",
+                "partner_invoice", null, "success", new { state.Problem }, token);
+        await tx.CommitAsync(token);
+    }
+
+    private async Task<bool> Select(PartnerInvoiceSync state, DateTimeOffset now, CancellationToken token)
+    {
+        await client.CheckEnabled();
+        var headers = await adapter.Value.GetInvoicesAsync(token);
+        var month = Regions.Month;
+        var list = headers.Where(x => x.Date >= month.AddMonths(-23)).OrderByDescending(x => x.Date).ThenBy(x => x.Number).ToArray();
+        if (list.Any(x => x.Date > DateOnly.FromDateTime(now.UtcDateTime))) throw new SyncProblem("list");
+        var saved = await db.Set<PartnerInvoice>().AsNoTracking().ToDictionaryAsync(i => i.InvoiceNumber, token);
+        bool Ready(InvoiceHeader h) => saved.TryGetValue(h.Number, out var i) && i.Complete && i.Currency == h.Currency &&
+            i.Total == h.Total && i.InvoiceDate == h.Date;
+        state.CoveredMonths = list.GroupBy(h => h.Date.AddDays(1 - h.Date.Day))
+            .Where(g => g.Key < month && g.All(Ready) && saved.Values.Count(i => i.InvoiceDate >= g.Key && i.InvoiceDate < g.Key.AddMonths(1)) == g.Count())
+            .Select(g => g.Key).ToArray();
+        var next = list.FirstOrDefault(x => !Ready(x) && !state.FailedInvoices.Contains(x.Number));
+        if (next == null)
+        {
+            state.RequestedAt = null;
+            var due = new DateTimeOffset(now.UtcDateTime.Date.AddHours(4), TimeSpan.Zero);
+            state.NextAttemptAt = due > now ? due : due.AddDays(1);
+            state.Problem = state.FailedInvoices.Length > 0 ? "incomplete" : null;
+            if (state.Problem == null) state.LastSuccessAt = now;
+            await Save(state, "checked", token);
+            return false;
+        }
+        state.InvoiceNumber = next.Number;
+        state.InvoiceDate = next.Date;
+        state.Currency = next.Currency;
+        state.ExpectedTotal = next.Total;
+        return true;
+    }
+
+    private async Task Export(PartnerInvoiceSync state, DateTimeOffset now, CancellationToken token)
+    {
+        if (state.StartedAt < now.AddHours(-6)) throw new SyncProblem("expired");
+        var result = await client.Step("", "", state.OperationId, token, state.InvoiceNumber);
+        if (result.Id != null)
+        {
+            state.OperationId = result.Id;
+            state.StartedAt ??= now;
+            state.Problem = null;
+            state.NextAttemptAt = state.PollAt = DateTimeOffset.UtcNow +
+                (result.Delay > TimeSpan.FromSeconds(5) ? result.Delay.Value : TimeSpan.FromSeconds(5));
+            await Save(state, "waiting", token);
+            return;
+        }
+        if (result.Manifest is not { } manifest) throw new SyncProblem("invalid");
+        var parts = new List<FileStream>();
+        try
+        {
+            await client.Download(manifest, parts, token);
+            await client.CheckEnabled();
+            await new PartnerInvoiceImport(db, audit).Publish(parts, IntegrationGraphToken.TenantId(config)!.Value, state, token);
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
+    }
+}

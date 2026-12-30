@@ -258,3 +258,44 @@ A customer adds a product or a change to the cart and submits it. It appears in 
 2. An update was interrupted: `sudo ./deploy/update.sh --resume`.
 3. Sign-in fails after a secret expired: [replace it on the server](INSTALL.md#recover-over-ssh-when-sign-in-is-unavailable).
 4. Still stuck: [open an issue](https://github.com/Rismondo-NET/STYRIMP/issues/new/choose) without private data.
+
+## Microsoft partner invoices
+
+This optional import is for partner administrators reviewing Microsoft's charges
+to the partner. It never issues customer invoices. It starts off. Use the
+[partner invoice API](API.md#microsoft-partner-invoices) to enable it separately
+from Azure costs. Background jobs must run. The integration app needs the same
+Graph PartnerBilling.Read.All consent as [Azure costs](AZURE-COSTS.md).
+
+STYRIMP checks the [Partner Center invoice list](https://learn.microsoft.com/partner-center/developer/get-a-collection-of-invoices)
+daily and works through the current UTC issue month and 23 previous months,
+newest first. It shares one export slot with Azure usage. A Microsoft waiting
+period still applies after switching off and on. Live behaviour, including
+whether the app-only list covers every new commerce invoice, is unverified.
+Compare the list with Partner Center. For a missing invoice, enter the number
+and issue date from the statement. A manual import without a listed total is
+available for inspection but remains unverified until the list confirms it.
+
+The [reconciliation fields](https://learn.microsoft.com/partner-center/billing/modern-invoice-reconciliation-file)
+include credits and repeated charges. STYRIMP checks all files and totals before
+replacement. An empty, damaged, shorter or inconsistent export leaves the
+previous data intact. Review a failure in Partner Center before retrying.
+Daily cleanup also runs with import disabled. If clocks disagree by over an
+hour, or after a gap over 35 days without a recent verified invoice, check
+the clocks and refresh the list before expecting cleanup to resume.
+
+Compare amounts before tax, in the invoice currency. For a regular seat cycle
+STYRIMP requires a matching subscription, opening-day seat observation,
+purchase-month price, term, plan and currency. It truncates the per-seat
+cost to cents before multiplication. A cent per source line is allowed.
+A difference calls for review. Credits, promotions, ambiguous identifiers,
+prorated changes without dated events and provisional Azure usage cannot
+establish an independent final price. Review these in Partner Center.
+
+The unusual-cost report compares each known customer's closed issue month with
+the median of three consecutive prior months. A cost must rise by more than
+50 percent of the absolute median and by more than 100 in that currency.
+An increase of at least five seats uses the separate monthly inventory readings.
+Review the charge types and contributing lines, including any one-time purchases.
+Missing readings or incomplete months can suppress alerts. A clear report
+does not guarantee that Microsoft listed every invoice.
