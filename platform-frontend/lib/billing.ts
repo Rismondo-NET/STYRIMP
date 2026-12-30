@@ -127,18 +127,30 @@ function offerPeriod(product: string) {
   return plan === "ANNUAL" ? "year" : plan === "TRIENNIAL" ? "3 years" : "month"
 }
 
-/** One amount per billing period, because monthly and yearly payments cannot be added up. */
-export function offerTotals(prices: OfferPrices, lines: readonly OfferSelection[]) {
-  const amounts = new Map<string, number>()
+export type RecurringPrice = { currency: string; period: string; amount: number } | null
+
+export function offerAmount(prices: OfferPrices, { product, quantity }: OfferSelection): RecurringPrice {
+  const price = unitPrice(prices, product, quantity)
+  return price == null ? null : { currency: prices.currency, period: offerPeriod(product), amount: price * quantity }
+}
+
+/** Add only like currencies and periods. A known zero still belongs in the total. */
+export function recurringTotals(lines: readonly RecurringPrice[]) {
+  const amounts = new Map<string, Map<string, number>>()
   let unpriced = 0
-  for (const { product, quantity } of lines) {
-    if (!validQuantity(quantity)) continue
-    const price = unitPrice(prices, product, quantity)
-    if (price == null) unpriced++
-    else amounts.set(offerPeriod(product), (amounts.get(offerPeriod(product)) ?? 0) + price * quantity)
+  for (const line of lines) {
+    if (!line) { unpriced++; continue }
+    const group = amounts.get(line.currency) ?? new Map<string, number>()
+    group.set(line.period, (group.get(line.period) ?? 0) + Math.round(line.amount * 100))
+    amounts.set(line.currency, group)
   }
-  return { unpriced, totals: ["month", "year", "3 years"].filter(period => amounts.has(period))
-    .map(period => `${money(amounts.get(period)!, prices.currency)} per ${period}`) }
+  return { unpriced, totals: Array.from(amounts).flatMap(([currency, group]) =>
+    ["month", "year", "3 years"].filter(period => group.has(period))
+      .map(period => `${money(group.get(period)! / 100, currency)} per ${period}`)) }
+}
+
+export function offerTotals(prices: OfferPrices, lines: readonly OfferSelection[]) {
+  return recurringTotals(lines.filter(line => validQuantity(line.quantity)).map(line => offerAmount(prices, line)))
 }
 
 export function parseMarkup(text: string) {

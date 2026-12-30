@@ -85,6 +85,25 @@ public sealed partial class LicenseCommerceService
         }
     }
 
+    // A seat delta has a fixed target captured when the request was made. Never add it again after a sync.
+    public static (string? Term, string? Plan, int Quantity, int Seats)? EstimateSelection(
+        LicenseCommerceAction action, LicenseSubscription? subscription)
+    {
+        var data = RequestMetadata.ForDisplay(action.Metadata);
+        if (data.Unreadable || data.AzureSubscription || action.RenewalDate != null) return null;
+        if (action.ActionType == "buy" && action.RequestedQuantity is > 0 and int count && action.RequestedSeatDelta == null)
+            return (data.TermDuration, data.BillingPlan, count, count);
+        if (action.ActionType != "change_quantity" || subscription?.Quantity is not (> 0 and int current) ||
+            action.RequestedQuantity.HasValue == action.RequestedSeatDelta.HasValue ||
+            !TryGetExpectedTotal(action, data, out var total) || total == null ||
+            !RequestedChange.Consistent(subscription, action.TargetOfferId, action.TargetSkuId, data.TermDuration, data.BillingPlan) ||
+            data.RequestedChange?.Before?.Id?.Offer is { } offer && RenewalOffer.From(subscription) != offer)
+            return null;
+        var reduction = action.RequestedSeatDelta < 0 || data.RequestedChange?.Before?.Seats > total;
+        var added = reduction ? 0 : Math.Max(0, (int)total - current);
+        return (subscription.TermDuration, subscription.BillingCycle, (int)total, added);
+    }
+
     public static (string? State, DateTimeOffset? LastAttempt) VerificationQueueEntry(LicenseCommerceAction action, DateTimeOffset now)
     {
         var data = RequestMetadata.ForDisplay(action.Metadata);

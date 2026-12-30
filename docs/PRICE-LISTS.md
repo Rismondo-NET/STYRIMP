@@ -27,6 +27,26 @@ leaves prices on request. Older lists stay visible for diagnosis. There is no
 country or currency substitution. The UI uses de-AT numbers, Europe/Vienna
 timestamps and English labels. No tax calculation, payment or order occurs.
 
+## License request estimates
+
+The cart and **Review and submit** show the estimated selling price of new
+licenses and added seats, excluding VAT. Customers see amounts only with
+**Store prices** enabled. Increasing a subscription from 8 to 10 seats uses
+the 10-seat tier for the 2 added seats. The existing 8 keep their running
+term price. The estimate covers a full billing period without proration.
+
+Totals stay separate by billing cycle and currency. A warning above an
+incomplete total counts the items missing a price. Reductions, cancellations
+and changes at renewal contribute no savings. Refunds depend on the return
+window.
+
+In **Orders**, open a purchase or seat change to see **Estimated today**.
+Approving does not wait for the estimate. Partner
+administrators see both selling price and partner cost. Each opening uses
+the current month's list and the latest synced seat count. The amounts may
+differ from the price when the request was sent or the price of the running
+term. No estimate is saved with the request. Approval places no order.
+
 ## Quotations
 
 Non-binding. Accepting does not place an order. Microsoft's prices at the time of ordering apply.

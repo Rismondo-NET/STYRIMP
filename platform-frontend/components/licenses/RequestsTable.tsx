@@ -11,6 +11,7 @@ import { InventoryTable, CopyValue, type Column } from "@/components/inventory/I
 import { Match } from "@/components/ui/search"
 import { useBusy } from "@/lib/busy"
 import { awaitsApproval, isApprovedRequest } from "@/lib/dashboard-data"
+import { estimateText, noSaving, type RequestEstimate } from "@/lib/request-prices"
 import { formatDateTime } from "@/lib/datetime"
 import { renewalDay, renewalNextStep, renewalStateLabels, renewalTone, verificationLabel } from "@/lib/renewal-requests"
 import type { LicenseCommerceActionSummary } from "@/types/customers"
@@ -104,7 +105,37 @@ export function requestView(view?: Partial<Record<keyof View, string | null>>, i
 
 const cancellationAdvice = "Set the end of term to Cancel in Partner Center. Switching off auto-renew alone is not enough. Eligible subscriptions can move to a paid extended term."
 
-function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
+function priceable(row: RequestItem) {
+  return !row.azureSubscription && !row.renewal && (row.actionType === "buy" || row.actionType === "change_quantity")
+}
+
+type EstimateProps = { row: RequestItem; send: RequestSender }
+
+// Information only. Approval never waits for it.
+function Estimate({ row, send }: EstimateProps) {
+  const [lines, setLines] = useState<string[]>()
+  const path = `/api/v1/admin/billing/customers/${encodeURIComponent(row.customerId)}/requests/${encodeURIComponent(row.id)}/estimate`
+  const addition = row.actionType === "change_quantity"
+  useEffect(() => {
+    const controller = new AbortController()
+    async function read() {
+      try {
+        const response = await send(path, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) })
+        if (!response.ok) throw new Error()
+        const data = await response.json() as RequestEstimate
+        const result = estimateText(data, addition)
+        if (!controller.signal.aborted) setLines(result)
+      } catch {
+        if (!controller.signal.aborted) setLines(["Could not load the estimate. Reopen the request to try again."])
+      }
+    }
+    void read()
+    return () => controller.abort()
+  }, [path, addition, send])
+  return <span role="status">{lines?.join("\n") ?? "Checking today’s price..."}</span>
+}
+
+function Details({ row, admin, send }: EstimateProps & { admin: boolean }) {
   const state = status(row)
   const visible = admin && isApprovedRequest(row) && row.alreadyVisible
   const check = admin && row.status === "executed" ? row.verification : undefined
@@ -112,6 +143,9 @@ function Details({ row, admin }: { row: RequestItem; admin: boolean }) {
   const latest = row.reopened ? "Reopened" : row.couldNotComplete ? incomplete : visible ? "Approved" : labels[row.status] ?? (row.status === "renewal_approved" && "Approved")
   const facts: [label: string, value: ReactNode, copy?: boolean][] = [
     ["Customer", admin && row.customerName], ["Status", stateLabel(row, admin ? labels : customerLabels)], ["When", timing(row)], ["Quantity", amount(row)],
+    ["Estimated today", admin && isOpen(row) && !row.azureSubscription && (priceable(row)
+      ? <Estimate key={`${row.customerId}:${row.id}:${row.updatedAt}`} row={row} send={send} />
+      : (row.renewal || row.actionType === "cancel") && noSaving)],
     ["Partner Center check", visible ? visibleLabel : check && verificationLabel(row, admin)],
     ["Confirmation", !admin && verificationLabel(row, admin)],
     ["Expected seats", check?.expectedTotal ?? row.expectedTotal],
@@ -364,7 +398,7 @@ export default function RequestsTable({ userId, audience, requestId, allCustomer
           icon: <ProductMark title={row.actionType.startsWith("azure_") || row.azureSubscription ? "Azure" : title(row)} />,
           secondary: <>{actionText(row)}{timing(row) && ` · ${timing(row)}`}{amount(row) && ` · ${amount(row)}`}{admin && isOpen(row) && row.offerChecked === false && " · Offer not checked"}</>,
         })}
-        details={row => <><div><span>Type</span>{actionText(row)}</div><Details row={row} admin={admin} />
+        details={row => <><div><span>Type</span>{actionText(row)}</div><Details row={row} admin={admin} send={send} />
           {row.canDelete && <Button size="sm" variant="outline" className={styles.remove} disabled={held.has(row.customerId)} onClick={() => ask(row, "delete")}>Delete request...</Button>}</>}
         actions={buttons} />
       {dialog && <RequestDialog title={decisionText(dialog.row, dialog.decision).label} submit={decisionText(dialog.row, dialog.decision).label}
