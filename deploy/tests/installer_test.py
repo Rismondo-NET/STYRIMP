@@ -5,12 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 from unittest import mock
@@ -23,18 +25,18 @@ TENANT = "10000000-0000-0000-0000-000000000001"
 CLIENT = "10000000-0000-0000-0000-000000000002"
 PARTNER = "10000000-0000-0000-0000-000000000003"
 SECRET = "fixture_hidden_value"
-GUIDED = ["console.example.test", "8443", "9443", "check again", "", "internal", "bad", TENANT, CLIENT,
-          SECRET, "", PARTNER, SECRET, "", "3", "8080"]
+GUIDED = ["console.example.test", "internal", TENANT, CLIENT, SECRET, PARTNER, SECRET]
 AUTO = ["--config", "answers", "--non-interactive"]
+ADVANCED = ["--advanced"]
 PORTAL = "10000000-0000-0000-0000-000000000004"
 KEY = "A" * 43 + "="
-QUESTIONS = ["console.example.test", "7443", "outside.example.test", "internal",
-             TENANT, CLIENT, SECRET, "02.03.2031", PARTNER, SECRET, "03.04.2031"]
-# The remaining settings start with their default and are changed by number in the summary.
-FIRST = QUESTIONS + ["3", "8080", "15", "false", "16", "Example/Portal", "17", SECRET, "18", KEY,
-                     "19", PORTAL, SECRET, "04.05.2031"]
+QUESTIONS = ["console.example.test", "outside.example.test", "", "internal",
+             TENANT, CLIENT, SECRET, "02.03.2031", PARTNER, SECRET, "03.04.2031",
+             "", "false", "Example/Portal", SECRET, KEY, PORTAL, SECRET, "04.05.2031"]
+# Choose non-standard ports by number in the advanced summary.
+FIRST = QUESTIONS + ["2", "7443", "3", "8080"]
 # Secrets and their dates are never saved.
-REPEAT = [value if value == SECRET or value[2:3] == "." else "" for value in QUESTIONS]
+REPEAT = [value if value in (SECRET, KEY) or value[2:3] == "." else "" for value in QUESTIONS]
 
 
 class Installer(unittest.TestCase):
@@ -99,6 +101,17 @@ case "$*" in
  *"up -d"*) if [[ $BLOCK == failedstart ]]; then echo "migration failed"; exit 1; fi; if [[ $BLOCK == start ]]; then kill -INT "$PPID"; exit 130; fi ;;
  *"logs "*) echo "error token fixture_hidden_value"; cat "$STYRIMP_INSTALL_ROOT/styrimp.env" ;;
  compose*"ps -a "*) echo running ;;
+ *"exec -T postgres psql "*)
+   query=$(cat)
+   [[ $query == *"BEGIN READ ONLY"* && $query == *"staff_membership.confirmed"* ]] || exit 1
+   case "$BLOCK" in
+     nostatus) echo fixture_hidden_value; exit 1 ;;
+     malformedstatus) echo fixture_hidden_value ;;
+     staff) echo "2026-01-02|" ;;
+     partneronly) echo "|2026-01-03" ;;
+     connected) echo "2026-01-02|2026-01-03" ;;
+     *) echo "|" ;;
+   esac ;;
  *"volume ls"*) if [[ $BLOCK == foreign || $BLOCK == stuck || ( $BLOCK == scoped && ! -f $CALLS.removed ) ]]; then echo styrimp_pgdata; echo unrelated; fi ;;
  "image inspect -f"*) [[ $BLOCK != pruned ]] ;;
  "volume rm styrimp_pgdata") touch "$CALLS.removed" ;;
@@ -106,6 +119,7 @@ case "$*" in
 esac
 ''')
         self.calls = self.base / "calls"
+        self.prompts = self.base / "prompts"
 
     def stub(self, name, body):
         path = self.bin / name
@@ -114,14 +128,14 @@ esac
 
     def environment(self, block="", root=None):
         return dict(PATH=f"{self.bin}:/usr/bin:/bin", STYRIMP_INSTALL_ROOT=str(self.root if root is None else root),
-                   BLOCK=block, UNITS=str(self.units), CALLS=str(self.calls), COLUMNS="80")
+                   BLOCK=block, UNITS=str(self.units), CALLS=str(self.calls), PROMPTS=str(self.prompts), COLUMNS="80")
 
     def invoke(self, op="install", args=(), lines=(), ok=True, block="", root=None):
         result = subprocess.run(["bash", self.source / "deploy" / (op + ".sh"), *args], env=self.environment(block, root),
                                 cwd=self.base, input="".join(line + "\n" for line in lines), text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
-        self.assertNotIn(SECRET, result.stdout)
-        self.assertNotIn(KEY, result.stdout)
+        for value in (SECRET, KEY, "corrected_secret"):
+            self.assertNotIn(value, result.stdout)
         self.assertEqual(result.returncode == 0, ok, result.stdout)
         return result.stdout
 
@@ -152,7 +166,8 @@ esac
         self.assertNotIn("Certificate mode", out)
         self.assertNotIn("HTTP port (", out)
         self.assertNotIn(":443/", out)
-        updated = self.invoke(args=["--prepare"], lines=["", FIRST[0], "8443", FIRST[1], FIRST[0], FIRST[2]])
+        updated = self.invoke(args=["--prepare", "--advanced"],
+                              lines=["", FIRST[0], FIRST[0], FIRST[1], "", "2", "8443", "7443", ""])
         self.assertIn("Enter for old.example.test", updated)
         self.assertIn("Port 8443 is unavailable", updated)
         self.assertIn("Use different names", updated)
@@ -163,16 +178,16 @@ esac
             self.assertIn("https://console.example.test:7443" + path, sheet)
             self.assertIn("https://outside.example.test" + path, sheet)
         self.assertNotIn("token ", self.calls.read_text())
-        out = self.invoke(lines=["", "", "", "", *QUESTIONS[3:], "cancel"])
-        self.assertIn("Enter for console.example.test", out)
-        self.assertIn("Enter for 7443", out)
-        self.assertIn("Enter for outside.example.test", out)
+        out = self.invoke(lines=["", *GUIDED[1:], "cancel"])
+        self.assertNotIn("Console DNS name (", out)
+        self.assertNotIn("HTTPS port (", out)
+        self.assertIn("External DNS name  outside.example.test", out)
         self.assertIn("Console https://console.example.test:7443", out)
         self.assertFalse(list(self.setup.iterdir()))
         self.assertFalse(self.root.exists())
 
-    def interrupt_questions(self, lines, prompt, sig, shown=1):
-        with subprocess.Popen(["bash", self.source / "deploy/install.sh"], cwd=self.base, env=self.environment(),
+    def interrupt_questions(self, lines, prompt, sig, shown=1, args=()):
+        with subprocess.Popen(["bash", self.source / "deploy/install.sh", *args], cwd=self.base, env=self.environment(),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
                 child.stdin.write("".join(line + "\n" for line in lines).encode())
@@ -200,27 +215,27 @@ esac
     def test_question_interruptions(self):
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL, None):
             for count, prompt, key, expected in (
-                (1, "HTTPS port (Enter for 443): ", "STYRIMP_HOSTNAME", FIRST[0]),
+                (1, "External DNS name (optional): ", "STYRIMP_HOSTNAME", FIRST[0]),
                 (9, "Partner Center secret (required): ", "PARTNER_CENTER_CLIENT_ID", PARTNER),
-                (24, "Customer Portal expiry (Enter keeps it, none clears it): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
-                (25, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
+                (18, "Customer Portal expiry (optional): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
+                (len(FIRST), "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
             ):
                 with self.subTest(signal=sig, prompt=prompt):
-                    answers = self.interrupt_questions(FIRST[:count], prompt, sig, 7 if count == len(FIRST) else 1)
+                    answers = self.interrupt_questions(FIRST[:count], prompt, sig, 3 if count == len(FIRST) else 1, ADVANCED)
                     self.assertEqual(answers[key], expected)
                     self.assertFalse(any(k.endswith(("_SECRET", "_EXPIRY", "_TOKEN", "_PASSWORD", "_KEY")) for k in answers))
                     # A saved Customer Portal app needs its secret again. Its settings are otherwise kept.
-                    resumed = ([*REPEAT, SECRET, FIRST[-1]] if count > len(QUESTIONS) else REPEAT[:count] + FIRST[count:])
-                    out = self.invoke(lines=["", *resumed, "cancel"])
+                    resumed = REPEAT[:count] + FIRST[count:]
+                    out = self.invoke(args=ADVANCED, lines=["", *resumed, "cancel"])
                     self.assertIn("Found earlier answers saved on", out)
                     self.assertIn("Console https://console.example.test:7443", out)
                     self.assertIn("Customer Portal expiry  04.05.2031", out)
                     self.assertFalse(list(self.setup.iterdir()))
 
     def test_resume_before_install(self):
-        self.invoke(lines=FIRST + ["1", "corrected.example.test"], ok=False)
+        self.invoke(args=ADVANCED, lines=FIRST + ["1", "corrected.example.test"], ok=False)
         self.assertEqual(json.loads(self.draft().read_bytes())["answers"]["STYRIMP_HOSTNAME"], "corrected.example.test")
-        out = self.invoke(lines=["", *REPEAT, SECRET, "", "17", SECRET, "18", KEY, "install"], block="build", ok=False)
+        out = self.invoke(args=ADVANCED, lines=["", *REPEAT, "install"], block="build", ok=False)
         self.assertRegex(out, r"saved on \d{4}-\d\d-\d\d at \d\d:\d\d:\d\d UTC")
         for prompt in ("MSP secret (required)", "Partner Center secret (required)", "Customer Portal secret (optional)", "Enter for corrected.example.test",
                        "HTTP port  8080", "Example/Portal", PORTAL):
@@ -236,7 +251,7 @@ esac
         self.assertEqual(self.env.read_bytes(), before)
 
     def test_start_over_and_uninstall_draft(self):
-        self.invoke(lines=FIRST, ok=False)
+        self.invoke(args=ADVANCED, lines=FIRST, ok=False)
         self.assertIn("unfinished none", self.invoke("status"))
         out = self.invoke(args=["--prepare"], lines=["restart", "other.example.test", "", ""])
         self.assertIn("Enter for guest.example.test", out)
@@ -311,23 +326,23 @@ Path.lstat = different_owner
     def test_partner_center_follows_the_corrected_tenant(self):
         corrected = "20000000-0000-0000-0000-000000000001"
         other = "20000000-0000-0000-0000-000000000002"
-        out = self.invoke(lines=QUESTIONS + ["6", corrected], ok=False)
+        out = self.invoke(args=ADVANCED, lines=QUESTIONS + ["7", corrected], ok=False)
         self.assertIn("Partner Center now uses the same tenant ID", out)
         self.assertNotIn("PARTNER_CENTER_TENANT_ID", json.loads(self.draft().read_bytes())["answers"])
         again = [corrected if value == TENANT else value for value in REPEAT]
         again[4] = other
-        self.invoke(lines=["", *again, "install"], block="build", ok=False)
+        self.invoke(args=ADVANCED, lines=["", *again, "install"], block="build", ok=False)
         self.assertEqual(self.env.read_text().count(other), 2)
 
     def test_unwritable_draft_does_not_stop_setup(self):
         self.setup.mkdir(mode=0o700)
         (self.setup / (hashlib.sha256(str(self.root).encode()).hexdigest() + ".json")).mkdir()
-        out = self.invoke(lines=QUESTIONS + ["install"], block="build", ok=False)
+        out = self.invoke(lines=GUIDED + ["install"], block="build", ok=False)
         self.assertEqual(out.count("Answers cannot be saved"), 1)
         self.assertIn("STYRIMP_HOSTNAME='console.example.test'", self.env.read_text())
 
     def test_busy_default_port_is_explained_first(self):
-        out = self.invoke(lines=QUESTIONS[:2] + ["", "8080"] + QUESTIONS[2:] + ["cancel"], block="port80")
+        out = self.invoke(lines=GUIDED[:1] + ["", "8080"] + GUIDED[1:] + ["cancel"], block="port80")
         self.assertLess(out.index("Port 80 is unavailable"), out.index("HTTP port (required): "))
         self.assertIn("cancel deletes the saved answers", out)
 
@@ -336,7 +351,7 @@ Path.lstat = different_owner
         draft = self.draft()
         before = draft.stat().st_mtime_ns
         for args, lines, ok in ((["--check"], [], True), (["--non-interactive"], [], False),
-                                (["--config", "answers"], ["", "", "internal", "", "", "cancel"], True), (AUTO, [], True)):
+                                (["--config", "answers"], ["internal", "cancel"], True), (AUTO, [], True)):
             out = self.invoke(args=args, lines=lines, ok=ok)
             self.assertNotIn("earlier answers", out)
             self.assertNotIn("old.example.test", out)
@@ -365,10 +380,14 @@ Path.lstat = different_owner
         self.assertIn("same partner directory", self.invoke(args=AUTO, ok=False))
         self.assertFalse(self.env.exists())
         answers.write_text(base)
-        instructions = self.invoke(args=AUTO).split("Installed. Local API")[-1]
-        for text in ("Partner.Admin", "Partner.DeviceOperator", "Access, add acct", "STYRIMP - Customer Portal"):
-            self.assertIn(text, instructions)
-        self.assertNotIn("Customer.", instructions)
+        out = self.invoke(args=AUTO)
+        self.assertLess(out.index("needs acct"), out.index("MSP received a token"))
+        self.assertIn("cannot verify acct", out)
+        instructions = out.split("Machine installed.")[-1]
+        self.assertIn("Partner.Admin", instructions)
+        self.assertEqual(instructions.count("/msp/login"), 1)
+        for text in ("Partner.DeviceOperator", "acct", "STYRIMP - Customer Portal", "redirect URI"):
+            self.assertNotIn(text, instructions)
 
     def test_customer_app(self):
         portal = "10000000-0000-0000-0000-000000000004"
@@ -378,7 +397,7 @@ Path.lstat = different_owner
         self.assertIn("/api/customer-auth/callback/customer", out)
         self.assertIn(portal, out)
         self.assertIn("CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY='01.02.2032'", self.env.read_text())
-        self.assertIn("/api/customer-auth/callback/customer", out.split("Installed. Local API")[-1])
+        self.assertEqual(out.count("/api/customer-auth/callback/customer"), 1)
         self.assertIn(f"CUSTOMER_PORTAL_CLIENT_SECRET='{SECRET}'", self.env.read_text())
 
     def test_customer_host_answers_and_redirects(self):
@@ -444,9 +463,8 @@ Path.lstat = different_owner
     def test_credentials_unknown(self):
         for block in ("unreachable", "malformed", "123456", "proxy,unreachable"):
             out = self.invoke(args=AUTO, block=block + ",build", ok=False)
-            self.assertIn("attention  Credentials were not checked.", out)
-            self.assertIn("/msp/login", out)
-            self.assertIn("Customers > Add customer", out)
+            self.assertIn("attention  STYRIMP - MSP credentials were not checked.", out)
+            self.assertNotIn("Microsoft apps connected", out)
             self.assertIn("Installing — build", out)
             self.assertEqual("A configured proxy is not used for this check." in out, "proxy" in block)
 
@@ -511,9 +529,11 @@ Path.lstat = different_owner
         self.assertEqual(self.env.read_bytes(), before)
 
     def test_guided_credentials(self):
-        lines = GUIDED.copy()
-        lines.insert(5, "")
-        out = self.invoke(lines=lines + ["install", "8", "corrected_secret", "", "install"], block="7000215")
+        lines = GUIDED[:4] + ["", SECRET, "secret", "corrected_secret"] + GUIDED[5:]
+        out = self.invoke(lines=lines + ["install"], block="7000215")
+        self.assertLess(out.index("Invalid secret"), out.index("2. STYRIMP - Partner Center"))
+        self.assertEqual(out.count("MSP client ID ("), 1)
+        self.assertEqual(out.count("Review STYRIMP"), 1)
         self.assertIn("A value is required.", out)
         self.assertIn("Review STYRIMP", out.split("Invalid secret")[1])
         self.assertNotIn("corrected_secret", out + self.calls.read_text())
@@ -523,6 +543,235 @@ Path.lstat = different_owner
         calls = self.calls.read_text()
         self.assertEqual(calls.count("https://graph.microsoft.com/.default"), 2)
         self.assertEqual(calls.count("https://api.partnercenter.microsoft.com/.default"), 1)
+
+    def test_a_secret_pasted_after_a_refusal_stays_hidden_on_a_terminal(self):
+        answers = [("Console DNS name", GUIDED[0]), ("Certificate mode", GUIDED[1]), ("MSP tenant ID", TENANT),
+                   ("MSP client ID", CLIENT), ("MSP secret", SECRET), ("input stays hidden", "corrected_secret"),
+                   ("Partner Center client ID", PARTNER), ("Partner Center secret", SECRET), ("Type install", "install")]
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(self.base)
+            os.execve("/bin/bash", ["bash", str(self.source / "deploy/install.sh")], self.environment("7000215"))
+        output, start, deadline, status = "", 0, time.monotonic() + 40, None
+        try:
+            while time.monotonic() < deadline:
+                if select.select([terminal], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(terminal, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output += chunk.decode("utf-8", errors="replace")
+                elif answers and answers[0][0] in output[start:] and output.endswith(": "):
+                    text, answer = answers[0]
+                    if answer.endswith("_secret") or answer == SECRET:
+                        self.assertFalse(termios.tcgetattr(terminal)[3] & termios.ECHO, text)
+                    start = len(output)
+                    os.write(terminal, answer.encode() + b"\n")
+                    answers.pop(0)
+            status = os.waitstatus_to_exitcode(os.waitpid(pid, os.WNOHANG if time.monotonic() >= deadline else 0)[1])
+        finally:
+            os.close(terminal)
+            if status is None or time.monotonic() >= deadline:
+                os.kill(pid, signal.SIGKILL)
+        self.assertEqual((status, answers), (0, []), output)
+        for value in ("corrected_secret", SECRET):
+            self.assertNotIn(value, output + self.calls.read_text())
+        self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
+
+    def test_a_secret_pasted_after_a_refusal_is_checked(self):
+        lines = GUIDED[:5] + ["corrected_secret"] + GUIDED[5:]
+        out = self.invoke(lines=lines + ["install"], block="7000215")
+        self.assertIn("Checking the entered value as the new secret.", out)
+        self.assertIn("AZURE_AD_CLIENT_SECRET='corrected_secret'", self.env.read_text())
+
+    def test_basic_prompts_and_order(self):
+        from certificate_test import material
+        chain = self.base / "leaf.pem"
+        chain.write_text(material(self.base)["chain"])
+        out = self.invoke(lines=[GUIDED[0], "pem", str(chain), str(self.base / "test.key"), *GUIDED[2:], "cancel"])
+        self.assertEqual([line.split(" (")[0] for line in self.prompts.read_text().splitlines()], [
+            "Console DNS name", "Certificate mode", "PEM chain", "PEM key",
+            "STYRIMP - MSP tenant ID", "STYRIMP - MSP client ID", "STYRIMP - MSP secret",
+            "STYRIMP - Partner Center client ID", "STYRIMP - Partner Center secret",
+            "Type install to continue, an item number to edit it, or cancel: "])
+        self.assertLess(out.index("needs acct"), out.index("MSP received a token"))
+        self.assertLess(out.index("MSP received a token"), out.index("Partner Center client ID ("))
+        self.assertLess(out.index("Partner Center received a token"), out.index("Review STYRIMP"))
+        self.assertEqual(self.calls.read_text().count("token /"), 2)
+        self.assertIn("Use --advanced", out)
+
+    def test_wrong_client_and_secret_keep_the_draft(self):
+        client = "20000000-0000-0000-0000-000000000002"
+        out = self.invoke(lines=GUIDED[:5] + [client], block="700016", ok=False)
+        self.assertIn("STYRIMP - MSP client ID — Application not found", out)
+        self.assertEqual(out.count("MSP secret ("), 1)
+        self.assertIn("MSP received a token", out)
+        saved = json.loads(self.draft().read_text())["answers"]
+        self.assertEqual(saved["AZURE_AD_CLIENT_ID"], client)
+        self.assertEqual(saved["AZURE_AD_TENANT_ID"], TENANT)
+        out = self.invoke(lines=["", SECRET, PARTNER, SECRET, "secret", "corrected_secret"],
+                          block="partner,7000215", ok=False)
+        self.assertIn("STYRIMP - Partner Center secret — Invalid secret", out)
+        self.assertEqual(out.count("Partner Center client ID ("), 1)
+        self.assertEqual(out.count("MSP secret ("), 1)
+        self.assertIn("Partner Center received a token", out)
+        self.assertNotIn("MSP client ID (", out)
+        self.assertEqual(json.loads(self.draft().read_text())["answers"], dict(saved, PARTNER_CENTER_CLIENT_ID=PARTNER))
+        self.assertNotIn("corrected_secret", self.calls.read_text())
+
+    def test_swapped_ids_after_interruption(self):
+        out = self.invoke(lines=GUIDED[:3] + [PARTNER, SECRET, "later"], block="swapped")
+        self.assertIn("The client ID may belong to another app", out)
+        self.assertIn("Setup paused", out)
+        self.assertEqual(json.loads(self.draft().read_text())["answers"]["AZURE_AD_CLIENT_ID"], PARTNER)
+        out = self.invoke(lines=["", SECRET, "client", CLIENT, PARTNER, SECRET, "install"], block="swapped")
+        self.assertIn("Machine installed", out)
+        self.assertIn(f"AZURE_AD_CLIENT_ID='{CLIENT}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_CLIENT_ID='{PARTNER}'", self.env.read_text())
+        self.assertEqual(out.count("MSP secret ("), 1)
+        self.assertEqual(self.calls.read_text().count("token /"), 4)
+        self.assertFalse(list(self.setup.iterdir()))
+
+    def test_swapped_ids_from_guided_config(self):
+        config = self.base / "answers"
+        before = config.read_text().replace(CLIENT, "swap").replace(PARTNER, CLIENT).replace("swap", PARTNER)
+        config.write_text(before)
+        out = self.invoke(args=["--config", "answers"], block="swapped",
+                          lines=["internal", "client", CLIENT, PARTNER, "install"])
+        self.assertIn("Use separate client IDs", out)
+        self.assertIn(f"AZURE_AD_CLIENT_ID='{CLIENT}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_CLIENT_ID='{PARTNER}'", self.env.read_text())
+        self.assertEqual(config.read_text(), before)
+
+    def test_swapped_ids_after_interrupted_build(self):
+        config = self.base / "answers"
+        config.write_text(config.read_text().replace(CLIENT, "swap").replace(PARTNER, CLIENT).replace("swap", PARTNER))
+        self.invoke(args=AUTO, block="unreachable,build", ok=False)
+        out = self.invoke(lines=["swap"], block="swapped")
+        self.assertIn("type swap to switch them", out)
+        self.assertIn("MSP received a token", out)
+        self.assertIn("Partner Center received a token", out)
+        self.assertIn(f"AZURE_AD_CLIENT_ID='{CLIENT}'", self.env.read_text())
+        self.assertIn(f"PARTNER_CENTER_CLIENT_ID='{PARTNER}'", self.env.read_text())
+
+    def test_recheck_after_correcting_directory_during_msp_review(self):
+        tenant = "20000000-0000-0000-0000-000000000001"
+        out = self.invoke(lines=GUIDED + ["4", "30000000-0000-0000-0000-000000000002", "tenant", tenant, "cancel"],
+                          block="review-client")
+        self.assertIn("Application not found", out)
+        self.assertEqual(out.count("MSP received a token"), 2)
+        self.assertEqual(out.count("Partner Center received a token"), 2)
+        calls = [line for line in self.calls.read_text().splitlines() if line.startswith("token /" + tenant)]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("graph.microsoft.com", calls[0])
+        self.assertIn("api.partnercenter.microsoft.com", calls[1])
+
+    def test_resume_warns_and_continues_on_consent_refusal(self):
+        self.invoke(args=AUTO, block="build", ok=False)
+        before = self.env.read_bytes()
+        out = self.invoke(block="partner,65001")
+        self.assertIn("Check admin consent", out)
+        self.assertIn("Partner Center credentials were not checked. Continuing", out)
+        self.assertIn("Machine installed", out)
+        self.assertFalse(self.prompts.exists())
+        self.assertEqual(self.env.read_bytes(), before)
+
+    def test_resource_error_offers_directory_correction_and_retry(self):
+        tenant = "20000000-0000-0000-0000-000000000001"
+        out = self.invoke(lines=GUIDED + ["retry", "back", "tenant", tenant, "cancel"], block="partner,500011")
+        self.assertEqual(out.count("Check the tenant ID and admin consent"), 2)
+        self.assertIn("Press Enter to retry, type later to pause or back to correct a value", out)
+        self.assertIn("Partner Center received a token", out)
+        self.assertEqual(self.calls.read_text().count("token /" + tenant), 2)
+
+    def test_rejected_config_secret_asks_for_expiry_again(self):
+        config = self.base / "answers"
+        config.write_text(config.read_text() + "STYRIMP_TLS_MODE=internal\nPARTNER_CENTER_CLIENT_SECRET_EXPIRY=01.02.2031\n")
+        for options, before, after in (([], [], []), (ADVANCED, ["", "", ""], [""] * 6)):
+            with self.subTest(options=options):
+                out = self.invoke(args=["--config", "answers", *options], block="partner,7000215",
+                                  lines=[*before, "secret", "corrected_secret", "03.04.2032", *after, "cancel"])
+                message = out.split("Partner Center secret — Invalid secret")[1]
+                self.assertIn("Key from App management", message)
+                self.assertNotIn("Certificates & secrets", message)
+                self.assertEqual(message.count("Partner Center expiry ("), 1)
+                self.assertIn("Partner Center expiry  03.04.2032", message)
+                self.assertNotIn("01.02.2031", message)
+                self.assertIn("01.02.2031", config.read_text())
+
+    def test_unchecked_app_retried_at_approval(self):
+        out = self.invoke(lines=GUIDED + ["install"], block="partner,offline-first")
+        self.assertLess(out.index("Partner Center credentials were not checked"), out.index("Review STYRIMP"))
+        self.assertLess(out.index("Review STYRIMP"), out.index("Partner Center received a token"))
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("graph.microsoft.com/.default"), 1)
+        self.assertEqual(calls.count("api.partnercenter.microsoft.com/.default"), 2)
+
+    def test_still_offline_at_approval_checks_only_once_more(self):
+        out = self.invoke(lines=GUIDED + ["install"], block="unreachable")
+        self.assertIn("Overview > Find customers", out)
+        self.assertIn("Machine installed", out)
+        self.assertEqual(self.calls.read_text().count("token /"), 4)
+
+    def test_rejection_at_approval_requires_new_review(self):
+        out = self.invoke(lines=GUIDED + ["install", "secret", "corrected_secret", "cancel"],
+                          block="offline-first,7000215")
+        self.assertEqual(out.count("Review STYRIMP"), 2)
+        self.assertEqual(out.count("Partner Center received a token"), 1)
+        self.assertFalse(self.root.exists())
+
+    def test_consent_retry_later_and_back(self):
+        out = self.invoke(lines=GUIDED[:5] + ["later"], block="65001")
+        self.assertIn("Check admin consent", out)
+        self.assertIn("Setup paused", out)
+        self.assertFalse(self.root.exists())
+        self.assertIn(CLIENT, self.draft().read_text())
+        out = self.invoke(lines=["", SECRET, "retry", PARTNER, SECRET, "cancel"],
+                          block="once,65001")
+        self.assertIn("Review STYRIMP", out)
+        self.assertEqual(out.count("MSP secret ("), 1)
+        self.assertFalse(list(self.setup.iterdir()))
+        out = self.invoke(lines=GUIDED + ["back", "secret", "corrected_secret", "cancel"], block="partner,90094")
+        self.assertIn("Partner Center received a token", out)
+        self.assertEqual(out.count("MSP received a token"), 1)
+        self.assertEqual(out.count("Partner Center secret ("), 2)
+
+    def test_propagation_and_shared_directory_recheck(self):
+        out = self.invoke(lines=GUIDED + ["retry", "cancel"], block="partner,700016,once")
+        self.assertIn("Microsoft may need time", out)
+        self.assertIn("Partner Center received a token", out)
+        self.assertEqual(out.count("Partner Center secret ("), 1)
+        tenant = "20000000-0000-0000-0000-000000000001"
+        out = self.invoke(lines=GUIDED + ["tenant", tenant, "cancel"], block="partner,700016")
+        self.assertEqual(out.count("MSP received a token"), 2)
+        self.assertEqual(out.count("Partner Center received a token"), 1)
+        self.assertEqual(out.count("MSP secret ("), 1)
+        self.assertEqual(self.calls.read_text().count("token /" + tenant), 2)
+
+    def test_edit_rechecks_only_affected_apps(self):
+        out = self.invoke(lines=GUIDED + ["4", "20000000-0000-0000-0000-000000000002",
+                                         "3", "20000000-0000-0000-0000-000000000001", "cancel"])
+        self.assertEqual(out.count("MSP received a token"), 3)
+        self.assertEqual(out.count("Partner Center received a token"), 2)
+        self.assertEqual(out.count("MSP secret ("), 1)
+
+    def test_unattended_answers_unchanged(self):
+        answers = self.base / "answers"
+        with answers.open("a") as file:
+            file.write("STYRIMP_HTTP_PORT=8080\nSTYRIMP_HTTPS_PORT=7443\nSTYRIMP_EXTERNAL_HOSTNAME=proxy.example.test\n"
+                       "BACKGROUND_JOBS_ENABLED=false\nUPDATE_REPOSITORY=Example/Portal\n"
+                       "AZURE_AD_CLIENT_SECRET_EXPIRY=01.02.2032\nPARTNER_CENTER_CLIENT_SECRET_EXPIRY=02.03.2033\n")
+        before = answers.read_text()
+        out = self.invoke(args=AUTO, block="65001")
+        self.assertIn("STYRIMP - MSP credentials were not checked", out)
+        self.assertEqual(answers.read_text(), before)
+        self.assertFalse(self.prompts.exists())
+        self.assertLess(out.index("Review STYRIMP"), out.index("needs acct"))
+        for line in before.splitlines():
+            key, _, value = line.partition("=")
+            self.assertIn(f"{key}='{value}'", self.env.read_text())
 
     def test_dns_and_runtime_hosts(self):
         bundle = self.bundle()
@@ -564,7 +813,8 @@ Path.lstat = different_owner
         self.assertFalse(self.root.exists())
 
     def test_guided_correction_and_cancel(self):
-        out = self.invoke(lines=GUIDED + ["cancel"])
+        out = self.invoke(lines=[GUIDED[0], "8443", "9443", "check again", "8080", "internal", "bad",
+                                 *GUIDED[2:], "cancel"], block="port443,port80")
         self.assertIn("Port 8443", out)
         self.assertIn("fixture-proxy", out)
         self.assertIn("Port 9443", out)
@@ -601,7 +851,7 @@ def load(path, version, target, names, trial):
         self.assertNotIn("Check registry access", out)
         self.assertIn("No registry download", out)
         bundle.write_text("good")
-        self.assertIn("Installed", self.invoke(block="network"))
+        self.assertIn("Machine installed", self.invoke(block="network"))
         calls = self.calls.read_text()
         self.assertIn(f"loaded {bundle} 0.1.1 False 4", calls)
         self.assertIn("up -d --no-build --pull never", calls)
@@ -709,8 +959,8 @@ def cleanup_imports():
 
     def test_guided_success(self):
         out = self.invoke(lines=GUIDED + ["install"])
-        self.assertIn("Waiting for Entra", out)
-        self.assertIn("STYRIMP_HTTP_PORT='8080'", self.env.read_text())
+        self.assertIn("Waiting for first sign-in", out)
+        self.assertIn("STYRIMP_HTTP_PORT='80'", self.env.read_text())
         self.assertIn("update.sh", self.invoke(args=AUTO, ok=False))
         self.assertFalse((self.private / "install-journal").exists())
 
@@ -745,12 +995,10 @@ def cleanup_imports():
         subprocess.run(["openssl", "pkcs12", "-export", "-out", pfx, "-in", chain,
                         "-inkey", self.base / "test.key", "-passout", "stdin"],
                        input=b"test-password\n", check=True, capture_output=True)
-        lines = GUIDED.copy()
-        lines[9:9] = ["invalid'quote"]
-        lines[5:6] = ["pfx", str(pfx), "wrong-password", "test-password"]
-        out = self.invoke(lines=lines[:9], ok=False)
+        out = self.invoke(lines=[GUIDED[0], "pfx", str(pfx), "wrong-password"], ok=False)
         self.assertIn(str(pfx), self.draft().read_text())
-        out += self.invoke(lines=["", "", "", "check again", "", "", "", "test-password", *lines[9:], "install"])
+        out += self.invoke(lines=["", "test-password", TENANT, CLIENT, "invalid'quote",
+                                  *GUIDED[4:], "install"])
         self.assertIn("PFX password (required)", out)
         self.assertIn("Remove single quotes", out)
         self.assertIn("Check certificate format", out)
@@ -773,6 +1021,19 @@ def cleanup_imports():
         out = self.invoke("status")
         self.assertIn("local API and web ready", out)
         self.assertIn("certificate expiry", out)
+        self.assertIn("Machine installed", out)
+        self.assertIn("Waiting for first sign-in", out)
+        self.assertNotIn("Microsoft apps connected", out)
+        self.assertIn("https://console.example.test/msp/login", out)
+        for block in ("nostatus", "malformedstatus", "staff", "partneronly", "connected"):
+            state = self.invoke("status", block=block)
+            self.assertEqual("Microsoft apps connected" in state, block == "connected")
+            self.assertEqual("Waiting for first sign-in" in state, block == "partneronly")
+            self.assertEqual("2026-01-02 UTC" in state, block in ("staff", "connected"))
+            self.assertEqual("status unavailable" in state, block in ("nostatus", "malformedstatus"))
+            if block == "connected":
+                self.assertIn("2026-01-03 UTC", state)
+                self.assertNotIn("/msp/login", state)
         self.assertIn("Caddy renews", out)
         self.assertIn("services\n  postgres", out)
         self.invoke("diagnostics")
@@ -781,6 +1042,42 @@ def cleanup_imports():
         for value in (SECRET, CLIENT, TENANT, PARTNER, "console.example.test"):
             self.assertNotIn(value, report.read_text())
         self.assertNotIn("service log counts", json.loads(report.read_text()))
+
+    @unittest.skipUnless(os.geteuid() and any(Path("/usr/lib/postgresql").glob("*/bin/initdb")),
+                         "The disposable PostgreSQL fixture needs initdb and an unprivileged user.")
+    def test_status_query_with_postgres(self):
+        from restore_test import Site
+        folder = self.base / "database"
+        folder.mkdir()
+        site = Site(folder)
+        self.addCleanup(site.close)
+        # Reuse the restore fixture's Unix socket and Docker shim for the real staff_query.
+        with (site.root / "styrimp.env").open("a") as env:
+            env.write(f"AZURE_AD_CLIENT_ID='{CLIENT}'\nAZURE_AD_TENANT_ID='{TENANT}'\n"
+                      "STYRIMP_PUBLIC_URL='https://console.example.test:7443'\n")
+        site.sql("styrimp", f"""
+            ALTER TABLE customers ADD COLUMN id uuid DEFAULT '{CLIENT}',
+                ADD COLUMN pc_last_verified_at timestamptz, ADD COLUMN licenses_last_sync_success_at timestamptz;
+            CREATE TABLE audit_events (action text, result text, detail jsonb, created_at timestamptz, customer_id uuid);
+            INSERT INTO audit_events VALUES
+              ('staff_membership.confirmed', 'success', '{{"clientId":"{PARTNER}","tenantId":"{TENANT}"}}', now(), null),
+              ('staff_membership.confirmed', 'failure', '{{"clientId":"{CLIENT}","tenantId":"{TENANT}"}}', now(), null),
+              ('autopilot.partner_center_sync.completed', 'failure', '{{}}', now(), '{CLIENT}');
+        """)
+        self.stub("openssl", "exit 1")
+        self.stub("docker", 'if [[ $* == "context show" ]]; then echo default; else exec "$T/bin/docker" "$@"; fi')
+        env = dict(site.environment, PATH=f"{self.bin}:{site.environment['PATH']}", BLOCK="", CUT="", FAIL="",
+                   DOCKER_CONTEXT="", DOCKER_HOST="", CALLS=str(self.calls))
+
+        def status():
+            return subprocess.run(["bash", site.root / "current/deploy/status.sh"], env=env,
+                                  check=True, capture_output=True, text=True, timeout=20).stdout
+        self.assertIn("https://console.example.test:7443/msp/login", status())
+        site.sql("styrimp", f"""INSERT INTO audit_events VALUES ('staff_membership.confirmed', 'success',
+            '{{"clientId":"{CLIENT}","tenantId":"{TENANT}"}}', '2025-01-03T00:15:00+01:00', null)""")
+        self.assertIn("Administrator signed in on 2025-01-02 UTC. Waiting", status())
+        site.sql("styrimp", "UPDATE customers SET pc_last_verified_at = '2025-01-04T00:00:00Z'")
+        self.assertIn("Microsoft apps connected. Administrator sign-in 2025-01-02 UTC, Partner Center read 2025-01-04 UTC", status())
 
     def test_legacy_uninstall_uses_original_project_and_volumes(self):
         self.invoke(args=AUTO)
@@ -1041,7 +1338,7 @@ def cleanup_imports():
         self.assertNotIn("No live data found", out)
 
     def test_blank_token_enables_public_updates(self):
-        out = self.invoke(lines=GUIDED[:-2] + ["install"])
+        out = self.invoke(lines=GUIDED + ["install"])
         for label in ("HTTP port", "Device changes", "Background jobs", "Release repository", "GitHub token",
                       "Encryption key", "Customer Portal client ID", "Partner Center tenant ID"):
             self.assertNotIn(label + " (", out)
@@ -1049,9 +1346,7 @@ def cleanup_imports():
         self.assertEqual((status["state"], status["connected"], status["tokenStored"]), ("ready", True, False))
 
     def test_clear_optional_fields(self):
-        lines = GUIDED.copy()
-        lines[4] = "external.example.test"
-        out = self.invoke(lines=lines + ["17", SECRET, "18", KEY, "4", "none", "17", "none", "18", "none", "install"])
+        out = self.invoke(args=ADVANCED, lines=QUESTIONS + ["4", "none", "18", "none", "19", "none", "install"])
         self.assertIn("none clears it", out)
         self.assertIn("STYRIMP_EXTERNAL_HOSTNAME=''", self.env.read_text())
         self.assertIn("UPDATE_GITHUB_TOKEN=''", self.env.read_text())
@@ -1200,10 +1495,9 @@ def cleanup_imports():
         pair = material(self.base)
         chain = self.base / "leaf.pem"
         chain.write_text(pair["chain"])
-        lines = GUIDED.copy()
-        lines[5:6] = ["pem", str(chain), str(self.base / "test.key")]
-        out = self.invoke(lines=lines + ["1", "wrong.example.test", "1", "console.example.test",
-                                         "2", "", "10", "", "install"])
+        lines = [GUIDED[0], "9443", "check again", "pem", str(chain), str(self.base / "test.key"), *GUIDED[2:]]
+        out = self.invoke(block="port443", lines=lines + ["1", "wrong.example.test", "1", "console.example.test",
+                                                         "3", "", "8", "", "install"])
         self.assertIn("does not cover wrong.example.test", out)
         self.assertIn("STYRIMP_HTTPS_PORT='9443'", self.env.read_text())
         self.assertIn("AZURE_AD_CLIENT_SECRET='" + SECRET + "'", self.env.read_text())

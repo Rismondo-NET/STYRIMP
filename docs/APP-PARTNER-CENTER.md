@@ -92,7 +92,7 @@ Where each part belongs:
 | --- | --- |
 | STYRIMP - Partner Center client ID | The **App ID** from step 2. It equals **Application (client) ID** in Entra |
 | STYRIMP - Partner Center secret | The **Key** from step 2 |
-| STYRIMP - Partner Center expiry | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
+| STYRIMP - Partner Center expiry with `--advanced` | The date from step 4, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
 
 Setup uses the tenant of STYRIMP - MSP and leaves device changes off. Both are listed in the summary. Turn device changes on later in **Settings > General**, only when STYRIMP may change real devices.
 

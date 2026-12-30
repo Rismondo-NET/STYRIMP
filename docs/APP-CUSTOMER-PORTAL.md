@@ -33,7 +33,7 @@ On an existing installation, open **Settings > App registrations** and choose **
 
 | You need | Why |
 | --- | --- |
-| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it in the setup summary or, once STYRIMP runs, in **Settings > Customer sign-in** |
+| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it with `--advanced` or, once STYRIMP runs, in **Settings > Customer sign-in** |
 | The host names of the console, and of the external and customer hosts if you use them | Each needs its own redirect address |
 | A test customer whose administrator can grant consent | To try the whole path once before you invite others |
 

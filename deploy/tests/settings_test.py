@@ -19,6 +19,7 @@ DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
 import settings
 import backups
+import questions
 
 ORIGINAL = dict(customerHostname="", externalHostname="", deviceChanges=False, backgroundJobs=True)
 TARGET = dict(customerHostname="", externalHostname="proxy.example.test", deviceChanges=True, backgroundJobs=False)
@@ -102,6 +103,17 @@ class Tests(unittest.TestCase):
         self.assertIn("UPDATE_GITHUB_TOKEN='protected-fixture'", self.env.read_text())
         self.assertNotIn("protected-fixture", self.host.result.read_text())
         self.assertEqual(stat.S_IMODE(self.host.result.stat().st_mode), 0o640)
+
+    def test_guided_defaults_match_general_settings(self):
+        answers = {questions.HOST: "console.example.test"}
+        for key in settings.FIELDS.values():
+            self.assertTrue(questions.use_default(key, answers, None))
+            self.assertFalse(questions.use_default(key, {}, None, advanced=True))
+        self.env.write_text("".join(f"{key}='{value}'\n" for key, value in answers.items()))
+        self.assertEqual(self.host.read(), (ORIGINAL, answers[questions.HOST]))
+        self.host.publish(None)
+        self.assertEqual(self.status()["externalHostname"], "")
+        self.assertEqual(self.status()["customerHostname"], "")
 
     def test_customer_name_checks_and_recovery(self):
         target = dict(ORIGINAL, customerHostname="portal.example.test")

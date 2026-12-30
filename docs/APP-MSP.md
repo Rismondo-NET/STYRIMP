@@ -147,7 +147,7 @@ You see the full Value once. After you leave the page, Microsoft shows only its 
 | STYRIMP - MSP tenant ID | **Directory (tenant) ID** from step 1 |
 | STYRIMP - MSP client ID | **Application (client) ID** from step 1 |
 | STYRIMP - MSP secret | The secret **Value**, never the Secret ID |
-| STYRIMP - MSP expiry | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
+| STYRIMP - MSP expiry with `--advanced` | The date from **Expires**, as DD.MM.YYYY. You may skip it. STYRIMP then shows "Record the expiry date" |
 
 **Later.** Open **Settings > App registrations > STYRIMP - MSP**.
 

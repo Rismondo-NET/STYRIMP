@@ -149,10 +149,12 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
 
 2. **Passed** means the probe succeeded. Review **attention** and fix every
    **blocked** check. On a VM missing Docker, add `--install-docker` to both
-   commands. This first step installs nothing. Enter the console DNS name and
-   HTTPS port. For an occupied port, enter another or free it and type **check again**.
-   Enter an external DNS name only for a different application proxy address.
-   Setup saves these answers. Repeat `--prepare` to correct them.
+   commands. This first step installs nothing. Enter the console DNS name.
+   Setup uses HTTPS port 443 and HTTP port 80. For an occupied port, enter
+   another or free it and type **check again**. For a different application proxy
+   name, a separate customer name or custom ports, use `--prepare --advanced`.
+   Select a port by number to edit it. Setup saves the addresses. Repeat
+   `--prepare` to correct them.
 3. [Register the apps](APP-REGISTRATION.md) using the printed sheet. Copy each
    Web redirect URI into the app named above it. Keep the tenant ID, client IDs,
    secret values and expiry dates safe. The Customer Portal app can wait.
@@ -160,14 +162,19 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    add `--install-docker`. Review the Docker repository, packages and service change
    before confirming. This step may leave packages and a running Docker service
    after interruption.
-5. Press Enter to keep the addresses. Choose **pem** or
-   **pfx** for your CA certificate. Choose **internal** only for a lab. Complete
-   both required app sections. Enter each expiry date as DD.MM.YYYY or skip it
-   to record later. Setup fills in the HTTP port, Partner Center tenant, device
-   changes, background jobs, release source, encryption key and the optional
-   Customer Portal app with defaults. Change any of them in the summary. Compare the summary addresses with Entra. Enter an item number
-   to change it, **cancel** to discard saved answers or **install** to approve the
+5. Press Enter to continue with the saved answers. Choose **pem** or **pfx**
+   for your CA certificate. Choose **internal** only for a lab. Enter the partner
+   tenant ID, then the client ID and secret for each app. Both use the same
+   directory. Compare the summary addresses with Entra. Type a numbered item
+   to edit it, **cancel** to discard saved answers or **install** to approve the
    listed exposure, files, downloads and services.
+
+Add `--advanced` to the installation command to enter expiry dates (DD.MM.YYYY),
+additional host names, device and job settings, release source, GitHub token,
+encryption key or the Customer Portal app. You can also edit both ports by
+number in the advanced summary. By default setup generates the encryption
+key, leaves device changes off, starts background jobs and uses public releases.
+Record missing expiry dates in **Settings > App registrations** to get reminders.
 
 For a read-only check, use `--check` instead of `--prepare`. Both check guest
 connectivity to the main build hosts without downloading images or proving
@@ -182,25 +189,41 @@ resolves only to loopback addresses or entries in `/etc/hosts`.
 A proxy or NAT can explain a different address. Check that the name works
 from a browser on the intended network.
 
-After approval and before installing, setup requests a token from
-`login.microsoftonline.com` for each required app. It uses the Graph scope for STYRIMP - MSP
-and the Partner Center scope for STYRIMP - Partner Center. A token
-does not confirm user roles, admin consent or Partner Center access. If
-Microsoft rejects the tenant, app or secret with a known error, guided setup
-returns to the review menu so you can edit the relevant item or cancel.
-Unattended setup stops. The token check connects directly and ignores proxy
-settings. If Microsoft is unreachable
-or the response is inconclusive, setup reports **Credentials were not checked**
-and continues. When Microsoft is reachable, sign in at `/msp/login` as **Partner.Admin**
-to check STYRIMP - MSP. Open **Customers > Add customer** and check that the Partner Center
-list loads to verify STYRIMP - Partner Center. You can cancel without adding a customer.
+Guided setup requests a token from `login.microsoftonline.com` as soon as
+you enter each required app’s secret. It uses the Graph scope for STYRIMP - MSP
+and the Partner Center scope for STYRIMP - Partner Center. Before installing,
+make sure **acct** is in the MSP app’s **access tokens**. Without it every
+administrator is refused. The token check cannot verify this claim, staff roles,
+consent or Partner Center access.
+
+If Microsoft rejects a secret, the client ID may belong to another app.
+Paste the replacement at the prompt, which hides what you enter. Type **client**
+to correct the ID or **tenant** to correct the shared directory. If both client IDs
+are already saved in reverse, type **swap** when offered. For MSP, use the
+secret **Value**. For Partner Center, use the **Key** from App management.
+If you supplied an expiry date, setup asks for the new secret’s date.
+Changing the directory rechecks both apps once you have entered their secrets.
+
+A new registration or consent change may take time to reach Microsoft.
+If Microsoft cannot find the requested service, check the tenant ID and
+admin consent. Press Enter to retry, type **later** to pause or **back** to
+correct a value.
+
+The check connects directly and ignores proxy settings. If Microsoft is
+unreachable or the response is inconclusive, guided setup retries only the
+unchecked apps when you type **install**. If you correct a value at this
+point, review the summary again. If a check still cannot finish, setup
+warns you and continues. Sign in and open **Overview > Find customers**
+to check access after installation.
 
 ### Unattended installation
 
 Copy `deploy/answers.env.example` to a mode 0600 file outside the release.
 Keep private keys and exports outside the release too. Fill in the same keys
 and run the following from the extracted release. The command accepts the
-settings and defaults without prompting. Adding `--install-docker` also approves
+settings and defaults without prompting. It checks both required apps after the
+summary and stops on a known invalid tenant, client ID or secret. Optional keys
+work without `--advanced`. Adding `--install-docker` also approves
 the Docker repository, packages and service changes. Remove the answers file
 securely after success. Set `STYRIMP_HOSTNAME` explicitly. Setup reads answers
 from the file and ignores exported answer variables. Unknown keys stop setup.
@@ -223,10 +246,10 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/install.sh --config /root/answers.env
 Save a protected copy of `$ROOT/styrimp.env` off the guest now. If setup
 generated the encryption key, this file holds its only copy.
 
-1. **Installed** means the local stack and helpers were set up. **Local ready**
-   means the API checked PostgreSQL and storage and the web login page answered
-   from Caddy. **Waiting for Entra setup or verification** remains until you
-   confirm sign-in. Local readiness does not confirm Microsoft access.
+1. **Machine installed** means the API checked PostgreSQL and storage, the
+   web login page answered from Caddy and setup installed the host helpers.
+   **Waiting for first sign-in** means there is no recorded administrator
+   sign-in for this MSP app and partner directory yet.
 2. For internal TLS, obtain the public root over a trusted guest session.
    Compare its SHA-256 fingerprint with the installer output before trusting
    the public root on a lab client. Check the browser certificate chain and
@@ -238,28 +261,22 @@ generated the encryption key, this file holds its only copy.
    openssl x509 -in styrimp-root.crt -noout -fingerprint -sha256
    ```
 
-3. In Entra **Enterprise applications > STYRIMP - MSP > Users and groups**,
-   assign **Partner Admin** (`Partner.Admin`) to a directory member. Add `acct` to the MSP app’s
-   access tokens. Confirm consent and open `/msp` at the printed console URL. For a redirect mismatch, compare the scheme, DNS name,
-   port and `/api/auth/callback/azure-ad` path with **Authentication > Web**.
-   For a role-required screen, check the assignment in the partner directory
-   and sign out and back in to refresh the token.
-4. Sign in as **Partner.Admin** and open **Customers**. View one approved test
-   customer. On a fresh installation, add only an authorized test tenant,
-   leaving device changes disabled. Adding a customer creates a local record
-   after Partner Center verification. Inspect the customer read-only and
-   confirm the expected tenant before considering setup ready. No test order
-   or device registration is necessary.
+3. Sign in as a member with **Partner.Admin** at the printed `/msp/login`
+   address. If sign-in fails, see [the usual errors](APP-MSP.md#usual-errors).
+4. On **Overview**, choose **Find customers**. Check the tenant before adding
+   your first authorised customer. Leave device changes off. This saves the
+   result of the Partner Center verification.
 5. Daily backups start disabled. Turn them on in **Settings > Backups** and
    arrange secure off-guest copies.
 
 ### Resume, inspect and remove
 
 **During the questions**, run the same command again. Setup shows when the
-answers were saved. Press Enter to keep each value or type **restart** when
-offered to start over. Enter the app secrets, their expiry dates and the PFX password again. Set a
-GitHub token or custom encryption key again in the summary. None of these go
-into the saved answers.
+answers were saved. Press Enter to reuse them or type **restart** to start
+over. Setup rechecks the saved answers. Supply secrets and the PFX password
+again. With `--advanced`, press Enter to keep each suggestion and re-enter
+expiry dates, a GitHub token or a custom encryption key if used. None of these
+sensitive values or dates go into the draft.
 
 Guided setup saves each accepted non-secret answer in `/var/lib/styrimp-setup`
 (mode 0700), in a root-only file (0600) per installation path. It ignores
@@ -276,11 +293,14 @@ resume and reuses the saved configuration, keys and database. It rechecks
 both saved app credentials. If Microsoft rejects one, rerun without
 `--non-interactive` to correct the rejected field. For an unknown application,
 check both the tenant ID and the client ID. Type **cancel** to keep the saved
-answers and resume later. When reinstalling over retained data, an invalid or
-expired bootstrap secret produces a warning because the console may hold a
-newer secret. Tenant and app errors still stop installation. After building,
-low build space and unavailable build hosts are warnings. A configured proxy
-or registry mirror may satisfy a download even when the direct check fails.
+answers and resume later. If Microsoft reports a consent or service lookup
+problem during resume, setup warns you and continues with the saved settings.
+Check the directory and consent before using the apps. When reinstalling over
+retained data, an invalid or expired bootstrap secret produces a warning
+because the console may hold a newer secret. Tenant and app errors still stop
+installation. After building, low build space and unavailable build hosts are
+warnings. A configured proxy or registry mirror may satisfy a download even
+when the direct check fails.
 
 For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
@@ -308,8 +328,20 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 ```
 
 Status reports version, service states, local readiness, served certificate
-expiry, latest backup dump timestamp and unfinished journals. A dump alone
-does not establish that the full backup set passed verification. Diagnostics
+expiry, latest backup dump timestamp and unfinished journals. On a ready
+installation it also checks saved Microsoft results without contacting Microsoft.
+While waiting for the first sign-in, status prints the full staff sign-in address.
+The address stays out of the diagnostics file. After an administrator signs in,
+status shows the UTC date and waits for a saved Partner Center result.
+**Microsoft apps connected** shows both UTC dates once the database holds
+a matching administrator sign-in and a successful
+customer verification, license sync or device sync. Just viewing the customer
+list can update Overview in memory, so status may still be waiting. The dates
+describe past successes. They do not guarantee that credentials still work.
+If the database check fails, status reports that the result is unavailable.
+
+A dump alone does not establish that the full backup set passed verification.
+Diagnostics
 writes a root-only JSON report under `.updater/`. The only allowed configuration
 field is the version. The report excludes raw logs and private command output.
 Inspect the report before sharing. Never send the answers, environment or raw logs.

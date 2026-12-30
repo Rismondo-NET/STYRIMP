@@ -29,10 +29,10 @@ Each app has its own client ID. Create all three in the same partner directory. 
 
 **First installation**
 
-1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name, HTTPS port and any external name. Keep the printed sheet. Repeat the command to correct an address.
+1. In the [unpacked release](INSTALL.md#install), run `sudo ./deploy/install.sh --prepare`. Enter the console name. Add `--advanced` for custom ports or more host names. Keep the printed sheet. Repeat the command to correct an address.
 2. Set up [STYRIMP - MSP](APP-MSP.md). Copy the Web addresses under its name on the sheet. Keep the tenant ID, client ID, secret **Value** and expiry date safe. The Secret ID will not work.
 3. Set up [STYRIMP - Partner Center](APP-PARTNER-CENTER.md). Note the client ID, key and expiry date.
-4. Run `sudo ./deploy/install.sh` and keep the addresses with Enter. It asks for both apps and for the expiry date of each secret. You may skip a date. STYRIMP then shows "Record the expiry date" until you enter it.
+4. Run `sudo ./deploy/install.sh` and keep the addresses with Enter. It asks for both apps. Add `--advanced` to record expiry dates now. You may skip a date. STYRIMP then shows "Record the expiry date" until you enter it.
 
 **Adding customer sign-in later.** STYRIMP keeps running while you do this:
 

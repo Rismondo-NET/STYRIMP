@@ -48,7 +48,7 @@ def endpoint(host):
     return not failed("network")
 
 def free(port):
-    if port == 8443 or (port == 80 and failed("port80")):
+    if port == 8443 or failed("port" + str(port)):
         return False
     if port == 9443 and not hasattr(free, "retried"):
         free.retried = True
@@ -81,6 +81,11 @@ socket.getaddrinfo = resolve
 from urllib.parse import parse_qs
 
 def check_arguments(event, args):
+    if event == "socket.connect":
+        raise AssertionError("Unexpected network access")
+    if event == "builtins.input":
+        with open(os.getenv("PROMPTS", os.devnull), "a") as prompts:
+            print(args[0], file=prompts)
     if event == "subprocess.Popen":
         assert "fixture_hidden_value" not in repr(args[1])
         assert "corrected_secret" not in repr(args[1])
@@ -99,11 +104,29 @@ class HTTPSConnection:
         scope = fields["scope"][0]
         with open(os.getenv("CALLS", os.devnull), "a") as calls:
             print("token", path, scope, file=calls)
+        partner = "partnercenter" in scope
         if guest.failed("unreachable"):
             raise TimeoutError("fixture_hidden_value")
+        if guest.failed("offline-first") and guest.failed("partner") == partner:
+            marker = Path(os.environ["CALLS"] + ".offline")
+            if not marker.exists():
+                marker.touch()
+                raise TimeoutError("fixture_hidden_value")
         self.code = next((int(item) for item in os.getenv("BLOCK", "").split(",") if item.isdigit()), 0)
         if guest.failed("partner") != ("partnercenter" in scope) or fields["client_secret"] == ["corrected_secret"]:
             self.code = 0
+        if guest.failed("swapped"):
+            expected = "10000000-0000-0000-0000-000000000003" if partner else "10000000-0000-0000-0000-000000000002"
+            self.code = 0 if fields["client_id"] == [expected] else 7000215
+        if guest.failed("review-client") and fields["client_id"] == ["30000000-0000-0000-0000-000000000002"]:
+            self.code = 700016
+        if self.code == 700016 and fields["client_id"] == ["20000000-0000-0000-0000-000000000002"]:
+            self.code = 0
+        if self.code and guest.failed("once"):
+            marker = Path(os.environ["CALLS"] + ".refused")
+            if marker.exists():
+                self.code = 0
+            marker.touch()
         if path.startswith("/20000000-0000-0000-0000-000000000001/"):
             self.code = 0
 
