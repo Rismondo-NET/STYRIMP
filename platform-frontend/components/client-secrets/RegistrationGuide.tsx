@@ -14,6 +14,7 @@ const cleanupLink = <a className="summary-link" href={cleanup} target="_blank" r
 
 type Props = {
   app: ClientSecretStatus
+  apps: ClientSecretStatus[]
   redirects: string[]
   missingHosts: string[]
   general: string
@@ -26,7 +27,7 @@ function Value({ label, value }: { label: string; value: string }) {
 
 type Step = { title: string; content: ReactNode; next?: number }
 
-function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: Props): Step[] {
+function setupSteps({ app, apps, redirects, missingHosts, general, customerSignIn }: Props): Step[] {
   const partner = app.key === "PARTNER_CENTER_CLIENT_SECRET"
   const customer = app.key === "CUSTOMER_PORTAL_CLIENT_SECRET"
   const name = CLIENT_SECRET_LABELS[app.key]
@@ -37,7 +38,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
     <Value label="Suggested name" value={name} />
     {!partner && <Value label="Account type" value={customer ? "Multiple Entra ID tenants" : "Single tenant"} />}
     {!partner && <>
-      <CopyManifest app={app} redirects={redirects} />
+      <CopyManifest app={app} apps={apps} redirects={redirects} />
       <p>After both saves, continue with step 5. Steps 2 to 4 are the manual way.</p>
     </>}
     {app.tenantId && <Value label="Tenant ID" value={app.tenantId} />}
@@ -87,7 +88,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
       {Object.keys(graphScopes).map(value => <Value key={value} label="Microsoft Graph" value={value} />)}
       <Value label="My APIs · this app" value="access_as_user" />
       <p>STYRIMP does not use User.Read. Review any extra entries with the owner before consent. For an existing app, follow {cleanupLink}.</p>
-      <p>{customer ? "Review the full list before sending each customer’s consent link. Their administrator grants consent in their directory." : "Have a Cloud Application Administrator review and grant the approved permissions in the partner directory. In Enterprise apps, require assignment and assign Partner Admin to two members under Users and groups."}</p>
+      <p>{customer ? "Review the full list before sending each customer’s consent link. Their administrator grants consent in their directory." : "In a new app with only these five entries, have a Cloud Application Administrator choose Grant admin consent under API permissions. People cannot consent themselves once assignment is required. In Enterprise apps, require assignment and assign Partner Admin to two members under Users and groups."}</p>
     </> },
     { title: "Enter the credentials in STYRIMP", content: <>
       <p>Open Certificates &amp; secrets &gt; Client secrets &gt; New client secret. Copy the Value immediately and note its expiry. {customer

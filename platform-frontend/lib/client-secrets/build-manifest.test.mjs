@@ -12,7 +12,7 @@ const callback = "https://console.example.com/api/auth/callback/azure-ad"
 const layouts = [false, true].flatMap(external => [false, true].map(portal => ({
   consoleAddress: "https://console.example.com" + (external ? ":8443" : ""),
   values: { externalHostname: external ? "access.example.com" : "", customerHostname: portal ? "portal.example.com" : "" },
-})))
+}))).concat({ consoleAddress: "https://Console.Example.com:8443", values: { externalHostname: "Access.Example.com", customerHostname: "Portal.EXAMPLE.com" } })
 
 test("the installer and console produce byte-identical blocks for every host layout", async () => {
   const cases = layouts.flatMap(layout => [staff, customer].map(key => ({ layout, key, clientId })))
@@ -24,7 +24,7 @@ blocks = []
 for case in json.load(sys.stdin):
     layout = case["layout"]
     url = urlsplit(layout["consoleAddress"])
-    answers = {q.HOST: url.hostname, q.HTTPS: str(url.port or 443),
+    answers = {q.HOST: url.netloc.partition(":")[0], q.HTTPS: str(url.port or 443),
                q.EXTERNAL: layout["values"]["externalHostname"], q.CUSTOMER: layout["values"]["customerHostname"]}
     key = case["key"].replace("_SECRET", "_ID")
     blocks.append(q.build_manifest(key, case["clientId"], answers))
@@ -47,6 +47,7 @@ print(json.dumps(blocks))
     const { requiredResourceAccess, ...first } = final
     assert.deepEqual(JSON.parse(blocks[0]), first)
     assert.deepEqual(first.web.redirectUris, redirects)
+    assert.ok(redirects.every(uri => uri === uri.toLowerCase()))
     assert.deepEqual(first.optionalClaims.accessToken.map(item => item.name), key === staff ? ["acct"] : ["acct", "amr", "email"])
     assert.equal(requiredResourceAccess[0].resourceAccess.length, 4)
     assert.equal(requiredResourceAccess[1].resourceAccess[0].id, first.api.oauth2PermissionScopes[0].id)

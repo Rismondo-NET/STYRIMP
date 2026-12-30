@@ -88,7 +88,13 @@ export async function checkRegistrationDialogs({ evaluate, wait, send, visit, re
         const copy = '[...document.querySelectorAll(".modal-content button")].filter(e => e.innerText.startsWith("Copy manifest"))'
         await press(copy + "[0]")
         await wait('document.querySelector(".modal-content [role=alert]")?.innerText.includes("GUID")')
+        assert.ok(await evaluate(input + '.getAttribute("aria-describedby").split(" ").every(id => document.getElementById(id))'))
+        assert.equal(await evaluate(input + '.getAttribute("aria-invalid")'), "true")
         await evaluate(input + ".focus()")
+        await send("Input.insertText", { text: "00000000-0000-0000-0000-000000000004" })
+        await press(copy + "[0]")
+        await wait('document.querySelector(".modal-content [role=alert]")?.innerText.includes("Partner Center already uses this app")')
+        await evaluate(input + ".select()")
         await send("Input.insertText", { text: "11111111-1111-4111-8111-111111111111" })
         await evaluate('Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async text => { window.block = JSON.parse(text) }}})')
         await press(copy + "[0]")

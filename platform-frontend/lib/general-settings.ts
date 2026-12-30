@@ -15,9 +15,9 @@ export type GeneralStatus = {
 export function customerRedirects(status: GeneralStatus | null, staff = false) {
   if (!status?.consoleAddress || !status.values) return []
   const { externalHostname, customerHostname } = status.values
-  const addresses = [status.consoleAddress.replace(/\/$/, "")]
+  const addresses = [status.consoleAddress.replace(/\/$/, "").toLowerCase()]
   for (const host of staff ? [externalHostname] : [externalHostname, customerHostname])
-    if (host) addresses.push("https://" + host)
+    if (host) addresses.push("https://" + host.toLowerCase())
   return addresses.map(origin => origin + (staff ? "/api/auth/callback/azure-ad" : "/api/customer-auth/callback/customer"))
 }
 

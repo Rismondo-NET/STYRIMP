@@ -213,12 +213,14 @@ esac
                 with self.assertRaisesRegex(q.Problem, "complete GUID"):
                     q.build_manifest(key, value, answers)
         for key, value in ((q.HOST, "https://console.example.com"), (q.CUSTOMER, "*.example.com"),
-                           (q.EXTERNAL, "console.example.com"), (q.HTTPS, "65536")):
+                           (q.EXTERNAL, "Console.example.com"), (q.EXTERNAL, "access.123"), (q.HTTPS, "65536")):
             with self.assertRaisesRegex(q.Problem, "DNS names and HTTPS port"):
                 q.build_manifest(q.PORTAL, PORTAL, {**answers, key: value})
 
     def test_prepare_manifests(self):
-        out = self.invoke(args=["--prepare"], lines=["console.example.com", "1", "invalid", CLIENT, "2", PORTAL, ""])
+        out = self.invoke(args=["--prepare"], lines=["console.example.com", "1", "invalid", CLIENT, "2", CLIENT.upper(), PORTAL, "1", PORTAL, "", ""])
+        self.assertEqual(out.count("belongs to another STYRIMP app"), 2)
+        self.assertIn("Do not paste a manifest again", out)
         self.assertIn("existing or shared app would drop its other settings", out)
         self.assertIn("complete GUID with hyphens", out)
         self.assertNotIn("token ", self.calls.read_text())

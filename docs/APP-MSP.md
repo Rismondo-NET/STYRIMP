@@ -24,15 +24,15 @@ One Cloud Application Administrator can do all of it.
 
 ## Before you start
 
-**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
 
 ## Register the app
 
 1. In your partner directory, open [Entra ID](https://entra.microsoft.com/) **> App registrations > New registration**. Register **STYRIMP - MSP**, single tenant, with **Redirect URI** empty. Copy **Application (client) ID** and **Directory (tenant) ID** from **Overview**.
 2. Run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install) and choose **1 MSP**, or open **Settings > App registrations > STYRIMP - MSP > Show setup**. Enter only the new client ID. Check the console and external hosts, including the port.
-3. In **Manifest**, match the read-only `appId`. Paste **Copy manifest 1** and save. This exposes the scope, sets the Web addresses, requests `acct` on access tokens and defines both staff roles. Staff need exactly one `acct` value of `0`.
-4. Paste **Copy manifest 2** into the same app and save again. It adds the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
-5. **Verify consent.** Ask a Cloud Application Administrator to review the full list and grant only the approved permissions in your directory. Verify them in **Enterprise apps > Permissions**. Stop on any unexpected entries or previous grants.
+3. In **Manifest**, match the read-only `appId`. Choose **Copy manifest 1**, paste it over the whole text and save. This exposes the scope, sets the Web addresses, requests `acct` on access tokens and defines both staff roles. Staff need exactly one `acct` value of `0`.
+4. Do the same with **Copy manifest 2** in the same app. It adds the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
+5. **Grant and verify consent.** With only the five approved entries listed, a Cloud Application Administrator chooses **API permissions > Grant admin consent for \<directory name>**. People cannot consent themselves once assignment is required ([Microsoft](https://learn.microsoft.com/entra/identity/enterprise-apps/application-sign-in-unexpected-user-consent-prompt)). Verify them in **Enterprise apps > Permissions**. Stop on any unexpected entries or previous grants.
 6. [Create the secret](#create-the-secret). Keep its Value and expiry safe.
 7. In **Enterprise apps > STYRIMP - MSP > Properties**, set **Assignment required?** to **Yes** (recommended). In **Users and groups > Add user/group**, assign **Partner Admin** to yourself and a second directory member. Assign each other staff member one role. Test with an assigned member who is not a Global Administrator, as that administrator is exempt from the assignment requirement.
 
@@ -64,7 +64,7 @@ For a new app without the blocks, follow these steps after registration, then re
 
 ## Redirect addresses
 
-Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
+Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - MSP** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses and edit them under **Authentication > Web**. Do not paste a manifest again. On an existing installation, copy the current list from **Settings > App registrations**. Include any external address shown.
 
 Nothing follows `azure-ad`, not even a slash. Leave the customer-only host off this app. Register that address on STYRIMP - Customer Portal.
 

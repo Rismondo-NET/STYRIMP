@@ -13,13 +13,14 @@ import styles from "./CustomerAppDialog.module.css"
 
 type Props = {
   app: ClientSecretStatus
+  apps: ClientSecretStatus[]
   redirects?: string[]
   request: typeof fetch
   close: () => void
   saved: (status: ClientSecretsResponse) => void
 }
 
-export default function CustomerAppDialog({ app, redirects, request, close, saved }: Props) {
+export default function CustomerAppDialog({ app, apps, redirects, request, close, saved }: Props) {
   const [instructions, showInstructions] = useState(!app.configured)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -80,7 +81,7 @@ export default function CustomerAppDialog({ app, redirects, request, close, save
       {app.configured ? <p>Keep this app’s manifest. Use Check manifest in Settings &gt; App registrations before making any manual changes.</p> : <ol>
         <li>In your partner tenant, open <a className="summary-link" href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">Entra app registrations</a>.
           Register STYRIMP - Customer Portal for multiple Entra tenants, work or school accounts only. Leave Redirect URI empty.</li>
-        <li><CopyManifest app={app} redirects={redirects ?? []} onClientId={setManifestId} /></li>
+        <li><CopyManifest app={app} apps={apps} redirects={redirects ?? []} onClientId={setManifestId} /></li>
         <li>Review the five delegated permissions before sharing the consent link. Each customer administrator reviews consent separately. Approve access and assign roles in STYRIMP.</li>
         <li>Under <strong>Certificates &amp; secrets</strong>, create a client secret. Copy its <strong>Value</strong> and note its expiry.</li>
       </ol>}

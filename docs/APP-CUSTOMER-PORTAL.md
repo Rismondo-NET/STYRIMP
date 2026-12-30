@@ -27,14 +27,14 @@ When it fails, only organisation sign-in stops. Staff continue, so you fix it in
 
 ## Before you start
 
-**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest), the [manual steps](#manual-setup) and [staged checks](APP-REGISTRATION.md#clean-up-an-existing-app) with the owner.
 
 ## Register the app
 
 1. In your partner directory, open [Entra ID](https://entra.microsoft.com/) **> App registrations > New registration**. Register **STYRIMP - Customer Portal** for **Multiple Entra ID tenants** (work or school accounts only). Leave **Redirect URI** empty. Copy **Application (client) ID** from **Overview**. Keep the staff app single tenant.
 2. In **Settings > Customer sign-in > Set up customer app** or **Settings > App registrations > Show setup**, enter the new client ID. Before installation, use `sudo ./deploy/install.sh --prepare` and choose **2 Customer Portal**.
-3. In **Manifest**, match the read-only `appId`. Paste **Copy manifest 1** and save. This exposes the scope, adds the [Web addresses](#redirect-addresses) and requests v2 access tokens with `acct`, `amr` and `email`.
-4. Paste **Copy manifest 2** into the same app and save again. Review the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
+3. In **Manifest**, match the read-only `appId`. Choose **Copy manifest 1**, paste it over the whole text and save. This exposes the scope, adds the [Web addresses](#redirect-addresses) and requests v2 access tokens with `acct`, `amr` and `email`.
+4. Do the same with **Copy manifest 2** in the same app. Review the [five delegated permissions](#permissions). If Entra refuses a save, reload the page and use [manual setup](#manual-setup) with the IDs already saved.
 5. **Create the secret.** In **Certificates & secrets > Client secrets > New client secret**, enter a description and expiry, then choose **Add**. Copy the **Value** now. Note the description, Secret ID and expiry for [rotation](#rotate-the-secret-without-downtime).
 6. [Enter it in STYRIMP](#enter-it-in-styrimp). Each customer administrator [reviews consent](#consent-in-each-customer-directory) separately. Approve access and assign roles in STYRIMP.
 
@@ -84,7 +84,7 @@ Why the list looks like this:
 
 ## Redirect addresses
 
-Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
+Register each exact HTTPS address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses and edit them under **Authentication > Web**. Do not paste a manifest again. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
 
 Keep the redirect addresses of STYRIMP - MSP as they are.
 

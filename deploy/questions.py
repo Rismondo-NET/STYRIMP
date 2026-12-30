@@ -108,12 +108,12 @@ def read_answers(path):
 
 
 def address(a):
-    return "https://" + a[HOST] + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
+    return "https://" + a[HOST].lower() + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
 
 
 def callbacks(a, customer):
-    hosts = [a[HOST]] + [a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k) and (customer or k != CUSTOMER)]
-    if (any(not valid_dns(host) for host in hosts) or len(set(host.lower() for host in hosts)) != len(hosts)
+    hosts = [a[HOST].lower()] + [a[k].lower() for k in (EXTERNAL, CUSTOMER) if a.get(k) and (customer or k != CUSTOMER)]
+    if (any(not valid_dns(host) for host in hosts) or len(set(hosts)) != len(hosts)
             or not re.fullmatch("[1-9][0-9]{0,4}", a[HTTPS]) or int(a[HTTPS]) > 65535):
         raise Problem("Check the DNS names and HTTPS port. Use a different full name for each host.")
     origins = [address(a)] + ["https://" + host for host in hosts[1:]]
@@ -155,11 +155,14 @@ def build_manifest(key, client_id, a):
 
 
 def print_manifests(a):
-    print("\nNew apps only. Pasting over an existing or shared app would drop its other settings.")
+    print("\nNew apps only: just registered, without a secret, consent or other settings.")
+    print("Pasting over an existing or shared app would drop its other settings.")
+    print("If an address changes later, edit it under Authentication > Web. Do not paste a manifest again.")
     print("Use Check manifest and the manual steps in docs/APP-REGISTRATION.md for those apps.")
     print("Register MSP as single tenant or Customer Portal as multitenant (work or school only).")
     print("Leave Redirect URI empty. Create the Partner Center app in Partner Center, without a manifest.")
     choices = {"1": CLIENT, "2": PORTAL}
+    used = {key: a.get(key, "").strip().lower() for key in (CLIENT, PARTNER, PORTAL)}
     while True:
         try:
             choice = input("Manifest: 1 MSP, 2 Customer Portal, Enter to finish: ").strip()
@@ -175,16 +178,19 @@ def print_manifests(a):
                     break
                 try:
                     blocks = build_manifest(key, client, a)
+                    if client.lower() in [value for other, value in used.items() if other != key]:
+                        raise Problem("This client ID belongs to another STYRIMP app. Each app needs its own registration.")
+                    used[key] = client.lower()
                     break
                 except Problem as error:
                     print(error)
             if not client:
                 continue
-            print("\nIn Entra > Manifest, check that appId matches. Replace all of the text with block 1 and save.")
-            print("Then do the same with block 2. If Entra refuses a save, reload and use the manual steps in the guide.")
-            print("\nBlock 1: sign-in, addresses and the scope")
+            print("\nIn Entra > Manifest, check that appId matches. Replace all of the text with manifest 1 and save.")
+            print("Then do the same with manifest 2. If Entra refuses a save, reload and use the manual steps in the guide.")
+            print("\nManifest 1: sign-in, addresses and the scope")
             print(blocks[0])
-            print("\nBlock 2: the same settings with the five delegated permissions")
+            print("\nManifest 2: the same settings with the five delegated permissions")
             print(blocks[1])
             print("Review the five permissions before consent. Create the secret separately.")
             if key == CLIENT:
@@ -287,7 +293,7 @@ def check_names(chain, a):
 
 
 def valid_dns(value):
-    return len(value) <= 253 and "." in value and not re.fullmatch(r"[0-9.]+", value) and all(
+    return len(value) <= 253 and "." in value and not value.rpartition(".")[2].isdecimal() and all(
         re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label) for label in value.split("."))
 
 

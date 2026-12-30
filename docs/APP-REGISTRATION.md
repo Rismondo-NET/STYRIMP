@@ -37,7 +37,7 @@ Guests cannot sign in. Both sign-in apps need the `acct` access token claim to i
 
 ## New app manifests
 
-**New apps only.** Pasting over an existing or shared app would drop its other settings. Use [Check manifest](#check-a-manifest) and the [staged steps](#clean-up-an-existing-app) with its owner.
+**New apps only:** just registered, without a secret, consent or other settings. Pasting over an existing or shared app would drop its other settings. If an address changes later, edit it under **Authentication > Web**. Use [Check manifest](#check-a-manifest) and the [staged steps](#clean-up-an-existing-app) with its owner.
 
 Register the app first. Choose it in `--prepare` or **Settings > App registrations > Show setup**. Enter the Application (client) ID from **Overview**. Generating the JSON is local. The Partner Center app has no manifest here: [App management](APP-PARTNER-CENTER.md) creates it.
 
