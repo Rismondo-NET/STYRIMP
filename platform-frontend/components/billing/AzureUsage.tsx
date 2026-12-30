@@ -4,9 +4,10 @@ import { useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { billing, count, date, month } from "@/lib/billing"
+import { useServerNow } from "@/lib/server-clock"
 import { buildLinks } from "@/lib/navigation"
 import { sourceLink } from "@/lib/source"
-import { emptyResult, failedLines, groupFailures, kinds, noUsageHeading, periodName, progress, retryLines, storedFigures, type FailedPeriod, type SyncStatus } from "@/lib/azure-sync"
+import { emptyResult, failedLines, groupFailures, kinds, nextCheck, noUsageHeading, periodName, periodStatus, progress, syncSummary, retryLines, storedFigures, type FailedPeriod, type SyncStatus } from "@/lib/azure-sync"
 import styles from "../azure/Costs.module.css"
 
 const path = billing + "/azure-costs/sync"
@@ -30,7 +31,7 @@ function SupportLine({ line, period }: { line: string; period?: string }) {
   </div>
 }
 
-function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; backgroundJobs?: boolean; preview?: boolean }) {
+function Failure({ group, backgroundJobs, preview, now }: { group: FailedPeriod[]; now: number; backgroundJobs?: boolean; preview?: boolean }) {
   const item = group[0]
   const links = buildLinks({ variant: "admin", roles: [], preview })
   const targets: Record<string, [string, string]> = {
@@ -46,7 +47,7 @@ function Failure({ group, backgroundJobs, preview }: { group: FailedPeriod[]; ba
     {item.nextStep && (item.needsAction || backgroundJobs !== false) && <span><b>{item.needsAction ? "What to do:" : "Nothing to do now:"}</b> {item.nextStep} {target && <a className="summary-link" href={target[0]}
       {...(target[0].startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}>{target[1]}</a>}</span>}
     {failedLines(group, value => date(value, true)).map(line => <span key={line}>{line}</span>)}
-    {retryLines(group, value => date(value, true), backgroundJobs).map(line => <span key={line}>{line}</span>)}
+    {retryLines(group, value => date(value, "seconds"), backgroundJobs, now).map(line => <span key={line}>{line}</span>)}
     {group.map(p => p.diagnostic && <SupportLine key={p.period} period={group.length > 1 ? periodName(p.period) : undefined} line={p.diagnostic} />)}
   </li>
 }
@@ -70,7 +71,10 @@ export function BillingTabs({ tab = "licenses", admin = true, access }: {
 }
 
 export default function AzureUsage({ initial, preview }: { initial: SyncStatus | null; preview?: boolean }) {
+  const params = useSearchParams()
   const [status, setStatus] = useState(initial)
+  const now = useServerNow(status?.readAt, [status?.earliestCheckAt, status?.nextAttemptAt,
+    ...status?.failedPeriods?.map(item => item.nextAttemptAt) ?? []].map(at => Date.parse(at ?? "")))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   useEffect(() => {
@@ -96,7 +100,8 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
     setError("")
     try {
       if (preview) {
-        setStatus({ ...status, enabled: run || !status.enabled, state: run ? "running" : status.enabled ? "off" : "waiting",
+        setStatus({ ...status, enabled: run || !status.enabled, state: run || !status.enabled ? "waiting" : "off",
+          periods: status.periods?.map(item => ({ ...item, state: "waiting", startedAt: null })), waitingForInvoices: false, earliestCheckAt: null,
           message: null, problem: null, nextAttemptAt: null })
         return
       }
@@ -111,6 +116,14 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
     finally { setBusy(false) }
   }
   const current = status && progress(status)
+  const summary = status && syncSummary(status)
+  const report = new URLSearchParams({ tab: "azure" })
+  const customer = params.get("customerId")
+  if (customer) report.set("customerId", customer)
+  const latest = status?.months.reduce<string | null>((at, item) =>
+    !at || Date.parse(item.syncedAt) > Date.parse(at) ? item.syncedAt : at, null)
+  const ready = status?.periods?.find(item => item.state === "available")
+  if (ready) report.set("month", ready.month)
   return <section className={`portal-page-stack ${styles.page}`}>
     <h1 className="page-heading">Billing</h1>
     <BillingTabs tab="usage" />
@@ -118,17 +131,28 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
       <div className={styles.row}>
         <label><input className="customers-switch" type="checkbox" role="switch" checked={status.enabled}
           onChange={() => void change(false)} disabled={busy} />Sync Azure costs daily</label>
-        <Button onClick={() => void change(true)} disabled={busy || !status.enabled || ["running", "waiting"].includes(status.state)}>Sync now</Button>
+        <Button onClick={() => void change(true)} disabled={busy || !status.enabled || status.backgroundJobs === false || ["running", "waiting"].includes(status.state)}>Sync now</Button>
       </div>
       {error && <p role="alert" className="notice-banner notice-banner-error">{error}</p>}
       <div className={styles.summary} role="status">
         <div>Status<strong>{status.stale && status.state === "ok" ? "Out of date" : labels[status.state]}</strong></div>
-        <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
-        <div>Next attempt<strong>{status.nextAttemptAt && status.backgroundJobs !== false ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
+        {status.lastSuccessAt || !latest ? <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "No complete sync yet"}</strong></div>
+          : <div>Latest snapshot (Vienna time)<strong>{date(latest, true)}</strong></div>}
+        <div>Earliest next check<strong>{nextCheck(status, now, value => date(value, "seconds"))}</strong></div>
       </div>
+      {status.enabled && Boolean(status.periods?.length) && <section aria-label="Billing period progress" aria-live="polite">
+        {summary && <p className={styles.progress}>{summary} {ready && <a className="summary-link" href={"?" + report}>Open Azure report</a>}</p>}
+        <dl className={styles.periods}>
+          {status.periods?.map(item => <div key={item.period}>
+            <dt>{item.period === "current" ? "Current month" : "Previous month"} · {month(item.month)}</dt>
+            <dd>{periodStatus(item, value => date(value, true))}
+              {item.hasSnapshot && (item.state === "waiting" || item.state === "preparing") && " Earlier estimates are available."}</dd>
+          </div>)}
+        </dl>
+      </section>}
       {status.enabled && Boolean(status.message || status.failedPeriods?.length) && <div role={current ? undefined : "alert"} className={`notice-banner ${current ? "notice-banner-info" : "notice-banner-warning"} ${styles.failed}`}>{status.failedPeriods?.length ? <>
         {current ?? "Azure usage could not be updated."} Stored estimates are unchanged for the affected period.
-        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : <>{current} {status.message}</>}</div>}
+        <ul className={styles.failures}>{groupFailures(status.failedPeriods).map(group => <Failure key={group[0].period} group={group} now={now} backgroundJobs={status.backgroundJobs} preview={preview} />)}</ul></> : <>{current} {status.message}</>}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Entra, check the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong> on STYRIMP - Partner Center. Microsoft invoice import uses the same grant, which allows billing reads for the entire partner account. If missing, ask a Privileged Role Administrator or Global Administrator to review the request. Grant admin consent applies the whole list and removes unlisted tenant-wide grants. If a required grant cannot be listed, use Microsoft Graph to grant only the billing permission.</p>
@@ -141,8 +165,8 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
           {storedFigures}</p>}
         {!status.months.length ? <div className="empty-panel" role="status">{emptyResult(status) === "reported-none" ? <>
           <strong>{noUsageHeading(status.lastSuccessAt!, value => date(value, true))}</strong>
-          <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.nextAttemptAt && status.backgroundJobs !== false ? `STYRIMP asks again ${date(status.nextAttemptAt, true)}.` : ""}</p></> :
-          "No usage yet. No sync has succeeded, so there are no estimates to show."}</div> :
+          <p>This does not show that there is none. STYRIMP cannot tell from an empty answer whether there was no usage or Microsoft returned nothing for another reason. It draws no conclusion about permissions from it. {status.enabled && status.backgroundJobs !== false ? "See the earliest next check above." : ""}</p></> :
+          current ? "No estimates are available yet. This page updates automatically." : "No usage yet. No sync has succeeded, so there are no estimates to show."}</div> :
           <div className="table-wrap"><table className={`ui-table ${styles.history}`} aria-label="Monthly snapshots">
             <thead><tr><th>Month</th><th>Data through</th><th>Updated (Vienna time)</th><th>Lines</th><th>Unknown customers</th></tr></thead>
             <tbody>{status.months.map(m => <tr key={m.month}>

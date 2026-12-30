@@ -9,7 +9,7 @@ using Platform.Core.Services;
 namespace Platform.API.Services.Billing;
 
 internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient client, Lazy<IPartnerCenterAdapter> adapter,
-    IConfiguration config, IAuditService audit)
+    IConfiguration config, IAuditService audit, ILogger<PartnerInvoiceJob> logger)
 {
     internal static Task Lock(PlatformDbContext db, CancellationToken token) =>
         db.Database.ExecuteSqlRawAsync("SELECT 1 FROM partner_invoice_sync WHERE id = 1 FOR UPDATE", token);
@@ -63,21 +63,32 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
     public async Task RunAsync(CancellationToken token)
     {
         var now = DateTimeOffset.UtcNow;
-        var day = DateOnly.FromDateTime(now.UtcDateTime);
-        var snapshot = await db.Set<PartnerInvoiceSync>().AsNoTracking().SingleAsync(token);
-        if (snapshot.LastMaintenance == null || snapshot.LastMaintenance < day) await Retain(now, token);
-        if (!snapshot.Enabled || snapshot.NextAttemptAt > now || snapshot.PollAt > now) return;
+        var (due, maintain) = await BillingSchedule.Check(db, invoices: true, now, token);
+        if (maintain) await Retain(now, token);
+        if (!due) return;
         await AzureCostJob.WithExportLock(db, async () =>
         {
             db.ChangeTracker.Clear();
             var state = await db.Set<PartnerInvoiceSync>().SingleAsync(token);
             if (!state.Enabled || state.NextAttemptAt > now || state.PollAt > now ||
                 await db.Set<AzureCostOperation>().AnyAsync(x => x.OperationId != null && x.StartedAt > now.AddHours(-6), token)) return;
+            // Commit a recovery deadline before any provider call. If saving fails, do not start an export.
+            await using (var tx = await db.Database.BeginTransactionAsync(token))
+            {
+                await Lock(db, token);
+                if (!await db.Set<PartnerInvoiceSync>().AnyAsync(x => x.Enabled && x.Revision == state.Revision, token)) return;
+                state.LastAttemptAt = now;
+                state.NextAttemptAt = now.AddMinutes(5);
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+            }
             client.CheckEnabled = () => Check(db, state.Revision, token);
-            state.LastAttemptAt = now;
+            // Publish resets the tracked state before its audit and commit can still fail.
+            var exporting = state.InvoiceNumber != null;
             try
             {
                 if (state.InvoiceNumber == null && !await Select(state, now, token)) return;
+                exporting = true;
                 await Export(state, now, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { }
@@ -90,6 +101,9 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
+                var failure = PartnerInvoiceFailure.From(ex, !exporting);
+                logger.LogWarning("Microsoft invoice import stopped. Stage {Stage}, problem {Problem}, reason {Reason}, error {Error}",
+                    failure.Stage, failure.Problem, failure.Reason, ex.GetType().Name);
                 var problem = ex as SyncProblem;
                 var delay = problem?.Retry;
                 var header = (ex as PartnerCenterApiException)?.RetryAfter ?? (ex as PartnerCenterAuthorizationException)?.RetryAfter;
@@ -110,17 +124,16 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
                     current.RequestedAt = null;
                     current.CoveredMonths = state.InvoiceDate is { } date
                         ? current.CoveredMonths.Where(m => m != date.AddDays(1 - date.Day)).ToArray() : [];
-                    current.Problem = state.InvoiceNumber == null ? "list" : problem?.Code ?? "invalid";
+                    current.Problem = exporting ? failure.Stored : "list";
                     current.LastAttemptAt = now;
                     current.NextAttemptAt = current.PollAt > failed ? current.PollAt : failed.AddMinutes(15);
                 }
-                await Save(current, "failed", token, problem?.Reason);
+                await Save(current, "failed", token, failure);
             }
         }, token);
     }
 
-    // The reason is a constant of AzureSyncReason, never text from Microsoft.
-    private async Task Save(PartnerInvoiceSync state, string action, CancellationToken token, string? reason = null)
+    private async Task Save(PartnerInvoiceSync state, string action, CancellationToken token, PartnerInvoiceFailure? failure = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await Lock(db, token);
@@ -129,12 +142,12 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             if (state.PollAt != null)
                 await db.Set<PartnerInvoiceSync>().ExecuteUpdateAsync(s => s.SetProperty(x => x.PollAt, state.PollAt), token);
         }
-        else if (action == "failed")
+        else if (failure != null)
             await audit.WriteAsync(null, null, "billing.partner_invoice.failed", "partner_invoice", null,
-                "failure", new { state.Problem, reason }, token);
+                "failure", new { failure.Problem, stage = failure.Stage, reason = failure.Reason }, token);
         else
             await audit.WriteAsync(null, null, action == "waiting" ? "billing.partner_invoice.waiting" : "billing.partner_invoice.checked",
-                "partner_invoice", null, "success", new { state.Problem }, token);
+                "partner_invoice", null, "success", new { Problem = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Problem }, token);
         await tx.CommitAsync(token);
     }
 
@@ -193,7 +206,13 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             state.RequestedAt = null;
             var due = new DateTimeOffset(now.UtcDateTime.Date.AddHours(4), TimeSpan.Zero);
             state.NextAttemptAt = due > now ? due : due.AddDays(1);
-            state.Problem = list.Any(h => h.Kind == InvoiceKind.Unknown) || eligible.Any(h => !Ready(h)) ? "incomplete" : null;
+            // The follow-up list check skips failed invoices for the day. Keep the last failure
+            // visible while the list still lacks a verified import and no newer export has begun.
+            var skipped = eligible.Any(h => !Ready(h));
+            var reason = state.Problem == null ? null : PartnerInvoiceFailure.Read(state.Problem).Reason;
+            state.Problem = skipped && reason is not (null or "list" or "incomplete" or "unknown")
+                ? "incomplete:" + reason
+                : skipped || list.Any(h => h.Kind == InvoiceKind.Unknown) ? "incomplete" : null;
             state.LastSuccessAt = now;
             await Save(state, "checked", token);
             return false;
@@ -219,7 +238,7 @@ internal sealed class PartnerInvoiceJob(PlatformDbContext db, AzureBillingClient
             await Save(state, "waiting", token);
             return;
         }
-        if (result.Manifest is not { } manifest) throw new SyncProblem("invalid");
+        if (result.Manifest is not { } manifest) throw AzureBillingClient.Invalid("manifest-missing");
         var parts = new List<FileStream>();
         try
         {

@@ -109,6 +109,12 @@ internal sealed class AzureCostImport(PlatformDbContext db)
         snapshot.UnmatchedCustomers = unknown.Count;
     }
 
+    internal static DateOnly PeriodMonth(string period, DateTimeOffset at)
+    {
+        var utc = at.UtcDateTime;
+        return new DateOnly(utc.Year, utc.Month, 1).AddMonths(period == "last" ? -1 : 0);
+    }
+
     internal async Task Publish(IEnumerable<Stream> parts, string period, string currency, int generation, CancellationToken token,
         AzureCostOperation? operation = null)
     {
@@ -125,7 +131,7 @@ internal sealed class AzureCostImport(PlatformDbContext db)
         await AzureCostJob.Check(db, generation, token);
         await db.Database.ExecuteSqlRawAsync("SELECT 1 FROM billing_settings WHERE id = 1 FOR UPDATE", token);
         if (!await db.BillingSettings.AnyAsync(x => x.Currency == currency, token)) throw new SyncProblem("currency");
-        var month = snapshot.RowCount == 0 ? Regions.Month.AddMonths(period == "last" ? -1 : 0) : snapshot.Month;
+        var month = snapshot.RowCount == 0 ? PeriodMonth(period, operation?.StartedAt ?? DateTimeOffset.UtcNow) : snapshot.Month;
         var prior = await db.AzureCostSnapshots.SingleOrDefaultAsync(x => x.Month == month, token);
         if (snapshot.RowCount == 0 || prior != null && (snapshot.DataThrough < prior.DataThrough ||
             period == "last" && snapshot.RowCount < prior.RowCount))

@@ -73,6 +73,7 @@ public static class PartnerInvoiceRoutes
                 state.Currency = prior?.Currency;
                 state.ExpectedTotal = prior?.Complete == true ? prior.MatchedAmount == "subtotal" ? prior.Subtotal : prior.Total : null;
             }
+            else state.FailedInvoices = [];
             state.RequestedAt = state.NextAttemptAt = now;
             state.Revision++;
             await audit.WriteAsync(null, http.GetRequiredResolvedRequestContext().UserId, "billing.partner_invoice.requested",
@@ -164,19 +165,19 @@ public static class PartnerInvoiceRoutes
         return state;
     }
 
-    private static object Status(PartnerInvoiceSync s) => new
+    private static object Status(PartnerInvoiceSync s)
     {
-        s.Enabled, s.Revision, s.LastAttemptAt, s.LastSuccessAt, s.NextAttemptAt, s.PollAt, s.InvoiceNumber,
-        state = !s.Enabled ? "off" : s.Problem != null ? "failed" : s.OperationId != null ? "running" :
-            s.RequestedAt != null || s.PollAt > DateTimeOffset.UtcNow ? "waiting" : s.LastSuccessAt == null ? "never" : "ok",
-        s.Problem, message = s.Problem switch
+        var failure = s.Problem == null ? null : PartnerInvoiceFailure.Read(s.Problem);
+        return new
         {
-            null => null,
-            "list" => "The invoice list could not be read. Try again or enter an invoice number and date.",
-            "permission" or "signin" => "Check the integration app and billing permission, then try again.",
-            _ => "Some invoice data could not be verified. Check the invoice in Partner Center and try again."
-        }
-    };
+            s.Enabled, s.Revision, s.LastAttemptAt, s.LastSuccessAt, s.NextAttemptAt, s.PollAt,
+            invoiceNumber = failure == null ? s.InvoiceNumber : null,
+            state = !s.Enabled ? "off" : failure != null ? "failed" : s.OperationId != null ? "running" :
+                s.RequestedAt != null || s.PollAt > DateTimeOffset.UtcNow ? "waiting" : s.LastSuccessAt == null ? "never" : "ok",
+            problem = failure?.Problem, message = failure?.Message, stage = failure?.Stage, reason = failure?.Reason,
+            nextStep = failure?.NextStep, diagnostic = failure?.Diagnostic
+        };
+    }
 
     private static async Task<PartnerInvoice> Find(PlatformDbContext db, string number, CancellationToken token) =>
         await db.Set<PartnerInvoice>().AsNoTracking().SingleOrDefaultAsync(i => i.InvoiceNumber == number, token) ??

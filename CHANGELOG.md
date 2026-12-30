@@ -15,6 +15,8 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
+- **Azure usage and Microsoft invoices.** Both workers check every minute. Turning on Azure sync queues the first run immediately. Follow each month in **Billing > Azure sync** and open estimates as soon as they are available.
+- **Microsoft invoices.** Failed imports now show what stopped the import, what to do next and a support line you can copy without sharing invoice data.
 - **First installation.** Setup asks for the console name, certificate and two required apps. It checks each secret immediately and lets you correct one value or pause while consent takes effect. Use `--advanced` for optional settings. Status shows machine readiness, administrator sign-in and the last saved Partner Center result separately. Switching or returning to an MSP app requires a fresh administrator sign-in.
 - **Reinstalling with retained data.** If the original MSP or Partner Center registration was retired, setup continues when it can verify an active replacement for that app.
 - **Guest sign-in has ended.** Customers who relied on guests lose access until they sign in through their organisation and a partner administrator approves a role. Review **Settings > Customer sign-in > Former guest accounts**. [Move each person](docs/GUEST-ISOLATION.md) and verify access. Existing approvals, roles, change request permissions, links and history stay in place.

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -9,7 +10,7 @@ namespace Platform.API.Services.Billing;
 
 internal sealed class SyncProblem(string code, TimeSpan? retry = null, bool shared = false, string? reason = null) : Exception(code)
 {
-    /// <summary>One of the constants in <see cref="AzureSyncReason"/>.</summary>
+    /// <summary>A fixed reason checked by AzureSyncReason or PartnerInvoiceFailure.</summary>
     internal string? Reason => reason;
     /// <summary>The answer came from the sign-in, which both periods use.</summary>
     internal bool Shared => shared;
@@ -45,7 +46,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     private static async Task<T> Read<T>(string reason, Func<Task<T>> read)
     {
         try { return await read(); }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or UriFormatException)
+        catch (Exception ex) when (ex.InnerException is not DbException &&
+            ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or UriFormatException)
         {
             throw Invalid(reason);
         }
@@ -66,7 +68,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
                 : new HttpRequestMessage(HttpMethod.Post, Root + "usage/unbilled/export")
                 { Content = JsonContent.Create(new { currencyCode = currency, billingPeriod = period, attributeSet = "full" }) }
             : new HttpRequestMessage(HttpMethod.Get, Operations + operation);
-        var bearer = await Bearer(token);
+        var bearer = invoiceId == null ? await Bearer(token) : await Read("signin-answer", () => Bearer(token));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         await CheckEnabled();
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
@@ -96,7 +98,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         var body = await Read("operation-answer", () => Json(response, token));
         if (NoData(body))
         {
-            if (invoiceId != null) throw new SyncProblem("invalid", retry);
+            if (invoiceId != null) throw new SyncProblem("invalid", retry, reason: "no-data");
             return default;
         }
         var status = await Read("operation-answer", () => Task.FromResult(body.GetProperty("status").GetString()?.ToLowerInvariant()));
@@ -112,6 +114,8 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         var inside = body.TryGetProperty("resourceLocation", out var resource) && resource.ValueKind == JsonValueKind.Object;
         if (inside && (resource.TryGetProperty("rootDirectory", out _) || resource.TryGetProperty("blobs", out _))) return (null, resource, null);
         var link = body.TryGetProperty("resourceLocation" + NavigationLink, out var navigation) ? navigation : resource;
+        if (invoiceId != null && !inside && link.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            throw Invalid("manifest-missing");
         if (link.ValueKind != JsonValueKind.String) throw Invalid(inside ? "manifest-answer" : "manifest-link");
         using var get = new HttpRequestMessage(HttpMethod.Get, ManifestAddress(link.GetString()!));
         get.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -173,7 +177,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     internal long MaxFile { get; init; } = PriceListReader.MaxFile;
     internal long MaxTotal { get; init; } = 512L * 1024 * 1024;
 
-    internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
+    internal async Task<long> Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
         var tenant = IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin");
         var (names, host, sas) = await Read("manifest-answer", () => Task.FromResult(Files(manifest, tenant)));
@@ -217,6 +221,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             total += part.Length;
             part.Position = 0;
         }
+        return total;
     }
 
     // A broken connection, not a full disk or bad data. Its message can name the address, so it goes no further.

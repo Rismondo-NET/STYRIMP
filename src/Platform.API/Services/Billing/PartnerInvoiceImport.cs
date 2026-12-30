@@ -7,50 +7,59 @@ using Platform.Core.Entities;
 using Platform.Core.Infrastructure;
 using Platform.Core.Modules.Customers;
 using Platform.Core.Services;
+using static Platform.API.Services.Billing.AzureBillingClient;
 
 namespace Platform.API.Services.Billing;
 
 internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService audit)
 {
-    private static SyncProblem Invalid() => new("invalid");
-
-    internal static decimal Number(string text)
+    internal static decimal Number(string text, string key = "Total")
     {
         try { return InvoiceHeader.NumberValue(text); }
-        catch (FormatException) { throw Invalid(); }
+        catch (Exception ex) when (ex is FormatException or OverflowException) { throw Invalid("amount." + key); }
     }
 
     internal static PartnerInvoiceLine Parse(ReadOnlyMemory<byte> bytes, PartnerInvoice invoice, Guid partner)
+    {
+        try { return ReadLine(bytes, invoice, partner); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { throw Invalid("row-json"); }
+    }
+
+    private static PartnerInvoiceLine ReadLine(ReadOnlyMemory<byte> bytes, PartnerInvoice invoice, Guid partner)
     {
         using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
         var root = doc.RootElement;
         string Field(string key)
         {
             if (!root.TryGetProperty(key, out var item) || item.ValueKind == JsonValueKind.Null) return "";
+            if (item.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) throw Invalid("type." + key);
             var text = item.ValueKind == JsonValueKind.Number ? item.GetRawText() : item.GetString()!.Trim();
             if (text.Length > 400 || text.Any(char.IsControl) || text.Contains("://") ||
-                text.Contains("sig=", StringComparison.OrdinalIgnoreCase)) throw Invalid();
+                text.Contains("sig=", StringComparison.OrdinalIgnoreCase)) throw Invalid("text." + key);
             return text;
         }
-        decimal? Optional(string key) => Field(key) is { Length: > 0 } text ? Number(text) : null;
+        decimal? Optional(string key) => Field(key) is { Length: > 0 } text ? Number(text, key) : null;
         decimal Amount(string key)
         {
-            var value = Optional(key) ?? throw Invalid();
+            var value = Optional(key) ?? throw Invalid("amount." + key);
             // Reserve enough digits to sum every row without rounding.
-            if (value is <= -1e10m or >= 1e10m || decimal.Round(value, 12) != value) throw Invalid();
+            if (value is <= -1e10m or >= 1e10m || decimal.Round(value, 12) != value) throw Invalid("amount." + key);
             return value;
         }
         DateTimeOffset? Time(string key) => Field(key) is not { Length: > 0 } text ? null :
             DateTimeOffset.TryParseExact(text, AzureCostImport.Dates, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date) ? date : throw Invalid();
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var date) ? date : throw Invalid("date." + key);
         DateOnly? Day(string key) => Time(key) is { } time ? DateOnly.FromDateTime(time.UtcDateTime) : null;
         bool Adjusted(string key) => root.TryGetProperty(key, out var field) && field.ValueKind != JsonValueKind.Null &&
             field.ToString().Trim() is not ("" or "[]");
         var currency = Field("Currency");
-        if (Field("InvoiceNumber") != invoice.InvoiceNumber || !Guid.TryParse(Field("PartnerId"), out var supplier) ||
-            supplier != partner || !Guid.TryParse(Field("CustomerId"), out var tenant) || tenant == Guid.Empty ||
-            !Regex.IsMatch(currency, @"\A[A-Z]{3}\z") || invoice.Currency != "" && currency != invoice.Currency ||
-            Field("ChargeType") == "" || ++invoice.LineCount > PriceListReader.MaxRows) throw Invalid();
+        if (Field("InvoiceNumber") != invoice.InvoiceNumber) throw Invalid("identity.InvoiceNumber");
+        if (!Guid.TryParse(Field("PartnerId"), out var supplier) || supplier != partner) throw Invalid("identity.PartnerId");
+        if (!Guid.TryParse(Field("CustomerId"), out var tenant) || tenant == Guid.Empty) throw Invalid("identity.CustomerId");
+        if (!Regex.IsMatch(currency, @"\A[A-Z]{3}\z")) throw Invalid("currency.Currency");
+        if (invoice.Currency != "" && currency != invoice.Currency) throw Invalid("currency-mismatch.Currency");
+        if (Field("ChargeType") == "") throw Invalid("text.ChargeType");
+        if (++invoice.LineCount > PriceListReader.MaxRows) throw Invalid("file-limit");
         invoice.Currency = currency;
         var line = new PartnerInvoiceLine
         {
@@ -66,9 +75,10 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
             Adjustment = Adjusted("PromotionId") || Adjusted("PriceBenefits") || Adjusted("PriceAdjustmentDescription") ||
                 Adjusted("ProductQualifiers") ? "adjusted" : ""
         };
-        if (line.PricingCurrency != "" && !Regex.IsMatch(line.PricingCurrency, @"\A[A-Z]{3}\z")) throw Invalid();
-        if (Math.Abs(line.Subtotal + line.Tax - line.Total) > .02m || line.ChargeStart > line.ChargeEnd ||
-            line.SubscriptionStart > line.SubscriptionEnd) throw Invalid();
+        if (line.PricingCurrency != "" && !Regex.IsMatch(line.PricingCurrency, @"\A[A-Z]{3}\z")) throw Invalid("currency.PricingCurrency");
+        if (Math.Abs(line.Subtotal + line.Tax - line.Total) > .02m) throw Invalid("row-amounts");
+        if (line.ChargeStart > line.ChargeEnd) throw Invalid("charge-period");
+        if (line.SubscriptionStart > line.SubscriptionEnd) throw Invalid("subscription-period");
         invoice.Subtotal += line.Subtotal;
         invoice.Tax += line.Tax;
         invoice.Total += line.Total;
@@ -80,7 +90,10 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         var invoice = new PartnerInvoice { InvoiceNumber = state.InvoiceNumber!, InvoiceDate = state.InvoiceDate!.Value,
             Currency = state.Currency ?? "", Complete = state.ExpectedTotal.HasValue, ImportedAt = DateTimeOffset.UtcNow };
         var customers = await db.Customers.Select(x => new { x.Id, x.TenantId }).ToListAsync(token);
-        var tenants = customers.Where(x => Guid.TryParse(x.TenantId, out _)).ToDictionary(x => Guid.Parse(x.TenantId), x => x.Id);
+        var tenants = new Dictionary<Guid, Guid>();
+        foreach (var customer in customers)
+            if (Guid.TryParse(customer.TenantId, out var tenant) && !tenants.TryAdd(tenant, customer.Id))
+                throw Invalid("tenant-duplicate");
         await using var tx = await db.Database.BeginTransactionAsync(token);
         await db.Database.ExecuteSqlRawAsync("CREATE TEMP TABLE invoice_batch (LIKE partner_invoice_lines) ON COMMIT DROP", token);
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
@@ -110,7 +123,7 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
                     copy.Write(l.Term); copy.Write(l.BillingFrequency); copy.Write(l.OrderDate); copy.Write(l.CreditReason);
                     copy.Write(l.PricingCurrency); copy.Write(l.ExchangeRate); copy.Write(l.Adjustment);
                 }, token);
-                if (before == invoice.LineCount) throw Invalid();
+                if (before == invoice.LineCount) throw Invalid("file-empty");
             }
             copy.Complete();
         }
@@ -119,13 +132,20 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
         var prior = db.Set<PartnerInvoice>().Where(x => x.InvoiceNumber == invoice.InvoiceNumber);
         invoice.MatchedAmount = state.ExpectedTotal == invoice.Total ? "total" :
             state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
-        if (invoice.LineCount == 0 || invoice.Complete && invoice.MatchedAmount == null ||
-            invoice.InvoiceDate < Regions.Month.AddMonths(-23) ||
-            // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
-            // and only after the list has shown the change and marked the stored copy unverified.
-            await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
+        if (invoice.LineCount == 0) throw Invalid("no-files");
+        if (state.ExpectedTotal is { } expected && invoice.MatchedAmount == null)
+        {
+            // Compare both candidates. A header beyond any possible sum can overflow decimal subtraction.
+            var gap = Math.Abs(expected) > 1e16m ? 2m : Math.Min(Math.Abs(expected - invoice.Total), Math.Abs(expected - invoice.Subtotal));
+            var size = gap <= .05m ? "small" : gap <= 1m ? "medium" : "large";
+            throw Invalid("invoice-total." + size + (invoice.LineCount == 1 ? ".one" : ".several"));
+        }
+        if (invoice.InvoiceDate < Regions.Month.AddMonths(-23)) throw Invalid("invoice-old");
+        // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
+        // and only after the list has shown the change and marked the stored copy unverified.
+        if (await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
                 (x.InvoiceDate != invoice.InvoiceDate || x.Currency != invoice.Currency || x.LineCount > invoice.LineCount), token))
-            throw Invalid();
+            throw Invalid("replacement");
         await prior.ExecuteDeleteAsync(token);
         db.Add(invoice);
         await db.SaveChangesAsync(token);

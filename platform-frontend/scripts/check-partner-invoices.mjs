@@ -38,6 +38,17 @@ export async function checkPartnerInvoices({ visit, resize, evaluate, wait, send
   await wait(text("Check the integration app and billing permission"))
   assert.equal(await evaluate('document.querySelector(".notice-banner-warning").getAttribute("role")'), "alert")
   await fits("failed")
+  await visit(base + "&state=mismatch")
+  await wait(text("Neither the total nor the subtotal matches"))
+  assert.ok(await evaluate(text("Check the reconciliation file in Partner Center")))
+  const support = "STYRIMP partner-invoice stage=invoice code=invalid:invoice-total.small.several"
+  assert.equal(await evaluate('document.querySelector(".notice-banner-warning code").innerText'), support)
+  await fits("invoice support line")
+  await evaluate('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async line => { window.copiedLine = line } } }); document.querySelector(".notice-banner-warning button").click()')
+  await wait(text("Copied."))
+  assert.equal(await evaluate("window.copiedLine"), support)
+  await evaluate('navigator.clipboard.writeText = async () => { throw new Error() }; document.querySelector(".notice-banner-warning button").click()')
+  await wait(text("Select the line and copy it manually."))
 
   // The list: a state and a result for each invoice, two currencies never added up.
   await visit(base)

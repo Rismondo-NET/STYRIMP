@@ -2203,8 +2203,8 @@ updater, audit or database. No raw provider or host error is exposed.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `backgroundJobs`, `failedPeriods`, `months` |
-| PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
-| POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
+| PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Turning sync on queues a run after commit when background jobs are active. Within a minute of the last attempt, the regular worker starts it once that minute has elapsed. Repeating the same setting queues nothing. Disabling preserves snapshots and prevents in-flight publication. |
+| POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync or acknowledges an already queued request. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
 | GET | `/api/v1/customers/{customerId}/azure/costs` | Own active customer with `azure-costs` enabled and `Customer.BillingReader` or `Customer.Admin` |
 
@@ -2228,7 +2228,23 @@ an optional short suffix, otherwise `unknown`). The same fixed codes appear in t
 A refused download address has a code for its kind, such as `manifest-storage-national` or `manifest-storage-lookalike`.
 Provider answers, addresses and identifiers never do, and never appear in `diagnostic`.
 `backgroundJobs` is false while the background jobs of this installation are off. Nothing is retried then.
-While a manual request is queued, `nextAttemptAt` is its time.
+While a request is queued, `nextAttemptAt` is its time. During a run it can be a recovery
+deadline. The sync response also supports these optional progress fields for partner administrators.
+
+- `readAt` is the server time. `earliestCheckAt` is the earliest known future check in UTC,
+  null if already due, unknown or disabled. A worker can start later. Do not display elapsed
+  times as upcoming checks, including the times in `failedPeriods`.
+- `waitingForInvoices` is true when a saved Microsoft invoice operation blocks due usage.
+- `periods` is empty while disabled. Otherwise each entry has `period` (`current` or `last`),
+  `month` (YYYY-MM in UTC), `state` (`waiting`, `preparing`, `available`, `kept`, `empty` or
+  `failed`), nullable `startedAt` for an outstanding export and `hasSnapshot` for that month.
+  An outstanding operation is the last saved progress. It does not establish a percentage
+  or distinguish a provider wait from a download or import. Failure details stay in `failedPeriods`.
+  A retry accepted by Microsoft shows as `preparing` while the earlier failure remains
+  in `failedPeriods` until publication. On the first day of a UTC month, a retry of the
+  previous run can finish after midnight. Until the first daily reset at 03:00 UTC,
+  only a snapshot published since midnight confirms a refresh for that month.
+  These fields describe the partner account. A particular customer's report can still be empty.
 A success with no `months` means that Microsoft reported no usage. It does not show that there is none.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
@@ -2236,7 +2252,7 @@ Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedC
 see problem codes and safe messages. Switch changes, manual requests, the first failure
 and recovery appear in Activity.
 
-Every five minutes a worker checks for due work. It requests current and previous unbilled
+Every minute a worker checks for due work. It requests current and previous unbilled
 usage from Graph at 03:00 UTC, resumes pending operations for up to six hours and backs off
 after failures. Each period publishes atomically after validation of all gzip JSON Lines
 parts (128 parts, 96 MB each, 512 MB compressed total, 256 MB expanded per part, 256 KB per
@@ -2809,12 +2825,32 @@ an ASCII letter or digit and contains up to 80 letters, digits, underscores or
 hyphens. Invalid input returns 400, an unknown invoice 404 and a stale revision
 409. A manual run also returns 409 during a provider delay, pending export,
 one-minute cooldown or when sync or background jobs are off. Refresh sync state
-after changes. A queued request runs on the next available five-minute tick.
+after changes. The worker checks every minute. A queued request runs on the next available
+tick. Automatic imports wait at least five minutes after saving an invoice before starting
+the next one. Microsoft delays and outstanding usage exports still take precedence.
+An accepted list check (`POST /sync/run` with only `revision`) clears the invoices
+skipped after failures that UTC day. They become eligible for import one at a time.
+An automatic check or a request for a specific invoice leaves the skip list in place.
+Before contacting Microsoft the worker saves a five-minute recovery deadline in
+`nextAttemptAt`. The result of the attempt replaces that deadline.
 
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
   `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
-  `problem?` and `message?`. A problem is a short code. Show the message to staff.
+  `problem?` and `message?`. A problem remains a short code. On failure,
+  `invoiceNumber` is null even when the worker keeps an operation for retry.
+  Optional strings `stage?`, `reason?`, `nextStep?` and `diagnostic?` explain the
+  failure. Show the message and next step together. Copy only `diagnostic` for support.
+  Older failures may have no further details.
+- A failure stage is `list`, `signin`, `connection`, `request`, `operation`, `manifest`,
+  `download`, `file`, `rows`, `invoice`, `storing` or `unknown`. Reasons are fixed
+  codes. A line reason can include a fixed field name, for example `amount.Subtotal`.
+  `invoice-total.<size>.<lines>` classifies the smaller absolute difference from
+  the two sums in invoice currency. Size is `small` (up to 0.05), `medium` (over
+  0.05 through 1) or `large` (over 1). Lines is `one` or `several`. These bands
+  do not change verification. Failure audit details retain `Problem` and include
+  `stage` and `reason`. Neither the diagnostic nor the audit detail includes
+  invoice values, identifiers, addresses or provider text.
 - Invoice returns strings `invoiceNumber`, `currency`, date `invoiceDate`,
   integer `lineCount`, decimals `subtotal`, `tax`, `total`, timestamp
   `importedAt`, boolean `complete` (verified against the list) and string
