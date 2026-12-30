@@ -27,11 +27,13 @@ When it fails, only organisation sign-in stops. Staff and guests continue, so yo
 
 ## Before you start
 
+For a first installation, run `sudo ./deploy/install.sh --prepare` in the [unpacked release](INSTALL.md#install). Keep the Web addresses printed under **STYRIMP - Customer Portal**.
+
 On an existing installation, open **Settings > App registrations** and choose **Show setup** on this app’s card for the values to copy. Use [Check manifest](APP-REGISTRATION.md#check-a-manifest) to compare a download from Entra before testing access.
 
 | You need | Why |
 | --- | --- |
-| A running STYRIMP with STYRIMP - MSP and STYRIMP - Partner Center | The Customer Portal app needs both |
+| STYRIMP - MSP and STYRIMP - Partner Center | You can register this app before the installation. Enter it in the setup summary or, once STYRIMP runs, in **Settings > Customer sign-in** |
 | The host names of the console, and of the external and customer hosts if you use them | Each needs its own redirect address |
 | A test customer whose administrator can grant consent | To try the whole path once before you invite others |
 
@@ -85,9 +87,9 @@ Open the [Microsoft Entra admin center](https://entra.microsoft.com/) and go to 
    1. Next to `User.Read` choose **…** and **Remove permission**. STYRIMP does not use it.
    2. **Add a permission > Microsoft Graph > Delegated permissions**. Under **OpenId permissions** select `email`, `offline_access`, `openid` and `profile`. Choose **Add permissions**.
    3. **Add a permission > My APIs**. Choose this app, **Delegated permissions**, `access_as_user`. Choose **Add permissions**. If the app is not listed: Microsoft lists an API there only when it has an owner ([Assign application owner](https://learn.microsoft.com/entra/identity-platform/quickstart-configure-app-expose-web-apis#assign-application-owner)). Add yourself under **Owners**, check in **Expose an API** that `access_as_user` is Enabled, and compare the client ID under **APIs my organization uses**.
-   4. Choose **Grant admin consent for <directory name>** and confirm with **Yes**.
+   4. Choose **Grant admin consent for \<directory name>** and confirm with **Yes**.
 
-   You see five delegated permissions, each "Granted for <directory name>". See [Permissions](#permissions) for why.
+   You see five delegated permissions, each "Granted for \<directory name>". See [Permissions](#permissions) for why.
 
 7. **Create the secret.** Open **Certificates & secrets > Client secrets > New client secret**. Enter a description such as `STYRIMP 2027-06` and an expiry. Microsoft limits a secret to 24 months and recommends less than 12 ([Add credentials](https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials#add-a-credential-to-your-application)). Choose **Add**. Copy the **Value**. Note the description, the **Secret ID** and the date in **Expires**: they identify this row when you delete it later.
 
@@ -178,14 +180,7 @@ Why the list looks like this:
 
 ## Redirect addresses
 
-Register each address as **Web**. **Settings > App registrations** shows the exact list for your installation with copy buttons.
-
-| Host | Address |
-| --- | --- |
-| Console | `https://<console host>/api/customer-auth/callback/customer` |
-| Console on a port other than 443 | `https://<console host>:<port>/api/customer-auth/callback/customer` |
-| External host name (application proxy) | `https://<external host>/api/customer-auth/callback/customer` |
-| Customer host name | `https://<customer host>/api/customer-auth/callback/customer` |
+Register each address as **Web**. Before installation, copy every address under **STYRIMP - Customer Portal** from the `--prepare` sheet. If the name or port changes, repeat `--prepare` to print the corrected addresses. On an existing installation, copy the current list from **Settings > App registrations**. Include any external and customer addresses shown.
 
 Keep the redirect addresses of STYRIMP - MSP as they are.
 

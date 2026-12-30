@@ -1,22 +1,25 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import type { OptionalStep } from "@/lib/partner-overview"
 import styles from "./FinishSetup.module.css"
+
+// Only this panel writes the value, and hiding it renders again.
+const unchanged = () => () => {}
+const read = (key: string) => { try { return window.localStorage.getItem(key) ?? "" } catch { return "" } }
 
 /** Optional steps after setup. Hiding them is remembered in this browser for the steps listed then, so only another step brings the panel back. */
 export default function NextSteps({ steps, userId }: { steps: readonly OptionalStep[]; userId: string }) {
   const key = `styrimp:next-steps:${userId}`
   const signature = steps.map(step => step.id).join()
-  const [hidden, setHidden] = useState(false)
-  useEffect(() => {
-    try { setHidden(signature.split(",").every(id => (window.localStorage.getItem(key) ?? "").split(",").includes(id))) } catch { setHidden(false) }
-  }, [key, signature])
+  const [left, setLeft] = useState("")
+  const saved = useSyncExternalStore(unchanged, () => read(key), () => "")
+  const hidden = left === signature || steps.every(step => saved.split(",").includes(step.id))
   if (hidden || !steps.length) return null
   function hide() {
     try { window.localStorage.setItem(key, signature) } catch { /* The panel returns after a reload. */ }
-    setHidden(true)
+    setLeft(signature)
     // The button leaves the page, so the focus moves to the page title.
     const title = document.querySelector<HTMLElement>("h1")
     if (title) { title.tabIndex = -1; title.focus() }

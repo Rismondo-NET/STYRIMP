@@ -9,7 +9,7 @@ import {
 // Fictional partner, customers and invoices. Nothing here exists at Microsoft.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 export const customers = [
-  { id: id(11), name: "Contoso Retail", tenantId: id(101) },
+  { id: id(11), name: "Contoso Manufacturing", tenantId: id(101) },
   { id: id(12), name: "Fabrikam Services", tenantId: id(102) },
   { id: id(13), name: "Northwind Research", tenantId: id(103) },
 ]

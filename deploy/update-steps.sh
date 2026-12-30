@@ -202,7 +202,7 @@ if [ "${STYRIMP_CONSOLE_UPDATE:-}" != 1 ]; then
 fi
 if [ "$phase" = failed ]; then
   failure="$(cat "$operation/failure")"
-  if [ "$failure" = staff_membership ]; then staff_hold; exit 42; fi
+  if [ "$failure" = staff_membership ]; then warn "The update stopped at the staff check. The previous version is still active."; exit 42; fi
   die "The update failed during $failure. The previous version is still active."
 fi
 log "STYRIMP $version is running at $(env_value STYRIMP_PUBLIC_URL)"
