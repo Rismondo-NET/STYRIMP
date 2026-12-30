@@ -51,7 +51,7 @@ test("an older list answer never replaces a request that was just saved", async 
   const effects = []
   const answers = []
   const react = {
-    useState: initial => { const at = slot++; state[at] ??= { value: initial }; return [state[at].value, next => { state[at].value = next }] },
+    useState: initial => { const at = slot++; state[at] ??= { value: initial }; return [state[at].value, next => { state[at].value = typeof next === "function" ? next(state[at].value) : next }] },
     useRef: initial => { const at = slot++; return state[at] ??= { current: initial } },
     useCallback: run => run,
     useEffect: run => effects.push(run),
