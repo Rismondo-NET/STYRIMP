@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
@@ -6,7 +8,8 @@ using Platform.Core.Services;
 
 namespace Platform.API.Services.Billing;
 
-internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient client, IAuditService audit)
+internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient client, IAuditService audit,
+    ILogger<AzureCostJob> logger)
 {
     /// <summary>Shortest pause between two requests for one export, whatever Microsoft answers.</summary>
     internal TimeSpan MinimumDelay { get; init; } = TimeSpan.FromSeconds(5);
@@ -70,13 +73,23 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 await Period(op, currency, generation, deadline, token);
             }
             catch (SyncProblem ex) when (ex.Code == "off") { return; }
-            catch (Exception ex) when (!token.IsCancellationRequested)
+            // The job lock belongs to the connection. Without it another run may already work, so the next one continues.
+            catch (Exception ex) when (!token.IsCancellationRequested && db.Database.GetDbConnection().State == ConnectionState.Open)
             {
-                var problem = ex as SyncProblem ?? new SyncProblem(ex is HttpRequestException or OperationCanceledException ? "temporary" : "invalid");
+                var problem = ex as SyncProblem ?? new SyncProblem(ex switch
+                {
+                    HttpRequestException or HttpIOException or OperationCanceledException => "temporary",
+                    DbException or DbUpdateException or IOException => "storing",
+                    _ => "invalid"
+                });
+                var stored = problem.Reason == null ? problem.Code : problem.Code + ":" + problem.Reason;
+                // Never the message or the answer: they can hold signed addresses and customer data.
+                logger.LogWarning("Azure usage sync stopped. Period {Period}, stage {Stage}, problem {Problem}, error {Error}",
+                    period, AzureSyncReason.Describe(stored).Stage, stored, ex.GetType().Name);
                 db.ChangeTracker.Clear();
                 var op = await db.Set<AzureCostOperation>().SingleAsync(x => x.Period == period, token);
                 op.FailureCount++;
-                op.Problem = problem.Code;
+                op.Problem = stored;
                 if (problem.Code != "temporary") op.OperationId = null;
                 if (op.OperationId == null) op.StartedAt = null;
                 var failedAt = DateTimeOffset.UtcNow;
@@ -100,21 +113,14 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
         now = DateTimeOffset.UtcNow;
         var pending = await db.Set<AzureCostOperation>().Where(x => !x.Completed).ToListAsync(token);
         // Show what needs an administrator before what passes by itself.
-        var issue = pending.Where(x => x.Problem != null).OrderBy(x => x.Problem is "permission" or "signin" ? 0 : 1).FirstOrDefault()?.Problem;
+        var issue = pending.Where(x => x.Problem != null).OrderBy(x => AzureSyncReason.Code(x.Problem!) is "permission" or "signin" ? 0 : 1).ThenBy(x => x.Period).FirstOrDefault()?.Problem;
         if (issue != null)
         {
-            status.Problem = issue;
-            status.UserErrorReason = issue switch
-            {
-                "permission" => "Microsoft refused access to partner billing. Check the integration app permission.",
-                "signin" => "The integration app could not sign in. Check its credentials.",
-                "currency" => "Check the partner billing currency before syncing again.",
-                "rejected" => "Microsoft did not accept the usage request. Check the partner billing currency and whether this partner account has Azure usage billing.",
-                "temporary" => "Microsoft billing is temporarily unavailable. The sync will retry.",
-                _ => "The usage export could not be verified. Stored estimates are unchanged for the affected period."
-            };
+            var (_, reason, message) = AzureSyncReason.Describe(issue);
+            status.Problem = AzureSyncReason.Code(issue);
+            status.UserErrorReason = status.Problem is "invalid" or "storing" || reason != null ? message + " " + AzureSyncReason.Unchanged : message;
             if (status.FailureCount++ == 0)
-                await audit.WriteAsync(null, null, "billing.azure_sync.failed", "azure_sync", null, "failure", new { status.Problem }, token);
+                await audit.WriteAsync(null, null, "billing.azure_sync.failed", "azure_sync", null, "failure", new { status.Problem, reason }, token);
         }
         else if (pending.Count == 0)
         {
@@ -156,15 +162,9 @@ internal sealed class AzureCostJob(PlatformDbContext db, AzureBillingClient clie
                 {
                     if (result.Manifest is { } manifest) await client.Download(manifest, parts, token);
                     await client.CheckEnabled();
-                    await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token);
+                    await new AzureCostImport(db).Publish(parts, op.Period, currency, generation, token, op);
                 }
                 finally { foreach (var part in parts) await part.DisposeAsync(); }
-                op.Completed = true;
-                op.OperationId = null;
-                op.PollAt = op.RetryAt = op.StartedAt = null;
-                op.FailureCount = 0;
-                op.Problem = null;
-                await Save(op, generation, token);
                 return;
             }
             op.OperationId = result.Id;

@@ -144,9 +144,8 @@ test("a disabled module, a viewer and a missing capability remove the matching a
 })
 
 test("a suspended customer and a failed sync need attention", () => {
-  const texts = build({ customerStatus: "suspended", licenseSync: { ...synced, licensesLastSyncStatus: "failed" } }).attention.map((item) => item.text)
-  assert.match(texts[0], /This customer is suspended/)
-  assert.match(texts[1], /last synced on/)
+  assert.match(build({ customerStatus: "suspended" }).attention[0].text, /This customer is suspended/)
+  assert.match(build({ licenseSync: { ...synced, licensesLastSyncStatus: "failed" } }).attention[0].text, /last synced on/)
 })
 
 test("figures are only in order after a sync that is known to have worked", () => {
@@ -289,11 +288,33 @@ test("stale sync alerts use the read time, strict 6-hour boundary and Auto-sync 
   assert.equal(stale.attention[0].text, "Licenses were last synced on 01.09.2026, 10:00. The figures can be out of date.")
   // Only a partner administrator can start the sync, and gets the way to it.
   const partner = storedAttention({ ...data, readAt }, scope).items.at(-1)
-  assert.match(partner.text, /until the next sync/)
+  assert.match(partner.text, /No automatic sync has succeeded since\. Sync now, or check background jobs in Settings\.$/)
   assert.equal(partner.href, "/msp/customer?customerId=c1#sync")
   assert.equal(storedAttention({ ...data, readAt }, { ...scope, variant: "customer" }).items.at(-1).text, stale.attention[0].text)
   const off = { ...storedRow, licenses: { ...storedRow.licenses, licensesSyncEnabled: false } }
   assert.match(storedAttention({ ...data, readAt, customers: [off] }, scope).items.at(-1).text, /automatic sync is turned off/)
+})
+
+test("a paused license sync raises no alert that nobody can clear, in the bell and on Overview", () => {
+  const readAt = "2026-09-02T05:00:00Z"
+  const alerts = items => items.filter(item => /sync:/.test(item.id))
+  const bell = (licenses, viewer = scope) => alerts(storedAttention({ ...data, readAt, customers: [{ ...storedRow, licenses: { ...storedRow.licenses, ...licenses } }] }, viewer).items)
+  const page = extra => alerts(build({ audience: "partner", partnerAdmin: true, readAt, ...extra }).attention)
+  for (const change of [{}, { licensesLastSyncStatus: "failed" }, { licensesSyncEnabled: false }]) {
+    const licenseSync = { ...synced, ...change }
+    assert.equal(bell({ ...change, syncPaused: false }).length, 1)
+    assert.equal(bell(change).length, 1, "an older API keeps its alerts")
+    assert.deepEqual(bell({ ...change, syncPaused: true }), [])
+    assert.deepEqual(alerts(storedAttention({ ...data, readAt, customers: [{ ...storedRow, status: "suspended", licenses: { ...storedRow.licenses, ...change } }] }, scope).items), [])
+    assert.equal(page({ licenseSync })[0].text, bell({ ...change, syncPaused: false })[0].text)
+    assert.deepEqual(page({ licenseSync, licensesEnabled: false }), [])
+    assert.deepEqual(page({ licenseSync, customerStatus: "suspended" }), [])
+    assert.equal(page({ licenseSync, licensesEnabled: false, moduleError: "Unavailable" }).length, 1)
+  }
+  // Other alerts of the same customer stay, and the next good sync ends the alert under its own key.
+  assert.ok(storedAttention({ ...data, readAt, customers: [{ ...storedRow, licenses: { ...storedRow.licenses, syncPaused: true } }] }, scope).items.length)
+  assert.deepEqual(bell({ licensesLastSyncSuccessAt: "2026-09-02T04:30:00Z" }), [])
+  assert.notEqual(cell(build({ audience: "partner", licenseSync: synced, licensesEnabled: false }), "Licenses").state, "ok")
 })
 
 test("an inactive customer shows no request alert the API would refuse", () => {

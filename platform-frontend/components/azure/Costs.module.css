@@ -16,6 +16,8 @@
 .amounts td:first-child, .history td { overflow-wrap: anywhere; white-space: normal; }
 .amounts code, .history small { display: block; font-size: 13px; color: var(--muted-foreground); }
 .row label { min-width: 0; }
+.failures { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.failures strong { display: block; font-weight: 600; }
 @media (max-width: 1150px) {
   .history thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .page :global(.table-wrap):has(.history) { max-height: none; }

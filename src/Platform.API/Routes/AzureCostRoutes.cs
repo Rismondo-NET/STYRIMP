@@ -31,6 +31,8 @@ public static class AzureCostRoutes
             var working = await Working(db, token);
             var pending = await Pending(db, token);
             var delayed = await db.Set<AzureCostOperation>().AnyAsync(x => !x.Completed && x.PollAt > DateTimeOffset.UtcNow, token);
+            var failed = status.Enabled ? await db.Set<AzureCostOperation>().AsNoTracking().Where(x => !x.Completed && x.Problem != null)
+                .OrderBy(x => x.Period).ToListAsync(token) : [];
             var stale = status.LastSuccessAt == null || status.LastSuccessAt < DateTimeOffset.UtcNow.AddHours(-48);
             return Results.Ok(new
             {
@@ -38,6 +40,12 @@ public static class AzureCostRoutes
                 status.Problem, message = status.UserErrorReason, stale,
                 state = !status.Enabled ? "off" : working ? "running" : status.RequestedAt != null ? "waiting" :
                     status.Problem != null ? "failed" : pending ? "running" : delayed ? "waiting" : status.LastAttemptAt == null ? "never" : "ok",
+                failedPeriods = failed.Select(x =>
+                {
+                    var (stage, reason, message) = AzureSyncReason.Describe(x.Problem!);
+                    return new { x.Period, problem = AzureSyncReason.Code(x.Problem!), stage, reason, message,
+                        nextAttemptAt = x.PollAt > x.RetryAt ? x.PollAt : x.RetryAt ?? x.PollAt };
+                }),
                 months = months.Select(x => new { month = x.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
                     x.DataThrough, x.SyncedAt, lineCount = x.RowCount, x.UnmatchedCustomers, x.KeptEarlierData })
             });

@@ -1,7 +1,9 @@
 import { formatDateTime } from "./datetime.ts"
 import { buildLinks, type NavigationInput } from "./navigation.ts"
 
-export type LicenseSync = { licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null }
+export type LicenseSync = { licensesSyncEnabled: boolean; licensesLastSyncSuccessAt?: string | null; licensesLastSyncStatus?: string | null
+  /** The worker leaves this customer out because Licenses is off or the customer is not active. */
+  syncPaused?: boolean }
 type Links = Pick<ReturnType<typeof buildLinks>, "orders" | "azure" | "subscriptions" | "devices" | "overview" | "customer" | "updates">
 export type AttentionItem = {
   /** Names the condition, so a silenced alert returns when the condition changes. */
@@ -52,7 +54,8 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
     items.push({ id, text, href, action, state, ...(transient && { transient }) })
   const time = (value?: string | null) => value ? Date.parse(value) : ""
 
-  if (customerStatus && status(customerStatus) !== "active")
+  const inactive = Boolean(customerStatus) && status(customerStatus) !== "active"
+  if (inactive)
     issue(`status:${status(customerStatus)}`, `This customer is ${status(customerStatus).replaceAll("_", " ")}. Its users cannot sign in.`,
       partnerAdmin ? links.customer : links.overview, partnerAdmin ? "Review customer" : "Open Overview")
   if (moduleError) issue("access", "Module access could not be loaded. Check access again on Overview.", links.overview, "Open Overview", "error", true)
@@ -80,11 +83,12 @@ export function buildAttention({ status: customerStatus, moduleError, licenses, 
         due: keys.map(key => key.slice(-10)).sort()[0] })
     }
     // Only the partner can start a manual sync, so a customer reads how old the figures are and nothing else.
+    // While the sync is paused nobody can clear an alert about it, so there is none. The figures keep their date.
     const failed = ["failed", "error"].includes(status(licenses.licensesLastSyncStatus))
     const off = licenses.licensesSyncEnabled === false && licenses.hasSubscriptions
     const from = licensesLastSyncSuccessAt ? `Licenses were last synced on ${overviewDate(licensesLastSyncSuccessAt)}.` : "Licenses have never been synced."
-    if (failed || off || staleSync(licenses, readAt)) {
-      const cause = !partnerAdmin ? " The figures can be out of date." : failed ? " The latest attempt failed." : off ? " The automatic sync is turned off." : " The figures can be out of date until the next sync."
+    if (!licenses.syncPaused && !inactive && (failed || off || staleSync(licenses, readAt))) {
+      const cause = !partnerAdmin ? " The figures can be out of date." : failed ? " The latest attempt failed." : off ? " The automatic sync is turned off." : " No automatic sync has succeeded since. Sync now, or check background jobs in Settings."
       issue(`sync:${failed ? "failed" : off ? "off" : "old"}:${licensesLastSyncSuccessAt ?? ""}`, from + cause, partnerAdmin ? `${links.customer}#sync` : links.subscriptions,
         partnerAdmin ? "Open license sync" : "Open subscriptions", failed ? "error" : "attention")
     }

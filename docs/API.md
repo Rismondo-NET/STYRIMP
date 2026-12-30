@@ -1247,7 +1247,7 @@ change whose access record could not be written returns 503 with
 Both return `{ readAt, updateVersion, customers }`. `updateVersion` is a STYRIMP release ready to review, only for the exact role Partner.Admin and otherwise null. The UTC `readAt` is when STYRIMP read the database. Neither route calls Microsoft.
 Each customer has `id`, `name`, `status`, `licenses`, `azureRequests` and `devices`. Customer users receive null for areas outside their role or disabled for their organisation. `Partner.DeviceOperator` receives null for `licenses` and `azureRequests`. Partner administrators see the full Orders counts in `licenses` for active customers regardless of portal settings. For inactive customers, request counts are zero and newest request timestamps are null in both sections. The devices section still requires the Autopilot module.
 
-- `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`.
+- `licenses` contains `licensesSyncEnabled`, `licensesLastSyncStatus`, `licensesLastSyncSuccessAt`, `hasSubscriptions`, `suspended` (subscription count) and `waiting` (including legacy waiting states). `approved` counts approved requests for partner staff. `toOrder` counts those actionable by exact Partner.Admin and is zero for other roles. Both counts are zero for customer users. When Auto-sync is on, Overview and alerts flag the last successful sync if it was more than six hours before `readAt`. `syncPaused` is true while the scheduled sync leaves the customer out because Licenses is not permitted or the customer is not active. No sync alert is shown then, and the figures keep the date of the last sync.
 - `licenses` also contains `suspendedIds` (subscription IDs), `newestWaitingAt` (creation of the newest waiting request) and, for partner staff, `newestApprovedAt` (last change of the newest approved request). They let the console tell a new condition from the one it replaced. `azureRequests` contains `newestWaitingAt` as well.
 - `licenses.endingKeys` and `licenses.renewingKeys` list `{Partner Center subscription ID}:{end day, yyyy-MM-dd}` for active customers and active subscriptions, excluding Azure plans. Both include today through day 30 inclusive in Europe/Vienna. Ending requires auto-renew off. Renewing requires auto-renew on and a known term longer than one month (ISO years or months), regardless of billing cycle. Unknown and unlimited dates produce neither alert. The keys distinguish a changed group, or the next term of the same subscription, from a silenced alert.
 - `azureRequests` contains `waiting` and `toOrder` for customer users with only Azure enabled, counting Azure requests alone. Otherwise it is null to avoid double counting.
@@ -1517,7 +1517,7 @@ updater, audit or database. No raw provider or host error is exposed.
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `months` |
+| GET | `/api/v1/admin/billing/azure-costs/sync` | `enabled`, `state` (off, never, waiting, running, ok, failed), `lastAttemptAt`, `lastSuccessAt`, `nextAttemptAt`, `problem`, `message`, `stale`, `failedPeriods`, `months` |
 | PUT | `/api/v1/admin/billing/azure-costs/sync` | Send and receive `{ "enabled": true }` or false. Disabling preserves snapshots and prevents in-flight publication. |
 | POST | `/api/v1/admin/billing/azure-costs/sync/run` | Empty body. 202 queues a sync. 409 when off, running, within the one-minute cooldown or background jobs are disabled. |
 | GET | `/api/v1/admin/customers/{customerId}/azure/costs` | Partner report for an active customer |
@@ -1527,6 +1527,12 @@ License billing (`costs`) and Azure billing (`azure-costs`) are independent. Exi
 start with Azure billing off, including customers with both `azure` and `costs`. The Azure
 subscription inventory permission is independent of both reports. Partner reports ignore
 the portal switches and include `portalVisible` after applying the customer’s own choices.
+
+`failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
+`problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. The same fixed codes
+appear in the log and the failure event. Provider answers, addresses and identifiers never do.
 
 Sync months contain `month`, `dataThrough`, `syncedAt`, `lineCount`, `unmatchedCustomers`
 (distinct count) and `keptEarlierData`. Times are nullable UTC timestamps. Only administrators

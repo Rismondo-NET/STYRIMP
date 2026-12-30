@@ -2,6 +2,14 @@
 
 Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
+## 0.4.11 · 30.12.2026
+
+### Fixed
+
+- **The Azure cost sync reads every answer Microsoft documents.** An export described as `compressedJSONLines` was refused with "The usage export could not be verified", for both billing periods. Every line is still checked, and nothing is saved from an export that does not pass.
+- **You see why an Azure sync failed.** **Billing > Azure sync** names the billing period, the step and the reason. Stored estimates stay unchanged. An interrupted download continues with the same export.
+- **No more warning about a paused license sync.** The bell and **Overview** warned about old figures although the sync is paused, because **Licenses** is turned off for the customer or the customer is not active. Failed and overdue syncs still show, now with what to do.
+
 ## 0.4.10 · 29.12.2026
 
 ### New

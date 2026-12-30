@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Platform.Core.Entities;
 using Platform.Core.Modules.Customers;
 
@@ -118,5 +119,12 @@ public sealed class AttentionTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Equal(JsonValueKind.Null, customerView.GetProperty("azureRequests").ValueKind);
         Assert.Equal(JsonValueKind.Null, hidden.GetProperty("devices").ValueKind);
         Assert.Empty(host.PartnerCenter.Calls);
+        Assert.False(row.GetProperty("licenses").GetProperty("syncPaused").GetBoolean());
+        Assert.True(staff.GetProperty("licenses").GetProperty("syncPaused").GetBoolean());
+        await host.UseDatabaseAsync(db => db.Customers.Where(c => c.Id == customer.Customer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, "suspended"), Token));
+        var suspended = (await admin.GetFromJsonAsync<JsonElement>(path, Token)).GetProperty("customers")[0];
+        Assert.True(suspended.GetProperty("licenses").GetProperty("syncPaused").GetBoolean());
+        Assert.Equal(1, suspended.GetProperty("licenses").GetProperty("suspended").GetInt32());
     }
 }

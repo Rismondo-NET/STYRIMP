@@ -7,8 +7,10 @@ using Platform.Core.Services;
 
 namespace Platform.API.Services.Billing;
 
-internal sealed class SyncProblem(string code, TimeSpan? retry = null, bool shared = false) : Exception(code)
+internal sealed class SyncProblem(string code, TimeSpan? retry = null, bool shared = false, string? reason = null) : Exception(code)
 {
+    /// <summary>One of the constants in <see cref="AzureSyncReason"/>.</summary>
+    internal string? Reason => reason;
     /// <summary>The answer came from the sign-in, which both periods use.</summary>
     internal bool Shared => shared;
     internal string Code => Message;
@@ -37,6 +39,18 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
         }
     }
 
+    internal static SyncProblem Invalid(string reason) => new("invalid", reason: reason);
+
+    // Anything unexpected in an answer is refused with the stage that read it. Its text stays out of the error.
+    private static async Task<T> Read<T>(string reason, Func<Task<T>> read)
+    {
+        try { return await read(); }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or UriFormatException)
+        {
+            throw Invalid(reason);
+        }
+    }
+
     private static bool NoData(JsonElement json) => json.ValueKind == JsonValueKind.Object &&
         ((json.TryGetProperty("code", out var code) && code.ToString() == "5000") ||
          (json.TryGetProperty("error", out var error) && NoData(error)));
@@ -44,7 +58,7 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
     internal async Task<(string? Id, JsonElement? Manifest, TimeSpan? Delay)> Step(string period, string currency,
         string? operation, CancellationToken token)
     {
-        if (operation != null && !Regex.IsMatch(operation, @"\A[A-Za-z0-9_-]{1,200}\z")) throw new SyncProblem("invalid");
+        if (operation != null && !Regex.IsMatch(operation, @"\A[A-Za-z0-9_-]{1,200}\z")) throw Invalid("operation-answer");
         using var request = operation == null
             ? new HttpRequestMessage(HttpMethod.Post, Root + "usage/unbilled/export")
             { Content = JsonContent.Create(new { currencyCode = currency, billingPeriod = period, attributeSet = "full" }) }
@@ -72,68 +86,84 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             var location = response.Headers.Location?.OriginalString;
             if (response.StatusCode != HttpStatusCode.Accepted || location == null ||
                 !location.StartsWith(Operations, StringComparison.Ordinal) ||
-                !Regex.IsMatch(location[Operations.Length..], @"\A[A-Za-z0-9_-]{1,200}\z")) throw new SyncProblem("invalid");
+                !Regex.IsMatch(location[Operations.Length..], @"\A[A-Za-z0-9_-]{1,200}\z")) throw Invalid("export-link");
             return (location[Operations.Length..], null, retry);
         }
-        var body = await Json(response, token);
+        var body = await Read("operation-answer", () => Json(response, token));
         if (NoData(body)) return default;
-        // Microsoft documents both success words, and the manifest inline or as a navigation link.
-        var status = body.GetProperty("status").GetString();
-        if (status is "succeeded" or "completed" && !body.TryGetProperty("resourceLocation", out _))
+        var status = await Read("operation-answer", () => Task.FromResult(body.GetProperty("status").GetString()?.ToLowerInvariant()));
+        switch (status)
         {
-            const string manifests = Root + "manifests/";
-            var link = body.GetProperty("resourceLocation" + NavigationLink).GetString();
-            if (link == null || !link.StartsWith(manifests, StringComparison.Ordinal) ||
-                !Regex.IsMatch(link[manifests.Length..], @"\A[A-Za-z0-9_-]{1,200}\z")) throw new SyncProblem("invalid");
-            using var get = new HttpRequestMessage(HttpMethod.Get, link);
-            get.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-            await CheckEnabled();
-            using var manifest = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, token);
-            if ((int)manifest.StatusCode is 401 or 403) cache.Remove(bearer);
-            if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", IntegrationGraphToken.Retry(manifest));
-            if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", IntegrationGraphToken.Retry(manifest));
-            if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", IntegrationGraphToken.Retry(manifest));
-            return (null, await Json(manifest, token), null);
+            // Microsoft documents both success words.
+            case "succeeded" or "completed": break;
+            case "running" or "notstarted": return (operation, null, retry ?? TimeSpan.FromSeconds(10));
+            case null: throw Invalid("operation-answer");
+            default: throw new SyncProblem("failed", retry);
         }
-        return status switch
+        // It also documents the manifest inside the answer, as a navigation link and as a plain address.
+        var inside = body.TryGetProperty("resourceLocation", out var resource) && resource.ValueKind == JsonValueKind.Object;
+        if (inside && resource.TryGetProperty("rootDirectory", out _)) return (null, resource, null);
+        var link = body.TryGetProperty("resourceLocation" + NavigationLink, out var navigation) ? navigation : resource;
+        if (link.ValueKind != JsonValueKind.String) throw Invalid(inside ? "manifest-answer" : "manifest-link");
+        using var get = new HttpRequestMessage(HttpMethod.Get, ManifestAddress(link.GetString()!));
+        get.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        await CheckEnabled();
+        using var manifest = await http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, token);
+        if ((int)manifest.StatusCode is 401 or 403) cache.Remove(bearer);
+        if ((int)manifest.StatusCode is 401 or 403) throw new SyncProblem("permission", IntegrationGraphToken.Retry(manifest), reason: "manifest-refused");
+        if ((int)manifest.StatusCode is 404 or 410) throw new SyncProblem("expired", IntegrationGraphToken.Retry(manifest), reason: "manifest-expired");
+        if (!manifest.IsSuccessStatusCode) throw new SyncProblem("temporary", IntegrationGraphToken.Retry(manifest));
+        return (null, await Read("manifest-answer", () => Json(manifest, token)), null);
+    }
+
+    // OData allows relative links and keys in parentheses. The token only ever goes to the manifest address built here.
+    private static string ManifestAddress(string link)
+    {
+        var id = Regex.Match(link, @"\A(?:https://graph\.microsoft\.com/v1\.0/|/v1\.0/)?reports/partners/billing/manifests(?:/([A-Za-z0-9_-]{1,200})|\('([A-Za-z0-9_-]{1,200})'\))\z");
+        return id.Success ? Root + "manifests/" + id.Groups[1].Value + id.Groups[2].Value : throw Invalid("manifest-link");
+    }
+
+    private static (List<string> Names, Uri? Root, string Sas) Files(JsonElement manifest, Guid tenant)
+    {
+        if (manifest.GetProperty("partnerTenantId").GetGuid() != tenant) throw Invalid("manifest-tenant");
+        // Two names for the same thing in Microsoft's documentation: gzip files with one JSON object per line.
+        if (manifest.GetProperty("dataFormat").GetString()?.ToLowerInvariant() is not ("compressedjson" or "compressedjsonlines"))
+            throw Invalid("manifest-format");
+        var blobs = manifest.GetProperty("blobs");
+        if (blobs.GetArrayLength() > 128 || blobs.GetArrayLength() != manifest.GetProperty("blobCount").GetInt32())
+            throw Invalid("manifest-files");
+        if (blobs.GetArrayLength() == 0) return ([], null, "");
+        var names = new List<string>();
+        foreach (var blob in blobs.EnumerateArray())
         {
-            "succeeded" or "completed" => (null, body.GetProperty("resourceLocation"), null),
-            "running" or "notStarted" => (operation, null, retry ?? TimeSpan.FromSeconds(10)),
-            _ => throw new SyncProblem("failed", retry)
-        };
+            var name = blob.GetProperty("name").GetString() ?? "";
+            if (!Regex.IsMatch(name, @"\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}\z") || names.Contains(name)) throw Invalid("manifest-files");
+            names.Add(name);
+        }
+        var sas = manifest.GetProperty("sasToken").GetString()?.TrimStart('?') ?? "";
+        if (!Uri.TryCreate(manifest.GetProperty("rootDirectory").GetString(), UriKind.Absolute, out var host) || host.Scheme != "https" ||
+            !host.IsDefaultPort || !host.Host.EndsWith(".blob.core.windows.net", StringComparison.OrdinalIgnoreCase) || host.UserInfo != "" ||
+            host.Query != "" || host.Fragment != "" || sas.Length == 0 || sas.Contains('#')) throw Invalid("manifest-storage");
+        return (names, host, sas);
     }
 
     internal async Task Download(JsonElement manifest, List<FileStream> parts, CancellationToken token)
     {
-        if (manifest.GetProperty("partnerTenantId").GetGuid() != (IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin")) ||
-            manifest.GetProperty("dataFormat").GetString() != "compressedJSON") throw new SyncProblem("invalid");
-        var blobs = manifest.GetProperty("blobs");
-        if (blobs.GetArrayLength() > 128 || blobs.GetArrayLength() != manifest.GetProperty("blobCount").GetInt32())
-            throw new SyncProblem("invalid");
-        if (blobs.GetArrayLength() == 0) return;
-        var root = manifest.GetProperty("rootDirectory").GetString()!;
-        var sas = manifest.GetProperty("sasToken").GetString()!.TrimStart('?');
-        if (!Uri.TryCreate(root, UriKind.Absolute, out var host) || host.Scheme != "https" || !host.IsDefaultPort ||
-            !host.Host.EndsWith(".blob.core.windows.net", StringComparison.OrdinalIgnoreCase) || host.UserInfo != "" ||
-            host.Query != "" || host.Fragment != "" || sas.Length == 0 || sas.Contains('#')) throw new SyncProblem("invalid");
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var tenant = IntegrationGraphToken.TenantId(config) ?? throw new SyncProblem("signin");
+        var (names, host, sas) = await Read("manifest-answer", () => Task.FromResult(Files(manifest, tenant)));
         long total = 0;
-        foreach (var blob in blobs.EnumerateArray())
-        {
-            var name = blob.GetProperty("name").GetString()!;
-            if (!Regex.IsMatch(name, @"\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}\z") || !names.Add(name))
-                throw new SyncProblem("invalid");
-        }
         foreach (var name in names)
         {
-            var url = new Uri(host.AbsoluteUri.TrimEnd('/') + "/" + name + "?" + sas);
-            if (url.Authority != host.Authority) throw new SyncProblem("invalid");
+            var url = new Uri(host!.AbsoluteUri.TrimEnd('/') + "/" + name + "?" + sas);
+            if (url.Authority != host.Authority) throw Invalid("manifest-storage");
             await CheckEnabled();
             using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new SyncProblem((int)response.StatusCode is 403 or 410 ? "expired" : "temporary", IntegrationGraphToken.Retry(response));
+                throw (int)response.StatusCode is 403 or 410
+                    ? new SyncProblem("expired", IntegrationGraphToken.Retry(response), reason: "download-refused")
+                    : new SyncProblem("temporary", IntegrationGraphToken.Retry(response), reason: "download-interrupted");
             if (response.Content.Headers.ContentLength is not long length || length is < 18 or > PriceListReader.MaxFile ||
-                (total += length) > 512L * 1024 * 1024) throw new SyncProblem("invalid");
+                (total += length) > 512L * 1024 * 1024) throw Invalid("file-size");
             var options = new FileStreamOptions
             {
                 Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
@@ -146,12 +176,17 @@ internal sealed class AzureBillingClient(HttpClient http, IConfiguration config,
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var buffer = new byte[65536];
-            while (await stream.ReadAsync(buffer, timeout.Token) is var n && n > 0)
+            while (true)
             {
-                if (part.Position + n > length) throw new SyncProblem("invalid");
+                int n;
+                try { n = await stream.ReadAsync(buffer, timeout.Token); }
+                // A broken transfer, not a full disk.
+                catch (IOException) { throw new SyncProblem("temporary", reason: "download-interrupted"); }
+                if (n == 0) break;
+                if (part.Position + n > length) throw Invalid("file-size");
                 await part.WriteAsync(buffer.AsMemory(0, n), timeout.Token);
             }
-            if (part.Length != length) throw new SyncProblem("invalid");
+            if (part.Length != length) throw Invalid("file-size");
             part.Position = 0;
         }
     }

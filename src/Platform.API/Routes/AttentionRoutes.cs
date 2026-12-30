@@ -68,6 +68,8 @@ public static class AttentionRoutes
                         .Min(i => (DateTimeOffset?)i.RequestedAt) : null,
                     Licenses = !seesLicenses ? null : new
                     {
+                        // LicenseSyncJob leaves these customers out, whatever the switch says.
+                        SyncPaused = c.Status != "active" || !c.AllowedModules.Contains("licenses"),
                         c.LicensesSyncEnabled, c.LicensesLastSyncStatus, c.LicensesLastSyncSuccessAt,
                         HasSubscriptions = subscriptions.Any(s => s.CustomerId == c.Id),
                         // A single collection avoids multiplying rows across the three conditions.
@@ -125,7 +127,7 @@ public static class AttentionRoutes
                     row.Id, row.Name, row.Status, row.OldestPendingAt, row.AzureRequests, row.Devices,
                     Licenses = licenses == null ? null : new
                     {
-                        licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt,
+                        licenses.LicensesSyncEnabled, licenses.LicensesLastSyncStatus, licenses.LicensesLastSyncSuccessAt, licenses.SyncPaused,
                         licenses.HasSubscriptions, licenses.NewestWaitingAt, licenses.NewestApprovedAt,
                         licenses.Waiting, licenses.Approved, licenses.ToOrder,
                         Suspended = suspendedIds!.Length, suspendedIds,

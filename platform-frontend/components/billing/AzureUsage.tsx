@@ -8,9 +8,15 @@ import styles from "../azure/Costs.module.css"
 
 const path = billing + "/azure-costs/sync"
 const labels = { off: "Off", never: "Waiting for first sync", waiting: "Queued", running: "Syncing", ok: "Up to date", failed: "Sync failed" }
+const stages: Record<string, string> = {
+  signin: "Sign-in", connection: "Connection", request: "Request to Microsoft", operation: "Preparation at Microsoft", manifest: "File list",
+  download: "Download", file: "File check", rows: "Usage lines", storing: "Saving", unknown: "Check",
+}
 export type SyncStatus = {
   enabled: boolean; state: keyof typeof labels; stale: boolean; problem: string | null; message: string | null
   lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null
+  /** Absent in answers of an older API. */
+  failedPeriods?: { period: "current" | "last"; problem: string; stage: string; reason: string | null; message: string; nextAttemptAt: string | null }[]
   months: { month: string; syncedAt: string; dataThrough: string; lineCount: number; unmatchedCustomers: number; keptEarlierData: boolean }[]
 }
 
@@ -81,7 +87,12 @@ export default function AzureUsage({ initial, preview }: { initial: SyncStatus |
         <div>Last successful sync (Vienna time)<strong>{status.lastSuccessAt ? date(status.lastSuccessAt, true) : "Never"}</strong></div>
         <div>Next attempt<strong>{status.nextAttemptAt ? date(status.nextAttemptAt, true) : "Not scheduled"}</strong></div>
       </div>
-      {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
+      {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.failedPeriods?.length ? <>
+        Azure usage could not be updated. Stored estimates are unchanged for the affected period.
+        <ul className={styles.failures}>{status.failedPeriods.map(p => <li key={p.period}>
+          <strong>{p.period === "last" ? "Previous billing period" : "Current billing period"} · {stages[p.stage] ?? stages.unknown}</strong>
+          {p.message}{p.nextAttemptAt && ` Next attempt ${date(p.nextAttemptAt, true)}.`}
+        </li>)}</ul></> : status.message}</div>}
       {(!status.enabled || status.problem === "permission") && <div>
         <h2>Microsoft Graph access</h2>
         <p>In Microsoft Entra, open the Partner Center integration app under App registrations. Under API permissions, add the Microsoft Graph application permission <strong>PartnerBilling.Read.All</strong>. A tenant administrator must grant admin consent. This allows billing reads for the entire partner account.</p>
