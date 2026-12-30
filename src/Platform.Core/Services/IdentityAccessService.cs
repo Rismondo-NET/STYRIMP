@@ -22,6 +22,7 @@ namespace Platform.Core.Services
         IConfiguration configuration,
         ILogger<IdentityAccessService> logger) : IIdentityAccessService
     {
+        private const string GuestSuspended = "Your access has been suspended. Please contact your partner.";
         private static readonly TimeSpan VerificationLifetime = TimeSpan.FromHours(24);
         private readonly string? _partnerTenantId = configuration["PartnerCenter:TenantId"];
 
@@ -106,9 +107,18 @@ namespace Platform.Core.Services
                 throw new AccessRejectedException(AccessRecovery.Message);
             await CheckGuestAsync(input, cancellationToken);
 
-            var user = await dbContext.Users.FirstOrDefaultAsync(
-                u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId,
-                cancellationToken);
+            // The partner-role path has no customer lock. Serialize changes to the link on the user itself.
+            var user = await dbContext.Users.FromSql($"""
+                SELECT * FROM users WHERE entra_oid = {input.EntraOid} AND home_tenant_id = {input.TenantId} FOR NO KEY UPDATE
+                """).SingleOrDefaultAsync(cancellationToken);
+            if (user != null && await IsSuspendedGuestAsync(user, cancellationToken))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                dbContext.ChangeTracker.Clear();
+                await RejectAsync(user.CustomerId ?? Guid.Empty, "guest_suspended");
+                throw new AccessRejectedException(GuestSuspended);
+            }
+
             // The final decision, under the lock that the switch takes: once it is off, no sign-in already on its way adds anyone.
             if (!isPartnerUser && (customer == null || dbContext.Entry(customer).State == EntityState.Detached || user?.CustomerId != customer.Id))
             {
@@ -216,6 +226,7 @@ namespace Platform.Core.Services
             }
 
             Customer? customer = null;
+            if (await IsSuspendedGuestAsync(user, cancellationToken)) throw new AccessRejectedException(GuestSuspended);
             if (user.CustomerId.HasValue)
             {
                 customer = await dbContext.Customers
@@ -326,6 +337,10 @@ namespace Platform.Core.Services
             !await dbContext.Users.AnyAsync(u => u.EntraOid == input.EntraOid && u.HomeTenantId == input.TenantId &&
                 dbContext.Customers.Any(c => c.Id == u.CustomerId), token)
             && !await dbContext.AccessStates.AnyAsync(s => s.NewGuests, token);
+
+        private Task<bool> IsSuspendedGuestAsync(User user, CancellationToken token) =>
+            user.GuestSuspendedAt == null || user.CustomerId == null ? Task.FromResult(false) :
+                dbContext.GuestUsers().AnyAsync(g => g.Id == user.Id && dbContext.Customers.Any(c => c.Id == g.CustomerId), token);
 
         private async Task CheckGuestAsync(AuthenticatedUserInput input, CancellationToken token)
         {

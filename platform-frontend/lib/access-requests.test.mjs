@@ -1,7 +1,16 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { consentAddress, availableActions } from "./access-requests.ts"
+import { consentAddress, availableActions, guestChange } from "./access-requests.ts"
 import { accessAttention } from "./overview-attention.ts"
+
+test("guest changes keep the precise suspension time and only reopening requires an active customer", () => {
+  const guest = { customerStatus: "active", paused: false, suspendedAt: "2026-12-30T12:34:56.123456Z" }
+  assert.deepEqual(guestChange(guest), { suspended: false, expectedSuspendedAt: guest.suspendedAt })
+  for (const blocked of [{ ...guest, paused: true }, { ...guest, customerStatus: "suspended" }]) {
+    assert.equal(guestChange(blocked), null)
+    assert.deepEqual(guestChange({ ...blocked, suspendedAt: null }), { suspended: true, expectedSuspendedAt: null })
+  }
+})
 
 test("consent uses only a known tenant and configured app", () => {
   const tenant = "00000000-0000-0000-0000-000000000001"
@@ -45,6 +54,7 @@ test("access alerts give administrators the customer, age and exact request scop
 test("the web proxy applies settings protection to the list, switches and decisions", async () => {
   const { settingsLimit } = await import("./settings-access.ts")
   for (const path of ["customer-sign-in", "customer-sign-in/requests", "customer-sign-in/example", "customer-sign-in/new-guests",
+    "customer-sign-in/guests", "customer-sign-in/customer/guests/user",
     "customers/example/identities/identity/approve", "customers/example/identities/identity/return-to-guest"]) {
     assert.equal(settingsLimit("https://example.test/api/v1/admin/" + path), 4096)
   }

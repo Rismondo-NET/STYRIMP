@@ -292,6 +292,10 @@ public sealed class IntegrationTests(DatabaseFactory factory) : IClassFixture<Da
             Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(Credentials, input, Token)).StatusCode);
 
         var id = await Issue(admin, client, ["customers:read"]);
+        const string guests = "/api/v1/admin/customer-sign-in";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(guests + "/guests", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync($"{guests}/{Guid.NewGuid()}/guests/{Guid.NewGuid()}",
+            new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
         foreach (var query in new[] { "limit=0", "limit=201", "limit=-1", "limit=1&limit=2", "cursor=x", "action=other" })
             Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(Customers + "?" + query, Token)).StatusCode);
         await Get(client, Customers + "?limit=200");

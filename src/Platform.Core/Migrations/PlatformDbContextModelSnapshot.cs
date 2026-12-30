@@ -1630,6 +1630,10 @@ namespace Platform.Core.Migrations
                         .HasColumnType("text")
                         .HasColumnName("entra_oid");
 
+                    b.Property<DateTimeOffset?>("GuestSuspendedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("guest_suspended_at");
+
                     b.Property<string>("HomeTenantId")
                         .IsRequired()
                         .HasColumnType("text")

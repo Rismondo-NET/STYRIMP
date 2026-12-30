@@ -30,6 +30,8 @@ public static class ActivityActions
         ["access.paused"] = new("users", ActivityAudience.Administrator, "Paused customer access for review."),
         ["access.opened"] = new("users", ActivityAudience.Administrator, "Confirmed customer access after review."),
         ["customer_sign_in.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in setting."),
+        ["guest.suspended"] = new("users", ActivityAudience.Administrator, "Suspended guest access."),
+        ["guest.reinstated"] = new("users", ActivityAudience.Administrator, "Reinstated guest access."),
         ["new_guests.changed"] = new("users", ActivityAudience.Administrator, "Changed whether new guests are set up."),
         ["customer_identity.requested"] = new("users", ActivityAudience.Administrator, "Requested customer sign-in."),
         ["customer_identity.changed"] = new("users", ActivityAudience.Administrator, "Changed customer sign-in access."),

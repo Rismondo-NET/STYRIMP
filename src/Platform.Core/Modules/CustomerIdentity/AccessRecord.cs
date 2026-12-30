@@ -11,14 +11,27 @@ namespace Platform.Core.Modules.CustomerIdentity;
 internal sealed record Restriction(Guid Id, string Tenant, bool Suspended, bool Portal, string[] Allowed, string[] Disabled, bool Held);
 internal sealed record PersonRestriction(Guid Customer, Guid Tenant, Guid Object, Guid? User, IdentityState State,
     string? Role, string? Guest, string? Home, bool Blocked);
-internal sealed record AccessRecord(Guid Installation, long Counter, Restriction[] Customers, PersonRestriction[] People)
+internal sealed record GuestRestriction(Guid User, Guid Customer, string Oid, string Home, DateTimeOffset At);
+internal sealed record AccessRecord(Guid Installation, long Counter, Restriction[] Customers, PersonRestriction[] People,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GuestRestriction[]? SuspendedGuests = null)
 {
-    internal static async Task<AccessRecord> Capture(PlatformDbContext db, AccessState state, CancellationToken token) =>
-        new(state.Installation, state.Counter,
+    internal static async Task<AccessRecord> Capture(PlatformDbContext db, AccessState state, CancellationToken token)
+    {
+        // Keep the original guest key even when a restored user is already linked to customer sign-in.
+        var guests = await (from u in db.Users.AsNoTracking()
+                            where u.GuestSuspendedAt != null && u.CustomerId != null && db.Customers.Any(c => c.Id == u.CustomerId)
+                            join i in db.CustomerIdentities.Where(i => i.GuestBlocked) on u.Id equals i.UserId into links
+                            from link in links.DefaultIfEmpty()
+                            orderby u.Id
+                            select new GuestRestriction(u.Id, u.CustomerId!.Value, link.GuestKey ?? u.EntraOid,
+                                link.GuestHomeTenant ?? u.HomeTenantId, u.GuestSuspendedAt!.Value)).ToArrayAsync(token);
+        return new(state.Installation, state.Counter,
             await db.Customers.AsNoTracking().OrderBy(c => c.Id).Select(c => new Restriction(c.Id, c.TenantId,
                 c.Status != "active", c.PortalSignInEnabled, c.AllowedModules, c.DisabledModules, c.AccessHold)).ToArrayAsync(token),
             await db.CustomerIdentities.AsNoTracking().OrderBy(i => i.Id).Select(i => new PersonRestriction(i.CustomerId,
-                i.TenantId, i.ObjectId, i.UserId, i.Status, i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked)).ToArrayAsync(token));
+                i.TenantId, i.ObjectId, i.UserId, i.Status, i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked)).ToArrayAsync(token),
+            guests.Length == 0 ? null : guests);
+    }
 }
 
 // The digest catches accidental damage, including a change to a valid status. Only root may supply a copy.
@@ -48,6 +61,13 @@ public sealed class AccessRecordStore(string directory)
                 r.People.Any(p => p == null || !Enum.IsDefined(p.State) || p.Object == Guid.Empty || p.Tenant == Guid.Empty ||
                     (p.State is IdentityState.Approved or IdentityState.Suspended ? !IdentityStates.IsAssignable(p.Role) : p.Role != null) ||
                     (p.Guest == null) != (p.Home == null) || p.Blocked && p.Guest == null)) return null;
+            if (r.SuspendedGuests is { } guests &&
+                (guests.Length == 0 || guests.Any(g => g == null || g.User == Guid.Empty || g.Customer == Guid.Empty ||
+                    !r.Customers.Any(c => c.Id == g.Customer) || string.IsNullOrWhiteSpace(g.Oid) ||
+                    string.IsNullOrWhiteSpace(g.Home) || g.Oid.Any(char.IsControl) || g.Home.Any(char.IsControl) ||
+                    g.At == default || g.At.Offset != TimeSpan.Zero) ||
+                guests.DistinctBy(g => g.User).Count() != guests.Length ||
+                guests.DistinctBy(g => (g.Oid, g.Home)).Count() != guests.Length)) return null;
             return r;
         }
         catch (JsonException) { return null; }

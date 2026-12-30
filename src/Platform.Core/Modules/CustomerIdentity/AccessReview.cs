@@ -9,7 +9,7 @@ namespace Platform.Core.Modules.CustomerIdentity;
 public sealed record RecoveryConfirmation(string Revision, string[] Fingerprints);
 public sealed record RecoveryPerson(Guid Id, Guid CustomerId, Guid? UserId, Guid TenantId, Guid ObjectId,
     string? Email, string? DisplayName, string Status, string? Role, string? GuestKey, string? GuestHomeTenant, bool GuestBlocked);
-public sealed record RecoveryGuest(Guid Id, Guid CustomerId, string DisplayName, string Email, string EntraOid, string HomeTenantId);
+public sealed record RecoveryGuest(Guid Id, Guid CustomerId, string DisplayName, string Email, string EntraOid, string HomeTenantId, DateTimeOffset? SuspendedAt);
 public sealed record RecoveryCustomer(Guid Id, string TenantId, string Name, string Status, bool PortalSignInEnabled,
     string[] AllowedModules, string[] DisabledModules, RecoveryPerson[] People, RecoveryGuest[] Guests, string Fingerprint);
 public sealed record AccessReview(string State, DateTimeOffset? Since, string? Reason, bool RecordApplied,
@@ -66,7 +66,7 @@ public sealed partial class AccessRecovery
                 i.Status.ToString(), i.Role, i.GuestKey, i.GuestHomeTenant, i.GuestBlocked))
             .ToArrayAsync(token)).ToLookup(i => i.CustomerId);
         var users = (await db.Users.AsNoTracking().Where(u => u.CustomerId != null && ids.Contains(u.CustomerId.Value))
-            .OrderBy(u => u.Id).Select(u => new RecoveryGuest(u.Id, u.CustomerId!.Value, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId))
+            .OrderBy(u => u.Id).Select(u => new RecoveryGuest(u.Id, u.CustomerId!.Value, u.DisplayName, u.Email, u.EntraOid, u.HomeTenantId, u.GuestSuspendedAt))
             .ToArrayAsync(token)).ToLookup(u => u.CustomerId);
         // Bind every confirmation to the whole review, including the record and the set of tenants.
         // Never keep a confirmation across partial recovery or a new guest or customer.

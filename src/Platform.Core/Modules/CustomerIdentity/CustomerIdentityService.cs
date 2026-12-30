@@ -14,6 +14,8 @@ public interface ICustomerAccessHold
 /// <summary>One scoped database context and its audit service per command. The caller authorizes the administrator.</summary>
 public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService audit, ICustomerAccessHold hold)
 {
+    public bool SuspendedGuestLink { get; private set; }
+
     public async Task<AccessFacts?> ReadAsync(CustomerPerson person, CancellationToken token = default)
     {
         var customerId = await FindCustomerAsync(person.TenantId, token);
@@ -112,6 +114,7 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
     public async Task<bool> ChangeAsync(Guid customerId, Guid identityId, Guid actorId, IdentityState expected,
         IdentityChange change, string? role = null, Guid? guestId = null, CancellationToken token = default, string? expectedRevision = null)
     {
+        SuspendedGuestLink = false;
         await using var tx = await db.Database.BeginTransactionAsync(token);
         var customer = await LockAsync(customerId, token);
         await RefreshAsync(db.CustomerIdentities.Local.SingleOrDefault(i => i.Id == identityId), token);
@@ -187,6 +190,11 @@ public sealed class CustomerIdentityService(PlatformDbContext db, IAuditService 
         }
         else if (identity.UserId == null || identity.GuestKey != null && !identity.GuestBlocked)
         {
+            if (user.GuestSuspendedAt != null)
+            {
+                SuspendedGuestLink = true;
+                return false;
+            }
             // Partner staff are stored without a customer, so the caller's lookup by customer never returns them.
             if (await db.CustomerIdentities.AnyAsync(i => i.UserId == user.Id && i.Id != identity.Id, token)
                 || identity.GuestKey != null && (identity.GuestKey != user.EntraOid || identity.GuestHomeTenant != user.HomeTenantId))

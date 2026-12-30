@@ -28,6 +28,9 @@ public class User
     [Column("contact_email")]
     public string? ContactEmail { get; set; }
 
+    [Column("guest_suspended_at")]
+    public DateTimeOffset? GuestSuspendedAt { get; set; }
+
     [Column("created_at")]
     public DateTimeOffset CreatedAt { get; set; }
 

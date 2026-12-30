@@ -51,6 +51,30 @@ public sealed class CustomerIdentityDataTests(DatabaseFactory host) : IClassFixt
     private Task<CustomerIdentity> Get(Guid id) =>
         host.UseDatabaseAsync(db => db.CustomerIdentities.SingleAsync(i => i.Id == id, Token));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Guest_suspension_is_independent_of_customer_sign_in(bool alreadyLinked)
+    {
+        var s = await Setup();
+        var id = (await Request(s.Person))!.Id;
+        if (alreadyLinked) Assert.True(await Change(s, id, Pending, Approve, s.Guest.Id));
+        await host.UseDatabaseAsync(db => db.Users.Where(u => u.Id == s.Guest.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(u => u.GuestSuspendedAt, DateTimeOffset.UtcNow), Token));
+        if (!alreadyLinked)
+        {
+            Assert.False(await Change(s, id, Pending, Approve, s.Guest.Id));
+            Assert.True(await Change(s, id, Pending, Approve));
+            Assert.NotEqual(s.Guest.Id, (await Get(id)).UserId);
+        }
+        Assert.Equal(CustomerRoles.Viewer, IdentityStates.RoleOf((await host.UseDatabaseAsync(db => Service(db).ReadAsync(s.Person, Token)))!));
+        if (alreadyLinked) Assert.True(await Change(s, id, Approved, ReturnToGuest));
+        using var client = host.CreateClient(s.Guest.EntraOid, s.Guest.HomeTenantId, CustomerRoles.Viewer);
+        var response = await client.PostAsync("/api/auth/sync-login", null, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("Your access has been suspended", await response.Content.ReadAsStringAsync(Token));
+    }
+
     private async Task<HttpStatusCode> GuestLogin(User guest)
     {
         using var client = host.CreateClient(guest.EntraOid, guest.HomeTenantId, CustomerRoles.Viewer);

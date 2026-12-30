@@ -26,6 +26,17 @@ public sealed class RouteIsolationTests : IClassFixture<ApiFactory>
         }
     }
 
+    [Theory]
+    [InlineData("GET /api/v1/admin/customer-sign-in/guests")]
+    [InlineData("POST /api/v1/admin/customer-sign-in/{customerId:guid}/guests/{userId:guid}")]
+    public void Guest_administration_requires_a_resolved_staff_session(string path)
+    {
+        var route = Assert.Single(_endpoints, e => Describe(e) == path);
+        Assert.NotNull(route.Metadata.GetMetadata<IAuthorizeData>());
+        Assert.Null(route.Metadata.GetMetadata<OpenToDeviceOperatorsMetadata>());
+        Assert.Null(route.Metadata.GetMetadata<SkipResolvedRequestContextMetadata>());
+    }
+
     private const string CustomerRoutePrefix = "/api/v1/customers/";
 
     // Endpoints that are intentionally reachable without a signed-in user.

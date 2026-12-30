@@ -42,6 +42,10 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options, Acce
     public DbSet<FlytimpLink> FlytimpLinks => Set<FlytimpLink>();
     public DbSet<SilencedAlert> SilencedAlerts => Set<SilencedAlert>();
     public DbSet<User> Users => Set<User>();
+    // Guest sign-in remains independent of customer identities, including after a return to the guest account.
+    public IQueryable<User> GuestUsers() => Users.Where(u => u.CustomerId != null &&
+        !CustomerIdentities.Any(i => i.UserId == u.Id && (i.GuestKey == null || i.GuestBlocked)));
+
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<AutopilotBatch> AutopilotBatches => Set<AutopilotBatch>();

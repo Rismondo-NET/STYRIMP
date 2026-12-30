@@ -149,6 +149,15 @@ for (const path of pages) test(`a suspended customer that opens ${path} reads wh
   assert.match(`${page.status} ${page.location}`, /^307 \/signed-in/, `${path}: HTTP ${page.status}`)
 })
 
+test("a guest suspension explains the refusal from either portal and after sign-in", async () => {
+  for (const partner of [false, true]) {
+    state = { partner, roles: partner ? ["Partner.Admin"] : ["Customer.Admin"], modules: [],
+      refusal: "Your access has been suspended. Please contact your partner." }
+    assert.equal((await get(partner ? "/msp/settings/customer-sign-in/guests" : "/dashboard")).location, "/signed-in")
+    assert.ok((await get("/signed-in")).body.includes(state.refusal))
+  }
+})
+
 const adminPages = ["overview", "orders", "licenses", "activity", "customers", "customers/partner-center", "customers/access-requests", "settings", "customer", "billing", "azure", "devices/autopilot", ...["api", "backups", "certificate", "client-secrets", "customer-sign-in", "flytimp", "general", "notifications", "price-lists", "pricing", "region", "updates"].map(page => "settings/" + page)]
 for (const path of adminPages) test(`a partner whose role was removed opens /msp/${path} without a server error`, async () => {
   state = { partner: true, roles: ["Partner.Admin"], modules: [], refusal: "No application role is assigned to your account." }
@@ -188,7 +197,7 @@ test("signed-out bookmarks use the right entry point and return only after acces
   const bookmark = "/msp/settings/general?customerId=a%26b"
   const legacy = await anonymous("/admin/settings/general?customerId=a%26b")
   assert.equal(legacy.location, bookmark)
-  for (const path of [bookmark, ...adminPages.map(name => "/msp/" + name), "/msp/settings/customer-sign-in/recovery"]) {
+  for (const path of [bookmark, ...adminPages.map(name => "/msp/" + name), "/msp/settings/customer-sign-in/recovery", "/msp/settings/customer-sign-in/guests"]) {
     const entry = await anonymous(path)
     assert.equal(entry.location, "/msp/login?" + new URLSearchParams({ returnTo: path }), path)
   }

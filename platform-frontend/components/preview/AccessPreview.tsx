@@ -4,6 +4,7 @@ import { useState } from "react"
 import { buildClientSecretsFixture, createClientSecretsFixtureRequest } from "./client-secrets-request"
 import { customerRedirects } from "@/lib/general-settings"
 import { autopilotCustomers } from "./fixtures"
+import Guests from "@/components/access/Guests"
 import AccessRequests from "@/components/access/AccessRequests"
 import CustomerSignIn from "@/components/access/CustomerSignIn"
 import { signInPath, type Action, type Person, type State } from "@/lib/access-requests"
@@ -28,6 +29,12 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       requestedAt: new Date(Date.UTC(2026, 11, 24, 10, -i)).toISOString(), lastSignInAt: "2026-12-24T11:16:00Z",
     }
   })
+  const guests = Array.from({ length: mode === "pages" ? 111 : 4 }, (_, i) => {
+    const c = customers[i === 3 ? 1 : 0]
+    return { id: "guest-" + i, customerId: c.id, customer: c.name, customerStatus: c.status, paused: c.paused,
+      displayName: "Example Guest " + (i + 1), email: `guest${i + 1}@example.test`, entraOid: "guest-00" + i,
+      suspendedAt: (i === 3 ? "2026-12-29T10:00:00Z" : null) as string | null }
+  })
   let stale = mode === "stale"
   let newGuests = mode === "ready"
   return async (input, init) => {
@@ -47,6 +54,13 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       const body = JSON.parse(String(init.body))
       const conflict = stale
       stale = false
+      const guest = guests.find(g => pathname === signInPath + "/" + g.customerId + "/guests/" + g.id)
+      if (guest) {
+        if (mode === "save-failed") return new Response(null, { status: 500 })
+        if (guest.suspendedAt !== body.expectedSuspendedAt) return new Response(null, { status: 409 })
+        guest.suspendedAt = body.suspended ? "2026-12-30T10:00:00Z" : null
+        return new Response(null, { status: conflict ? 409 : 204 })
+      }
       const [, id, change] = pathname.match(/identities\/([^/]+)\/([^/]+)/) ?? []
       const person = people.find(p => p.id === id)
       if (person) {
@@ -68,8 +82,23 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
       return new Response(null, { status: conflict ? 409 : 204 })
     }
     if (pathname === signInPath) return Response.json({ configured, newGuests, paused: mode === "paused" || customers.some(c => c.paused), pending: people.filter(p => p.status === "Pending").length,
-      customers: customers.map((c, i) => ({ ...c, guests: i === 0 ? 3 : i === 1 ? 1 : 0, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
+      customers: customers.map(c => ({ ...c, guests: guests.filter(g => g.customerId === c.id).length,
+        suspendedGuests: guests.filter(g => g.customerId === c.id && g.suspendedAt).length, pending: people.filter(p => p.customerId === c.id && p.status === "Pending").length,
         approved: people.filter(p => p.customerId === c.id && p.status === "Approved").length })) })
+    if (pathname === signInPath + "/guests") {
+      const matches = guests.filter(g => (!params.has("customerId") || g.customerId === params.get("customerId")) &&
+        [g.displayName, g.email, g.customer, g.entraOid].join(" ").toLowerCase().includes(params.get("search")?.toLowerCase() ?? ""))
+      const suspended = matches.filter(g => g.suspendedAt).length
+      const state = params.get("state")
+      const key = params.get("sort") || "displayName"
+      const field = (g: typeof guests[number]) => key === "state" ? String(!!g.suspendedAt) : String(g[key as keyof typeof g])
+      const rows = matches.filter(g => state === "all" || !!g.suspendedAt === (state === "suspended"))
+        .sort((a, b) => field(a).localeCompare(field(b)) * (params.get("direction") === "desc" ? -1 : 1))
+      const start = Number(params.get("cursor"))
+      return Response.json({ items: rows.slice(start, start + 50), total: rows.length,
+        counts: { all: matches.length, active: matches.length - suspended, suspended },
+        nextCursor: start + 50 < rows.length ? String(start + 50) : null })
+    }
     if (pathname.endsWith("/guests")) return Response.json([{ id: "guest", displayName: "Example Guest", email: "person1@example.test", entraOid: "guest-001" }])
     const matches = people.filter(p => (!params.has("customerId") || p.customerId === params.get("customerId")) &&
       (!params.has("id") || p.id === params.get("id")) &&
@@ -83,7 +112,7 @@ function fixture(mode: string, initial: ReturnType<typeof buildClientSecretsFixt
   }
 }
 
-export default function AccessPreview({ settings, mode, customerId }: { settings: boolean; mode: string; customerId?: string }) {
+export default function AccessPreview({ settings, mode, customerId, guests }: { settings: boolean; guests?: boolean; mode: string; customerId?: string }) {
   const [initial] = useState(() => buildClientSecretsFixture(["missing", "validation-error", "unreadable"].includes(mode) ? mode : "configured"))
   const [request] = useState(() => fixture(mode, initial))
   const redirects = customerRedirects({
@@ -91,6 +120,7 @@ export default function AccessPreview({ settings, mode, customerId }: { settings
     values: { externalHostname: "access.example.test", customerHostname: "customers.example.test", deviceChanges: false, backgroundJobs: true },
     lastResult: null, pending: false, recovering: false, dnsNames: null,
   })
+  if (guests) return <Guests userId="preview" customerId={customerId} request={request} preview />
   return settings ? <CustomerSignIn customers={autopilotCustomers} initial={initial} redirects={redirects} request={request} preview /> :
     <AccessRequests userId="preview" customerId={customerId} request={request} preview />
 }

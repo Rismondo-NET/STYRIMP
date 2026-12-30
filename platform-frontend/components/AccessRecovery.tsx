@@ -45,7 +45,7 @@ function Evidence({ customer: c, unmatched }: { customer: RecoveryCustomer; unma
     <div>Allowed services <span>{c.allowedModules.map(serviceTitle).join(", ") || "None"}</span></div>
     <div>Turned off by customer <span>{c.disabledModules.map(serviceTitle).join(", ") || "None"}</span></div>
     <h3>Guest accounts ({c.guests.length})</h3>
-    {c.guests.map(g => <p key={g.id}>{g.displayName} {g.email}<small>Object {g.entraOid} · Home tenant {g.homeTenantId}</small>Role set in Entra</p>)}
+    {c.guests.map(g => <p key={g.id}>{g.displayName} {g.email}<small>Object {g.entraOid} · Home tenant {g.homeTenantId}</small>{g.suspendedAt && <strong>Suspended since {formatDateTime(g.suspendedAt)} (Vienna) · </strong>}Role set in Entra</p>)}
     <h3>People ({c.people.length})</h3>
     {c.people.map(p => <p key={p.id}>{p.displayName} {p.email}<small>Object {p.objectId} · Tenant {p.tenantId}</small>
       {p.status} · {roleTitle(p.role)}{!p.userId && " · No linked account"}

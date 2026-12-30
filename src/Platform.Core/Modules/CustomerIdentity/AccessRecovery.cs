@@ -285,7 +285,7 @@ public sealed partial class AccessRecovery(PlatformDbContext db, AccessRecordSto
                 output.WriteLine($"  Person {Plain(i.DisplayName)} {Plain(i.Email)} ({i.ObjectId}): {i.Status} {i.Role}{(i.GuestBlocked ? $", earlier guest {i.GuestKey} blocked" : "")}");
             foreach (var u in await db.Users.AsNoTracking().Where(u => u.CustomerId == c.Id).ToListAsync(token))
                 if (!people.Any(i => i.UserId == u.Id && (i.GuestBlocked || i.GuestKey == null)))
-                    output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): role comes from Entra");
+                    output.WriteLine($"  Guest {Plain(u.DisplayName)} {Plain(u.Email)} ({u.EntraOid} of tenant {u.HomeTenantId}): role comes from Entra{(u.GuestSuspendedAt is { } at ? $", suspended since {at:u}" : "")}");
         }
 
         static string List(string[] items) => items.Length == 0 ? "none" : string.Join(", ", items);

@@ -45,6 +45,16 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                 // Never send an expired claim a second time.
                 settings = await db.NotificationSettings.AsNoTracking().SingleAsync(token);
                 var problem = mail.SetupMessage(settings);
+                if (row.Decision != null)
+                {
+                    // Serialize the claim with suspension. Read the committed state after both locks.
+                    var request = await db.LicenseCommerceActions.Where(a => a.Id == row.RequestId)
+                        .Select(a => new { a.CustomerId, a.CreatedByUserId }).SingleAsync(token);
+                    await db.Database.ExecuteSqlAsync($"SELECT id FROM customers WHERE id = {request.CustomerId} FOR SHARE", token);
+                    await db.Database.ExecuteSqlAsync($"SELECT id FROM users WHERE id = {request.CreatedByUserId} FOR SHARE", token);
+                    if (await db.GuestUsers().AnyAsync(u => u.Id == request.CreatedByUserId && u.GuestSuspendedAt != null, token))
+                        problem = "Guest access was suspended. Delivery stopped.";
+                }
                 if (row.Status == "sending" || problem != null)
                 {
                     row.UserErrorReason = row.Status == "sending" ? Unconfirmed : problem;

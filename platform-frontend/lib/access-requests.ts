@@ -6,7 +6,7 @@ export function consentAddress(tenantId: string | undefined, clientId: string | 
 
 export type SignInCustomer = {
   id: string; name: string; status: string; enabled: boolean; paused: boolean
-  pending: number; approved: number; guests: number; oldestPendingAt: string | null
+  pending: number; approved: number; guests: number; suspendedGuests: number; oldestPendingAt: string | null
 }
 export type SignInSettings = { configured: boolean; pending: number; newGuests: boolean; paused: boolean; customers: SignInCustomer[] }
 export type Person = {
@@ -15,7 +15,12 @@ export type Person = {
   wasGuest: boolean; revision: string; requestedAt: string; lastSignInAt: string | null; decidedAt: string | null
 }
 export type Page = { items: Person[]; counts: Partial<Record<State, number>>; more: boolean }
-export type Guest = { id: string; displayName: string; email: string; entraOid: string }
+export type Guest = { id: string; displayName: string; email: string; entraOid: string; suspendedAt: string | null }
+export type GuestRow = Guest & { customerId: string; customer: string; customerStatus: string; paused: boolean }
+export function guestChange(guest: GuestRow) {
+  if (guest.suspendedAt && (guest.paused || guest.customerStatus !== "active")) return null
+  return { suspended: !guest.suspendedAt, expectedSuspendedAt: guest.suspendedAt }
+}
 export type State = "Pending" | "Approved" | "Suspended" | "Rejected" | "Revoked"
 export const categories = { Pending: "Pending", Approved: "Approved", Suspended: "Suspended", Closed: "Rejected and revoked" }
 export const roles: Record<string, [string, string]> = {
@@ -33,7 +38,7 @@ export const decisions = {
   reactivate: ["Reactivate access", "The existing role applies again when customer sign-in is available."],
   revoke: ["Revoke access", "Remove the role. A new approval is required for access. Guest access stays blocked if previously transferred. To give back guest sign-in, use Return to guest sign-in instead."],
   "allow-request": ["Allow another request", "Move this person back to Pending. They still need approval."],
-  "return-to-guest": ["Return to guest sign-in", "Revoke customer sign-in and restore the previous guest sign-in and its Entra permissions, including any staff access."],
+  "return-to-guest": ["Return to guest sign-in", "Revoke customer sign-in and restore the previous guest sign-in and its Entra permissions, including any staff access. A guest suspension still applies."],
 }
 export type Action = keyof typeof decisions
 export function availableActions(person: Pick<Person, "status" | "guestBlocked">, customer: SignInCustomer | undefined, configured: boolean, busy: boolean): Action[] {

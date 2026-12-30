@@ -168,7 +168,8 @@ public static class ActivityRoutes
                 Id = RequestActions.Contains(row.Action) ? row.TargetId : null
             } equals new { CustomerId = (Guid?)target.CustomerId, Id = (Guid?)target.Id } into targets
             from request in targets.DefaultIfEmpty()
-            let role = row.Action == "user.role.changed" ? db.Users
+            let targetUser = row.Action == "user.role.changed" || row.Action == "guest.suspended" ||
+                row.Action == "guest.reinstated" ? db.Users
                 .Where(u => u.Id == row.TargetId && u.CustomerId == row.CustomerId && u.CustomerId != null
                     && (!portal || u.HomeTenantId == viewer.HomeTenantId))
                 .Select(u => u.DisplayName).FirstOrDefault() : null
@@ -180,7 +181,7 @@ public static class ActivityRoutes
                 row.Id, row.CreatedAt, row.Action, row.Actor, row.Result, row.CustomerId,
                 CustomerName = portal ? null : db.Customers.Where(c => c.Id == row.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 RequestId = request.Live == true ? row.TargetId : null,
-                Target = request.Label ?? role ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
+                Target = request.Label ?? targetUser ?? (count == null ? null : count == 1 ? "1 device" : count.ToString() + " devices")
             };
         if (search.Length != 0)
             visibleRows = visibleRows.Where(row => row.Actor.ToLower().Contains(search) ||

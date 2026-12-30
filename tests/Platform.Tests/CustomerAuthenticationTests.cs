@@ -140,9 +140,11 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         var off = new { expectedEnabled = true, enabled = false, expectedApproved = 0 };
         foreach (var client in new[] { customer.Client, devices })
         {
-            foreach (var url in new[] { Settings, Settings + "/requests", path + "/guests" })
+            foreach (var url in new[] { Settings, Settings + "/requests", Settings + "/guests", path + "/guests" })
                 Assert.Equal(Forbidden, (await client.GetAsync(url, Token)).StatusCode);
             Assert.Equal(Forbidden, (await client.PostAsJsonAsync(path, off, Token)).StatusCode);
+            Assert.Equal(Forbidden, (await client.PostAsJsonAsync($"{path}/guests/{Guid.NewGuid()}",
+                new { expectedSuspendedAt = (string?)null, suspended = true }, Token)).StatusCode);
         }
         Assert.False((await admin.GetFromJsonAsync<JsonElement>(Settings, Token)).GetProperty("configured").GetBoolean());
         Assert.Equal(NoContent, (await admin.PostAsJsonAsync(path, off, Token)).StatusCode);
@@ -192,8 +194,19 @@ public sealed class CustomerAuthenticationTests(DatabaseFactory database) : Loca
         var guest = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(path + "/guests", Token))!).GetProperty("id").GetGuid();
         var admin = $"/api/v1/admin/customers/{customer.Id}/identities";
         var id = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(admin, Token))!).GetProperty("id").GetGuid();
-        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{admin}/{id}/approve",
-            new { expectedState = "Pending", role = "Customer.Viewer", guestId = guest }, Token)).StatusCode);
+        var guestPath = $"{path}/guests/{guest}";
+        var suspend = new { expectedSuspendedAt = (string?)null, suspended = true };
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
+        var decision = new { expectedState = "Pending", role = "Customer.Viewer", guestId = guest };
+        var refused = await staff.PostAsJsonAsync($"{admin}/{id}/approve", decision, Token);
+        Assert.Equal(Conflict, refused.StatusCode);
+        Assert.Contains("Reinstate the guest first", await refused.Content.ReadAsStringAsync(Token));
+        var at = Assert.Single((await staff.GetFromJsonAsync<JsonElement[]>(path + "/guests", Token))!).GetProperty("suspendedAt").GetDateTimeOffset();
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync(guestPath, new { expectedSuspendedAt = at, suspended = false }, Token)).StatusCode);
+        Assert.Equal(NoContent, (await staff.PostAsJsonAsync($"{admin}/{id}/approve", decision, Token)).StatusCode);
+        Assert.Equal(Conflict, (await staff.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
+        Assert.Equal(Forbidden, (await client.GetAsync(Settings + "/guests", Token)).StatusCode);
+        Assert.Equal(Forbidden, (await client.PostAsJsonAsync(guestPath, suspend, Token)).StatusCode);
         Assert.Equal(Conflict, (await staff.PostAsJsonAsync($"{admin}/{id}/suspend",
             new { expectedState = "Approved", expectedRevision = "initial" }, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Me, Token)).StatusCode);
