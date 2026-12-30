@@ -374,21 +374,40 @@ staff_query() {
     -v tenant="$(env_value AZURE_AD_TENANT_ID)" -v client="$(env_value AZURE_AD_CLIENT_ID)" "$@" 2>/dev/null
 }
 
+# Inspect the installed credentials even when the API service is down. Never
+# build a missing image or mistake a newly created empty volume for the original.
+app_metadata() {
+  local image=styrimp-api
+  grep -q '^STYRIMP_VERSION=' "$STYRIMP_ENV_FILE" || image=skye-api
+  docker image inspect "$image:$(env_value STYRIMP_VERSION)" >/dev/null || return 1
+  docker volume inspect "${STYRIMP_PROJECT}_client_secrets" >/dev/null || return 1
+  compose run --rm --no-deps --pull never -T api --client-secrets "$@" </dev/null
+}
+
 # Only versions with the strict staff check can have a replacement. Read the
 # installed image, never the candidate. A missing or unreadable result holds the update.
 staff_activation_query() {
-  local mode="$1" binding client generation="" uuid='[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}'
+  local mode="$1" binding client generation="" activated="" uuid='[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}'
   shift
   client="$(env_value AZURE_AD_CLIENT_ID)"
-  if [ "$mode" = later ]; then
-    binding="$(compose run --rm --no-deps -T api --client-secrets staff-binding </dev/null)" || return 1
+  if [ "$mode" = later ] || [ "$mode" = status ]; then
+    if [ "$mode" = status ]; then
+      binding="$(app_metadata staff-binding --activated-at)" || return 1
+    else
+      binding="$(compose run --rm --no-deps -T api --client-secrets staff-binding </dev/null)" || return 1
+    fi
     if [ "$binding" != installation ]; then
+      if [ "$mode" = status ]; then
+        activated="${binding##*/}"
+        [[ "$activated" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z$ ]] || return 1
+        binding="${binding%/*}"
+      fi
       [[ "$binding" =~ ^$uuid/$uuid$ ]] || return 1
       client="${binding%/*}"
       generation="${binding#*/}"
     fi
   fi
-  staff_query -v client="$client" -v generation="$generation" -v mode="$mode" "$@"
+  staff_query -v client="$client" -v generation="$generation" -v activated="$activated" -v mode="$mode" "$@"
 }
 
 sign_in_inventory() {

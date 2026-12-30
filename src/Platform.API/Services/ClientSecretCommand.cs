@@ -11,12 +11,21 @@ public static class ClientSecretCommand
         try
         {
             // The installed updater reads the same activation as the API, including after a return.
-            if (args is ["--client-secrets", "staff-binding"])
+            if (args is ["--client-secrets", "staff-binding"] or ["--client-secrets", "staff-binding", "--activated-at"])
             {
                 var store = services.GetRequiredService<EncryptedClientSecretStore>();
                 var activation = store.Msp();
                 if (activation.ClientId == Guid.Empty || activation.ConfirmBy.HasValue || store.MspJournalPending()) return 1;
-                Console.WriteLine(activation.Generation == Guid.Empty ? "installation" : $"{activation.ClientId:D}/{activation.Generation:D}");
+                var binding = activation.Generation == Guid.Empty ? "installation" : $"{activation.ClientId:D}/{activation.Generation:D}";
+                if (args.Length == 3 && activation.ActivatedAt is { } at) binding += $"/{at.UtcDateTime:O}";
+                Console.WriteLine(binding);
+                return 0;
+            }
+            if (args is ["--client-secrets", "active-replacement", var appKey])
+            {
+                var store = services.GetRequiredService<EncryptedClientSecretStore>();
+                if (!store.HasActiveReplacement(appKey)) return 1;
+                Console.WriteLine("active");
                 return 0;
             }
             if (args is ["--client-secrets", "check"])

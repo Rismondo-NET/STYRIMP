@@ -476,7 +476,7 @@ def correction_field(a, prefix, result, draft, ask_expiry=True):
             return None
 
 
-def check_credentials(a, unattended, *, resume=False, retained=False, draft=None, apps=APPS, ask_expiry=True,
+def check_credentials(a, unattended, *, resume=False, retained_refusals=None, draft=None, apps=APPS, ask_expiry=True,
                       checked=None):
     # Only track apps that have reached their secret question. A config file may
     # already contain other fields which have not yet been validated.
@@ -497,6 +497,8 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                 print(message)
                 if not ask(PARTNER_TENANT, a, False, edit=True, correcting=True, draft=draft):
                     return False
+            if retained_refusals is not None:
+                retained_refusals.pop(prefix, None)  # A directory correction rechecks both apps.
             result = token_check(a, prefix, scope)
             checked[prefix] = result is True
             if result is True:
@@ -523,7 +525,11 @@ def check_credentials(a, unattended, *, resume=False, retained=False, draft=None
                     reason += " " + FIELDS[key][1]
                 elif result == REFUSALS[7000222] and prefix == "PARTNER_CENTER_":
                     reason = "This key has expired. Add a new Key in Partner Center App management."
-                if retained and field == "CLIENT_SECRET":
+                if retained_refusals is not None and field == "CLIENT_ID":
+                    retained_refusals[prefix] = reason
+                    print(f"Checking for a saved {app} replacement before starting services.")
+                    break
+                if retained_refusals is not None and field == "CLIENT_SECRET":
                     print(f"attention  Microsoft rejected the {app} bootstrap secret. The console may hold a newer secret.")
                     break
                 if unattended:

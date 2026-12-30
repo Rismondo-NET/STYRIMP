@@ -374,9 +374,9 @@ def install(args):
         if not args.non_interactive and input("Install Docker as shown? Type yes [no]: ") != "yes":
             print("Cancelled. The unfinished installation remains unchanged.")
             return
+    refused_apps = {} if retained or (JOURNAL / "retained").exists() else None
     if resume:
-        if not q.check_credentials(answers, args.non_interactive, resume=True,
-                                   retained=retained or (JOURNAL / "retained").exists()):
+        if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
             return
     STEP = "configuration"
@@ -462,6 +462,17 @@ def install(args):
             else:
                 print("Downloading images and packages. The first build can take several minutes.", flush=True)
                 run(*shell("compose build --pull"))
+        # Uninstall removes current and the image may need rebuilding. Only the
+        # matching release can check retained replacements, before migrations.
+        if refused_apps:
+            STEP = "retained app check"
+            for prefix, reason in refused_apps.items():
+                app = q.APPS[prefix][0]
+                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET")) != "active":
+                    raise Problem(f"{prefix}CLIENT_ID — {reason} Cannot verify an active replacement for {app}. "
+                                  "Restore the original registration or the matching credential volume and encryption key. "
+                                  "See docs/INSTALL.md before retrying.")
+                print(f"attention  Microsoft refused the original {app} registration. Using the saved replacement.")
         if not bundle and (JOURNAL / "retained").exists():
             run(*shell('ensure_runtime_images "$STYRIMP_INSTALL_ROOT/current"'))
         phase("start")
@@ -504,12 +515,14 @@ def install(args):
 
 # Read only the two dates. A client-credentials token or local readiness proves neither.
 # Match the MSP proof and the persisted Partner Center checks used by Overview.
-CONNECTION_QUERY = """staff_query <<'SQL'
+CONNECTION_QUERY = """staff_activation_query status <<'SQL'
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5s';
 SELECT
   (SELECT to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
    FROM audit_events WHERE action = 'staff_membership.confirmed' AND result = 'success'
+     AND target_id IS NOT DISTINCT FROM nullif(:'generation', '')::uuid
+     AND created_at >= coalesce(nullif(:'activated', '')::timestamptz, '-infinity'::timestamptz)
      AND created_at <= now() AND detail = jsonb_build_object('clientId', :'client'::uuid, 'tenantId', :'tenant'::uuid)),
   (SELECT to_char(max(read_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
    FROM (SELECT pc_last_verified_at AS read_at FROM customers
@@ -524,7 +537,7 @@ SQL"""
 def show_connection(url=""):
     dates = guest.output(*shell(CONNECTION_QUERY))
     if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
-        print("Microsoft app status unavailable. Check database access and run status again.")
+        print("Microsoft app status unavailable. Check the MSP switch, credential storage and database access, then run status again.")
         if url:
             print("Sign in as Partner.Admin at", url.rstrip("/") + "/msp/login")
         return
@@ -593,8 +606,11 @@ def status(diagnostics):
                 print(key, value or "none")
             if key == "certificate expiry" and a.get("STYRIMP_TLS") == "internal" and CURRENT.is_dir():
                 print("  Caddy renews the internal certificate automatically.")
-        if report["readiness"] == "local API and web ready" and not report["unfinished"] and not REMOVED.exists():
-            print("Machine installed")
+        if report["services"] and not report["unfinished"] and not REMOVED.exists():
+            if report["readiness"] == "local API and web ready":
+                print("Machine installed")
+            else:
+                print("Showing saved Microsoft results only. Restore local services before signing in.")
             show_connection(a.get("STYRIMP_PUBLIC_URL", ""))
         return
     if not PRIVATE.is_dir():

@@ -33,6 +33,15 @@ public sealed class ClientSecretCommandTests
             {
                 Assert.Equal(code, await ClientSecretCommand.RunAsync(["--client-secrets", "staff-binding"], services));
                 Assert.Equal(expected, output.ToString().Trim());
+                output.GetStringBuilder().Clear();
+                Assert.Equal(code, await ClientSecretCommand.RunAsync(["--client-secrets", "staff-binding", "--activated-at"], services));
+                if (code == 0 && expected != "installation") expected += $"/{fixture.Store.Msp().ActivatedAt!.Value.UtcDateTime:O}";
+                Assert.Equal(expected, output.ToString().Trim());
+                output.GetStringBuilder().Clear();
+                var replaced = code == 0 && expected.StartsWith(next.ToString(), StringComparison.Ordinal);
+                Assert.Equal(replaced ? 0 : 1, await ClientSecretCommand.RunAsync(
+                    ["--client-secrets", "active-replacement", ClientSecretKeys.AzureAd], services));
+                Assert.Equal(replaced ? "active" : "", output.ToString().Trim());
             }
             finally { Console.SetOut(original); }
         }
@@ -47,6 +56,8 @@ public sealed class ClientSecretCommandTests
         await Binding(1, "");
         var active = fixture.Store.Msp();
         await service.ConfirmMspAsync(active, user, token);
+        await Binding(0, $"{next:D}/{active.Generation:D}");
+        await service.ChangeAppAsync(ClientSecretKeys.AzureAd, "finish", await Revision(), user, token, objectId: actor);
         await Binding(0, $"{next:D}/{active.Generation:D}");
         await service.ClearAppAsync(ClientSecretKeys.AzureAd, "Restore", token);
         await Binding(0, $"{initial:D}/{fixture.Store.Msp().Generation:D}");

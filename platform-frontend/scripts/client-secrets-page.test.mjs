@@ -214,3 +214,31 @@ test("MSP impact separates restricted records and explains how new app roles aff
   assert.match(html, /<li>Restricted member<\/li><li>Linked member<\/li>/)
   assert.doesNotMatch(render("CUSTOMER_PORTAL_CLIENT_SECRET"), /Restricted member|Linked member/)
 })
+
+test("setup reuses the MSP directory and offers expiry dates after sign-in or with --advanced", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  const source = new URL("../components/client-secrets/RegistrationGuide.tsx", import.meta.url)
+  const { outputText } = ts.transpileModule(fs.readFileSync(source, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  })
+  const exports = {}
+  vm.runInNewContext(outputText, {
+    exports,
+    require(name) {
+      if (name === "react") return { useState: initial => [initial ?? "guide", () => {}] }
+      if (name === "@/types/client-secrets") return require("../types/client-secrets.ts")
+      if (name === "@/lib/client-secrets/manifest") return require("../lib/client-secrets/manifest.ts")
+      if (name.startsWith("@/components/") || name.endsWith(".module.css")) return { default: {}, Button: "button" }
+      return require(name)
+    },
+  })
+  const [staff, partner, customer] = buildClientSecretsFixture().credentials.map(app => {
+    const guide = exports.default({ app, redirects: [], missingHosts: [] })
+    const steps = descendants(guide).find(item => item.props?.steps).props.steps
+    return renderToStaticMarkup(steps.at(-1).content)
+  })
+  assert.match(staff, /tenant ID, client ID and Value in the installer/)
+  assert.match(partner, /App ID and Key.*reuses the MSP directory/)
+  for (const step of [staff, partner]) assert.match(step, /After signing in.*Record expiry date.*--advanced/)
+  assert.doesNotMatch(customer, /--advanced/)
+})

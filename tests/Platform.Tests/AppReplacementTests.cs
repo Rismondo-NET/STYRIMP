@@ -114,6 +114,7 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             var prepared = await service.ChangeAppAsync(Partner, "prepare", initial, actor, Token, next,
                 "synthetic-candidate", DateTimeOffset.UtcNow.AddDays(45));
             Assert.True(prepared.Impact!.Invoices);
+            Assert.False(other.HasActiveReplacement(Partner));
             Assert.Equal(2, transport.Forms.Count);
             Assert.Equal(1, transport.Reads);
             await Read(oldId, "synthetic-original");
@@ -130,6 +131,7 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             }, Token);
             Assert.Equal(next.ToString(), bearer);
             Assert.Equal(next, active.ClientId);
+            Assert.True(other.HasActiveReplacement(Partner));
             Assert.Null(active.CheckedAt);
             Assert.Equal("synthetic-original", other.Read().Credentials[Partner].Value);
             await Read(next.ToString(), "synthetic-candidate");
@@ -151,6 +153,7 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
             transport.Refused = null;
             var back = await service.ChangeAppAsync(Partner, "back", current, actor, Token);
             Assert.Null(back.Metadata.Credentials[1].CheckedAt);
+            Assert.False(other.HasActiveReplacement(Partner));
             await Read(oldId, "synthetic-original");
             Assert.Equal(original, File.ReadAllBytes(Path.Combine(f.Root, EncryptedClientSecretStore.FileName)));
             Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(f.Audit.Operations));

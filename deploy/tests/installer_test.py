@@ -101,6 +101,19 @@ case "$*" in
  *"up -d"*) if [[ $BLOCK == failedstart ]]; then echo "migration failed"; exit 1; fi; if [[ $BLOCK == start ]]; then kill -INT "$PPID"; exit 130; fi ;;
  *"logs "*) echo "error token fixture_hidden_value"; cat "$STYRIMP_INSTALL_ROOT/styrimp.env" ;;
  compose*"ps -a "*) echo running ;;
+ *"exec -T caddy wget "*) [[ $BLOCK != stopped ]] ;;
+ *"run --rm --no-deps --pull never -T api --client-secrets staff-binding --activated-at")
+   case "$BLOCK" in
+     pending) exit 1 ;;
+     unreadable) echo fixture_hidden_value ;;
+     *) echo installation ;;
+   esac ;;
+ *"run --rm --no-deps --pull never -T api --client-secrets active-replacement "*)
+   case "$BLOCK ${!#}" in
+     *msp-active*" AZURE_AD_CLIENT_SECRET"|*partner-active*" PARTNER_CENTER_CLIENT_SECRET") echo active ;;
+     *unreadable*) echo fixture_hidden_value ;;
+     *) exit 1 ;;
+   esac ;;
  *"exec -T postgres psql "*)
    query=$(cat)
    [[ $query == *"BEGIN READ ONLY"* && $query == *"staff_membership.confirmed"* ]] || exit 1
@@ -109,7 +122,7 @@ case "$*" in
      malformedstatus) echo fixture_hidden_value ;;
      staff) echo "2026-01-02|" ;;
      partneronly) echo "|2026-01-03" ;;
-     connected) echo "2026-01-02|2026-01-03" ;;
+     connected|stopped|pending|unreadable) echo "2026-01-02|2026-01-03" ;;
      *) echo "|" ;;
    esac ;;
  *"volume ls"*) if [[ $BLOCK == foreign || $BLOCK == stuck || ( $BLOCK == scoped && ! -f $CALLS.removed ) ]]; then echo styrimp_pgdata; echo unrelated; fi ;;
@@ -527,6 +540,38 @@ Path.lstat = different_owner
         out = self.invoke(block="partner,7000222")
         self.assertIn("The console may hold a newer secret.", out)
         self.assertEqual(self.env.read_bytes(), before)
+
+    def test_retained_original_app_refused(self):
+        self.invoke(args=AUTO)
+        before = self.env.read_bytes()
+        for args, refused, replacement in (([], "700016", "msp-active"), (AUTO, "partner,7000112", "partner-active")):
+            self.invoke("uninstall", lines=["uninstall"])
+            self.calls.write_text("")
+            out = self.invoke(args=args, block=refused + "," + replacement)
+            self.assertIn("attention  Microsoft refused the original", out)
+            self.assertIn("Using the saved replacement", out)
+            calls = self.calls.read_text()
+            self.assertLess(calls.index("active-replacement"), calls.index("up -d"))
+            self.assertEqual(self.env.read_bytes(), before)
+
+    def test_retained_replacement_required_on_resume(self):
+        self.invoke(args=AUTO)
+        self.invoke("uninstall", lines=["uninstall"])
+        self.invoke(args=AUTO, block="build", ok=False)
+        self.calls.write_text("")
+        for args, block in ((AUTO, "7000112,partner-active"), ([], "partner,700016,msp-active"),
+                            (AUTO, "700016,unreadable")):
+            out = self.invoke(args=args, block=block, ok=False)
+            self.assertIn("Cannot verify an active replacement", out)
+            self.assertIn("docs/INSTALL.md", out)
+            self.assertNotIn("up -d", self.calls.read_text())
+        self.assertIn("Using the saved replacement", self.invoke(args=AUTO, block="7000112,msp-active"))
+
+    def test_fresh_resume_cannot_use_retained_replacement(self):
+        self.invoke(args=AUTO, block="700016,msp-active", ok=False)
+        self.invoke(args=AUTO, block="build", ok=False)
+        self.invoke(args=AUTO, block="partner,7000112,partner-active", ok=False)
+        self.assertNotIn("active-replacement", self.calls.read_text())
 
     def test_guided_credentials(self):
         lines = GUIDED[:4] + ["", SECRET, "secret", "corrected_secret"] + GUIDED[5:]
@@ -1034,6 +1079,16 @@ def cleanup_imports():
             if block == "connected":
                 self.assertIn("2026-01-03 UTC", state)
                 self.assertNotIn("/msp/login", state)
+        for block in ("pending", "unreadable"):
+            state = self.invoke("status", block=block)
+            self.assertIn("status unavailable", state)
+            self.assertIn("/msp/login", state)
+            self.assertNotIn("Microsoft apps connected", state)
+        state = self.invoke("status", block="stopped")
+        self.assertIn("not ready", state)
+        self.assertIn("Showing saved Microsoft results only", state)
+        self.assertIn("2026-01-02 UTC", state)
+        self.assertNotIn("Machine installed", state)
         self.assertIn("Caddy renews", out)
         self.assertIn("services\n  postgres", out)
         self.invoke("diagnostics")
@@ -1058,14 +1113,20 @@ def cleanup_imports():
         site.sql("styrimp", f"""
             ALTER TABLE customers ADD COLUMN id uuid DEFAULT '{CLIENT}',
                 ADD COLUMN pc_last_verified_at timestamptz, ADD COLUMN licenses_last_sync_success_at timestamptz;
-            CREATE TABLE audit_events (action text, result text, detail jsonb, created_at timestamptz, customer_id uuid);
+            CREATE TABLE audit_events (action text, result text, detail jsonb, created_at timestamptz, customer_id uuid, target_id uuid);
             INSERT INTO audit_events VALUES
               ('staff_membership.confirmed', 'success', '{{"clientId":"{PARTNER}","tenantId":"{TENANT}"}}', now(), null),
               ('staff_membership.confirmed', 'failure', '{{"clientId":"{CLIENT}","tenantId":"{TENANT}"}}', now(), null),
               ('autopilot.partner_center_sync.completed', 'failure', '{{}}', now(), '{CLIENT}');
         """)
         self.stub("openssl", "exit 1")
-        self.stub("docker", 'if [[ $* == "context show" ]]; then echo default; else exec "$T/bin/docker" "$@"; fi')
+        self.stub("docker", """
+case "$*" in
+  "context show") echo default ;;
+  *" api --client-secrets staff-binding --activated-at") echo "${STAFF_BINDING-installation}" ;;
+  *) exec "$T/bin/docker" "$@" ;;
+esac
+""")
         env = dict(site.environment, PATH=f"{self.bin}:{site.environment['PATH']}", BLOCK="", CUT="", FAIL="",
                    DOCKER_CONTEXT="", DOCKER_HOST="", CALLS=str(self.calls))
 
@@ -1078,6 +1139,22 @@ def cleanup_imports():
         self.assertIn("Administrator signed in on 2025-01-02 UTC. Waiting", status())
         site.sql("styrimp", "UPDATE customers SET pc_last_verified_at = '2025-01-04T00:00:00Z'")
         self.assertIn("Microsoft apps connected. Administrator sign-in 2025-01-02 UTC, Partner Center read 2025-01-04 UTC", status())
+
+        # The same client ID can be activated many times. Neither an earlier
+        # generation nor a proof predating activation is sufficient.
+        for app, generation, day in ((PORTAL, CLIENT, 5), (CLIENT, PARTNER, 7)):
+            env["STAFF_BINDING"] = f"{app}/{generation}/2025-01-0{day}T00:00:00.0000000Z"
+            detail = json.dumps(dict(clientId=app, tenantId=TENANT))
+            site.sql("styrimp", f"""INSERT INTO audit_events VALUES
+                ('staff_membership.confirmed', 'success', '{detail}', '2025-01-01', null, '{generation}'),
+                ('staff_membership.confirmed', 'success', '{detail}', '2025-02-01', null, '{TENANT}'),
+                ('staff_membership.confirmed', 'success', '{detail}', now() + interval '1 day', null, '{generation}')""")
+            self.assertIn("Waiting for first sign-in", status())
+            site.sql("styrimp", f"""INSERT INTO audit_events VALUES
+                ('staff_membership.confirmed', 'success', '{detail}', '2025-01-0{day}T00:00:00Z', null, '{generation}')""")
+            self.assertIn(f"Microsoft apps connected. Administrator sign-in 2025-01-0{day} UTC", status())
+        env["STAFF_BINDING"] = f"{CLIENT}/{PARTNER}"
+        self.assertIn("status unavailable", status())
 
     def test_legacy_uninstall_uses_original_project_and_volumes(self):
         self.invoke(args=AUTO)

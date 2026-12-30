@@ -297,10 +297,21 @@ answers and resume later. If Microsoft reports a consent or service lookup
 problem during resume, setup warns you and continues with the saved settings.
 Check the directory and consent before using the apps. When reinstalling over
 retained data, an invalid or expired bootstrap secret produces a warning
-because the console may hold a newer secret. Tenant and app errors still stop
-installation. After building, low build space and unavailable build hosts are
-warnings. A configured proxy or registry mirror may satisfy a download even
-when the direct check fails.
+because the console may hold a newer secret. Tenant errors still stop setup.
+
+If Microsoft cannot find the original MSP or Partner Center registration or
+reports it disabled, setup checks for an active replacement for that app.
+This check runs after the matching image is built or loaded and before services
+start. With a readable replacement, setup warns you and continues. It does
+not test the replacement with Microsoft. A preparation or an unconfirmed MSP
+switch is insufficient. If the check fails, verify the saved IDs and restore
+or re-enable the original registration, or recover the matching credential
+volume and encryption key from backup. Retry the same release. After setup,
+sign in as **Partner.Admin** and verify Partner Center access.
+
+After building, low build space and unavailable build hosts are warnings.
+A configured proxy or registry mirror may satisfy a download even when the
+direct check fails.
 
 For other incorrect answers, use the removal command below. Plain removal preserves
 saved answers. To discard them, first verify backups, then use **--delete-data**
@@ -328,14 +339,18 @@ sudo STYRIMP_INSTALL_ROOT="$ROOT" ./deploy/uninstall.sh
 ```
 
 Status reports version, service states, local readiness, served certificate
-expiry, latest backup dump timestamp and unfinished journals. On a ready
-installation it also checks saved Microsoft results without contacting Microsoft.
+expiry, latest backup dump timestamp and unfinished journals. On a completed
+installation it checks saved Microsoft results without contacting Microsoft.
+This uses the installed API image even when the API service is stopped.
 While waiting for the first sign-in, status prints the full staff sign-in address.
 The address stays out of the diagnostics file. After an administrator signs in,
 status shows the UTC date and waits for a saved Partner Center result.
 **Microsoft apps connected** shows both UTC dates once the database holds
-a matching administrator sign-in and a successful
-customer verification, license sync or device sync. Just viewing the customer
+an administrator sign-in for the current MSP app since its latest activation
+and a successful customer verification, license sync or device sync. After
+switching or returning to an app, sign in again as **Partner.Admin**. While
+a switch is unconfirmed or the active app cannot be read, status reports
+that the result is unavailable. Just viewing the customer
 list can update Overview in memory, so status may still be waiting. The dates
 describe past successes. They do not guarantee that credentials still work.
 If the database check fails, status reports that the result is unavailable.
@@ -1268,8 +1283,10 @@ the original credential can authenticate before deleting the saved override.
 If validation fails the saved secret stays active. Both actions are audited.
 
 The console warns partner administrators from 30 days before the recorded expiry
-and after expiry. Guided setup asks for each secret’s expiry date. In an answers file,
-use these optional fields with DD.MM.YYYY dates. Older installations can omit all three.
+and after expiry. After signing in, choose **Record expiry date** in
+**Settings > App registrations**. Use `--advanced` to enter dates during setup.
+In an answers file, use these optional fields with DD.MM.YYYY dates.
+Older installations can omit all three.
 
 | App | Optional expiry setting |
 | --- | --- |

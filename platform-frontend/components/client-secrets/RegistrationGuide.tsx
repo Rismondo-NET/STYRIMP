@@ -34,6 +34,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
     {app.tenantId && <Value label="Tenant ID" value={app.tenantId} />}
     {app.clientId ? <Value label="Saved client ID" value={app.clientId} /> : <p>No client ID saved yet. Copy the Application (client) ID from Overview.</p>}
   </> }
+  const expiry = "After signing in, choose Record expiry date in Settings > App registrations. To enter it during setup, use --advanced."
   if (partner) return [register,
     { title: "Check app-only access", content: <>
       <p>App management registers the web app. Keep its generated settings. STYRIMP needs no redirect, exposed scope, app roles, delegated permissions or Entra consent for Partner Center.</p>
@@ -41,7 +42,8 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
       <Value label="Optional application permission" value="PartnerBilling.Read.All" />
     </> },
     { title: "Enter the key in STYRIMP", content: <>
-      <p>Give the installer the same tenant ID as MSP, the App ID, Key and expiry from Entra &gt; Certificates &amp; secrets. Later, use Replace secret on this card for a new key.</p>
+      <p>Enter the App ID and Key. Setup reuses the MSP directory. Note the key’s expiry in Entra &gt; Certificates &amp; secrets.</p>
+      <p>{expiry} Later, use Replace secret on this card for a new key.</p>
     </> },
   ]
   return [register,
@@ -78,7 +80,7 @@ function setupSteps({ app, redirects, missingHosts, general, customerSignIn }: P
     { title: "Enter the credentials in STYRIMP", content: <>
       <p>Open Certificates &amp; secrets &gt; Client secrets &gt; New client secret. Copy the Value immediately and note its expiry. {customer
         ? <>Enter the client ID, Value and expiry in <a className="summary-link" href={customerSignIn}>Settings &gt; Customer sign-in</a>.</>
-        : "Enter the tenant ID, client ID, Value and expiry in the installer."} Later, use Replace secret on this card.</p>
+        : `Enter the tenant ID, client ID and Value in the installer. ${expiry}`} Later, use Replace secret on this card.</p>
       {!customer && <p>For a different staff app, choose Replace app. Assign each staff member a role and run a trial sign-in with your own administrator account. Keep both apps working until an administrator has signed in after the switch.</p>}
     </> },
   ]
