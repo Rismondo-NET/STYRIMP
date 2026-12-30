@@ -36,6 +36,8 @@ JOURNAL = PRIVATE / "install-journal"
 CURRENT = ROOT / "current"
 REMOVED = PRIVATE / "removed"
 EXCLUDED = PRIVATE / "excluded-files"
+# Outside the journal, so that a plain uninstall keeps it.
+REFUSED = PRIVATE / "refused-apps"
 DELETING = ROOT / ".deleting"
 DETAILS = PRIVATE / "failure-private.log"
 LOCKS = []
@@ -374,7 +376,10 @@ def install(args):
         if not args.non_interactive and input("Install Docker as shown? Type yes [no]: ") != "yes":
             print("Cancelled. The unfinished installation remains unchanged.")
             return
-    refused_apps = {} if retained or (JOURNAL / "retained").exists() else None
+    # A refusal outlives a failed run. The next one may not reach Microsoft and must not forget it.
+    refused_apps = None
+    if retained or (JOURNAL / "retained").exists():
+        refused_apps = json.loads(REFUSED.read_text()) if REFUSED.exists() else {}
     if resume:
         if not q.check_credentials(answers, args.non_interactive, resume=True, retained_refusals=refused_apps):
             print("Cancelled. Saved answers are unchanged. Run setup again to resume.")
@@ -402,6 +407,8 @@ def install(args):
                 if key.endswith("_CLIENT_SECRET_EXPIRY") and key not in saved and answers.get(key):
                     lines.append(f"{key}='{answers[key]}'")
             certificate.replace(saved_path, ("\n".join(lines) + "\n").encode())
+        if refused_apps is not None:
+            certificate.replace(REFUSED, json.dumps(refused_apps).encode())
         if retained or not resume:
             (PRIVATE / "units-installed").unlink(missing_ok=True)
         if retained:
@@ -466,11 +473,12 @@ def install(args):
         # matching release can check retained replacements, before migrations.
         if refused_apps:
             STEP = "retained app check"
-            for prefix, reason in refused_apps.items():
+            for prefix, (reason, *_) in refused_apps.items():
                 app = q.APPS[prefix][0]
-                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET")) != "active":
+                if guest.output(*shell('app_metadata active-replacement "$1"', prefix + "CLIENT_SECRET"), timeout=60) != "active":
                     raise Problem(f"{prefix}CLIENT_ID — {reason} Cannot verify an active replacement for {app}. "
-                                  "Restore the original registration or the matching credential volume and encryption key. "
+                                  f"If the saved ID is wrong, correct it in {ENV}. Otherwise "
+                                  "restore the original registration or the matching credential volume and encryption key. "
                                   "See docs/INSTALL.md before retrying.")
                 print(f"attention  Microsoft refused the original {app} registration. Using the saved replacement.")
         if not bundle and (JOURNAL / "retained").exists():
@@ -491,6 +499,7 @@ def install(args):
         run(*shell("install_updater"))
         DETAILS.unlink(missing_ok=True)
         EXCLUDED.unlink(missing_ok=True)
+        REFUSED.unlink(missing_ok=True)
         if (PRIVATE / "installed").is_dir():
             shutil.rmtree(PRIVATE / "installed")
         JOURNAL.rename(PRIVATE / "installed")
@@ -535,7 +544,8 @@ SQL"""
 
 
 def show_connection(url=""):
-    dates = guest.output(*shell(CONNECTION_QUERY))
+    # The metadata check starts a container. Never read another installation with the same project name.
+    dates = guest.output(*shell(CONNECTION_QUERY), timeout=60) if guest.project_matches(ROOT) else None
     if dates is None or not re.fullmatch(r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?\|(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?", dates):
         print("Microsoft app status unavailable. Check the MSP switch, credential storage and database access, then run status again.")
         if url:

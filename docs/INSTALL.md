@@ -304,8 +304,11 @@ reports it disabled, setup checks for an active replacement for that app.
 This check runs after the matching image is built or loaded and before services
 start. With a readable replacement, setup warns you and continues. It does
 not test the replacement with Microsoft. A preparation or an unconfirmed MSP
-switch is insufficient. If the check fails, verify the saved IDs and restore
-or re-enable the original registration, or recover the matching credential
+switch is insufficient. If the check fails, setup names the file with the saved
+settings. Correct a wrong client ID there. Setup does not ask for it in this case.
+A refusal stays on record across retries and a plain uninstall until Microsoft
+accepts the app or you change its ID.
+If the ID is right, restore or re-enable the original registration, or recover the matching credential
 volume and encryption key from backup. Retry the same release. After setup,
 sign in as **Partner.Admin** and verify Partner Center access.
 
