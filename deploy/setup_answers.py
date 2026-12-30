@@ -65,7 +65,8 @@ class Draft:
             print("Setup saves the addresses for installation. No app credentials needed.")
         else:
             print("Setup saves each non-secret answer. You can interrupt setup and return later.")
-            print("Re-enter secrets, the PFX password and any custom encryption key on each run.")
+            print("Secrets are never saved. Enter them again on each run. A custom encryption key or")
+            print("GitHub token goes in at the summary.")
         if not os.path.lexists(self.path):
             return
         try:

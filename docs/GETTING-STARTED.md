@@ -57,7 +57,6 @@ Keep these values ready for part 3. Copy each secret’s **Value** while it is v
 | Secret of STYRIMP - MSP and its expiry date | **Certificates & secrets** in Entra | STYRIMP - MSP secret, STYRIMP - MSP expiry |
 | Client ID of STYRIMP - Partner Center | Partner Center **App management** | STYRIMP - Partner Center client ID |
 | Secret of STYRIMP - Partner Center and its expiry date | Partner Center **App management**, date in Entra | STYRIMP - Partner Center secret, STYRIMP - Partner Center expiry |
-| Partner tenant ID | The tenant ID of your partner directory, which must be the same as for STYRIMP - MSP. Press Enter to keep the proposed value | STYRIMP - Partner Center tenant ID |
 
 ## 3. Install
 
@@ -67,7 +66,7 @@ From the same release folder, start guided setup. Add `--install-docker` if need
 sudo ./deploy/install.sh
 ```
 
-1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Keep the other defaults with Enter to let setup generate the encryption key.
+1. Press Enter to keep each proposed address. Supply the certificate and app values above. Enter each expiry date as DD.MM.YYYY or record it later in **Settings > App registrations**. STYRIMP warns 30 days before a known expiry date. Setup asks nothing else. It fills in the usual defaults, generates the encryption key and lists everything in the summary. Both apps must be in the same partner directory.
 2. Compare the Web addresses in the summary with Entra. Type an item number to correct it, `cancel` to discard the saved answers or `install` to approve. Enter alone asks again.
 3. After installation, copy `styrimp.env` from the installation folder to a safe place as described in [Copy backups to another computer](#copy-backups-to-another-computer). It holds the encryption key for stored secrets, and nothing else can recreate it. It also contains secrets in clear text, so protect the copy.
 

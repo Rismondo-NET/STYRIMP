@@ -159,10 +159,12 @@ Follow [Azure costs setup and verification](AZURE-COSTS.md). Live behaviour has 
    add `--install-docker`. Review the Docker repository, packages and service change
    before confirming. This step may leave packages and a running Docker service
    after interruption.
-5. Press Enter to keep the addresses and choose the HTTP port. Choose **pem** or
+5. Press Enter to keep the addresses. Choose **pem** or
    **pfx** for your CA certificate. Choose **internal** only for a lab. Complete
    both required app sections. Enter each expiry date as DD.MM.YYYY or skip it
-   to record later. Compare the summary addresses with Entra. Enter an item number
+   to record later. Setup fills in the HTTP port, Partner Center tenant, device
+   changes, background jobs, release source, encryption key and the optional
+   Customer Portal app with defaults. Change any of them in the summary. Compare the summary addresses with Entra. Enter an item number
    to change it, **cancel** to discard saved answers or **install** to approve the
    listed exposure, files, downloads and services.
 
@@ -253,8 +255,9 @@ generated the encryption key, this file holds its only copy.
 
 **During the questions**, run the same command again. Setup shows when the
 answers were saved. Press Enter to keep each value or type **restart** when
-offered to start over. Re-enter app secrets, the GitHub token, the PFX password
-and any custom encryption key. These never go into the saved answers.
+offered to start over. Enter the app secrets and the PFX password again. Set a
+GitHub token or custom encryption key again in the summary. None of these go
+into the saved answers.
 
 Guided setup saves each accepted non-secret answer in `/var/lib/styrimp-setup`
 (mode 0700), in a root-only file (0600) per installation path. It ignores

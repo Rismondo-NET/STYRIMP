@@ -64,9 +64,11 @@ FIELDS = {
 }
 SECTIONS = {HOST: "Console and network",
             TENANT: "1. STYRIMP - MSP | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
-            "PARTNER_CENTER_TENANT_ID": "2. STYRIMP - Partner Center | Partner Center > Settings > Account settings > App management\nA separate app, not STYRIMP - MSP. Example client ID format\n22222222-2222-2222-2222-222222222222",
-            "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
+            "PARTNER_CENTER_TENANT_ID": "2. STYRIMP - Partner Center | Partner Center > Settings > Account settings > App management\nA separate app, not STYRIMP - MSP. Example client ID format\n22222222-2222-2222-2222-222222222222"}
 SECRET = {KEY, PASS, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
+# Guided setup takes the default for these. The summary lists them and lets the administrator change each one.
+DEFAULTED = {HTTP, "PARTNER_CENTER_TENANT_ID", "DEVICES_PROVIDER_WRITES_ENABLED", "BACKGROUND_JOBS_ENABLED",
+             "UPDATE_REPOSITORY", "UPDATE_GITHUB_TOKEN", KEY, PORTAL, PORTAL_SECRET}
 
 
 class Problem(Exception):
@@ -228,6 +230,19 @@ def validate(key, value, a):
         return "Check the GitHub token format."
     elif key == KEY and (not re.fullmatch("[A-Za-z0-9+/]{43}=", value) or len(base64.b64decode(value)) != 32):
         return "Use a base64-encoded 32-byte key."
+
+
+def use_default(key, a, draft):
+    """Take the default or the earlier answer without a question. A value that does not fit is asked for."""
+    if key not in DEFAULTED or key in a or (key == PORTAL_SECRET and a[PORTAL]):
+        return False
+    value = FIELDS[key][2] or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
+    if draft and key not in SECRET:
+        value = draft.answers.get(key, value)
+    if value and validate(key, value, a):
+        return False
+    a[key] = value
+    return True
 
 
 def ask(key, a, unattended, edit=False, correcting=False, draft=None):
@@ -426,6 +441,7 @@ def review(a, root, version, adding, bundle=None):
         if key in SECRET:
             value = "entered" if value else "generate" if key == KEY else "skipped"
         print(textwrap.fill(f"{i:2}. {FIELDS[key][0]}  {value or 'none'}", width=79))
+    print("Usual defaults are filled in. Change any item by its number.")
     redirects(a)
     if bool(a[PORTAL]) != bool(a[PORTAL_SECRET]):
         print(f"Customer sign-in stays off. Set both {PORTAL} and {PORTAL_SECRET}.")
@@ -440,6 +456,8 @@ def wizard(a, root, version, adding, unattended, bundle=None, draft=None):
         if relevant(key, a):
             if key in SECTIONS and not unattended:
                 print("\n" + SECTIONS[key])
+            if not unattended and use_default(key, a, draft):
+                continue
             ask(key, a, unattended, draft=draft)
             if not unattended and (key == HTTPS or (key == EXTERNAL and a[key])):
                 redirects(a)

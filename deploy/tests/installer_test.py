@@ -23,15 +23,17 @@ TENANT = "10000000-0000-0000-0000-000000000001"
 CLIENT = "10000000-0000-0000-0000-000000000002"
 PARTNER = "10000000-0000-0000-0000-000000000003"
 SECRET = "fixture_hidden_value"
-GUIDED = ["console.example.test", "8443", "9443", "check again", "", "", "internal", "bad", TENANT, CLIENT,
-          SECRET, "", "", PARTNER, SECRET, "", "", "", "", SECRET, "", "", "", "3", "8080"]
+GUIDED = ["console.example.test", "8443", "9443", "check again", "", "internal", "bad", TENANT, CLIENT,
+          SECRET, "", PARTNER, SECRET, "", "3", "8080"]
 AUTO = ["--config", "answers", "--non-interactive"]
 PORTAL = "10000000-0000-0000-0000-000000000004"
 KEY = "A" * 43 + "="
-FIRST = ["console.example.test", "7443", "8080", "outside.example.test", "internal",
-         TENANT, CLIENT, SECRET, "02.03.2031", "", PARTNER, SECRET, "03.04.2031",
-         "", "false", "Example/Portal", SECRET, KEY, PORTAL, SECRET, "04.05.2031"]
-REPEAT = ["" if value not in (SECRET, KEY) else value for value in FIRST]
+QUESTIONS = ["console.example.test", "7443", "outside.example.test", "internal",
+             TENANT, CLIENT, SECRET, "02.03.2031", PARTNER, SECRET, "03.04.2031"]
+# The remaining settings start with their default and are changed by number in the summary.
+FIRST = QUESTIONS + ["3", "8080", "15", "false", "16", "Example/Portal", "17", SECRET, "18", KEY,
+                     "19", PORTAL, "20", SECRET, "04.05.2031"]
+REPEAT = [value if value == SECRET else "" for value in QUESTIONS]
 
 
 class Installer(unittest.TestCase):
@@ -149,7 +151,7 @@ esac
         self.assertNotIn("Certificate mode", out)
         self.assertNotIn("HTTP port (", out)
         self.assertNotIn(":443/", out)
-        updated = self.invoke(args=["--prepare"], lines=["", FIRST[0], "8443", FIRST[1], FIRST[0], FIRST[3]])
+        updated = self.invoke(args=["--prepare"], lines=["", FIRST[0], "8443", FIRST[1], FIRST[0], FIRST[2]])
         self.assertIn("Enter for old.example.test", updated)
         self.assertIn("Port 8443 is unavailable", updated)
         self.assertIn("Use different names", updated)
@@ -160,7 +162,7 @@ esac
             self.assertIn("https://console.example.test:7443" + path, sheet)
             self.assertIn("https://outside.example.test" + path, sheet)
         self.assertNotIn("token ", self.calls.read_text())
-        out = self.invoke(lines=["", "", "", FIRST[2], "", *FIRST[4:], "cancel"])
+        out = self.invoke(lines=["", "", "", "", *QUESTIONS[3:], "cancel"])
         self.assertIn("Enter for console.example.test", out)
         self.assertIn("Enter for 7443", out)
         self.assertIn("Enter for outside.example.test", out)
@@ -168,14 +170,14 @@ esac
         self.assertFalse(list(self.setup.iterdir()))
         self.assertFalse(self.root.exists())
 
-    def interrupt_questions(self, lines, prompt, sig):
+    def interrupt_questions(self, lines, prompt, sig, shown=1):
         with subprocess.Popen(["bash", self.source / "deploy/install.sh"], cwd=self.base, env=self.environment(),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
                 child.stdin.write("".join(line + "\n" for line in lines).encode())
                 child.stdin.flush()
                 output = b""
-                while not output.endswith(prompt.encode()):
+                while not output.endswith(prompt.encode()) or output.count(prompt.encode()) < shown:
                     self.assertTrue(select.select([child.stdout], [], [], 5)[0], output)
                     chunk = os.read(child.stdout.fileno(), 8192)
                     self.assertTrue(chunk, output)
@@ -198,15 +200,17 @@ esac
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL, None):
             for count, prompt, key, expected in (
                 (1, "HTTPS port (Enter for 443): ", "STYRIMP_HOSTNAME", FIRST[0]),
-                (11, "Partner Center secret (required): ", "PARTNER_CENTER_CLIENT_ID", PARTNER),
-                (20, "Customer Portal expiry (optional): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
-                (21, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY", FIRST[-1]),
+                (9, "Partner Center secret (required): ", "PARTNER_CENTER_CLIENT_ID", PARTNER),
+                (25, "Customer Portal expiry (Enter keeps it, none clears it): ", "CUSTOMER_PORTAL_CLIENT_ID", PORTAL),
+                (26, "an item number to edit it, or cancel: ", "CUSTOMER_PORTAL_CLIENT_SECRET_EXPIRY", FIRST[-1]),
             ):
                 with self.subTest(signal=sig, prompt=prompt):
-                    answers = self.interrupt_questions(FIRST[:count], prompt, sig)
+                    answers = self.interrupt_questions(FIRST[:count], prompt, sig, 8 if count == len(FIRST) else 1)
                     self.assertEqual(answers[key], expected)
                     self.assertFalse(any(k.endswith(("_SECRET", "_TOKEN", "_PASSWORD", "_KEY")) for k in answers))
-                    out = self.invoke(lines=["", *REPEAT[:count], *FIRST[count:], "cancel"])
+                    # A saved Customer Portal app needs its secret again. Its settings are otherwise kept.
+                    resumed = ([*REPEAT, SECRET, FIRST[-1]] if count > len(QUESTIONS) else REPEAT[:count] + FIRST[count:])
+                    out = self.invoke(lines=["", *resumed, "cancel"])
                     self.assertIn("Found earlier answers saved on", out)
                     self.assertIn("Console https://console.example.test:7443", out)
                     self.assertIn("Customer Portal expiry  04.05.2031", out)
@@ -215,11 +219,10 @@ esac
     def test_resume_before_install(self):
         self.invoke(lines=FIRST + ["1", "corrected.example.test"], ok=False)
         self.assertEqual(json.loads(self.draft().read_bytes())["answers"]["STYRIMP_HOSTNAME"], "corrected.example.test")
-        out = self.invoke(lines=["", *REPEAT, "install"], block="build", ok=False)
+        out = self.invoke(lines=["", *REPEAT, SECRET, "", "17", SECRET, "18", KEY, "install"], block="build", ok=False)
         self.assertRegex(out, r"saved on \d{4}-\d\d-\d\d at \d\d:\d\d:\d\d UTC")
-        for prompt in ("MSP secret (required)", "Partner Center secret (required)", "GitHub token (optional)",
-                       "Encryption key (optional)", "Customer Portal secret (optional)", "Enter for corrected.example.test",
-                       "Enter for 8080", "Enter for Example/Portal", "Enter for 02.03.2031", "Enter for " + PORTAL):
+        for prompt in ("MSP secret (required)", "Partner Center secret (required)", "Customer Portal secret (optional)", "Enter for corrected.example.test",
+                       "HTTP port  8080", "Example/Portal", "Enter for 02.03.2031", PORTAL):
             self.assertIn(prompt, out)
         self.assertFalse(list(self.setup.iterdir()))
         before = self.env.read_bytes()
@@ -306,7 +309,7 @@ Path.lstat = different_owner
         draft = self.draft()
         before = draft.stat().st_mtime_ns
         for args, lines, ok in ((["--check"], [], True), (["--non-interactive"], [], False),
-                                (["--config", "answers"], ["", "", "", "internal"] + [""] * 9 + ["cancel"], True), (AUTO, [], True)):
+                                (["--config", "answers"], ["", "", "internal", "", "", "cancel"], True), (AUTO, [], True)):
             out = self.invoke(args=args, lines=lines, ok=ok)
             self.assertNotIn("earlier answers", out)
             self.assertNotIn("old.example.test", out)
@@ -465,7 +468,7 @@ Path.lstat = different_owner
 
     def test_guided_credentials(self):
         lines = GUIDED.copy()
-        lines.insert(6, "")
+        lines.insert(5, "")
         out = self.invoke(lines=lines + ["install", "8", "corrected_secret", "", "install"], block="7000215")
         self.assertIn("A value is required.", out)
         self.assertIn("Review STYRIMP", out.split("Invalid secret")[1])
@@ -699,11 +702,11 @@ def cleanup_imports():
                         "-inkey", self.base / "test.key", "-passout", "stdin"],
                        input=b"test-password\n", check=True, capture_output=True)
         lines = GUIDED.copy()
-        lines[10:10] = ["invalid'quote"]
-        lines[6:7] = ["pfx", str(pfx), "wrong-password", "test-password"]
-        out = self.invoke(lines=lines[:10], ok=False)
+        lines[9:9] = ["invalid'quote"]
+        lines[5:6] = ["pfx", str(pfx), "wrong-password", "test-password"]
+        out = self.invoke(lines=lines[:9], ok=False)
         self.assertIn(str(pfx), self.draft().read_text())
-        out += self.invoke(lines=["", "", "", "check again", "", "", "", "", "test-password", *lines[10:], "install"])
+        out += self.invoke(lines=["", "", "", "check again", "", "", "", "test-password", *lines[9:], "install"])
         self.assertIn("PFX password (required)", out)
         self.assertIn("Remove single quotes", out)
         self.assertIn("Check certificate format", out)
@@ -994,21 +997,21 @@ def cleanup_imports():
         self.assertNotIn("No live data found", out)
 
     def test_blank_token_enables_public_updates(self):
-        lines = GUIDED.copy()
-        lines[19] = ""
-        self.invoke(lines=lines + ["install"])
+        out = self.invoke(lines=GUIDED[:-2] + ["install"])
+        for label in ("HTTP port", "Device changes", "Background jobs", "Release repository", "GitHub token",
+                      "Encryption key", "Customer Portal client ID", "Partner Center tenant ID"):
+            self.assertNotIn(label + " (", out)
         status = json.loads((self.root / "update/status.json").read_text())
         self.assertEqual((status["state"], status["connected"], status["tokenStored"]), ("ready", True, False))
 
     def test_clear_optional_fields(self):
         lines = GUIDED.copy()
-        lines[5] = "external.example.test"
-        lines[20] = "A" * 43 + "="
-        out = self.invoke(lines=lines + ["4", "none", "17", "none", "18", "none", "install"])
+        lines[4] = "external.example.test"
+        out = self.invoke(lines=lines + ["17", SECRET, "18", KEY, "4", "none", "17", "none", "18", "none", "install"])
         self.assertIn("none clears it", out)
         self.assertIn("STYRIMP_EXTERNAL_HOSTNAME=''", self.env.read_text())
         self.assertIn("UPDATE_GITHUB_TOKEN=''", self.env.read_text())
-        self.assertNotIn(lines[20], self.env.read_text())
+        self.assertNotIn(KEY, self.env.read_text())
 
     def test_private_service_logs(self):
         answers = self.base / "answers"
@@ -1154,7 +1157,7 @@ def cleanup_imports():
         chain = self.base / "leaf.pem"
         chain.write_text(pair["chain"])
         lines = GUIDED.copy()
-        lines[6:7] = ["pem", str(chain), str(self.base / "test.key")]
+        lines[5:6] = ["pem", str(chain), str(self.base / "test.key")]
         out = self.invoke(lines=lines + ["1", "wrong.example.test", "1", "console.example.test",
                                          "2", "", "10", "", "install"])
         self.assertIn("does not cover wrong.example.test", out)
