@@ -132,6 +132,38 @@ public sealed class AccessRecoveryTests : IAsyncLifetime
         Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
     }
 
+    [Theory]
+    [InlineData("startup")]
+    [InlineData("pause")]
+    [InlineData("stage")]
+    [InlineData("use-record")]
+    public async Task A_paused_backup_older_than_the_record_loses_grants_that_both_copies_hold(string action)
+    {
+        var c = (await host.AddCustomerAsync(configure: c => c.PortalSignInEnabled = true)).Customer;
+        await host.UseDatabaseAsync(async db =>
+        {
+            var actor = await db.Users.Where(u => u.CustomerId == c.Id).Select(u => u.Id).SingleAsync(Token);
+            var service = new CustomerIdentityService(db, new AuditService(db), db.Access);
+            var person = await service.RequestAsync(new(Guid.Parse(c.TenantId), Guid.NewGuid(), null, null), Token);
+            return await service.ChangeAsync(c.Id, person!.Id, actor, IdentityState.Pending, IdentityChange.Approve,
+                "Customer.Viewer", token: Token, expectedRevision: "initial", mayRequestChanges: true);
+        });
+        Assert.True(await Run("pause"));
+        Assert.True(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+        // Simulate restoring a paused database from before the current record.
+        await host.UseDatabaseAsync(db => db.AccessStates.ExecuteUpdateAsync(s => s.SetProperty(x => x.Counter, x => x.Counter - 1), Token));
+        var copy = await File.ReadAllBytesAsync(FileName, Token);
+        Assert.Contains("MayRequestChanges", System.Text.Encoding.UTF8.GetString(copy));
+        if (action == "use-record")
+        {
+            File.Delete(FileName);
+            Assert.True(await Run(action, copy: new MemoryStream(copy)));
+        }
+        else Assert.True(await Run(action));
+        await AssertClearedGrantAudit();
+        Assert.False(await host.UseDatabaseAsync(db => db.CustomerIdentities.AnyAsync(i => i.CustomerId == c.Id && i.MayRequestChanges, Token)));
+    }
+
     private async Task AssertClearedGrantAudit()
     {
         var detail = await host.UseDatabaseAsync(db => db.AuditEvents.Where(e => e.Action == "access.paused")
