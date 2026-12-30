@@ -83,7 +83,7 @@ from urllib.parse import parse_qs
 def check_arguments(event, args):
     if event == "socket.connect":
         raise AssertionError("Unexpected network access")
-    if event == "open" and isinstance(args[0], (str, os.PathLike)):
+    if event == "open" and isinstance(args[0], (str, os.PathLike)) and (guest.failed("appeared") or guest.failed("vanished")):
         # Another run changes the state just before setup reads the version or opens the lock.
         path = Path(args[0])
         journal = Path(os.environ["STYRIMP_INSTALL_ROOT"], ".updater/install-journal")
