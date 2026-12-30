@@ -2,10 +2,11 @@ import { Building2, Monitor, Plus, ShoppingCart } from "lucide-react"
 import { OverviewAttention } from "@/components/AttentionList"
 import styles from "./FinishSetup.module.css"
 import FinishSetup from "@/components/FinishSetup"
+import NextSteps from "@/components/NextSteps"
 import PortalShell from "@/components/PortalShell"
 import { buildLinks } from "@/lib/navigation"
 import { overviewDate } from "@/lib/overview-attention"
-import { needsSetup, partnerSummary, type CustomerFigures, type Setup, type StoredOverview } from "@/lib/partner-overview"
+import { needsSetup, nextSteps, partnerSummary, type CustomerFigures, type Setup, type StoredOverview } from "@/lib/partner-overview"
 import type { CustomerListItem } from "@/types/customers"
 import type { MeResponse } from "@/types/modules"
 
@@ -17,6 +18,7 @@ export default function PartnerOverview({ me, customers, figures: inventory, set
   const { active, registered, outdated, orders, snapshot } = partnerSummary(inventory ?? customers, data, scope, accessPaused)
   const hasCustomers = inventory ? inventory.groups.length > 0 : customers.length > 0
   const starting = setup && needsSetup(setup)
+  const next = setup && !starting && hasCustomers ? nextSteps(setup, { ...links, accessRequests: buildLinks({ ...scope, customerId: null }).accessRequests }) : []
   const showAlerts = snapshot.items.length > 0 || (setup && !starting && hasCustomers)
   const figures = [
     { label: "Customers", value: active, detail: "Active tenants", Icon: Building2, href: links.customers },
@@ -32,6 +34,7 @@ export default function PartnerOverview({ me, customers, figures: inventory, set
       </div>
       <FinishSetup scope={scope} setup={setup} hasCustomers={hasCustomers} customers={inventory?.single ? [inventory.single] : customers} />
       {showAlerts && <OverviewAttention items={snapshot.items} named />}
+      {next.length > 0 && <NextSteps steps={next} userId={me.userId} />}
       {!starting && !hasCustomers && <p className="empty-panel">No customers yet. Open Customers to add your first tenant.</p>}
       {(!starting || setup?.synced) && hasCustomers && <ul className={`overview-standing ${styles.figures}`} aria-label="Services at a glance">
         {figures.map(({ label, value, detail, Icon, href }) => <li key={label}>

@@ -8,6 +8,8 @@ internal static class AzureSyncReason
 {
     internal const string Unchanged = "Stored estimates are unchanged for the affected period.";
 
+    private const string Elsewhere = "The download address belongs to Microsoft but is not a storage address that STYRIMP knows.";
+
     private static readonly Dictionary<string, (string Stage, string Message)> Known = new(StringComparer.Ordinal)
     {
         ["export-link"] = ("request", "Microsoft accepted the request without a usable status address."),
@@ -17,7 +19,12 @@ internal static class AzureSyncReason
         ["manifest-tenant"] = ("manifest", "The export names a different partner tenant than the one configured for STYRIMP - Partner Center."),
         ["manifest-format"] = ("manifest", "The export uses a file format that STYRIMP does not support."),
         ["manifest-files"] = ("manifest", "The file list has too many files, wrong names or a wrong count."),
+        ["manifest-address"] = ("manifest", "The download address is missing or has an unexpected form."),
+        ["manifest-access"] = ("manifest", "The file list has no usable access key for the download."),
         ["manifest-storage"] = ("manifest", "The download address is not a Microsoft storage address."),
+        ["manifest-storage-windows"] = ("manifest", Elsewhere),
+        ["manifest-storage-azure"] = ("manifest", Elsewhere),
+        ["manifest-storage-microsoft"] = ("manifest", Elsewhere),
         ["manifest-refused"] = ("manifest", "Microsoft refused access to the file list. Check the permission for STYRIMP - Partner Center."),
         ["manifest-expired"] = ("manifest", "The file list of the export was unavailable."),
         ["download-refused"] = ("download", "Microsoft storage refused the download or its access expired."),
@@ -30,6 +37,12 @@ internal static class AzureSyncReason
         ["row-invoice"] = ("rows", "The export contains usage that is already billed."),
         ["row-currency"] = ("rows", "The usage has a different currency than the partner billing currency.")
     };
+
+    /// <summary>Names the kind of a refused host by a fixed code. The host itself is never kept.</summary>
+    internal static string StorageHost(string host) =>
+        host.EndsWith(".windows.net", StringComparison.Ordinal) ? "manifest-storage-windows" :
+        host.EndsWith(".azure.net", StringComparison.Ordinal) || host.EndsWith(".azure.com", StringComparison.Ordinal) ? "manifest-storage-azure" :
+        host.EndsWith(".microsoft.com", StringComparison.Ordinal) ? "manifest-storage-microsoft" : "manifest-storage";
 
     private static readonly string[] Fields =
         ["ChargeStartDate", "UsageDate", "BillingCurrency", "InvoiceNumber", "BillingPreTaxTotal", "CustomerId",

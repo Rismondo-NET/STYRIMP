@@ -3,7 +3,11 @@ using Platform.Core.Modules.Customers;
 namespace Platform.Core.Services;
 
 /// <summary>Partner Center could not confirm a tenant because the provider call failed. The message is safe to show.</summary>
-public sealed class CustomerVerificationUnavailableException(string message) : Exception(message);
+public sealed class CustomerVerificationUnavailableException(string message, string? retryAfter = null) : Exception(message)
+{
+    /// <summary>Set when Partner Center asked to wait: the bounded waiting time in seconds, for the <c>Retry-After</c> header.</summary>
+    public string? RetryAfter { get; } = retryAfter;
+}
 
 /// <summary>Checks a tenant ID and Partner Center's answer before a customer is created.</summary>
 public static class CustomerVerification
@@ -34,6 +38,13 @@ public static class CustomerVerification
         if (result.IsCredentialRejected)
         {
             throw new CustomerVerificationUnavailableException("Partner Center rejected STYRIMP - Partner Center. Check its secret and its access under Settings > Account settings > App management in Partner Center, then try again. The customer was not created.");
+        }
+
+        if (result.IsThrottled)
+        {
+            var wait = RetryAdvice.From(result.RetryAfter);
+            throw new CustomerVerificationUnavailableException(
+                $"{RetryAdvice.BusyMessage(wait)} The customer was not created.", RetryAdvice.Seconds(wait));
         }
 
         if (result.IsCustomer || result.IsTransientError || result.ProviderErrorRaw is not null)

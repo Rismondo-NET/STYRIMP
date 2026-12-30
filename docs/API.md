@@ -321,6 +321,27 @@ HTTP mapping rules for the Partner Center Device Group surface:
 - `429`: provider throttling, honor `Retry-After`
 - `502`: Partner Center authorization or upstream provider failure
 
+Partner Center throttling for a request from a person (any route that reads Partner Center while a person waits, including
+sign-in and adding a customer):
+- All pauses of one request together, retries and further pages included, take at most 10 seconds. The reads end after
+  four minutes at the latest, and a request that waits for the shared customer list read counts that wait. The request
+  also ends when the client closes the connection. A shared read continues, because others may wait for it. A manual
+  sync that waits for another read of the same customer counts that wait as well.
+- Partner Center answering `503` with a usable `Retry-After` counts as throttling, also at the sign-in endpoint. A `503`
+  without one stays a provider failure (`502`).
+- A pause that does not fit into what is left is not waited for. The request answers at once with `429`, a `Retry-After` of
+  whole seconds and a message such as `Partner Center is busy. Try again in about 2 minutes.` The message names the wait, never a clock time.
+- `Retry-After` is always a number of seconds from 1 to 86400. A missing, invalid or past value from Microsoft gives 60,
+  a larger one 86400. The provider's own text is never passed on.
+- A request sends nothing to Partner Center before a time that Microsoft named earlier in the same request.
+- Exception: the device list of a customer (`.../devices/autopilot/devices`) reads each Device Group on its own and answers
+  `200` with the last synced devices of a Device Group that was throttled (see Partial results below), not `429`.
+- Changes are never retried. Background jobs, automatic reads and device operations keep their own budgets.
+- Routes that answered `500` or `502` for such a throttle now answer `429`: `POST /api/auth/sync-login`,
+  `POST /api/v1/admin/customers/verify`, `POST /api/admin/customers`, the Device Group reads of a customer, the
+  rename readiness reads, `POST /api/admin/customers/{id}/autopilot-partner-center-sync/run` and the license catalog reads.
+  Routes that already answered `429` keep their error shape and now send the normalised `Retry-After` and message.
+
 ---
 
 ## Current Wave 1 Autopilot CSV contract
@@ -400,7 +421,7 @@ Customer route rules:
 
 | Method | Route | Purpose |
 |--------|-------|---------|
-| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Each item also carries `tags`, the partner's own labels (alphabetical, up to 10). Optional `search` (literal name, tenant ID or tag, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `tags` (JSON array of 1 to 20 tags, a customer with any of them matches, up to 2,048 characters), `untagged` (`true` adds customers without tags; combined with `tags` it matches either), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
+| GET | `/api/v1/admin/customers/page` | Exact `Partner.Admin`, no-store. Local inventory with effective license and Azure markups. Returns up to 50 `items`, filtered `total`, `counts` by status before the status filter (empty key for all), unfiltered `customerCount` and nullable `nextCursor`. Each item also carries `tags`, the partner's own labels (alphabetical, up to 10). Optional `search` (literal name, tenant ID or tag, up to 256 characters), `status` (active, suspended), `ordering` (commerce mode), `module`, `sync` (failed, off), `tags` (JSON array of 1 to 5 tags, a customer with any of them matches, up to 2,048 characters), `untagged` (`true` adds customers without tags; combined with `tags` it matches either), `sort` (customer, tenant, status, access, ordering, devices, markup, azureMarkup, deviceSync, licenseSync), `direction` (asc, desc) and `cursor`. Defaults to customer name ascending. Unknown or repeated parameters, invalid filters or an expired or mismatched cursor return 400. |
 | GET | `/api/v1/admin/customers/tags` | Exact `Partner.Admin`, no-store, no query string. Tags in use: `{ items: [{ name, customers }] }`, alphabetical, one spelling per tag. A tag leaves the list when no customer has it. |
 | PUT | `/api/v1/admin/customers/{customerId}/tags` | Exact `Partner.Admin`. Body `{ tags, original }`. `tags` is the complete new list, `original` the list the editor opened with (required, 400 when missing). Up to 10 tags of 1 to 32 characters each. Spaces are trimmed and collapsed, control, format and unassigned characters are refused, duplicates are removed without regard to case, and a tag that exists on any customer in another spelling takes that spelling. A list that differs from `original` in the database changes nothing and returns 409 with `message` and the current `tags`. Unknown customer 404, invalid tag 400 with a plain message. Returns `{ id, tags }`. A change records `customer.tags.changed` with the added and removed tags (administrator audience); saving the same list records nothing. Customers never receive tags in any route, activity entry, webhook or export. |
 | GET | `/api/v1/admin/customers/export` | Exact `Partner.Admin`, no-store. CSV of every customer matching the page filters (`search`, `status`, `ordering`, `sync`, `module`, `tags`, `untagged`) in name order. `columns` lists distinct keys, starting with `customer`, from `customer`, `status`, `access`, `devices`, `markup`, `azureMarkup`, `ordering`, `deviceSync`, `licenseSync`, `tenant` and `tags` (tags joined with `; `). Spreadsheet formula protection applies. Sort, direction and cursor are not allowed. Above 10,000 customers it returns 400 and asks for narrower filters. Records `customers.exported` with the columns, count, status and whether search or a tag filter was used (never the tag names). |
@@ -410,9 +431,9 @@ Customer route rules:
 | GET | `/api/v1/admin/customers/overview` | Exact `Partner.Admin`. Membership IDs grouped by status and service access, active count, sole active customer when applicable, registered device total and device sync failures for Overview. |
 | GET | `/api/v1/admin/customers/{customerId}/pending-access` | Exact `Partner.Admin`. Customer ID, name, oldest pending access request time and optional `signInUnavailable`, or 404. |
 | GET | `/api/v1/admin/billing/customers/{customerId}` | Exact `Partner.Admin`. One customer pricing row with the same fields as the pricing list, or 404. All these customer reads use no-store. |
-| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with Retry-After, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
+| GET | `/api/v1/admin/customers/partner-center` | Exact `Partner.Admin`. Read-only, no-store. Returns `{ readAt, items }` with one row per Partner Center tenant. Each row has `tenantId`, nullable `name`, `domain`, `relationship`, local `customerId` and `status`, plus `possibleDuplicate` and nullable `duplicateReason`. A tenant with several partner records is one row with its first known name and domain and all relationships, separated by commas. Repeated tenant IDs and shared names (ignoring case and extra whitespace) are hints only. Successful provider reads are shared for one minute. Local matches use tenant ID alone and are refreshed on every request. Throttling returns 429 with a `Retry-After` of whole seconds and a message that names the wait, other provider failures or incomplete results return 502 with a message that the full customer list could not be read |
 | GET | `/api/v1/admin/customers/partner-center/page` | Same access, errors and local matching. Returns up to 50 `items` (same fields plus `id` equal to `tenantId`), `total`, `counts`, `nextCursor`, `readAt`, full snapshot size `available` and `relationships`. Send the returned `readAt` when changing the query. A `cursor` also pins that snapshot. Snapshots last until 15 minutes after their last use on this API instance (at most 20), including when another administrator reloads. An invalid mark returns 400. An expired snapshot returns 410. Leave out `readAt` and `cursor` to start a new list. |
-| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, an unavailable provider returns 502 |
+| POST | `/api/v1/admin/customers/verify` | Exact `Partner.Admin`. Given `tenantId`, check Partner Center and return only nullable `name`. No local customer is created. Invalid or unconfirmed IDs return 400, a throttled provider 429 with `Retry-After` and a message that names the wait (the customer was not created), another unavailable provider 502 |
 | POST | `/api/v1/admin/customers/{customerId}/reactivate` | Exact `Partner.Admin`. Restore access, audit `customer.reactivated` and return the customer summary. Unknown ID returns 404 |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/capabilities` | Return Partner Center Device Group capability flags for a customer |
 | GET | `/api/v1/admin/customers/{customerId}/devices/autopilot/device-groups` | List Partner Center Device Groups for a customer |
@@ -883,7 +904,7 @@ These routes currently exist, but they are not the public Wave 1 versioned contr
 |--------|-------|--------|
 | GET | `/api/me` | Legacy alias of `/api/v1/me` |
 | GET | `/api/modules` | Legacy alias of `/api/v1/modules` |
-| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
+| POST | `/api/auth/sync-login` | Finishes a sign-in. The web server calls it after every sign-in: it creates or updates the user record, and the customer record if Partner Center confirms the tenant, together with the audit events. 429 with `Retry-After` when Partner Center is throttled while it confirms a new organisation (nothing is created), 403 before provisioning if any role is unknown (exact names required), when the organisation is unknown or suspended, or for a guest STYRIMP does not know while **New guests** is off, 500 when it could not be checked |
 | GET | `/api/admin/customers` | All customers, including suspended accounts. `autopilotPartnerCenterLastSyncedAt` uses the newer of the last successful sync event and stored device timestamps. Nullable `autopilotPartnerCenterLastFailedAt` records the last failed attempt |
 | POST | `/api/admin/customers` | Internal admin route, not yet v1-prefixed. The tenant ID must be a GUID that Partner Center confirms as a customer: 400 when it does not, 502 when Partner Center cannot be asked. Nothing is stored in either case. Creation verifies again and uses the submitted name. Optional booleans `licenseBilling` and `azureBilling` grant `costs` and `azure-costs` independently. Both default to false. A later sign-in verification uses the Partner Center name when available |
 | GET | `/api/admin/customers/{customerId}` | Requires exact `Partner.Admin`. Customer summary with the same sync timestamps as the list, plus the customer's `tags`. A provisioned user with a different or unrecognised tenant appears as Unknown with no account details or role. A user’s `role` is the last known role or the empty string when unknown. Optional `accountSource` is `guest`, `customer` or null when unknown. Optional `approvalStatus` reports the linked customer identity state, otherwise null. Optional `guestSuspended` reports a STYRIMP suspension for an MSP guest, otherwise null. Guests use Entra roles |
@@ -1327,6 +1348,32 @@ Example response with fictional identifiers
 - A plan's `friendlyName` and `status` may be null. Its `id` is the parent Partner Center subscription ID. Each child's `id` is the Azure subscription ID. Microsoft describes the [entitlement status as a string](https://learn.microsoft.com/en-us/rest/api/partner-center/azure-spending/get-a-list-of-azure-entitlements-for-a-subscription) without a fixed list of values.
 - `readAt` is the UTC time the complete subscription list was read. Only successful lists are cached in API memory for two minutes, keyed by local customer, Partner Center customer, plan and inventory timestamp. Access checks still run on every request. An empty `subscriptions` array means Partner Center confirmed an empty plan.
 - Errors use a plain-language `message`. Access denied returns 403, missing customer or plan 404, throttling 429 with `Retry-After` when supplied, and provider or incomplete-response failures 502. An invalid item, inconsistent count, wrong parent, duplicate ID or unusable next page fails the read.
+
+## Security checks
+
+`GET /api/v1/admin/security-checks` requires the exact `Partner.Admin` role (401 without sign-in, 403 without the role).
+The response is a read-only, uncached array. Each row has a stable `id`, `name`, `result`, plain-language
+`evidence`, UTC `readAt` (start of the reading), `scope`, `nextStep` and a console `destination` key.
+The console maps the key to a local link. Results come in order **Action needed**, **Not known**, **Passed**.
+No Microsoft requests, credential checks, backup runs or recovery actions are triggered.
+
+| Check IDs | Evidence and action threshold | Destination |
+| --- | --- | --- |
+| `staff`, `integration`, `customer` | Recorded expiry of each active app secret within 30 days or already past | `clientSecrets` |
+| `mail` | Staff or customer notifications enabled without STARTTLS | `notifications` |
+| `backup` | Latest host backup unsuccessful, scheduled backups off, or no backup for 48 hours although they are on. Requests refused because the server was busy are skipped if any other run exists. Verification does not prove a restore. | `backups` |
+| `recovery` | Access recovery pause or review pending | `recovery` |
+| `requests` | Pending requests older than 14 days | `accessRequests` |
+| `signins` | Approved accounts with last sign-in over 90 days ago | `accessRequests` |
+| `hooks` | Enabled, unexpired webhooks assigned to suspended customers | `webhooks` |
+| `idle` | Active API credentials unused for over 90 days, counting from creation if never used | `api` |
+| `unlimited` | Active API credentials with no expiry | `api` |
+
+People counts cover matching customer tenants with active status and customer sign-in enabled. People who moved from a guest account to their own account count. People who still use their guest account do not.
+They count stored approvals and requests, not effective permissions. Active API credentials exclude revoked and expired ones.
+A successful empty inventory has zero findings. Failed reads, missing dates, pending secret changes, future observation
+times and readings more than five minutes old give **Not known** for the affected checks. A finding that is already
+known stays **Action needed** when other dates are missing. Without a customer sign-in app the `customer` check passes. Reload to read again.
 
 ## Partner administrator client secrets
 
@@ -1861,7 +1908,7 @@ the portal switches and include `portalVisible` after applying the customer’s 
 
 `failedPeriods` lists each period whose latest attempt failed, empty otherwise: `period` (`current` or `last`),
 `problem` (the code also used at the top), `stage` (`signin`, `connection`, `request`, `operation`, `manifest`,
-`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`,
+`download`, `file`, `rows`, `storing` or `unknown`), nullable `reason` (a fixed code such as `manifest-format`, `manifest-storage`,
 `file-damaged` or `row-EntitlementId`), a safe `message` and nullable `nextAttemptAt`. `nextAttemptAt` is when the
 job continues that period: `retryAt`, but not later than the next daily run at 03:00 UTC (which clears it), and never
 before Microsoft's waiting time. Optional additions, all fixed texts or numbers: `category` (`access`, `unavailable`,
@@ -1921,13 +1968,13 @@ Admin and a mode that allows license requests. Responses use `no-store`.
 
 | Method and suffix | Audience | Behaviour |
 | --- | --- | --- |
-| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. |
+| GET | Both | Newest number and version first. Optional `search` (number or product, up to 100 characters), `state` (all, draft, sent, accepted, declined, withdrawn, superseded or expired), `requests` (all, created or none) and `cursor`. Returns `{ items, counts, total, nextCursor }`, up to 50 at a time. Counts apply the search and request filter before the state selection. Missing counts mean zero. Staff get 403 for a suspended customer. |
 | GET `/{id}/pdf` | Both | Download the frozen version with number, version, validity and totals by billing period excluding VAT. |
 | POST | Staff | Same input and 128 KiB limit as the estimate PDF below. Save a draft at current selling prices. An unavailable price rejects the whole quotation and identifies the product and SKU. |
-| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft and recalculate validity from today. |
+| POST `/{id}/edit` | Staff | Include `estimate` with the same input. Reprice the draft in today's billing currency and recalculate validity from today. |
 | POST `/{id}/send` | Staff | Publish a valid draft to the portal when prices are enabled. Supersede a still-sent version, even if expired. An existing acceptance blocks sending. |
 | POST `/{id}/revise` | Staff | Start a new draft for the latest sent, declined or withdrawn version using current prices and 14 days of validity. The prior version stays visible. |
-| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
+| POST `/{id}/accept` or `/{id}/decline` | Customer | Optional `note` up to 500 characters without control characters except line breaks and tabs. Change an answer until expiry, withdrawal, conversion or publication of a newer version. |
 | POST `/{id}/withdraw` | Staff | Withdraw a sent or accepted version before conversion. |
 | POST `/{id}/delete` | Staff | Require `confirm: true`. Delete one unconverted version, including a draft. Deletion never reopens an earlier answer. |
 | POST `/{id}/convert` | Staff | Create one local license request per line on an accepted, unexpired version without a newer draft. Check the offers and request mode first. A failure rolls back every request, its activity and the conversion. |

@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag vX.Y.Z on main publishes styrimp-X.Y.Z.tar.gz, the installable release. The updater offers only
+# Pushing a tag vX.Y.Z on main publishes the installable archive and its checksum. The updater offers only
 # this form of tag. Test builds never use it.
 on:
   push:
@@ -29,11 +29,18 @@ jobs:
           # Only a state that main itself had, never a commit from inside a merged branch.
           git rev-list --first-parent origin/main | grep -Fx "$(git rev-parse HEAD)" > /dev/null
           python3 tools/release_check_test.py
+          # The installer job uses a shallow checkout. Here the released helpers are available.
+          test "$(git rev-parse --is-shallow-repository)" = false
+          python3 deploy/tests/updater_test.py Protocol.test_released_updaters_download_only_preparation \
+            Transaction.test_console_installs_preparation_before_cutover_and_rechecks_at_install
           python3 tools/release_check.py --tag "$GITHUB_REF_NAME" --package dist
-          version="${GITHUB_REF_NAME#v}"
+          checksums=(dist/styrimp-*.sha256)
+          test "${#checksums[@]}" -eq 1
+          checksum="${checksums[0]#dist/}"
+          (cd dist && sha256sum --check "$checksum")
           {
             python3 tools/release_check.py --notes
-            printf '\n### Verify the download\n\nDownload both files into one folder and run `sha256sum --check styrimp-%s.tar.gz.sha256`. Install only if it says OK.\n' "$version"
+            printf '\n### Verify the download\n\nDownload both files into one folder and run `sha256sum --check %s`. Install only if it says OK.\n' "$checksum"
           } > notes.md
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

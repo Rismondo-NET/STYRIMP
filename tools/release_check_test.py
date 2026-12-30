@@ -37,6 +37,28 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual([], r.check_versions(self.tree, "v1.2.3", ["v1.2.2", "images-v9.0.0", "v2.0.0-rc.1"]) + r.check_tree(self.tree))
         self.assertEqual("- New.", r.changelog(self.tree, "1.2.3"))
 
+    def test_packaged_archive_and_checksum_match_the_publisher(self):
+        for version, suffix in (("0.4.19", "tar.gz"), ("0.4.20", "tgz")):
+            with self.subTest(version=version):
+                directory = self.tree / version
+                name = f"styrimp-{version}.{suffix}"
+
+                def archive(command, **kwargs):
+                    self.assertIn("--format=tar.gz", command)
+                    self.assertIn(f"--prefix=styrimp-{version}/", command)
+                    with tarfile.open(command[command.index("-o") + 1], "w:gz") as package:
+                        data = version.encode()
+                        member = tarfile.TarInfo(f"styrimp-{version}/VERSION")
+                        member.size = len(data)
+                        package.addfile(member, io.BytesIO(data))
+                        for path in (r.ROOT / "deploy").iterdir():
+                            if path.is_file():
+                                package.add(path, arcname=f"styrimp-{version}/deploy/{path.name}")
+
+                with patch.object(subprocess, "run", archive), redirect_stdout(io.StringIO()):
+                    r.package(directory, "fixture", version)
+                self.assertEqual(set(publish.assets(directory, name)), {directory / name, directory / (name + ".sha256")})
+
     def test_version_drift(self):
         self.assertEqual(1, len(r.check_versions(self.tree, "v1.2.4")))
         self.assertEqual(1, len(r.check_versions(self.tree, None, ["v1.10.0"])))
@@ -380,7 +402,7 @@ class Publication(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for directory, name in (("dist", "styrimp-1.2.3.tar.gz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz"),
+        for directory, name in (("dist", "styrimp-1.2.3.tgz"), ("images", "styrimp-images-1.2.3-amd64.tar.gz"),
                                 ("images", "styrimp-sources-1.2.3-amd64.tar")):
             archive = self.root / directory / name
             archive.parent.mkdir(exist_ok=True)
@@ -424,6 +446,40 @@ class Publication(unittest.TestCase):
     def run_release(self, private=True):
         images = publish.include_images({"repository": {"private": private}})
         publish.publish(self.tag, self.commit, images, self.root)
+
+    def test_source_archive_transition(self):
+        for version, suffix in (("0.4.5", "tar.gz"), ("0.4.19", "tar.gz"), ("0.4.20", "tgz"),
+                                ("0.4.21", "tgz"), ("0.10.0", "tgz"), ("1.0.0", "tgz")):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
+                self.tag = "v" + version
+                self.reset()
+                self.root = Path(folder)
+                dist = self.root / "dist"
+                dist.mkdir()
+                name = f"styrimp-{version}.{suffix}"
+                archive = dist / name
+                archive.write_bytes(b"fixture")
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                checksum = dist / (name + ".sha256")
+                checksum.write_text(f"{digest}  wrong-name\n")
+                with self.assertRaisesRegex(SystemExit, "Checksum mismatch"):
+                    self.run_release(False)
+                self.assertEqual(self.writes, [])
+                checksum.write_text(f"{digest}  {name}\n")
+                if version == "0.4.21":
+                    self.releases["v0.4.18"] = dict(id=44, tag_name="v0.4.18", draft=False, prerelease=False, assets=[])
+                if version in ("0.4.20", "0.4.21"):
+                    previous = dict(id=45, tag_name="v0.4.19", draft=False, prerelease=False, assets=[])
+                    with self.assertRaisesRegex(SystemExit, "Publish v0.4.19"):
+                        self.run_release(False)
+                    self.releases["v0.4.19"] = previous
+                    previous["assets"].append(dict(name="styrimp-0.4.19.tar.gz", state="uploaded"))
+                    with self.assertRaisesRegex(SystemExit, "Publish v0.4.19"):
+                        self.run_release(False)
+                    self.assertEqual(self.writes, [])
+                    previous["assets"].append(dict(name="styrimp-0.4.19.tar.gz.sha256", state="uploaded"))
+                self.run_release(False)
+                self.assertEqual([a["name"] for a in self.releases[self.tag]["assets"]], [name, name + ".sha256"])
 
     def test_interruption_after_each_write_and_repeated_success(self):
         expected = ["draft v1.2.3", "draft images-v1.2.3", "publish images-v1.2.3", "publish v1.2.3"]

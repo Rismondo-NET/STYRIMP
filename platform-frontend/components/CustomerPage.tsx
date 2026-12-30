@@ -16,6 +16,8 @@ import { useBusy } from "@/lib/busy"
 import { customerCondition, deviceSyncFailed, licenseSyncFailed, moduleKeys, moduleLabels, orderModes, portalAvailability, switchModule, visibleModules, type ModuleKey } from "@/lib/customers"
 import { formatDateTime } from "@/lib/datetime"
 import { endedMessage } from "@/lib/session-ended"
+import { Busy, busyError } from "@/lib/retry-wait"
+import { useRetryWait } from "@/components/useRetryWait"
 import { buildConsoleLinks } from "@/lib/navigation"
 import { CUSTOMER_ROLES } from "@/lib/roles"
 import type { CustomerAutopilotPartnerCenterSyncResult, CustomerDetail, CustomerLicenseSubscriptionsSummary, CustomerSummary } from "@/types/customers"
@@ -57,16 +59,16 @@ function Switch({ label, detail, name, checked, disabled, onChange }: { label: s
   </label>
 }
 
-function Sync({ title, at, failed, facts, on, next, busy, running, blocked, toggle, run }: {
+function Sync({ title, at, failed, facts, on, next, busy, running, blocked, wait, toggle, run }: {
   title: string; at?: string; failed: boolean; facts?: string; on: boolean; next: string
-  busy: boolean; running: boolean; blocked: boolean; toggle: (on: boolean) => void; run: () => void
+  busy: boolean; running: boolean; blocked: boolean; wait: { waiting: boolean; label: string }; toggle: (on: boolean) => void; run: () => void
 }) {
   return <div className="customer-sync">
     <div className="customers-section-heading">
       <div><h3>{title}</h3>
         <p className="table-secondary-text">{at ? `Last synced ${formatDateTime(at)}` : "Never synced"}{facts ? ` · ${facts}` : ""}</p>
         {failed ? <p className="field-error-text">The last attempt failed. Try again, or check the client secret for Partner Center.</p> : null}</div>
-      <Button type="button" variant="outline" size="sm" disabled={busy || blocked} aria-label={`Sync ${title.toLowerCase()} now`} onClick={run}>{running ? "Syncing..." : "Sync now"}</Button>
+      <Button type="button" variant="outline" size="sm" disabled={busy || blocked || wait.waiting} aria-label={`Sync ${title.toLowerCase()} now`} onClick={run}>{running ? "Syncing..." : wait.waiting ? wait.label : "Sync now"}</Button>
     </div>
     <Switch label="Keep up to date automatically" detail={`Checked every hour and when someone opens the page. ${next}`} name={`Keep ${title.toLowerCase()} up to date automatically`} checked={on} disabled={busy} onChange={toggle} />
   </div>
@@ -91,6 +93,8 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
   // Why saving the prices failed. It is shown at the prices form, not in the notice for the page.
   const [priceError, setPriceError] = useState("")
   const [confirming, setConfirming] = useState(false)
+  // Partner Center asked to wait: a sync is pointless before that time.
+  const wait = useRetryWait()
   const busy = working !== null || refreshing
   useBusy(busy)
 
@@ -121,8 +125,11 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
     const response = await request(path, { method, cache: "no-store", ...(body !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
       .catch(error => { throw error?.message === endedMessage ? error : new Error("Could not reach STYRIMP. Reload the page before trying again.") })
     const data = await response.json().catch(() => null)
+    const text: unknown = data?.error?.message || data?.message
     if (response.status === 409 && path === `${base}/modules`) throw new Error("Someone changed these settings. Refresh this customer and review the saved values before trying again.")
-    if (!response.ok || !data) throw new Error(data?.message || (path === `${base}/modules`
+    const busy = busyError(response, text)
+    if (busy) throw busy
+    if (!response.ok || !data) throw new Error((typeof text === "string" && text) || (path === `${base}/modules`
       ? "Could not confirm portal permissions. Refresh this customer before trying again."
       : "The result could not be confirmed. Reload the page before trying again."))
     return data
@@ -137,6 +144,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
       setNotice(typeof result === "string" ? { tone: "success", message: result } : result)
     } catch (error) {
       const message = (error as Error).message
+      if (error instanceof Busy && (name === "devices" || name === "licenses")) wait.set(error.retryAt)
       if (name === "prices") setPriceError(message)
       else setNotice({ tone: "error", refresh: name === "modules" || name === "refresh", message })
     } finally {
@@ -237,7 +245,7 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         </Panel>}
       </div>
       <div className="customer-column">
-        <Panel title="Ordering and prices">
+        <Panel id="prices" title="Ordering and prices">
           <label className="customer-field"><span className="field-label">License requests</span>
             <select className="ui-input" value={customer.licensesCommerceMode} disabled={busy}
               onChange={(event) => void change(`${base}/licenses`, "PATCH", { commerceMode: event.target.value }, "License requests saved.")}>
@@ -280,11 +288,11 @@ export default function CustomerPage({ detail: initial, pricing: initialPricing,
         <Panel id="sync" title="Sync with Partner Center">
           <Sync title="Devices" at={customer.autopilotPartnerCenterLastSyncedAt} failed={deviceSyncFailed(customer)} facts={`${count(customer.autopilotPartnerCenterDeviceCount)} stored, ${count(customer.autopilotPartnerCenterSyncEligibleDeviceCount)} with enough data to be moved`}
             on={customer.autopilotPartnerCenterSyncEnabled} next={paused ?? (noDevices ? "Paused while Devices is turned off for this customer." : "Reads devices and groups.")}
-            busy={busy} running={working === "devices"} blocked={false} run={() => void syncDevices()}
+            busy={busy} running={working === "devices"} blocked={false} wait={wait} run={() => void syncDevices()}
             toggle={(enabled) => void change(base, "PATCH", { enabled }, `Automatic device sync is ${enabled ? "on" : "off"}.`)} />
           <Sync title="Licenses" at={customer.licensesLastSyncSuccessAt} failed={licenseSyncFailed(customer)}
             on={customer.licensesSyncEnabled} next={paused ?? (!modules.includes("licenses") ? "Paused while Licenses is turned off for this customer." : customer.licensesSyncEnabled && schedule?.nextRunAt ? `Next run ${formatDateTime(schedule.nextRunAt)}.` : "Reads subscriptions. Nothing is ordered.")}
-            busy={busy} running={working === "licenses"} blocked={customer.status !== "active"} run={() => void syncLicenses()}
+            busy={busy} running={working === "licenses"} blocked={customer.status !== "active"} wait={wait} run={() => void syncLicenses()}
             toggle={(syncEnabled) => void change(`${base}/licenses`, "PATCH", { syncEnabled }, `Automatic license sync is ${syncEnabled ? "on" : "off"}.`)} />
         </Panel>
       </div>

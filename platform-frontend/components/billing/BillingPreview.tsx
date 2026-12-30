@@ -37,7 +37,7 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
     subscriptionsReadAt: query.state === "unsynced" ? null : "2026-12-27T02:30:00Z",
     lastSyncStatus: query.state === "failed" ? "failed" : query.state === "unsynced" ? null : "success",
     totals: noInventory ? [] : [{ currency: "EUR", billingCycle: "MONTHLY", amount: 270 }, { currency: "EUR", billingCycle: "ANNUAL", amount: 810 }] }
-  const me = { displayName: "Robin Example", customer: { name: "Fictional Signals" }, roles: [area === "customer" ? "Customer.BillingReader" : "Partner.Admin"] }
+  const me = { displayName: "Robin Example", customer: { name: "Contoso Manufacturing" }, roles: [area === "customer" ? "Customer.BillingReader" : "Partner.Admin"] }
   const usage = usageDemo(query.month ?? null, area === "admin", empty, query.state === "stale", query.subscriptionId, query.customerId === autopilotCustomers[1].id ? 0 : 10)
   const access = { licenseBilling: true, azureBilling: true, invoices: query.state !== "module-off" }
   if (area === "customer") return <PortalShell preview variant="customer" active="billing" me={me} billingEnabled>
@@ -79,7 +79,7 @@ export default function BillingPreview({ area, query }: { area: "admin" | "custo
   const adminEstimate = { ...estimate, subscriptions: lines.map((subscription, i) => ({ subscription, daysToRenewal: [19, 65, null][i],
     pricing: i === 2 ? null : { cost: i ? 120 : 10, markupPercent: 12.5, erpPrice: i ? 130 : 13, aboveErp: i === 1 } })) }
   return <PortalShell preview variant="admin" active="billing" me={me} customers={empty ? [] : autopilotCustomers} customerId={customer?.id} unavailableId={customer ? undefined : query.customerId}>
-    {query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Fictional Signals"} preview={sampleQuotations(true)} /> :
+    {query.tab === "quotations" ? <Quotations staff customerId={customer?.id ?? "demo"} name={customer?.name ?? "Contoso Manufacturing"} preview={sampleQuotations(true).map(q => query.state === "repriced" ? { ...q, currency: "CHF" } : q)} /> :
       query.tab === "customer-invoices" ? <AccountingInvoices admin customerId={customer?.id ?? "demo"} preview={sampleAccount(query.state)} /> :
       query.tab === "invoices" ? <PartnerInvoicesPage {...previewView(query)} /> :
       query.tab === "azure" ? <AzureCosts admin preview customerId={customer?.id} data={{ ...usage, portalVisible: customer?.azureEnabled }} /> :

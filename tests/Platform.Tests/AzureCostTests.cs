@@ -641,6 +641,7 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
     [InlineData("format", "invalid", "manifest", "manifest-format")]
     [InlineData("count", "invalid", "manifest", "manifest-files")]
     [InlineData("storage", "invalid", "manifest", "manifest-storage")]
+    [InlineData("no address", "invalid", "manifest", "manifest-address")]
     public async Task Refused_answers_name_the_stage_before_any_download(string shape, string problem, string stage, string? reason)
     {
         var admin = await Start();
@@ -659,6 +660,8 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
             "tenant" => Done("resourceLocation", Files(tenant: Guid.NewGuid())),
             "format" => Done("resourceLocation", Files("marker")),
             "count" => Done("resourceLocation", Files(count: 2)),
+            "no address" => Done("resourceLocation", new { dataFormat = "compressedJSON", partnerTenantId = partner, sasToken = "sig=marker",
+                blobCount = 1, blobs = new[] { new { name = "marker.gz" } } }),
             _ => Done("resourceLocation", Files(root: "https://marker.example.org/usage"))
         });
         Assert.All(requests, x => Assert.EndsWith("/operations/test", x));
@@ -909,6 +912,82 @@ public sealed class AzureCostTests(DatabaseFactory host) : IClassFixture<Databas
         Assert.Contains(text, AzureSyncReason.Guide(problem).Step);
         Assert.DoesNotContain("cannot see which", AzureSyncReason.Guide(problem).Step);
         Assert.DoesNotContain("did not answer in time", AzureSyncReason.Guide(problem).Step);
+    }
+
+    [Theory]
+    [InlineData("https://store.blob.core.windows.net/usage", "sig=marker", null)]
+    [InlineData("https://STORE.Blob.Core.Windows.Net:443/usage/", "?sig=marker", null)]
+    [InlineData("https://store.dfs.core.windows.net/usage", "sig=marker", null)]
+    [InlineData("https://store.z1.blob.storage.azure.net/usage", "sig=marker", null)]
+    [InlineData("https://store.z38.blob.storage.azure.net/usage", "sig=marker", null)]
+    [InlineData("https://store.z07.dfs.storage.azure.net/usage", "sig=marker", null)]
+    [InlineData("https://store.blob.core.windows.net.example.org/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://store.z1.blob.storage.azure.net.example.org/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://storeblob.core.windows.net.evil/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://evilwindows.net/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://127.0.0.1/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://[::1]/usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://store.blob.core.windows.net./usage", "sig=marker", "manifest-storage")]
+    [InlineData("https://st\u00F6re.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
+    [InlineData("https://a.store.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
+    [InlineData("https://store.privatelink.blob.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
+    [InlineData("https://store.file.core.windows.net/usage", "sig=marker", "manifest-storage-windows")]
+    [InlineData("https://store.z0.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
+    [InlineData("https://store.z123.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
+    [InlineData("https://store.blob.storage.azure.net/usage", "sig=marker", "manifest-storage-azure")]
+    [InlineData("https://marker.microsoft.com/usage", "sig=marker", "manifest-storage-microsoft")]
+    [InlineData(null, "sig=marker", "manifest-address")]
+    [InlineData("store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("http://store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://store.blob.core.windows.net:8443/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://marker" + "@" + "store.blob.core.windows.net/usage", "sig=marker", "manifest-address")]
+    [InlineData("https://store.blob.core.windows.net/usage?sig=marker", "sig=marker", "manifest-address")]
+    [InlineData("https://store.blob.core.windows.net/usage#marker", "sig=marker", "manifest-address")]
+    [InlineData("https://store.blob.core.windows.net/usage", null, "manifest-access")]
+    [InlineData("https://store.blob.core.windows.net/usage", "?", "manifest-access")]
+    [InlineData("https://store.blob.core.windows.net/usage", "sig=marker#", "manifest-access")]
+    public async Task Downloads_go_only_to_documented_storage_and_a_refusal_names_its_kind(string? root, string? sas, string? reason)
+    {
+        var targets = new List<Uri>();
+        using var fake = new Fake(request =>
+        {
+            targets.Add(request.RequestUri!);
+            Assert.Null(request.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[18]) });
+        });
+        using var http = new HttpClient(fake);
+        using var cache = new PartnerCenterTokenCache();
+        var manifest = JsonSerializer.SerializeToElement(new
+        {
+            dataFormat = "compressedJSON", partnerTenantId = partner, rootDirectory = root, sasToken = sas,
+            blobCount = 1, blobs = new[] { new { name = "a.gz" } }
+        });
+        var parts = new List<FileStream>();
+        try
+        {
+            var work = Client(http, fake, cache).Download(manifest, parts, Token);
+            if (reason == null)
+            {
+                await work;
+                var target = Assert.Single(targets);
+                Assert.Equal((new Uri(root!).Host, "/usage/a.gz", "?sig=marker"), (target.Host, target.AbsolutePath, target.Query));
+                return;
+            }
+            var problem = await Assert.ThrowsAsync<SyncProblem>(() => work);
+            Assert.Equal(("invalid", reason), (problem.Code, problem.Reason));
+            Assert.Empty(targets);
+            // A value that is missing altogether has the same reason as an empty one.
+            if (root == null || sas == null)
+            {
+                var shorter = JsonSerializer.SerializeToElement(JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(manifest)!
+                    .Where(x => x.Value.ValueKind != JsonValueKind.Null).ToDictionary());
+                Assert.Equal(reason, (await Assert.ThrowsAsync<SyncProblem>(() => Client(http, fake, cache).Download(shorter, parts, Token))).Reason);
+            }
+            var line = AzureSyncReason.Diagnostic("0.4.19", "last", "invalid:" + reason, null, 1);
+            Assert.Contains("stage=manifest; code=invalid:" + reason + ";", line);
+            Assert.DoesNotContain("marker", problem.ToString() + line);
+        }
+        finally { foreach (var part in parts) await part.DisposeAsync(); }
     }
 
     [Fact]

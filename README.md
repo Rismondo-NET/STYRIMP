@@ -15,14 +15,14 @@ All pictures show fictional data.
 
 | Area | What you can do |
 | --- | --- |
-| Licenses | See every subscription with renewal dates and cancellation deadlines, browse the price list and send a request |
-| Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message |
+| Licenses | See every subscription with renewal dates and cancellation deadlines, browse the price list, keep favourites and send a request. Save a non-binding quotation that the customer accepts or declines |
+| Orders | Approve, reject or complete requests. The customer sees the history and, once mail is set up, gets a message. Customers also ask for changes to people, licenses, mailboxes and groups. Staff make them by hand in Microsoft 365 and mark them done |
 | Azure | See Azure plans and subscriptions, request a new one and review usage estimates |
 | Devices | Register Windows Autopilot devices from a CSV file, remove or move selected devices |
-| Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists and enable [automatic Azure costs sync](docs/AZURE-COSTS.md) |
-| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, notifications, certificate, backups, updates, API access and an activity log |
+| Billing | Set license and Azure markups and portal access separately for each customer. Upload price lists, send quotations and enable [automatic Azure costs sync](docs/AZURE-COSTS.md). Compare what [Microsoft billed you](docs/PARTNER-INVOICES.md) per customer. Show [customer invoices](docs/ACCOUNTING.md) from your accounting system, read-only |
+| Administration | Customer approvals and roles in STYRIMP, staff and guest roles in Entra ID, customer tags, app registration checks and replacement, notifications, certificate, backups, updates, API access and an activity log |
 
-**STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. Billing shows estimates, not invoices.
+**STYRIMP never orders or cancels anything at Microsoft.** It records requests, and a partner administrator orders in Partner Center. Device changes reach Microsoft only after you turn them on. STYRIMP issues no invoices and takes no payments: Billing shows estimates, Microsoft's invoices to you and, if you connect an accounting system, your invoices to customers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/subscriptions-dark.png">
@@ -43,18 +43,31 @@ Open http://127.0.0.1:3000/preview/admin-overview. The demo runs on your compute
 
 ## Install it
 
-You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, a DNS name, and two app registrations: one for sign-in in Microsoft Entra ID and one in Partner Center.
+**Check this first.** STYRIMP needs a Microsoft partner account that can use the Partner Center API: a direct-bill CSP partner or an indirect provider. An indirect reseller does not qualify. You also need someone who can register apps and grant consent in your partner tenant.
 
-For customer access, we recommend a separate customer portal app. People sign in with their own organisation account. A partner administrator checks each request and assigns a role in STYRIMP. The older guest option remains available.
+You need a dedicated Linux virtual machine with 2 CPUs, 4 GB of memory and 20 GB of disk, and a DNS name with a certificate. A Linux system container also works, see [part 1](docs/GETTING-STARTED.md#1-prepare). Never install STYRIMP on the hypervisor itself.
 
-1. Read [Getting started](docs/GETTING-STARTED.md). It walks through installation, sign-in and the first customer with pictures. [Register the apps](docs/APP-REGISTRATION.md) comes before the installer.
-2. Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) and verify it:
+1. **Check the VM and get your sign-in addresses.** Download `styrimp-X.Y.Z.tar.gz` and its `.sha256` file from [Releases](https://github.com/Rismondo-NET/STYRIMP/releases) to the VM. Stop if the first command does not say `OK`. If `sudo` or another tool is missing, see [part 1](docs/GETTING-STARTED.md#1-prepare).
 
    ```bash
-   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256
+   sha256sum --check styrimp-X.Y.Z.tar.gz.sha256 &&
+     tar -xzf styrimp-X.Y.Z.tar.gz &&
+     cd styrimp-X.Y.Z &&
+     sudo ./deploy/install.sh --prepare
    ```
 
-3. Unpack it with `tar -xzf styrimp-X.Y.Z.tar.gz`, run `cd styrimp-X.Y.Z` and then `sudo ./deploy/install.sh --check`. The check changes nothing.
+   Fix any `blocked` checks. Enter the console DNS name, HTTPS port and, if you use one, a different external name. Setup saves these answers and prints a sheet for the app registrations. To correct an address, run `--prepare` again. If the VM needs Docker, add `--install-docker` here and in step 3. Docker installation waits for your approval in step 3.
+
+2. **Register two apps.** Follow [Register the apps](docs/APP-REGISTRATION.md). Copy the Web addresses under **STYRIMP - MSP** into Entra. Create **STYRIMP - Partner Center** in Partner Center. Keep the tenant ID, client IDs, secret values and expiry dates safe. You can add **STYRIMP - Customer Portal** later.
+3. **Install.** Copy the certificate chain and key, or the PFX file, to the VM first. For a test, STYRIMP can create its own. Keep the proposed addresses with Enter, supply the certificate and app details and review the summary. Type `install` to approve. If you get disconnected, run the command again. Setup remembers your answers and asks for the secrets and their dates again.
+
+   ```bash
+   sudo ./deploy/install.sh
+   ```
+
+4. **Sign in** at the address setup prints. **Overview** then shows what is left to do, up to your first customer.
+
+[Getting started](docs/GETTING-STARTED.md) explains the same path with pictures and the usual errors.
 
 ## Documentation
 
@@ -62,7 +75,9 @@ For customer access, we recommend a separate customer portal app. People sign in
 - [Register the apps](docs/APP-REGISTRATION.md) covers [STYRIMP - MSP](docs/APP-MSP.md), [STYRIMP - Partner Center](docs/APP-PARTNER-CENTER.md) and the optional [STYRIMP - Customer Portal](docs/APP-CUSTOMER-PORTAL.md).
 - [Installation and operation](docs/INSTALL.md): every option, certificates, backups, updates, recovery
 - [Restrict guest access to STYRIMP](docs/GUEST-ISOLATION.md)
-- [Price lists and estimates](docs/PRICE-LISTS.md)
+- [Price lists, estimates and quotations](docs/PRICE-LISTS.md)
+- [Azure costs](docs/AZURE-COSTS.md) and [Microsoft invoices](docs/PARTNER-INVOICES.md)
+- [Customer invoices from an accounting system](docs/ACCOUNTING.md)
 - [API](docs/API.md), including read-only access for other systems
 - [Changelog](CHANGELOG.md)
 

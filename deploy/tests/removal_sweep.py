@@ -117,6 +117,9 @@ if __name__ == "__main__":
         os.environ["STYRIMP_INSTALL_ROOT"] = str(root)
         import installer
         import guest
+        import setup_answers
+
+        setup_answers.DIRECTORY = Path(directory) / "setup"
 
         guest.SYSTEM = Path(directory) / "units"
         guest.SYSTEM.mkdir()

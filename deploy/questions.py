@@ -1,4 +1,4 @@
-"""Guided setup. All answers and certificate material stay in memory until consent."""
+"""Guided setup. Secrets and certificate material stay in memory until consent."""
 import base64
 from datetime import datetime
 import getpass
@@ -27,6 +27,7 @@ KEY = "CLIENT_SECRETS_ENCRYPTION_KEY"
 TENANT = "AZURE_AD_TENANT_ID"
 CLIENT = "AZURE_AD_CLIENT_ID"
 PARTNER = "PARTNER_CENTER_CLIENT_ID"
+PARTNER_TENANT = "PARTNER_CENTER_TENANT_ID"
 CERT = "STYRIMP_TLS_CERT_FILE"
 PRIVATE = "STYRIMP_TLS_KEY_FILE"
 PFX = "STYRIMP_TLS_PFX_FILE"
@@ -64,9 +65,11 @@ FIELDS = {
 }
 SECTIONS = {HOST: "Console and network",
             TENANT: "1. STYRIMP - MSP | Entra admin center > App registrations > web app\nExample ID format  11111111-1111-1111-1111-111111111111",
-            "PARTNER_CENTER_TENANT_ID": "2. STYRIMP - Partner Center | Partner Center > Settings > Account settings > App management\nA separate app, not STYRIMP - MSP. Example client ID format\n22222222-2222-2222-2222-222222222222",
-            "DEVICES_PROVIDER_WRITES_ENABLED": "Advanced settings"}
+            "PARTNER_CENTER_TENANT_ID": "2. STYRIMP - Partner Center | Partner Center > Settings > Account settings > App management\nA separate app, not STYRIMP - MSP. Example client ID format\n22222222-2222-2222-2222-222222222222"}
 SECRET = {KEY, PASS, PORTAL_SECRET, "AZURE_AD_CLIENT_SECRET", "PARTNER_CENTER_CLIENT_SECRET", "UPDATE_GITHUB_TOKEN"}
+# Guided setup takes the default for these. The summary lists them and lets the administrator change each one.
+DEFAULTED = {HTTP, "PARTNER_CENTER_TENANT_ID", "DEVICES_PROVIDER_WRITES_ENABLED", "BACKGROUND_JOBS_ENABLED",
+             "UPDATE_REPOSITORY", "UPDATE_GITHUB_TOKEN", KEY, PORTAL, PORTAL_SECRET}
 
 
 class Problem(Exception):
@@ -99,19 +102,34 @@ def address(a):
     return "https://" + a[HOST] + ("" if a[HTTPS] == "443" else ":" + a[HTTPS])
 
 
-def redirects(a):
-    print("Web redirect URI for STYRIMP - MSP")
-    print(address(a) + "/api/auth/callback/azure-ad")
-    if a.get(EXTERNAL):
-        print("https://" + a[EXTERNAL] + "/api/auth/callback/azure-ad")
-    if a.get(CUSTOMER):
-        print("https://" + a[CUSTOMER] + "/api/auth/callback/azure-ad")
-    if a.get(PORTAL) and a.get(PORTAL_SECRET):
-        print("STYRIMP - Customer Portal redirect URI", address(a) + "/api/customer-auth/callback/customer")
-        if a.get(EXTERNAL):
-            print("https://" + a[EXTERNAL] + "/api/customer-auth/callback/customer")
-        if a.get(CUSTOMER):
-            print("https://" + a[CUSTOMER] + "/api/customer-auth/callback/customer")
+def redirects(a, prepare=False):
+    origins = [address(a)] + ["https://" + a[k] for k in (EXTERNAL, CUSTOMER) if a.get(k)]
+    if prepare:
+        print("\nSTYRIMP - MSP  |  docs/APP-MSP.md")
+    else:
+        print("Web redirect URI for STYRIMP - MSP")
+    for origin in origins:
+        print(origin + "/api/auth/callback/azure-ad")
+    if prepare:
+        print("\nSTYRIMP - Partner Center  |  docs/APP-PARTNER-CENTER.md")
+        print("No redirect URI needed. Use App management in Partner Center.")
+        print("\nSTYRIMP - Customer Portal (optional)  |  docs/APP-CUSTOMER-PORTAL.md")
+    if prepare or (a.get(PORTAL) and a.get(PORTAL_SECRET)):
+        if not prepare:
+            print("STYRIMP - Customer Portal redirect URI", end=" ")
+        for origin in origins:
+            print(origin + "/api/customer-auth/callback/customer")
+
+
+def prepare(a, draft):
+    for key in (HOST, HTTPS, EXTERNAL):
+        ask(key, a, False, draft=draft)
+    guest.check_dns(a[HOST])
+    print("\nApp registrations — copy each redirect URI into the matching app under Web.")
+    redirects(a, prepare=True)
+    print("\nBring back the partner tenant ID and each app's client ID,")
+    print("secret Value (Key in Partner Center) and expiry date (DD.MM.YYYY).")
+    print("Keep the Value private. The Secret ID will not work.")
 
 
 def relevant(key, a):
@@ -215,17 +233,37 @@ def validate(key, value, a):
         return "Use a base64-encoded 32-byte key."
 
 
-def ask(key, a, unattended, edit=False, correcting=False):
+def use_default(key, a, draft):
+    """Take the default or the earlier answer without a question. A value that does not fit is asked for."""
+    if key not in DEFAULTED or key in a or (key == PORTAL_SECRET and a[PORTAL]):
+        return False
+    value = FIELDS[key][2] or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
+    if draft and key not in SECRET:
+        value = draft.answers.get(key, value)
+    if value and validate(key, value, a):
+        return False
+    a[key] = value
+    return True
+
+
+def ask(key, a, unattended, edit=False, correcting=False, draft=None):
     label, reason, *defaults = FIELDS[key]
     default = (defaults[0] if defaults else "") or (a[TENANT] if key == "PARTNER_CENTER_TENANT_ID" else "")
     if key == HOST and not unattended:
         default = guest.output("hostname", "-f") or ""
         if validate(HOST, default, a):
             default = ""
+    if draft and key not in SECRET:
+        default = draft.answers.get(key, default)
     if edit:
         default = a.get(key, default)
     value = None if edit else a.get(key)
     previous = None
+    if value is None and default and not edit and not unattended and key in (HTTPS, HTTP):
+        busy = validate(key, default, a)
+        if busy:
+            print(busy)
+            previous, default, defaults = default, "", []
     while True:
         if value is None and not unattended:
             print(reason)
@@ -236,6 +274,8 @@ def ask(key, a, unattended, edit=False, correcting=False):
                 prompt = label + " (Enter keeps it, none clears it): "
             elif edit and key in SECRET:
                 prompt = label + " (Enter keeps the current value): "
+            elif default and clearable and draft:
+                prompt = label + f" (Enter for {default}, none clears it): "
             elif default:
                 prompt = label + f" (Enter for {default}): "
             else:
@@ -254,10 +294,12 @@ def ask(key, a, unattended, edit=False, correcting=False):
             if correcting and not value:
                 value = None
                 continue
-            if edit and clearable and value.lower() == "none":
+            if clearable and (edit or (draft and default)) and value.lower() == "none":
                 a[key] = ""
                 if key == PORTAL_SECRET:
                     a[key + "_EXPIRY"] = ""
+                if draft:
+                    draft.remember(key + "_EXPIRY" if key == PORTAL_SECRET else key, "")
                 return
             if key in (CERT, PRIVATE, PASS, PFX) and value == "review":
                 a.setdefault(key, "")
@@ -276,7 +318,7 @@ def ask(key, a, unattended, edit=False, correcting=False):
             elif not defaults:
                 error = "A value is required."
             if key == PASS and not unattended and value.lower() == "change file":
-                ask(PFX, a, False, True)
+                ask(PFX, a, False, True, draft=draft)
                 value = None
                 continue
             if not error and key in (PRIVATE, PASS):
@@ -285,20 +327,28 @@ def ask(key, a, unattended, edit=False, correcting=False):
             error = str(exc) if isinstance(exc, Problem) else "Check certificate format, expiry, key and password."
         if not error:
             changed = edit and key.endswith("_CLIENT_SECRET") and value != a.get(key)
+            if key == TENANT and edit and a.get(PARTNER_TENANT) == a.get(TENANT) != value:
+                a[PARTNER_TENANT] = value
+                print("STYRIMP - Partner Center now uses the same tenant ID.")
             a[key] = value
+            if draft:
+                draft.remember(key, value)
             if changed:
                 date = key + "_EXPIRY"
                 if date in a:
                     a[date] = ""
+                    if draft:
+                        draft.remember(date, "")
                 if value:
-                    ask(date, a, False, edit=True)
+                    ask(date, a, False, edit=True, draft=draft)
             return True
         if unattended:
             raise Problem(f"{key} — {error}")
         print(error)
         if key in (CERT, PRIVATE, PASS, PFX):
             print("Type review to correct another item or change certificate mode.")
-        previous, value = value, None
+        # Enter alone keeps the last typed value, so check again still knows it.
+        previous, value = value or previous, None
 
 
 REFUSALS = {
@@ -401,13 +451,14 @@ def review(a, root, version, adding, bundle=None):
         if key in SECRET:
             value = "entered" if value else "generate" if key == KEY else "skipped"
         print(textwrap.fill(f"{i:2}. {FIELDS[key][0]}  {value or 'none'}", width=79))
+    print("Usual defaults are filled in. Change any item by its number.")
     redirects(a)
     if bool(a[PORTAL]) != bool(a[PORTAL_SECRET]):
         print(f"Customer sign-in stays off. Set both {PORTAL} and {PORTAL_SECRET}.")
     return keys
 
 
-def wizard(a, root, version, adding, unattended, bundle=None):
+def wizard(a, root, version, adding, unattended, bundle=None, draft=None):
     if unattended and not a.get(MODE):
         print("attention  No certificate mode supplied. Using internal TLS for labs. Browsers will warn.")
         a[MODE] = "internal"
@@ -415,7 +466,9 @@ def wizard(a, root, version, adding, unattended, bundle=None):
         if relevant(key, a):
             if key in SECTIONS and not unattended:
                 print("\n" + SECTIONS[key])
-            ask(key, a, unattended)
+            if not unattended and use_default(key, a, draft):
+                continue
+            ask(key, a, unattended, draft=draft)
             if not unattended and (key == HTTPS or (key == EXTERNAL and a[key])):
                 redirects(a)
     guest.check_dns(a[HOST])
@@ -430,21 +483,28 @@ def wizard(a, root, version, adding, unattended, bundle=None):
                 raise Problem(message)
             print("Invalid certificate.", message)
             invalid = True
-        action = "install" if unattended else input("Item number to edit, install or cancel [cancel]: ").lower().strip()
-        if action in ("", "cancel"):
+        if draft and not unattended:
+            print("cancel deletes the saved answers. To continue later press Ctrl+C instead.")
+        action = "install" if unattended else input("Type install to continue, an item number to edit it, or cancel: ").lower().strip()
+        # Enter alone must not throw away everything that was typed.
+        while not unattended and not action:
+            action = input("Type install, an item number or cancel: ").lower().strip()
+        if action == "cancel":
             return False
         if action == "install" and not invalid:
-            if adding and not unattended and input("Install Docker as shown? Type yes [no]: ") != "yes":
-                return False
+            if adding and not unattended and input("Install Docker as shown? Type yes, or Enter to go back: ").strip().lower() != "yes":
+                continue
             if check_credentials(a, unattended):
                 return True
             continue
         if action.isdecimal() and len(action) <= 2 and 1 <= int(action) <= len(keys):
             key = keys[int(action)-1]
-            ask(key, a, False, True)
+            ask(key, a, False, True, draft=draft)
+            if key == PORTAL and a[PORTAL] and not a[PORTAL_SECRET]:
+                ask(PORTAL_SECRET, a, False, True, draft=draft)
             if key == HOST:
                 guest.check_dns(a[HOST])
             if key == MODE:
                 for dependent in (CERT, PRIVATE, PFX, PASS):
                     if relevant(dependent, a) and dependent not in a:
-                        ask(dependent, a, False)
+                        ask(dependent, a, False, draft=draft)
