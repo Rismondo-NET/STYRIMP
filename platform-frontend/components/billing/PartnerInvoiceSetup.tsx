@@ -122,7 +122,12 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
     </div>
     {status.invoiceNumber && status.enabled && <p className="billing-note">Invoice {status.invoiceNumber} is being imported.</p>}
     {waitingUntil && status.enabled && <p className="billing-note">Microsoft asked STYRIMP to wait until {date(waitingUntil, true)}. Check now is available after that.</p>}
-    {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">{status.message}</div>}
+    {status.enabled && status.message && <div role="alert" className="notice-banner notice-banner-warning">
+      <div className={styles.failure}>
+        <p>{status.message} {status.nextStep}</p>
+        {status.diagnostic && <SupportLine key={status.diagnostic} line={status.diagnostic} />}
+      </div>
+    </div>}
     {permission && <div>
       <h2>Microsoft access</h2>
       <p>STYRIMP reads Microsoft&apos;s invoices to you with the application permission <strong>PartnerBilling.Read.All</strong> on <strong>STYRIMP - Partner Center</strong>, the same permission as the Azure cost sync. In Microsoft Entra, open that app under App registrations, add the permission under API permissions, and have a tenant administrator grant admin consent. If an invoice is missing from Microsoft&apos;s list, import it by number.</p>
@@ -133,6 +138,19 @@ export default function PartnerInvoiceSetup({ initial, preview, hasInvoices }: {
       submit={body => send(() => fetch(sync + "/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
         `Invoice ${body.invoiceNumber} is queued. It starts on the next five-minute run.`, "Could not queue the invoice. Try again.")} />}
   </section>
+}
+
+function SupportLine({ line }: { line: string }) {
+  const [feedback, setFeedback] = useState("")
+  async function copy() {
+    try { await navigator.clipboard.writeText(line); setFeedback("Copied.") }
+    catch { setFeedback("Select the line and copy it manually.") }
+  }
+  return <div className={costs.support}>
+    <span className={costs.line}>Support line<code>{line}</code></span>
+    <Button variant="outline" onClick={() => void copy()}>Copy line</Button>
+    <span role="status">{feedback}</span>
+  </div>
 }
 
 function ImportInvoice({ revision, close, submit, field, busy }: {

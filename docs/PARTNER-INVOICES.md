@@ -162,6 +162,31 @@ only the counts in **Activity**. If the clocks of the application and the databa
 more than an hour, cleanup waits until they are corrected. The data stays at Microsoft.
 A void note removes the invoice it voids and its lines.
 
+## When an import fails
+
+Read the explanation and next step under **Import failed**. Use **Copy line** to send
+support the stage and reason. If clipboard access is blocked, select the support line
+and copy it manually. It contains only fixed codes and, for a field error, the field
+name. Keep the invoice, customer information and download links private.
+
+| Where it stopped | What to check |
+| --- | --- |
+| File list or download | Microsoft may have reported no data, omitted the file list, supplied an unsupported address or interrupted the transfer. Wait for the next attempt. |
+| File check | STYRIMP needs every file. An empty, damaged or oversized part stops the import, even when the other files are readable. |
+| Invoice line | Check the named field in the billed invoice reconciliation file in Partner Center. A line can also have dates in the wrong order or a total more than 0.02 away from its subtotal plus tax. |
+| Listed amount | Compare the invoice and reconciliation file, including tax and adjustments. Neither sum matched exactly. The message gives only the closer difference by range in invoice currency and whether the file had one line or several. |
+| Replacement | Check the issue date, currency, verification and number of lines against the previous import. The earlier lines remain available. |
+| Saving | Check disk space and the database. If the message names duplicate tenant records, review the customer records. |
+
+Microsoft documents [regions where tax appears only on the invoice](https://learn.microsoft.com/en-us/partner-center/billing/read-your-bill).
+This can explain a difference if the listed amount includes that tax. A small difference
+alone cannot establish that the file is complete.
+
+After a failure the worker normally continues in 15 minutes. A wait requested by
+Microsoft takes precedence. A temporary failure with an active export can resume it.
+Other failed invoices are skipped for the rest of the UTC day during automatic checks.
+The next attempt can therefore be for another invoice. Earlier failures are recorded in **Activity**.
+
 | Status or symptom | What to do |
 | --- | --- |
 | Off | Complete consent, then turn the import on. |
@@ -170,7 +195,7 @@ A void note removes the invoice it voids and its lines.
 | Up to date | Compare the list with Partner Center. A missing invoice can be imported by number. |
 | Import failed: the invoice list could not be read | Try again later, or import the invoice by number. Microsoft's list may not show current invoices. |
 | Import failed: check the integration app and billing permission | Recheck the app ID, the Application permission and the tenant consent in [Azure costs](AZURE-COSTS.md#entra-administrator), and the current secret. Then choose **Check now**. |
-| Import failed: some invoice data could not be verified | Check the invoice in Partner Center. A file may be empty, damaged or not match the listed total. The invoice is skipped until the next check. |
+| Import failed without details | An older installation may have saved only a general failure. Check the next import for a more specific reason. |
 | Microsoft asked STYRIMP to wait | Wait until the shown time. **Check now** and **Import one invoice** are available afterwards. |
 | An invoice is Not verified | It was imported by number or does not match the listed total. Check the next daily import. |
 | Billed cost says No data for a month | Import the invoice of that month, or wait for the daily import, and wait until it is checked against Microsoft's list. |

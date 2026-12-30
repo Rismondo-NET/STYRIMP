@@ -2646,7 +2646,20 @@ after changes. A queued request runs on the next available five-minute tick.
 - Sync returns boolean `enabled`, integer `revision`, timestamps `lastAttemptAt?`,
   `lastSuccessAt?`, `nextAttemptAt?`, `pollAt?` (provider wait), and strings
   `invoiceNumber?`, `state` (off, never, waiting, running, ok, failed),
-  `problem?` and `message?`. A problem is a short code. Show the message to staff.
+  `problem?` and `message?`. A problem remains a short code. On failure,
+  `invoiceNumber` is null even when the worker keeps an operation for retry.
+  Optional strings `stage?`, `reason?`, `nextStep?` and `diagnostic?` explain the
+  failure. Show the message and next step together. Copy only `diagnostic` for support.
+  Older failures may have no further details.
+- A failure stage is `list`, `signin`, `connection`, `request`, `operation`, `manifest`,
+  `download`, `file`, `rows`, `invoice`, `storing` or `unknown`. Reasons are fixed
+  codes. A line reason can include a fixed field name, for example `amount.Subtotal`.
+  `invoice-total.<size>.<lines>` classifies the smaller absolute difference from
+  the two sums in invoice currency. Size is `small` (up to 0.05), `medium` (over
+  0.05 through 1) or `large` (over 1). Lines is `one` or `several`. These bands
+  do not change verification. Failure audit details retain `Problem` and include
+  `stage` and `reason`. Neither the diagnostic nor the audit detail includes
+  invoice values, identifiers, addresses or provider text.
 - Invoice returns strings `invoiceNumber`, `currency`, date `invoiceDate`,
   integer `lineCount`, decimals `subtotal`, `tax`, `total`, timestamp
   `importedAt`, boolean `complete` (verified against the list) and string

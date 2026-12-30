@@ -8,6 +8,7 @@ export type Comparison = "match" | "difference" | "cannotCheck"
 export type SyncState = "off" | "never" | "waiting" | "running" | "ok" | "failed"
 export type InvoiceSync = {
   enabled: boolean; revision: number; state: SyncState; problem: string | null; message: string | null
+  stage?: string | null; reason?: string | null; nextStep?: string | null; diagnostic?: string | null
   lastAttemptAt: string | null; lastSuccessAt: string | null; nextAttemptAt: string | null; pollAt: string | null; invoiceNumber: string | null
 }
 export type Invoice = {
