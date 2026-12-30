@@ -260,6 +260,13 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             var created = await user.Client.PostAsJsonAsync(Path(id), request, Token);
             Assert.True(created.IsSuccessStatusCode);
             var key = (await created.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("id").GetGuid();
+            var decision = $"/api/v1/admin/customers/{id}/licenses/actions/{key}/decision";
+            // An unknown value confirms nothing.
+            await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id).ExecuteUpdateAsync(
+                set => set.SetProperty(s => s.AutoRenewEnabled, (bool?)null), Token));
+            Assert.Equal("unconfirmed", Assert.Single((await user.Client.GetFromJsonAsync<JsonElement[]>(Path(id), Token))!)
+                .GetProperty("renewal").GetProperty("state").GetString());
+            Assert.False((await partner.PostAsJsonAsync(decision, new { decision = "complete" }, Token)).IsSuccessStatusCode);
             await host.UseDatabaseAsync(db => db.LicenseSubscriptions.Where(s => s.CustomerId == id).ExecuteUpdateAsync(
                 set => set.SetProperty(s => s.AutoRenewEnabled, false), Token));
             await RunAsync();
@@ -267,7 +274,11 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
             Assert.Equal(reason == null ? "approved" : "needs_review", row.GetProperty("state").GetString());
             Assert.Equal(reason, await host.UseDatabaseAsync(db => db.LicenseCommerceActions.Where(a => a.Id == key)
                 .Select(a => a.RenewalReviewReason).SingleAsync(Token)));
-            var done = await partner.PostAsJsonAsync($"/api/v1/admin/customers/{id}/licenses/actions/{key}/decision", new { decision = "complete" }, Token);
+            var staff = (await partner.GetFromJsonAsync<JsonElement>($"/api/v1/admin/requests?requestId={key}", Token)).GetProperty("items")
+                .EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == key);
+            Assert.Equal(reason != null, staff.GetProperty("canDecide").GetBoolean());
+            Assert.True(staff.GetProperty("canComplete").GetBoolean());
+            var done = await partner.PostAsJsonAsync(decision, new { decision = "complete" }, Token);
             Assert.Equal(reason == null, done.IsSuccessStatusCode);
         }
     }
@@ -286,6 +297,12 @@ public sealed class RenewalDatabaseTests(DatabaseFactory host) : IClassFixture<D
         {
             await db.NotificationOutbox.Where(n => n.RequestId == keys[0]).ExecuteUpdateAsync(
                 set => set.SetProperty(n => n.DueAt, DateTimeOffset.UtcNow.AddHours(-1)), Token);
+            // More blocked mails than one run handles.
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO notification_outbox(id,batch_id,request_id,recipient,status,attempts,created_at,updated_at,due_at,kind)
+                SELECT gen_random_uuid(),{keys[0]},{keys[0]},'other' || n || '@example.test','typed_waiting',0,now(),now(),now()-interval '30 minutes','renewal_request'
+                FROM generate_series(1,60) n
+                """, Token);
             await using var tx = await db.Database.BeginTransactionAsync(Token);
             await db.Database.ExecuteSqlAsync($"SELECT FROM license_commerce_actions WHERE id = {keys[0]} FOR UPDATE", Token);
             var sender = await DeliverAsync();

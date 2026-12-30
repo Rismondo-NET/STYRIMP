@@ -407,7 +407,8 @@ public sealed partial class LicenseCommerceService
             DecidedAt = latest?.At, DecisionNote = latest?.Note,
             DecidedByDisplayName = !actor.IsPartnerUser && latest?.Partner == true ? "Your partner" : latest?.DisplayName,
             CanCancel = LicenseRequestPolicy.CanChange(item, actor, "cancel"),
-            CanDecide = renewal?.State != "unconfirmed" && LicenseRequestPolicy.CanChange(item, actor, "approve"),
+            // Rejecting stays possible while a renewal needs review or cannot be confirmed. Approving does not.
+            CanDecide = LicenseRequestPolicy.CanChange(item, actor, "reject"),
             CanComplete = renewal?.State != "unconfirmed" && LicenseRequestPolicy.CanChange(item, actor, "complete"),
             CanDelete = LicenseRequestPolicy.CanChange(item, actor, "delete")
         };

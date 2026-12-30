@@ -21,7 +21,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
     {
         // A mail whose request is in use waits for the next run. It must not hold up the others.
         var skipped = new List<Guid>();
-        for (var i = 0; i < 50; i++)
+        for (var handled = 0; handled < 50 && skipped.Count < 1000;)
         {
             token.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
@@ -83,6 +83,7 @@ internal sealed class NotificationJob(PlatformDbContext db, IAuditService audit,
                         problem = "Guest access was suspended. Delivery stopped.";
                 }
                 var expired = row.Status is "sending" or "typed_sending";
+                handled++;
                 if (expired || problem != null)
                 {
                     row.UserErrorReason = expired ? Unconfirmed : problem;

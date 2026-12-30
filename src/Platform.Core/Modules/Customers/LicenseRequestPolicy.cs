@@ -72,7 +72,8 @@ public static class LicenseRequestPolicy
     {
         var waiting = WaitingStates.Contains(request.Status);
         var approved = request.Status is "approved" or "renewal_approved";
-        var review = request.RenewalReviewAt != null && (waiting || approved);
+        // A list may show a difference before the hourly run stores it.
+        var review = request.RenewalReviewReason != null && (waiting || approved);
         return decision switch
         {
             "approve" => waiting && !review && IsAdmin(actor),

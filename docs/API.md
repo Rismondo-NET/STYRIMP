@@ -933,6 +933,7 @@ mismatched request/customer pair 404.
 Summaries add `decidedAt`, `decidedByDisplayName`, `decisionNote` for the latest
 decision, `productTitle`, `termDuration`, `billingPlan`, `azureSubscription` and
 the per-user flags `canCancel`, `canDecide`, `canComplete`, `canDelete`.
+`canDecide` means that rejecting is possible. A renewal in state `needs_review` or `unconfirmed` cannot be approved.
 Customer users see partner staff as “Your partner” with no employee email.
 Rejection reasons are separate from `failureReason`.
 

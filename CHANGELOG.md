@@ -11,7 +11,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 
 ### Changed
 
-- **An older version refuses a newer database.** From this version on, STYRIMP stops with a clear message if a backup comes from a later version.
+- **An older version refuses a newer database.** From this version on, STYRIMP stops with a clear message if the database, for example from a backup, has changes this version does not know.
 
 ## 0.4.14 · 30.12.2026
 
