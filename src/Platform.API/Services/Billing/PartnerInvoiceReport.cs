@@ -172,8 +172,8 @@ internal sealed class PartnerInvoiceReport(PlatformDbContext db)
                 .ThenBy(x => x.InvoiceNumber).ThenBy(x => x.LineNumber)
                 .Select(x => new { x.InvoiceNumber, x.LineNumber, x.ChargeType, x.Subtotal, x.SubscriptionId, x.ProductId, x.SkuId })
                 .ToArrayAsync(token);
-            var contributions = baseline == null ? [] : await source.GroupBy(x => new { x.SubscriptionId, x.ProductId, x.SkuId, x.ChargeType })
-                .Select(g => new { g.Key.SubscriptionId, g.Key.ProductId, g.Key.SkuId, g.Key.ChargeType,
+            var contributions = baseline == null ? [] : await source.GroupBy(x => new { x.SubscriptionId, x.ProductId, x.SkuId, Type = x.ChargeType.ToLower() })
+                .Select(g => new { g.Key.SubscriptionId, g.Key.ProductId, g.Key.SkuId, ChargeType = g.Max(x => x.ChargeType),
                     delta = g.Sum(x => x.InvoiceDate >= month ? x.Subtotal : -x.Subtotal) })
                 .Where(x => x.delta != 0).OrderByDescending(x => x.delta).ToArrayAsync(token);
             static object? Alert(ChangeCheck? c) => c?.Status == ChangeStatus.Unusual ? new { c.Current, c.Median, c.Delta, c.Reason } : null;

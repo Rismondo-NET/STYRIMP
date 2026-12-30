@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Platform.Core.Modules.Customers;
@@ -16,6 +17,19 @@ public sealed record SeatRun(DateOnly From, DateOnly To, int? Quantity, string? 
 public sealed record StoredSeat([property: JsonRequired] string SubscriptionId, [property: JsonRequired] string? SkuKey,
     [property: JsonRequired] string? Name, [property: JsonRequired] int? Quantity, SeatRun[]? Runs = null, bool Departed = false)
 {
+    // Null means that this version cannot read the stored row.
+    public static StoredSeat[]? Read(int format, string json)
+    {
+        if (format != 1) return null;
+        try
+        {
+            var rows = JsonSerializer.Deserialize<StoredSeat?[]>(json);
+            return rows == null || rows.Any(r => r?.SubscriptionId == null) ||
+                rows.DistinctBy(r => r!.SubscriptionId, StringComparer.OrdinalIgnoreCase).Count() != rows.Length ? null : rows!;
+        }
+        catch (JsonException) { return null; }
+    }
+
     public static StoredSeat[] Merge(IEnumerable<StoredSeat> current, DateOnly day, StoredSeat[] previous, DateOnly priorDay)
     {
         var old = previous.ToDictionary(r => r.SubscriptionId, StringComparer.OrdinalIgnoreCase);

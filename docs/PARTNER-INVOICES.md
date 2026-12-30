@@ -77,7 +77,8 @@ spreadsheet formulas.
 
 If Microsoft changes the listed date, currency or amount, the previous import stays
 **Not verified** until a replacement is checked successfully. A failed retry leaves
-the previous lines available for inspection.
+the previous lines available for inspection. An invoice that later disappears from the list keeps
+its last result, because Microsoft's list may be incomplete.
 
 STYRIMP keeps the first seat quantity observed for each subscription on each UTC day.
 Later syncs update the monthly seat comparison without overwriting that evidence.

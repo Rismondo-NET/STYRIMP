@@ -80,11 +80,12 @@ public sealed partial class LicenseCommerceService
                 AND read_at <= now() + interval '1 hour' FOR UPDATE
                 """).AsNoTracking().SingleOrDefaultAsync(token);
             if (prior?.ReadAt >= readAt) return false;
-            if (prior != null && prior.FormatVersion != 1) throw new JsonException();
-            var previous = prior == null ? [] : JsonSerializer.Deserialize<StoredSeat[]>(prior.Rows) ?? throw new JsonException();
+            var previous = prior == null ? [] : StoredSeat.Read(prior.FormatVersion, prior.Rows);
+            if (previous == null)
+                logger.LogWarning("Unreadable seat history of this month was replaced for customer {CustomerId}.", customer.Id);
             var json = JsonSerializer.Serialize(StoredSeat.Merge(rows.Where(r => r.Counts)
                 .Select(r => new StoredSeat(r.SubscriptionId, r.SkuKey, r.Name, r.Quantity)),
-                DateOnly.FromDateTime(readAt.UtcDateTime), previous, DateOnly.FromDateTime((prior?.ReadAt ?? readAt).UtcDateTime)));
+                DateOnly.FromDateTime(readAt.UtcDateTime), previous ?? [], DateOnly.FromDateTime((prior?.ReadAt ?? readAt).UtcDateTime)));
             // PostgreSQL 18 exposes OLD on upsert. Distinguish an insert from refresh, stale read or clock skew.
             var outcome = await dbContext.Database.SqlQuery<int>($"""
                 WITH clock AS (

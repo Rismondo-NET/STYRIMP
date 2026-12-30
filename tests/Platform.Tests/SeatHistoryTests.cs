@@ -43,6 +43,26 @@ public sealed class SeatHistoryTests(DatabaseFactory host) : IClassFixture<Datab
         Assert.Equal(0, Assert.Single(legacy).Quantity);
     }
 
+    [Theory]
+    [InlineData(2, "[]")]
+    [InlineData(1, "null")]
+    [InlineData(1, "[null]")]
+    [InlineData(1, "[{}]")]
+    [InlineData(1, "[{\"SubscriptionId\":\"a\",\"SkuKey\":null,\"Name\":null,\"Quantity\":1},{\"SubscriptionId\":\"A\",\"SkuKey\":null,\"Name\":null,\"Quantity\":1}]")]
+    public async Task Unreadable_history_of_the_month_does_not_block_the_next_reading(short format, string stored)
+    {
+        var c = (await host.AddCustomerAsync()).Customer;
+        var admin = await host.AddPartnerAsync();
+        host.PartnerCenter.Subscriptions[c.PartnerCenterId] = [Row(7)];
+        (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
+        await host.UseDatabaseAsync(db => db.LicenseSeatObservations.Where(s => s.CustomerId == c.Id).ExecuteUpdateAsync(set =>
+            set.SetProperty(s => s.FormatVersion, format).SetProperty(s => s.Rows, stored), Token));
+        (await admin.PostAsync(Sync(c), null, Token)).EnsureSuccessStatusCode();
+        var row = await host.UseDatabaseAsync(db => db.LicenseSeatObservations.SingleAsync(s => s.CustomerId == c.Id, Token));
+        Assert.Equal(1, row.FormatVersion);
+        Assert.Equal(7, Assert.Single(JsonSerializer.Deserialize<StoredSeat[]>(row.Rows)!).Quantity);
+    }
+
     private sealed record LegacySeat(string SubscriptionId, string? SkuKey, string? Name, int? Quantity);
 
     [Fact]

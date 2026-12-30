@@ -68,7 +68,7 @@ function Comparison({ number, report, names, kept }: { number: string; report: R
   const counts = comparisonCounts(report)
   return <section className={styles.comparison} aria-label="Comparison with STYRIMP's figures">
     <p>STYRIMP compares what Microsoft billed with the amounts it expects from the seats and price lists it has. It can only check a charge when it has the evidence for it.</p>
-    <p className="billing-row"><ResultBadge result={report.result} /><span>{report.reason}</span></p>
+    <p className={styles.result}><ResultBadge result={report.result} /><span>{report.reason}</span></p>
     <p className="billing-note">{count(counts.match)} match · {count(counts.difference)} differ · {count(counts.cannotCheck)} cannot be checked · amounts before tax in {report.currency}</p>
     {report.customers.length ? <PartnerInvoiceComparison number={number} rows={checkRows(report, names)} kept={kept} />
       : <div className="empty-panel"><strong>Nothing to compare</strong><p>This invoice has no lines that belong to a subscription yet. Import it again with Check now.</p></div>}

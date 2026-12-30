@@ -121,9 +121,11 @@ internal sealed class PartnerInvoiceImport(PlatformDbContext db, IAuditService a
             state.ExpectedTotal == invoice.Subtotal ? "subtotal" : null;
         if (invoice.LineCount == 0 || invoice.Complete && invoice.MatchedAmount == null ||
             invoice.InvoiceDate < Regions.Month.AddMonths(-23) ||
-            await prior.AnyAsync(x => x.InvoiceDate != invoice.InvoiceDate && (x.Complete || !invoice.Complete) ||
-                x.Currency != invoice.Currency ||
-                x.LineCount > invoice.LineCount || x.Complete && !invoice.Complete, token)) throw Invalid();
+            // Microsoft may correct the date, currency or lines. Only a file that adds up to the listed amount may do that,
+            // and only after the list has shown the change and marked the stored copy unverified.
+            await prior.AnyAsync(x => x.Complete && !invoice.Complete || (x.Complete || !invoice.Complete) &&
+                (x.InvoiceDate != invoice.InvoiceDate || x.Currency != invoice.Currency || x.LineCount > invoice.LineCount), token))
+            throw Invalid();
         await prior.ExecuteDeleteAsync(token);
         db.Add(invoice);
         await db.SaveChangesAsync(token);

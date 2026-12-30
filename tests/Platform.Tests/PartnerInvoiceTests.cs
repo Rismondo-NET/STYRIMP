@@ -372,6 +372,23 @@ public sealed class PartnerInvoiceTests(DatabaseFactory host) : IClassFixture<Da
                 (await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(i => i.InvoiceNumber == "TEST1", Token)).ImportedAt);
             await importer.Publish([new MemoryStream(Zip(rows))], partner, sync, Token);
             Assert.Equal(3, await db.Set<PartnerInvoiceLine>().CountAsync(x => x.InvoiceNumber == "TEST1", Token));
+            // Microsoft corrected the invoice to one line in another currency. Before the list shows it, nothing may shrink.
+            var corrected = Zip(Row(tenant).Replace("EUR", "USD"));
+            void Request(decimal? listed) => (sync.InvoiceNumber, sync.InvoiceDate, sync.Currency, sync.ExpectedTotal) = ("TEST1", issued, "USD", listed);
+            Request(8.37m);
+            await Assert.ThrowsAnyAsync<Exception>(() => importer.Publish([new MemoryStream(corrected)], partner, sync, Token));
+            await db.Set<PartnerInvoice>().ExecuteUpdateAsync(set => set.SetProperty(i => i.Complete, false).SetProperty(i => i.MatchedAmount, (string?)null), Token);
+            db.ChangeTracker.Clear();
+            sync = await db.Set<PartnerInvoiceSync>().SingleAsync(Token);
+            foreach (var listed in new decimal?[] { null, 9m })
+            {
+                Request(listed);
+                await Assert.ThrowsAnyAsync<Exception>(() => importer.Publish([new MemoryStream(corrected)], partner, sync, Token));
+            }
+            Request(8.37m);
+            await importer.Publish([new MemoryStream(corrected)], partner, sync, Token);
+            var replaced = await db.Set<PartnerInvoice>().AsNoTracking().SingleAsync(i => i.InvoiceNumber == "TEST1", Token);
+            Assert.Equal((true, 1, "USD"), (replaced.Complete, replaced.LineCount, replaced.Currency));
             return true;
         });
         Assert.DoesNotContain(host.Logs, l => l.Contains("discard-marker"));
