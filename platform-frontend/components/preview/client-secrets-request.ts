@@ -60,7 +60,7 @@ export function createClientSecretsFixtureRequest(initial: ClientSecretsResponse
         previous.delete(key)
       }
       if (step !== "review") current.revision = (current.revision ?? status.revision) + "-next"
-      const impact = customer ? { customers: 8, approved: 24 } : { customers: 12, deviceOperations: state === "blocked" ? 1 : 0, costs: true, invoices: false }
+      const impact = customer ? { customers: 8, approved: 24 } : { customers: 12, deviceOperations: state === "blocked" ? 1 : 0, unknownDeviceOperations: 2, costs: true, invoices: false }
       return Response.json({ settings: status, impact })
     }
     if (mode === "check") {

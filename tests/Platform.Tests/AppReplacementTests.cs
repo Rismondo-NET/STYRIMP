@@ -158,7 +158,7 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
     }
 
     [Fact]
-    public async Task Switch_rechecks_imports_unconfirmed_moves_uploads_and_removals_inside_lock()
+    public async Task Running_work_blocks_the_switch_inside_the_lock_and_unknown_results_are_only_counted()
     {
         using var f = Fixture();
         using var transport = new Transport();
@@ -182,23 +182,30 @@ public sealed class AppReplacementTests(DatabaseFactory db) : IClassFixture<Data
                 Assert.Equal("APP_DEVICES_BUSY", ex.Code);
                 Assert.Equal("bootstrap-partner", f.Store.GetCurrent(Partner).Value);
             }
+            async Task Unknown(int count)
+            {
+                await database.SaveChangesAsync(Token);
+                var impact = (await service.ChangeAppAsync(Partner, "review", revision, actor, Token)).Impact!;
+                Assert.Equal((0, count), (impact.DeviceOperations, impact.UnknownDeviceOperations));
+            }
             await Blocked();
             batch.Status = "failed";
             row.GraphImportId = new MoveState(1, "provider", "device", "from", "to", false, false) { Step = "unconfirmed" }.Encode();
-            await Blocked();
+            await Unknown(1);
             row.GraphImportId = null;
             row.UserErrorReason = DeviceOperations.Unknown;
-            await Blocked();
-            row.UserErrorReason = null;
+            await Unknown(1);
             var removal = Guid.NewGuid();
             var audit = new AuditService(database);
             async Task Record(string status) => await audit.WriteAsync(null, null, "autopilot.partner_center.devices.removed",
                 "PartnerCenterDeviceGroupDelete", removal, status, new { results = new[] { new { Status = "unconfirmed" } } }, Token);
             await Record("requested");
             await Blocked();
+            await database.AuditEvents.Where(e => e.TargetId == removal)
+                .ExecuteUpdateAsync(e => e.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddHours(-2)), Token);
+            await Unknown(2);
             await Record("failure");
-            await Blocked();
-            await database.AuditEvents.Where(e => e.TargetId == removal).ExecuteDeleteAsync(Token);
+            await Unknown(2);
             return await service.ChangeAppAsync(Partner, "switch", revision, actor, Token);
         });
     }

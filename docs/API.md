@@ -1396,7 +1396,7 @@ Exact `Partner.Admin` only. The console requires a same-origin request. Keys are
 | `back` | Checks the previous pair and restores it. A failed check leaves the current pair active. Only SSH can skip this check. |
 | `finish` | Keeps the new pair and removes the previous pair from replacement storage. |
 
-Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, blocking `deviceOperations`, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
+Success returns `{ settings, impact }` with the same metadata as GET in `settings`. Only `prepare` and `review` return a non-null `impact`. Customer Portal reports `customers` with sign-in enabled and `approved` people matched to their customer tenant. Partner Center reports total `customers`, running `deviceOperations`, which block the switch, `unknownDeviceOperations`, which do not, and the boolean sync settings `costs` and `invoices`. Inapplicable fields are null. A failed count fails the request.
 
 Customer Portal checks an app token for Graph. Changing apps invalidates customer sessions and requires consent for the new app. Approvals and roles stay in place. Partner Center checks a token and a small customer read, plus a Graph token if costs or invoices are on. Device write rights and customer consent remain unverified. Partner Center switching and restoration recheck for running or unconfirmed device operations under the writer lock immediately before publication.
 

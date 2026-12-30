@@ -1193,7 +1193,7 @@ REVISION='<revision from review>'
 sudo STYRIMP_INSTALL_ROOT="$ROOT" "$ROOT/current/deploy/client-secrets.sh" back "$KEY" --revision "$REVISION" --reason "Restore previous app"
 ```
 
-If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation. Running or unconfirmed device operations still block a Partner Center switch. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
+If the previous pair fails its check, the current app stays active. Only over SSH, replace `back` with `force-back` to accept the risk of losing access. This skips provider validation. Running device operations still block a Partner Center switch. Customer Portal changes end organisation sessions. Verify consent in each directory and sign in again.
 
 For a new app use `prepare "$KEY" --client-id '<new client ID>' --expires-at 2030-01-31T23:59:59Z --reason "Prepare new app"` with the same script and your actual values. Enter the secret twice at the prompt. Review the reported impact. Use `switch "$KEY"` or `discard "$KEY"`, each with the reported `--revision` and a `--reason`. After verifying a sync or customer sign-in, run `review` again. Use its new revision with `finish "$KEY" --revision "$REVISION" --reason "Verified access"` to remove the previous pair for this change.
 

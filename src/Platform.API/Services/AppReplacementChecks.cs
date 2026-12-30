@@ -17,7 +17,8 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
         if (key == ClientSecretKeys.Customer)
             return new(await db.Customers.CountAsync(c => c.PortalSignInEnabled, token),
                 await (await SignInAccounts.ApprovedAsync(db, token)).CountAsync(token));
-        return new(await db.Customers.CountAsync(token), DeviceOperations: await DeviceOperationReader.CountBlockingAsync(db, token),
+        var devices = await DeviceOperationReader.CountForSwitchAsync(db, token);
+        return new(await db.Customers.CountAsync(token), DeviceOperations: devices.Running, UnknownDeviceOperations: devices.Unknown,
             Costs: await db.Set<AzureCostSync>().AnyAsync(s => s.Enabled, token),
             Invoices: await db.Set<PartnerInvoiceSync>().AnyAsync(s => s.Enabled, token));
     }
@@ -55,9 +56,9 @@ internal sealed class AppReplacementChecks(PlatformDbContext db, IHttpClientFact
             // Hold new device checkpoints and removal requests only for the final count and rename.
             await db.Database.ExecuteSqlRawAsync(
                 "LOCK TABLE autopilot_batches, autopilot_devices, audit_events IN SHARE MODE NOWAIT", token);
-            if (await DeviceOperationReader.CountBlockingAsync(db, token) != 0)
+            if ((await DeviceOperationReader.CountForSwitchAsync(db, token)).Running != 0)
                 throw new ClientSecretException("APP_DEVICES_BUSY",
-                    "A device operation is running or has an unknown result. Check Device Groups before switching apps.", 409);
+                    "A device operation is running. Wait until it has finished, then switch again.", 409);
             return transaction;
         }
         catch

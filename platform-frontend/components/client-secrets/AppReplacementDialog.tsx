@@ -116,10 +116,11 @@ export default function AppReplacementDialog({ app, revision, redirects, request
             <p>Customers with sign-in on · {impact.customers ?? "Unknown"}<br />Approved people · {impact.approved ?? "Unknown"}</p>
             <p>Everyone using organisation sign-in must sign in again. Get consent again in every customer directory. Consent is not verified. Approvals and roles stay in place.</p>
           </> : <>
-            <p>Customers · {impact.customers ?? "Unknown"}<br />Running or unconfirmed device operations · {impact.deviceOperations ?? "Unknown"}</p>
+            <p>Customers · {impact.customers ?? "Unknown"}<br />Running device operations · {impact.deviceOperations ?? "Unknown"}<br />Device operations with an unknown result · {impact.unknownDeviceOperations ?? "Unknown"}</p>
+            {impact.unknownDeviceOperations !== 0 && <p>Unknown results do not block the switch. Keep the previous app until you have checked those devices in Partner Center.</p>}
             <p>Syncs, device changes, Azure costs and invoices will use this app. Device write permissions · Not verified.</p>
             <p>Azure costs · {impact.costs == null ? "Unknown" : impact.costs ? "On" : "Off"}<br />Invoices · {impact.invoices == null ? "Unknown" : impact.invoices ? "On" : "Off"}</p>
-            {blocked && <p className="field-error-text">Check device operations before switching. Review the impact again when all results are known.</p>}
+            {blocked && <p className="field-error-text">Wait until the running device operations have finished, then review the impact again.</p>}
           </>)}
           <p>{previous ? "STYRIMP checks the previous pair before restoring it. Finish the replacement only after verifying access." : "After switching, you can go back until you finish the replacement."}</p>
         </>}

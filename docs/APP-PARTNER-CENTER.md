@@ -145,7 +145,7 @@ On the original app, as long as the old installation key exists, **Use installat
 
 Follow [Replace an app](APP-REGISTRATION.md#replace-an-app) with a new web app from **App management**. STYRIMP requests a Partner Center token and reads one small page of customers. If Azure costs or invoices are on, it also requests a Microsoft Graph token. That alone cannot establish billing access. Device write permissions remain **Not verified**.
 
-Review the customer count, enabled syncs and device operations. A running operation or an unknown result blocks switching in either direction. Check moves, uploads and removals in Partner Center. STYRIMP checks again immediately before the switch. A manual check in Partner Center alone cannot change a stored unknown result.
+Review the customer count, enabled syncs and device operations. A running operation blocks switching in either direction. STYRIMP checks again immediately before the switch. A removal without a recorded outcome counts as running for one hour. Older operations with an unknown result are counted but do not block. Check those devices in Partner Center before you finish the replacement.
 
 Syncs, device changes, Azure costs, invoices and directory checks use the new app. Verify a fresh license or device sync and any billing reads you use before finishing. Keep the previous app working until then.
 

@@ -4,6 +4,7 @@ export type AppImpact = {
   customers: number
   approved?: number | null
   deviceOperations?: number | null
+  unknownDeviceOperations?: number | null
   costs?: boolean | null
   invoices?: boolean | null
 }

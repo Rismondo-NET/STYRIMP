@@ -1,6 +1,6 @@
 namespace Platform.Core.Services;
 
-public sealed record AppImpact(int Customers, int? Approved = null, int? DeviceOperations = null,
+public sealed record AppImpact(int Customers, int? Approved = null, int? DeviceOperations = null, int? UnknownDeviceOperations = null,
     bool? Costs = null, bool? Invoices = null);
 
 public interface IAppReplacementChecks

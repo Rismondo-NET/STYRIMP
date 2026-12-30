@@ -7,7 +7,7 @@ Versions follow `MAJOR.MINOR.PATCH`. The newest is first. Dates are DD.MM.YYYY.
 ### New
 
 - **Replace an app registration.** In Settings > App registrations, partner administrators can check a new Partner Center or Customer Portal app, review who and what will be affected, then switch without restarting. Keep the previous pair for recovery until access is verified. **Replace secret** keeps the current client ID.
-- **Recovery over SSH.** Restore the previous app or return to the original registration. Partner Center changes wait for device operations to have a known result.
+- **Recovery over SSH.** Restore the previous app or return to the original registration. Partner Center changes wait until running device operations have finished.
 
 ## 0.4.18 · 30.12.2026
 
